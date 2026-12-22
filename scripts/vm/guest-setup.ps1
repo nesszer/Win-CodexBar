@@ -6,7 +6,7 @@
   is already installed at the pin.
 
   System phase: Git for Windows and Visual Studio Build Tools (C++), Node (pinned zip, SHA-256
-  checked) with corepack pnpm shims, Developer Mode (tests create symlinks), and Defender
+  checked) with corepack pnpm shims, Bun (pinned zip, SHA-256 checked), Developer Mode (tests create symlinks), and Defender
   exclusions for the build folders only. Git and VS installers must carry a valid Authenticode
   signature.
 
@@ -21,7 +21,9 @@ param(
     [Parameter(Mandatory = $true)][string]$RustVersion,
     [Parameter(Mandatory = $true)][string]$NodeVersion,
     [Parameter(Mandatory = $true)][string]$NodeSha256,
-    [Parameter(Mandatory = $true)][string]$PnpmVersion
+    [Parameter(Mandatory = $true)][string]$PnpmVersion,
+    [Parameter(Mandatory = $true)][string]$BunVersion,
+    [Parameter(Mandatory = $true)][string]$BunSha256
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,6 +33,8 @@ $ProgressPreference = 'SilentlyContinue'
 $root = 'C:\dev'
 $tools = Join-Path $root 'tools'
 $nodeDir = Join-Path $tools "node-v$NodeVersion-win-x64"
+$bunRoot = Join-Path $tools "bun-v$BunVersion"
+$bunDir = Join-Path $bunRoot 'bun-windows-x64'
 
 # Write-Output, not Write-Host: prlctl exec captures the output, and Windows PowerShell 5.1
 # sends Write-Host there as CLIXML.
@@ -132,9 +136,17 @@ function Invoke-SystemPhase {
         Expand-Archive -LiteralPath $zip -DestinationPath $tools -Force
     }
     Invoke-Native (Join-Path $nodeDir 'corepack.cmd') @('enable', '--install-directory', $nodeDir, 'pnpm')
-    # Only the pinned Node goes on the machine PATH; an older pin's folder is dropped.
-    Set-MachinePathEntries -Add @('C:\Program Files\Git\cmd', $nodeDir) -Drop {
-        param($entry) ($entry -like "$tools\node-v*" -and $entry -ne $nodeDir) -or $entry -like "$tools\cargo*"
+    if (-not (Test-Path (Join-Path $bunDir 'bun.exe'))) {
+        Write-Step "Bun $BunVersion"
+        $zip = Join-Path $downloads "bun-v$BunVersion-windows-x64.zip"
+        Invoke-WebRequest -Uri "https://github.com/oven-sh/bun/releases/download/bun-v$BunVersion/bun-windows-x64.zip" -OutFile $zip -UseBasicParsing
+        Test-Sha256 $zip $BunSha256
+        Expand-Archive -LiteralPath $zip -DestinationPath $bunRoot -Force
+    }
+    # Only the pinned Node and Bun go on the machine PATH; an older pin's folder is dropped.
+    Set-MachinePathEntries -Add @('C:\Program Files\Git\cmd', $nodeDir, $bunDir) -Drop {
+        param($entry) ($entry -like "$tools\node-v*" -and $entry -ne $nodeDir) -or
+            ($entry -like "$tools\bun-v*" -and $entry -ne $bunDir) -or $entry -like "$tools\cargo*"
     }
     [Environment]::SetEnvironmentVariable('COREPACK_ENABLE_DOWNLOAD_PROMPT', '0', 'Machine')
 }
@@ -173,6 +185,7 @@ function Invoke-UserPhase {
     & (Join-Path $cargoBin 'rustc.exe') --version
     & (Join-Path $nodeDir 'node.exe') --version
     & (Join-Path $nodeDir 'pnpm.cmd') --version
+    & (Join-Path $bunDir 'bun.exe') --version
 }
 
 if ($Phase -eq 'System') { Invoke-SystemPhase } else { Invoke-UserPhase }

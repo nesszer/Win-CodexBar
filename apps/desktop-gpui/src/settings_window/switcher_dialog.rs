@@ -169,14 +169,14 @@ impl SettingsView {
             let record = div()
                 .id(("sw-focus-rec", i))
                 .track_focus(&st.order[2 * i])
-                .child(Self::button(RECORD_IDS[i], record_label, false).on_click(
+                .child(Self::button(RECORD_IDS[i], record_label, false).on_press(
                     cx.listener(move |this, _, window, cx| this.switcher_start(action, window, cx)),
                 ));
             let clear = div()
                 .id(("sw-focus-clr", i))
                 .track_focus(&st.order[2 * i + 1])
                 .child(
-                    Self::button(CLEAR_IDS[i], self.t(K::ShortcutClearButton), false).on_click(
+                    Self::button(CLEAR_IDS[i], self.t(K::ShortcutClearButton), false).on_press(
                         cx.listener(move |this, _, _, cx| {
                             this.switcher_assign(action, switcher_shortcuts::NONE, cx)
                         }),
@@ -235,7 +235,7 @@ impl SettingsView {
                     .track_focus(&st.order[2 * n])
                     .child(
                         Self::button("switcher-restore", self.t(K::SwitcherShortcutReset), false)
-                            .on_click(cx.listener(|this, _, _, cx| this.switcher_restore(cx))),
+                            .on_press(cx.listener(|this, _, _, cx| this.switcher_restore(cx))),
                     ),
             )
             .child(
@@ -244,7 +244,7 @@ impl SettingsView {
                     .track_focus(&st.order[2 * n + 1])
                     .child(
                         Self::button("switcher-done", self.t(K::DialogDone), true)
-                            .on_click(cx.listener(|this, _, _, cx| this.close_switcher(cx))),
+                            .on_press(cx.listener(|this, _, _, cx| this.close_switcher(cx))),
                     ),
             );
 
@@ -292,7 +292,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| this.close_switcher(cx)))
+            .on_press(cx.listener(|this, _, _, cx| this.close_switcher(cx)))
             .child(dialog)
             .into_any_element()
     }

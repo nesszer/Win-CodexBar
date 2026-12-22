@@ -359,7 +359,7 @@ impl SettingsView {
                             .border_color(white(0.18))
                     })
             };
-            row = row.child(opt.on_click(cx.listener(move |this, _, _, cx| {
+            row = row.child(opt.on_press(cx.listener(move |this, _, _, cx| {
                 let Some(id) = this
                     .nav
                     .provider

@@ -61,12 +61,12 @@ impl SettingsView {
         };
         let mut buttons = div().flex().gap(px(8.0)).child(
             Self::button("openrouter-mgmt-save", self.t(K::Save), can_save)
-                .on_click(cx.listener(move |this, _, _, cx| save(this, cx))),
+                .on_press(cx.listener(move |this, _, _, cx| save(this, cx))),
         );
         if is_set {
             let key_clear = key.clone();
             buttons = buttons.child(
-                Self::button("openrouter-mgmt-clear", self.t(K::Remove), false).on_click(
+                Self::button("openrouter-mgmt-clear", self.t(K::Remove), false).on_press(
                     cx.listener(move |this, _, _, cx| {
                         this.update(cx, |s| s.set_management_api_token(id, None));
                         this.prov_error_set(&key_clear, None);

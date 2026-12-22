@@ -67,7 +67,7 @@ impl SettingsView {
                 self.t(K::ActionRefresh),
                 false,
             )
-            .on_click(cx.listener(|_, _, _, cx| crate::refresh_all(cx)))
+            .on_press(cx.listener(|_, _, _, cx| crate::refresh_all(cx)))
             .into_any_element(),
         ));
 
@@ -185,7 +185,7 @@ impl SettingsView {
                     .rounded_full()
                     .bg(knob),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_press(cx.listener(move |this, _, _, cx| {
                 let enable = !on;
                 this.update(cx, |s| {
                     if enable {

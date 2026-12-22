@@ -127,20 +127,6 @@ fn sound_keys(event: NotificationSoundEvent) -> (K, K) {
     }
 }
 
-/// Dims a control and blocks clicks on it when `disabled`.
-fn disabled_if(control: AnyElement, disabled: bool) -> AnyElement {
-    if !disabled {
-        return control;
-    }
-    div()
-        .relative()
-        .flex_none()
-        .opacity(0.45)
-        .child(control)
-        .child(div().absolute().top_0().left_0().size_full().occlude())
-        .into_any_element()
-}
-
 impl SettingsView {
     /// Runs on every render before layout. No data load is needed for this pane.
     pub(crate) fn notifications_ensure(&mut self, _cx: &mut Context<Self>) {}
@@ -195,7 +181,7 @@ impl SettingsView {
             .gap(px(6.0))
             .flex_none()
             .child(
-                Self::button(dec_id, "−".into(), false).on_click(cx.listener(
+                Self::button(dec_id, "−".into(), false).on_press(cx.listener(
                     move |this, _, _, cx| {
                         this.update(cx, |s| set(s, down));
                     },
@@ -216,7 +202,7 @@ impl SettingsView {
                     .child(format!("{}", value)),
             )
             .child(
-                Self::button(inc_id, "+".into(), false).on_click(cx.listener(
+                Self::button(inc_id, "+".into(), false).on_press(cx.listener(
                     move |this, _, _, cx| {
                         this.update(cx, |s| set(s, up));
                     },
@@ -252,7 +238,7 @@ impl SettingsView {
         // Tauri opens a .wav-filtered file dialog. GPUI's native dialog has no filter, so a
         // picked file that is not .wav is refused here.
         let file_btn = Self::button(file_id, file_label, false)
-            .on_click(cx.listener(move |_this, _, _, cx| {
+            .on_press(cx.listener(move |_this, _, _, cx| {
                 let rx = cx.prompt_for_paths(PathPromptOptions {
                     files: true,
                     directories: false,
@@ -284,14 +270,13 @@ impl SettingsView {
                 .detach();
             }))
             .into_any_element();
-        let test_btn = disabled_if(
+        let test_btn = disabled_if(busy, || {
             Self::button(test_id, test_label, false)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.notifications_test_sound(event, cx);
                 }))
-                .into_any_element(),
-            busy,
-        );
+                .into_any_element()
+        });
         let mut controls = div()
             .flex()
             .items_center()
@@ -302,7 +287,7 @@ impl SettingsView {
         if path.is_some() {
             controls = controls.child(
                 Self::button(clear_id, t(K::NotificationSoundClearFile), false)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         this.update(cx, |s| {
                             *sound_path_mut(&mut s.notification_sound_paths, event) = None;
                         });
@@ -345,7 +330,7 @@ impl SettingsView {
                 Self::field(
                     t(K::CredentialExpiryNotifications),
                     Some(t(K::CredentialExpiryNotificationsHelper)),
-                    disabled_if(
+                    disabled_if(alerts_muted, || {
                         self.toggle(
                             "credential-expiry",
                             t(K::CredentialExpiryNotifications),
@@ -354,9 +339,8 @@ impl SettingsView {
                                 this.update(cx, |s| s.credential_expiry_notifications_enabled = on);
                             },
                             cx,
-                        ),
-                        alerts_muted,
-                    ),
+                        )
+                    }),
                 ),
                 Self::field(
                     t(K::SessionQuotaNotifications),
@@ -387,7 +371,7 @@ impl SettingsView {
                 Self::field(
                     t(K::PredictivePaceWarnings),
                     Some(t(K::PredictivePaceWarningsHelper)),
-                    disabled_if(
+                    disabled_if(alerts_muted, || {
                         self.toggle(
                             "pace-warning",
                             t(K::PredictivePaceWarnings),
@@ -396,14 +380,13 @@ impl SettingsView {
                                 this.update(cx, |s| s.predictive_pace_warning_enabled = on);
                             },
                             cx,
-                        ),
-                        alerts_muted,
-                    ),
+                        )
+                    }),
                 ),
                 Self::field(
                     t(K::PredictivePaceWarningLeadLabel),
                     Some(t(K::PredictivePaceWarningLeadHelper)),
-                    disabled_if(
+                    disabled_if(alerts_muted || !pace_on, || {
                         self.select(
                             "pace-lead",
                             lead_options,
@@ -414,9 +397,8 @@ impl SettingsView {
                                 }
                             },
                             cx,
-                        ),
-                        alerts_muted || !pace_on,
-                    ),
+                        )
+                    }),
                 ),
                 Self::field(
                     t(K::LimitResetNotifications),
@@ -449,7 +431,7 @@ impl SettingsView {
                 Self::field(
                     t(K::UpcomingResetNotifications),
                     Some(t(K::UpcomingResetNotificationsHelper)),
-                    disabled_if(
+                    disabled_if(alerts_muted, || {
                         self.toggle(
                             "upcoming-reset",
                             t(K::UpcomingResetNotifications),
@@ -458,9 +440,8 @@ impl SettingsView {
                                 this.update(cx, |s| s.upcoming_reset_notifications_enabled = on);
                             },
                             cx,
-                        ),
-                        alerts_muted,
-                    ),
+                        )
+                    }),
                 ),
             ],
             None,

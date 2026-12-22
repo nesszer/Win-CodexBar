@@ -48,7 +48,7 @@ impl SettingsView {
                 self.t(K::ProviderUseAutomaticCookies),
                 false,
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_press(cx.listener(move |this, _, _, cx| {
                 this.update(cx, move |s| s.set_cookie_source(id, "auto"));
             }));
             column = column

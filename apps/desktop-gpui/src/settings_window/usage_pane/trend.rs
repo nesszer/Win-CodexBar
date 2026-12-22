@@ -319,7 +319,7 @@ impl SettingsView {
                                 self.t(K::UsageSpendTrendOverview),
                                 true,
                             )
-                            .on_click(cx.listener({
+                            .on_press(cx.listener({
                                 let window = window.clone();
                                 move |this, _, _, cx| {
                                     this.trend_update(&window, cx, |s| s.focused_interval = None)
@@ -443,7 +443,7 @@ impl SettingsView {
                     .when(!active, |d| {
                         d.hover(|s| s.text_color(rgb(crate::theme::current().text)))
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         this.trend_update(&w, cx, move |s| s.hourly = is_hourly)
                     }))
                     .role(Role::Tab)
@@ -483,7 +483,7 @@ impl SettingsView {
                     prev_enabled,
                 )
                 .when_some(prev, |d, target| {
-                    d.on_click(cx.listener(move |this, _, _, cx| {
+                    d.on_press(cx.listener(move |this, _, _, cx| {
                         let target = target.clone();
                         this.trend_update(&w_prev, cx, move |s| s.focused_day = Some(target))
                     }))
@@ -497,7 +497,7 @@ impl SettingsView {
                     next_enabled,
                 )
                 .when_some(next, |d, target| {
-                    d.on_click(cx.listener(move |this, _, _, cx| {
+                    d.on_press(cx.listener(move |this, _, _, cx| {
                         let target = target.clone();
                         this.trend_update(&w_next, cx, move |s| s.focused_day = Some(target))
                     }))
@@ -539,7 +539,7 @@ impl SettingsView {
                     .border_color(white(0.06))
                     .when(selected, |d| d.bg(white(0.06)))
                     .when(dimmed, |d| d.opacity(0.45))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
                         this.trend_update(&w, cx, move |s| {
                             s.isolated = toggle_isolated_source(s.isolated.as_deref(), &id)
@@ -648,7 +648,7 @@ impl SettingsView {
                 .flex_1()
                 .h_full()
                 .when(inspected_key == Some(key), |d| d.bg(white(0.05)))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     let zoom = zoom.clone();
                     this.trend_update(&w, cx, move |s| match zoom {
                         Some(z) => apply_zoom(s, z),
@@ -723,7 +723,7 @@ impl SettingsView {
         if details.is_some() {
             let w = window.clone();
             inspector = inspector.child(
-                trend_button(("trend-details", 0usize), self.t(details_label), true).on_click(
+                trend_button(("trend-details", 0usize), self.t(details_label), true).on_press(
                     cx.listener(move |this, _, _, cx| {
                         let details = details.clone();
                         this.trend_update(&w, cx, move |s| {

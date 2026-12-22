@@ -210,7 +210,7 @@ impl SettingsView {
         let mut control = div().flex().flex_col().gap(px(6.0)).child(input).child(
             div().flex().gap(px(8.0)).child(
                 Self::button("workspace-save", self.t(K::Save), changed)
-                    .on_click(cx.listener(move |this, _, _, cx| s2(this, cx))),
+                    .on_press(cx.listener(move |this, _, _, cx| s2(this, cx))),
             ),
         );
         if let Some(err) = self.prov_error(&key) {

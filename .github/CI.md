@@ -82,6 +82,8 @@ node --test .github/scripts/interaction-guard.test.mjs
 pnpm --dir apps/desktop-tauri install --frozen-lockfile
 pnpm --dir apps/desktop-tauri run notices:check
 pnpm --dir apps/desktop-tauri run lint
+node scripts/check-toolchain-contract.mjs
+node --test scripts/check-toolchain-contract.test.mjs
 pnpm --dir apps/desktop-tauri run check:anti-slop
 pnpm --dir apps/desktop-tauri run test:anti-slop
 pnpm --dir apps/desktop-tauri run build
@@ -101,12 +103,13 @@ that lacks the other node's files.
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run:
 rustup fetches the pinned Rust version over HTTPS from static.rust-lang.org and
 checks each component against that release's manifest, which comes from the
-same host. No CircleCI node needs Node now; `-Slice ci` and `ci-frontend`
-still provision it when run. If the CircleCI image already
+same host. No CircleCI node needs Node or Bun now; `-Slice ci` and `ci-frontend`
+still provision them when run. If the CircleCI image already
 reports the exact pinned version, that image Node is used as part of the trusted
 base image, with no download. Otherwise, the official zip is downloaded fresh
 and checked against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`
-before it is extracted. Any pipeline can write a
+before it is extracted. Bun works the same way, with its version in `.bun-version`
+and its SHA-256 in `scripts/circleci-pinned-bun.sha256`. Any pipeline can write a
 CircleCI cache, so an executable toolchain is never restored from one. Setup
 seconds are written to
 `setup-timings-<slice>.txt` in the `ci-timings` artifact.
@@ -511,11 +514,13 @@ it can find something:
   `.github/scripts/frontend-check-scope.mjs`. The paid job runs only when a
   changed file is under `apps/desktop-tauri/` (not `src-tauri/`) or is one of
   the outside files the frontend reads (`FRONTEND_READS`: Cargo manifests and
-  lockfile, NOTICE, locale files, the provider spec, bridge fixtures, the
-  check's own scripts). Rust-only, docs-only and CircleCI-only PRs skip it. Any
+  lockfile, NOTICE, locale files, the provider spec, bridge fixtures,
+  `.bun-version`, the check's own scripts). Rust-only, docs-only and CircleCI-only PRs skip it. Any
   error fails open and runs the check. `frontend-check-scope.test.mjs` fails
   when a frontend file reads a new `rust/` or `src-tauri/` path the list
   doesn't cover.
+- The scope job also runs `scripts/check-toolchain-contract.mjs` and its tests on
+  every PR, so a contract failure turns the status red even on a Rust-only PR.
 - Merge-queue runs skip the paid job: strict branch protection already ran it
   on the PR merged with the current `main`.
 - Fork PRs run on the free `ubuntu-latest` runner, never on Blacksmith.

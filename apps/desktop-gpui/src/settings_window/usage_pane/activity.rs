@@ -349,7 +349,7 @@ impl SettingsView {
                 cell = cell
                     .role(Role::Button)
                     .aria_label(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         let next = selection_after_activating(
                             &series,
                             i,
@@ -529,7 +529,7 @@ impl SettingsView {
         .focus_ring(crate::theme::current().accent)
         .when(!nav.can_earlier, |d| d.opacity(0.4));
         if nav.can_earlier {
-            earlier = earlier.on_click(cx.listener(|this, _, _, cx| this.page_activity(true, cx)));
+            earlier = earlier.on_press(cx.listener(|this, _, _, cx| this.page_activity(true, cx)));
         }
         let mut later = small_button(
             "activity-later",
@@ -538,7 +538,7 @@ impl SettingsView {
         .focus_ring(crate::theme::current().accent)
         .when(!nav.can_later, |d| d.opacity(0.4));
         if nav.can_later {
-            later = later.on_click(cx.listener(|this, _, _, cx| this.page_activity(false, cx)));
+            later = later.on_press(cx.listener(|this, _, _, cx| this.page_activity(false, cx)));
         }
         let nav_row = div()
             .mt(px(6.0))
@@ -676,7 +676,7 @@ impl SettingsView {
                     .aria_label(label.clone())
                     .aria_selected(is_active)
                     .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         this.update(cx, |s| {
                             s.spend_activity_view_mode = mode_setting(mode).to_string()
                         });

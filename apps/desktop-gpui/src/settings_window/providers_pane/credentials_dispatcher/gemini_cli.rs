@@ -59,7 +59,7 @@ impl SettingsView {
                         get_text(lang, K::CredsOpenFolderAction).into(),
                         false,
                     )
-                    .on_click(move |_, _, cx| cx.reveal_path(&path))
+                    .on_press(move |_, _, cx| cx.reveal_path(&path))
                     .into_any_element(),
                 );
             }
@@ -72,7 +72,7 @@ impl SettingsView {
                             get_text(lang, copy.setup_action).into(),
                             true,
                         )
-                        .on_click(move |_, _, cx| cx.open_url(&url))
+                        .on_press(move |_, _, cx| cx.open_url(&url))
                         .into_any_element(),
                     );
                 }

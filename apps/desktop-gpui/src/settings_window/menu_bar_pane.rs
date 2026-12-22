@@ -151,6 +151,8 @@ impl SettingsView {
         let s = &self.settings;
         let t = |k: K| self.t(k);
         let enabled = enabled_in_order(s);
+        let sheet_open = self.menu_bar.overview_open && !enabled.is_empty();
+        let covered = cover_if(sheet_open);
         let stacked = stacked_mode(self);
         let selection =
             effective_overview_selection(&enabled, &s.merged_overview_selected_providers);
@@ -414,7 +416,7 @@ impl SettingsView {
             false,
         )
         .when(has_enabled, |b| {
-            b.on_click(cx.listener(|this, _, window, cx| {
+            b.on_press(cx.listener(|this, _, window, cx| {
                 let focus = cx.focus_handle();
                 window.focus(&focus, cx);
                 this.menu_bar.overview_focus = Some(focus);
@@ -460,7 +462,8 @@ impl SettingsView {
                 combined,
                 None,
             ));
-        if self.menu_bar.overview_open && has_enabled {
+        drop(covered);
+        if sheet_open {
             root = root.child(self.overview_sheet(&enabled, cx));
         }
         root
@@ -516,7 +519,7 @@ impl SettingsView {
                             .bg(knob),
                     ),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_press(cx.listener(move |this, _, _, cx| {
                 if locked {
                     return;
                 }
@@ -574,7 +577,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_press(cx.listener(|this, _, _, cx| {
                 this.menu_bar.overview_open = false;
                 cx.notify();
             }))
@@ -599,7 +602,7 @@ impl SettingsView {
                     )
                     .children(rows)
                     .child(div().flex().justify_end().child(
-                        Self::button_in(pal, "menu-bar-overview-done", "OK".into(), true).on_click(
+                        Self::button_in(pal, "menu-bar-overview-done", "OK".into(), true).on_press(
                             cx.listener(|this, _, _, cx| {
                                 this.menu_bar.overview_open = false;
                                 cx.notify();
