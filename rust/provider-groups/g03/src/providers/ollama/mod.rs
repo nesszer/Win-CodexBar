@@ -533,7 +533,6 @@ impl Provider for OllamaProvider {
 
         match ctx.source_mode {
             SourceMode::Auto => {
-                let mut api_error = None;
                 if Self::has_api_key(ctx) {
                     // Non-transport API failures (HTTP status, malformed body) fall
                     // through to the web source, so a bad balance response does not
@@ -541,12 +540,10 @@ impl Provider for OllamaProvider {
                     match self.fetch_usage_api(ctx).await {
                         Ok(result) => return Ok(result),
                         Err(error) if error.is_transport_failure() => return Err(error),
-                        Err(error) => api_error = Some(error),
+                        Err(_) => {}
                     }
                 }
-                self.fetch_usage_web(ctx)
-                    .await
-                    .map_err(|web| auto_fallback_error(api_error, web))
+                self.fetch_usage_web(ctx).await
             }
             SourceMode::Web => self.fetch_usage_web(ctx).await,
             SourceMode::OAuth | SourceMode::Cli => {
@@ -565,16 +562,6 @@ impl Provider for OllamaProvider {
 
     fn manual_empty_cookie_policy(&self) -> ManualEmptyCookiePolicy {
         ManualEmptyCookiePolicy::FailClosedWeb
-    }
-}
-
-/// Decide which error Auto reports when the API source failed and the web
-/// fallback also failed: keep the API error when the web path only lacked a
-/// browser session (`NoCookies`/`AuthRequired`), otherwise report the web error.
-fn auto_fallback_error(api: Option<ProviderError>, web: ProviderError) -> ProviderError {
-    match api {
-        Some(api) if matches!(web, ProviderError::NoCookies | ProviderError::AuthRequired) => api,
-        _ => web,
     }
 }
 
@@ -956,6 +943,12 @@ mod tests {
         let secondary = result.usage.secondary.expect("weekly window");
         assert!((secondary.used_percent - 64.96).abs() < 0.001);
         assert_eq!(secondary.window_minutes, Some(7 * 24 * 60));
+        assert_eq!(
+            secondary.resets_at,
+            DateTime::parse_from_rfc3339("2026-12-21T00:00:00Z")
+                .ok()
+                .map(|date| date.with_timezone(&Utc))
+        );
         assert!(result.cost.is_some());
         assert_eq!(result.usage.login_method.as_deref(), Some("API key"));
         assert_eq!(result.usage.primary_label, None);
@@ -1004,20 +997,6 @@ mod tests {
             .await
             .expect_err("included without known fields must fail");
         assert!(matches!(error, ProviderError::Parse(_)));
-    }
-
-    #[test]
-    fn auto_fallback_keeps_api_error_without_web_session() {
-        let api_error = || ProviderError::Other("x".to_string());
-
-        let kept = auto_fallback_error(Some(api_error()), ProviderError::NoCookies);
-        assert!(matches!(kept, ProviderError::Other(message) if message == "x"));
-
-        let web = auto_fallback_error(Some(api_error()), ProviderError::Parse("y".to_string()));
-        assert!(matches!(web, ProviderError::Parse(message) if message == "y"));
-
-        let none = auto_fallback_error(None, ProviderError::NoCookies);
-        assert!(matches!(none, ProviderError::NoCookies));
     }
 
     #[tokio::test]
