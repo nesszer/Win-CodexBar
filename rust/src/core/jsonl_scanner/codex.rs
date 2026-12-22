@@ -189,7 +189,10 @@ fn paginated_guardian(payload: &Value) -> bool {
     payload["history_mode"] == "paginated"
         && payload["thread_source"] == "guardian_review"
         && payload["multi_agent_version"] == "disabled"
-        && payload["source"]["subagent"]["other"] == "guardian"
+        && matches!(
+            payload["source"]["subagent"]["other"].as_str(),
+            Some("guardian" | "guardian_review")
+        )
         && payload["parent_thread_id"].is_string()
         && payload["session_id"] == payload["parent_thread_id"]
         && payload["id"].is_string()

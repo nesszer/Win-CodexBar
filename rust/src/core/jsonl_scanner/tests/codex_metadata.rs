@@ -228,3 +228,20 @@ fn paginated_guardian_and_continuation_count_only_owned_deltas() {
         assert_eq!(appended, inputs);
     }
 }
+
+#[test]
+fn session_meta_guardian_reviews_accept_both_source_spellings() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("guardian.jsonl");
+    for other in ["guardian", "guardian_review"] {
+        let line = serde_json::json!({"type": "session_meta", "timestamp": "2026-10-10T00:00:00Z", "payload": {
+            "id": "child-id", "session_id": "parent-id", "parent_thread_id": "parent-id",
+            "thread_source": "guardian_review", "multi_agent_version": "disabled",
+            "history_mode": "paginated", "source": {"subagent": {"other": other}}}});
+        std::fs::write(&path, format!("{line}\n")).unwrap();
+        let metadata = JsonlScanner::read_codex_session_metadata(&path).unwrap();
+        assert_eq!(metadata.session_id.as_deref(), Some("child-id"));
+        assert_eq!(metadata.forked_from_id, None);
+        assert_eq!(metadata.lineage, CodexSessionLineage::Independent);
+    }
+}
