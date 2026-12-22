@@ -165,7 +165,7 @@ impl SettingsView {
                                 .role(Role::Button)
                                 .aria_label(open_label.clone())
                                 .child(open_label.clone())
-                                .on_click(move |_, _, cx| cx.reveal_path(&p)),
+                                .on_press(move |_, _, cx| cx.reveal_path(&p)),
                         )
                 });
             rows.push(
@@ -187,11 +187,11 @@ impl SettingsView {
             .gap(px(8.0))
             .child(
                 SettingsView::button("jetbrains-path-save", save_label, has_text)
-                    .on_click(cx.listener(move |this, _, _, cx| s2(this, cx))),
+                    .on_press(cx.listener(move |this, _, _, cx| s2(this, cx))),
             )
             .child(
                 SettingsView::button("jetbrains-refresh", refresh_label, true)
-                    .on_click(cx.listener(|_this, _, _, cx| cx.notify())),
+                    .on_press(cx.listener(|_this, _, _, cx| cx.notify())),
             );
         let mut editor = input_row.child(actions);
         if let Some(error) = self.prov_error(&key) {

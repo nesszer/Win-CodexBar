@@ -25,6 +25,7 @@ mod share;
 mod trend;
 
 use super::SettingsView;
+use crate::press::Press;
 use crate::{KeyboardFocus, white};
 
 /// `settings-section__caption`: rgba(235,235,245,.5).
@@ -488,7 +489,7 @@ impl SettingsView {
             })
             .when(!enabled, |b| b.opacity(0.5))
             .when(enabled, |b| {
-                b.on_click(cx.listener(|this, _, _, cx| this.load_spend(true, cx)))
+                b.on_press(cx.listener(|this, _, _, cx| this.load_spend(true, cx)))
             });
         div()
             .flex()
@@ -558,7 +559,7 @@ impl SettingsView {
                     .when(active, |d| d.bg(pal.tint(0.06)))
                     .when(!active, |d| d.hover(|s| s.text_color(rgb(pal.text))))
                     .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         if this.settings.spend_dashboard_period != p {
                             this.update_spend(cx, |s| s.spend_dashboard_period = p);
                         }
@@ -753,7 +754,7 @@ impl SettingsView {
                     })
                     .when(active, |d| d.bg(pal.tint(0.06)))
                     .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         this.spend.view = view;
                         cx.notify();
                     })),
@@ -918,7 +919,7 @@ impl SettingsView {
                                         .child(if collapsed { "▸" } else { "▾" }),
                                 )
                             })
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_press(cx.listener(move |this, _, _, cx| {
                                 breakdown::flip(&mut this.spend.breakdown.collapsed, &key);
                                 cx.notify();
                             })),
@@ -1008,7 +1009,7 @@ impl SettingsView {
                 format!("{} ({})", t(K::UsageSpendShowAll), daily.len()).into()
             };
             section = section.child(div().mt(px(8.0)).flex().child(
-                Self::button_in(pal, "spend-ledger-all", label, false).on_click(cx.listener(
+                Self::button_in(pal, "spend-ledger-all", label, false).on_press(cx.listener(
                     |this, _, _, cx| {
                         this.spend.ledger_all = !this.spend.ledger_all;
                         cx.notify();
@@ -1061,7 +1062,7 @@ impl SettingsView {
             .font_weight(FontWeight(650.0))
             .child(if open { "▼" } else { "▶" })
             .child(t(K::UsageSpendDataControls))
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_press(cx.listener(|this, _, _, cx| {
                 this.spend.controls_open = !this.spend.controls_open;
                 cx.notify();
             }));
@@ -1118,7 +1119,7 @@ impl SettingsView {
         let copy = Self::button_in(pal, "spend-copy", t(K::UsageSpendCopyJson), false)
             .when(!has_payload, |b| b.opacity(0.5))
             .when(has_payload, |b| {
-                b.on_click(cx.listener(|this, _, _, cx| {
+                b.on_press(cx.listener(|this, _, _, cx| {
                     if let Some(p) = this.export_payload() {
                         cx.write_to_clipboard(ClipboardItem::new_string(p));
                     }
@@ -1127,10 +1128,10 @@ impl SettingsView {
         let save = Self::button_in(pal, "spend-save", t(K::UsageSpendSaveJson), false)
             .when(!has_payload, |b| b.opacity(0.5))
             .when(has_payload, |b| {
-                b.on_click(cx.listener(|this, _, _, cx| this.export_spend(cx)))
+                b.on_press(cx.listener(|this, _, _, cx| this.export_spend(cx)))
             });
         let share = Self::button_in(pal, "spend-share", t(K::UsageSpendShare), false)
-            .on_click(cx.listener(|this, _, _, cx| this.share_stats(cx)));
+            .on_press(cx.listener(|this, _, _, cx| this.share_stats(cx)));
         fields.push(
             div()
                 .py(px(10.0))
@@ -1199,7 +1200,7 @@ impl SettingsView {
                     .text_size(px(13.0))
                     .child(Self::checkbox(pal, id.clone().into(), shown))
                     .child(name)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
                         this.update_spend(cx, |s| {
                             let mut ids = s.spend_dashboard_hidden_source_ids.clone();

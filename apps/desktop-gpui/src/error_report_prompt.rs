@@ -9,6 +9,7 @@ use gpui::{
     div, font, prelude::*, px, transparent_black,
 };
 
+use crate::press::Press;
 use crate::{FONT, KeyboardFocus, PANEL_W, Panel, theme::Palette};
 
 const MARGIN_X: f32 = 14.0;
@@ -191,7 +192,7 @@ pub(crate) fn card(pal: Palette, cx: &mut Context<Panel>) -> Stateful<Div> {
                         "error-report-accept",
                         words(lang, LocaleKey::ErrorReportingPromptAccept),
                     )
-                    .on_click(cx.listener(|panel, _, window, cx| answer(panel, true, window, cx))),
+                    .on_press(cx.listener(|panel, _, window, cx| answer(panel, true, window, cx))),
                 )
                 .child(
                     action(
@@ -199,7 +200,7 @@ pub(crate) fn card(pal: Palette, cx: &mut Context<Panel>) -> Stateful<Div> {
                         "error-report-decline",
                         words(lang, LocaleKey::ErrorReportingPromptDecline),
                     )
-                    .on_click(cx.listener(|panel, _, window, cx| answer(panel, false, window, cx))),
+                    .on_press(cx.listener(|panel, _, window, cx| answer(panel, false, window, cx))),
                 ),
         )
 }

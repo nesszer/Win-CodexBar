@@ -242,7 +242,7 @@ impl SettingsView {
                                 .bg(white(0.04))
                                 .cursor_pointer()
                                 .child(glyph)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .on_press(cx.listener(move |this, _, _, cx| {
                                     let cur = this
                                         .prov_field_text(&key, cx)
                                         .trim()

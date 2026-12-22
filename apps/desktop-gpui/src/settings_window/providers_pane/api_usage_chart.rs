@@ -165,7 +165,7 @@ impl SettingsView {
                     .text_size(px(11.0))
                     .cursor_pointer()
                     .text_color(rgb(if active { accent } else { text_2 }))
-                    .on_click(cx.listener(move |_this, _, _, cx| {
+                    .on_press(cx.listener(move |_this, _, _, cx| {
                         API_METRIC.with(|m| {
                             m.borrow_mut().insert(key, metric);
                         });
@@ -199,7 +199,7 @@ impl SettingsView {
                     .flex()
                     .items_end()
                     .cursor_pointer()
-                    .on_click(cx.listener(move |_this, _, _, cx| {
+                    .on_press(cx.listener(move |_this, _, _, cx| {
                         API_DAY.with(|s| {
                             s.borrow_mut().insert(key, start);
                         });

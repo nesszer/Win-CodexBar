@@ -381,7 +381,7 @@ impl SettingsView {
             retry.opacity(0.5).into_any_element()
         } else {
             retry
-                .on_click(cx.listener(|_this, _, _, cx| grok_run(cx, None)))
+                .on_press(cx.listener(|_this, _, _, cx| grok_run(cx, None)))
                 .into_any_element()
         };
         actions = actions.child(retry);
@@ -403,7 +403,7 @@ impl SettingsView {
                     self.t(K::GrokAccountsCancelLogin),
                     false,
                 )
-                .on_click(cx.listener(|_this, _, _, _cx| grok_accounts::cancel_login())),
+                .on_press(cx.listener(|_this, _, _, _cx| grok_accounts::cancel_login())),
             );
         }
         fields.push(actions.into_any_element());
@@ -574,7 +574,7 @@ impl SettingsView {
         let button = SettingsView::button(id, label, primary);
         if enabled {
             button
-                .on_click(cx.listener(move |_this, _, _, cx| grok_run(cx, Some(op.clone()))))
+                .on_press(cx.listener(move |_this, _, _, cx| grok_run(cx, Some(op.clone()))))
                 .into_any_element()
         } else {
             button.opacity(0.5).into_any_element()

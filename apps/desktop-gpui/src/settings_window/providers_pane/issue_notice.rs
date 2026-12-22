@@ -81,7 +81,7 @@ impl SettingsView {
         } else {
             self.t(K::ActionCopyError)
         };
-        let copy = Self::button("prov-issue-copy", label, false).on_click(cx.listener(
+        let copy = Self::button("prov-issue-copy", label, false).on_press(cx.listener(
             move |_, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
                 let n = COPIED.with(|c| {
@@ -122,7 +122,7 @@ impl SettingsView {
         } else {
             K::ProviderShowDetails
         });
-        let toggle = Self::button("prov-issue-details", toggle_label, false).on_click(cx.listener(
+        let toggle = Self::button("prov-issue-details", toggle_label, false).on_press(cx.listener(
             move |_, _, _, cx| {
                 toggle_details(id, hide);
                 cx.notify();

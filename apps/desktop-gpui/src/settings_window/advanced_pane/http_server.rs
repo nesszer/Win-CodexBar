@@ -448,11 +448,11 @@ impl SettingsView {
                     }),
                     false,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.advanced_http_toggle_token(cx))),
+                .on_press(cx.listener(|this, _, _, cx| this.advanced_http_toggle_token(cx))),
             )
             .into_any_element();
         let apply = Self::button("advanced-http-apply", self.t(K::HttpServerApply), true)
-            .on_click(cx.listener(|this, _, _, cx| this.advanced_http_apply(cx)));
+            .on_press(cx.listener(|this, _, _, cx| this.advanced_http_apply(cx)));
         let plain_note = http.plain_http.then(|| self.t(K::HttpServerWarning));
         let mut fields = vec![
             Self::field(
@@ -485,7 +485,7 @@ impl SettingsView {
                     self.t(K::HttpServerGenerateToken),
                     false,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.advanced_http_generate_token(cx)))
+                .on_press(cx.listener(|this, _, _, cx| this.advanced_http_generate_token(cx)))
                 .into_any_element(),
             ),
             Self::field(
@@ -536,10 +536,10 @@ impl SettingsView {
                 .gap(px(8.0))
                 .child(
                     Self::button("advanced-http-overwrite", self.t(K::Overwrite), true)
-                        .on_click(cx.listener(|this, _, _, cx| this.advanced_http_overwrite(cx))),
+                        .on_press(cx.listener(|this, _, _, cx| this.advanced_http_overwrite(cx))),
                 )
                 .child(
-                    Self::button("advanced-http-cancel", self.t(K::Cancel), false).on_click(
+                    Self::button("advanced-http-cancel", self.t(K::Cancel), false).on_press(
                         cx.listener(|this, _, _, cx| this.advanced_http_cancel_overwrite(cx)),
                     ),
                 )
@@ -553,7 +553,7 @@ impl SettingsView {
         if let Some(url) = dashboard {
             let copy_url = url.clone();
             let copy = Self::button("advanced-http-copy-url", self.t(K::HttpServerCopy), false)
-                .on_click(cx.listener(move |_, _, _, cx| {
+                .on_press(cx.listener(move |_, _, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_url.clone()))
                 }));
             fields.push(Self::field(

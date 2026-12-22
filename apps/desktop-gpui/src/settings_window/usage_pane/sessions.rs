@@ -519,7 +519,7 @@ impl SettingsView {
                         K::UsageSpendDescending
                     }),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.spend.sessions.ascending = !this.spend.sessions.ascending;
                     cx.notify();
                 })),
@@ -579,7 +579,7 @@ impl SettingsView {
                             ),
                     )
                     .child(div().flex_none().child(summary_cost_text(session)))
-                    .on_click(
+                    .on_press(
                         cx.listener(move |this, _, _, cx| this.select_session(key.clone(), cx)),
                     ),
             );
@@ -653,7 +653,7 @@ impl SettingsView {
             } else {
                 query.clone()
             })
-            .on_click(cx.listener(|this, _, window, cx| {
+            .on_press(cx.listener(|this, _, window, cx| {
                 window.focus(&this.spend_search_focus, cx);
                 cx.notify();
             }))
@@ -866,7 +866,7 @@ impl SettingsView {
                             },
                         )]),
                     ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         breakdown::flip(&mut this.spend.sessions.turns_open, &toggle);
                         cx.notify();
                     })),
@@ -939,7 +939,7 @@ impl SettingsView {
                     )
                     .text_color(rgb(crate::theme::current().text))
                     .aria_expanded(tool.is_some_and(|t| t.open))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         let state = this.spend.sessions.tools.entry(k.clone()).or_default();
                         state.open = !state.open;
                         let load = state.open && matches!(state.load, None | Some(Load::Error(_)));
@@ -974,7 +974,7 @@ impl SettingsView {
                             SharedString::from(format!("spend-tools-refresh-{key}")),
                             t(K::UsageSpendToolsRefresh),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_press(cx.listener(move |this, _, _, cx| {
                             this.load_tools(k.clone(), s.clone(), cx)
                         })),
                     ),
@@ -1069,7 +1069,7 @@ impl SettingsView {
                     .focus_ring(crate::theme::current().accent)
                     .role(Role::Tab)
                     .aria_selected(selected)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         if let Some(state) = this.spend.sessions.tools.get_mut(&k) {
                             state.filter = filter;
                             state.visible = TOOL_INITIAL_ROWS;
@@ -1146,7 +1146,7 @@ impl SettingsView {
                             filtered.len() - tool.visible
                         ),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         if let Some(state) = this.spend.sessions.tools.get_mut(&k) {
                             state.visible += TOOL_ROWS_STEP;
                         }

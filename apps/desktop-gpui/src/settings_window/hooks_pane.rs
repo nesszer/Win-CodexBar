@@ -583,7 +583,7 @@ impl SettingsView {
                                 .text_color(rgb(pal.text)),
                         )
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| this.hooks_pick(pick.clone(), cx)))
+                    .on_press(cx.listener(move |this, _, _, cx| this.hooks_pick(pick.clone(), cx)))
             })
             .collect();
         deferred(
@@ -717,7 +717,7 @@ impl SettingsView {
             locked,
         )
         .when(!locked, |d| {
-            d.on_click(cx.listener(move |this, _, _, cx| {
+            d.on_press(cx.listener(move |this, _, _, cx| {
                 this.hooks_edit_rules(cx, move |rules| {
                     if let Some(r) = rules.get_mut(i) {
                         r.enabled = !r.enabled;
@@ -734,7 +734,7 @@ impl SettingsView {
             self.hooks.menu == Some(HooksMenu::Event(i)),
         )
         .when(!locked, |d| {
-            d.on_click(
+            d.on_press(
                 cx.listener(move |this, _, _, cx| this.hooks_open_menu(HooksMenu::Event(i), cx)),
             )
         });
@@ -747,7 +747,7 @@ impl SettingsView {
             self.hooks.menu == Some(HooksMenu::Provider(i)),
         )
         .when(!locked, |d| {
-            d.on_click(
+            d.on_press(
                 cx.listener(move |this, _, _, cx| this.hooks_open_menu(HooksMenu::Provider(i), cx)),
             )
         });
@@ -759,7 +759,7 @@ impl SettingsView {
             locked,
         )
         .when(!locked, |d| {
-            d.on_click(cx.listener(move |this, _, _, cx| {
+            d.on_press(cx.listener(move |this, _, _, cx| {
                 this.hooks_edit_rules(cx, move |rules| {
                     if i < rules.len() {
                         rules.remove(i);
@@ -835,7 +835,7 @@ impl SettingsView {
             !can_add_arg,
         )
         .when(can_add_arg, |d| {
-            d.on_click(cx.listener(move |this, _, _, cx| {
+            d.on_press(cx.listener(move |this, _, _, cx| {
                 this.hooks_edit_rules(cx, move |rules| {
                     if let Some(r) = rules.get_mut(i)
                         && can_add_argument(r.arguments.len())
@@ -874,7 +874,7 @@ impl SettingsView {
                 locked,
             )
             .when(!locked, |d| {
-                d.on_click(cx.listener(move |this, _, _, cx| {
+                d.on_press(cx.listener(move |this, _, _, cx| {
                     this.hooks_edit_rules(cx, move |rules| {
                         if let Some(r) = rules.get_mut(i)
                             && j < r.arguments.len()
@@ -913,7 +913,7 @@ impl SettingsView {
             locked,
         )
         .when(!locked, |d| {
-            d.on_click(cx.listener(move |this, _, _, cx| this.hooks_set_enabled(!on, cx)))
+            d.on_press(cx.listener(move |this, _, _, cx| this.hooks_set_enabled(!on, cx)))
         });
         let mut enable_fields: Vec<AnyElement> = vec![
             Self::field_in(
@@ -962,7 +962,7 @@ impl SettingsView {
             !can_add,
         )
         .when(can_add, |d| {
-            d.on_click(cx.listener(|this, _, _, cx| {
+            d.on_press(cx.listener(|this, _, _, cx| {
                 this.hooks_edit_rules(cx, |rules| {
                     if can_add_rule(rules.len()) {
                         rules.push(new_hook_rule());

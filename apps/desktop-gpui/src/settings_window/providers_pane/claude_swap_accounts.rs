@@ -464,7 +464,7 @@ fn swap_card_element(
             let op = action.op;
             let done = action.done;
             button
-                .on_click(cx.listener(move |_this, _, _, cx| {
+                .on_press(cx.listener(move |_this, _, _, cx| {
                     swap_run(cx, ctx.clone(), op, done.clone());
                 }))
                 .into_any_element()

@@ -1,5 +1,6 @@
 //! Agent sessions list in the flyout, the GPUI twin of the React `AgentSessions` component.
 
+use crate::press::Press;
 use codexbar::agent_sessions::{
     AgentSession, AgentSessionDiscovery, AgentSessionDiscoveryMode, AgentSessionDiscoveryResult,
     AgentSessionProvider, AgentSessionState, PiSessionDialect, SessionFocusResult, focus_session,
@@ -162,7 +163,7 @@ impl Render for AgentSessions {
                                     .py(px(6.0))
                                     .rounded(px(6.0))
                                     .bg(pal.tint(0.06))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_press(cx.listener(move |this, _, _, cx| {
                                         this.focus(target.clone(), cx)
                                     }))
                                     .child(

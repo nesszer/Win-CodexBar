@@ -279,7 +279,7 @@ impl SettingsView {
             .flex()
             .gap(px(8.0))
             .child(
-                Self::button("share-copy", "Copy text".into(), false).on_click(cx.listener(
+                Self::button("share-copy", "Copy text".into(), false).on_press(cx.listener(
                     |this, _, _, cx| {
                         let text = this.spend.share.card.as_ref().map(card_text);
                         if let Some(text) = text {
@@ -292,10 +292,10 @@ impl SettingsView {
             )
             .child(
                 Self::button("share-png", "Save PNG".into(), false)
-                    .on_click(cx.listener(|this, _, window, cx| this.save_share_png(window, cx))),
+                    .on_press(cx.listener(|this, _, window, cx| this.save_share_png(window, cx))),
             )
             .child(
-                Self::button("share-close", self.t(K::WindowClose), false).on_click(cx.listener(
+                Self::button("share-close", self.t(K::WindowClose), false).on_press(cx.listener(
                     |this, _, _, cx| {
                         this.spend.share.open = false;
                         cx.notify();
@@ -329,7 +329,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.spend.share.open = false;
                     cx.notify();
                 }))
