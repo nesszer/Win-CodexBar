@@ -17,6 +17,7 @@ pub mod core;
 pub mod cost_reporting_period;
 pub mod cost_scanner;
 pub mod currency;
+pub mod error_reporting;
 pub mod host;
 pub mod locale;
 pub mod logging;

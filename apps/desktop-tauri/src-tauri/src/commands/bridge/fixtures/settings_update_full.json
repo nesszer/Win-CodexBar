@@ -110,6 +110,7 @@
   "trayPanelMovable": true,
   "powertoysStatusPipeEnabled": true,
   "shareUsageWithCli": true,
+  "errorReportingEnabled": true,
   "claudeAvoidKeychainPrompts": true,
   "claudeAllowReadingClaudeCodeCredentials": true,
   "claudeSwapEnabled": true,

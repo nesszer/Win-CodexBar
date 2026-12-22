@@ -41,7 +41,10 @@ debug = false
 opt-level = 3
 lto = true
 codegen-units = 1
-strip = true
+# MSVC writes the debug info to a separate .pdb that the release upload sends to Sentry;
+# the shipped exe gets only a small debug-directory record.
+debug = "line-tables-only"
+strip = "none"
 
 # The GPUI app's release build: the release profile (unwinding kept) built for
 # size. Measured on 3619f0bc4: 51.3 MB at opt-level 3, 33.2 MB at "z", with the

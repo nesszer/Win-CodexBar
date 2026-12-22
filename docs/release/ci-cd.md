@@ -110,6 +110,9 @@ through this manual path instead:
 
 4. Download the draft's assets, compare their hashes with the sidecars, then
    publish the draft. Keep the unsigned-artifacts footer in the notes.
+   Publishing starts `.github/workflows/virustotal.yml`, which rewrites
+   everything after the `<!-- virustotal -->` marker in the release notes, so
+   keep that section last.
 5. The tag push also starts `.github/workflows/release.yml`. While the SignPath
    credentials (`SIGNPATH_API_TOKEN`, `SIGNPATH_RELEASE_CERT_THUMBPRINT`) are
    missing, it fails at "Verify SignPath production configuration", before it

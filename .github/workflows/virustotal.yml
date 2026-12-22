@@ -1,0 +1,133 @@
+name: VirusTotal
+
+# Each release's installer, portable exe and CLI zip go to VirusTotal, and links to the reports are written at the end of the
+# release notes (after the `<!-- virustotal -->` mark; a second run replaces that part). It runs when a draft release is
+# published and can be run by hand for an older tag. It needs the VT_API_KEY secret (a VirusTotal account's API key; the free
+# one allows 4 requests a minute); without it nothing happens. Notes edited later must keep that part.
+# Adapted from gelenmedya/rustyfiles (.github/workflows/virustotal.yml).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.87.0"
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+# Two runs for the same tag would overwrite each other's edit of the release notes, so they queue instead.
+concurrency:
+  group: virustotal-${{ inputs.tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    # The scan also shows on the repository's front page, under "Deployments": an environment named VirusTotal whose link is the
+    # report of the Windows installer of the release that was scanned last.
+    environment:
+      name: VirusTotal
+      url: ${{ steps.report.outputs.url }}
+    env:
+      VT_API_KEY: ${{ secrets.VT_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - name: Download the installers
+        if: ${{ env.VT_API_KEY != '' }}
+        run: gh release download "$TAG" --repo "${{ github.repository }}" --dir vt --pattern '*-Setup.exe' --pattern '*-portable.exe' --pattern '*-windows-x64.zip'
+      - name: Scan on VirusTotal
+        id: vt
+        if: ${{ env.VT_API_KEY != '' }}
+        # Each file is looked up by its SHA-256 first: one VirusTotal already has (sent by the release run, or the same bytes as
+        # before) gets its existing report, and only files it answers 404 for are uploaded. Any file left without a report fails the job
+        # before the release notes are touched. Uploading a file again while its first analysis
+        # was pending answered 409 and stopped the whole step, so a second run never reached the last file. The links go out as
+        # `analysis` ("path=url,path=url"), as the action used before gave them. The free API allows 4 requests a minute.
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import glob, hashlib, json, os, sys, time, urllib.error, urllib.request, uuid
+          KEY = os.environ["VT_API_KEY"]
+          API = "https://www.virustotal.com/api/v3"
+          def call(url, data=None, headers=None):
+              # Retries rate limits, server errors and network failures; other answers return at once.
+              for attempt in range(3):
+                  time.sleep(16 * (attempt + 1))  # 4 requests a minute
+                  req = urllib.request.Request(url, data=data, headers={"x-apikey": KEY, **(headers or {})})
+                  try:
+                      with urllib.request.urlopen(req, timeout=600) as r:
+                          return r.status, json.load(r)
+                  except urllib.error.HTTPError as e:
+                      code = e.code
+                  except (urllib.error.URLError, TimeoutError):
+                      code = None
+                  if code is not None and code != 429 and code < 500:
+                      return code, None
+              return code, None
+          def upload(path):
+              size = os.path.getsize(path)
+              url = f"{API}/files"
+              if size > 32 << 20:
+                  code, j = call(f"{API}/files/upload_url")
+                  if code != 200:
+                      return code, None
+                  url = j["data"]
+              b = uuid.uuid4().hex
+              head = f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{os.path.basename(path)}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
+              body = head + open(path, "rb").read() + f"\r\n--{b}--\r\n".encode()
+              return call(url, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
+          links, failed = [], []
+          for path in sorted(glob.glob("vt/*")):
+              sha = hashlib.sha256(open(path, "rb").read()).hexdigest()
+              code, _ = call(f"{API}/files/{sha}")
+              if code == 200:
+                  links.append(f"{path}=https://www.virustotal.com/gui/file/{sha}/detection")
+                  continue
+              if code != 404:
+                  failed.append(f"{path}: lookup answered {code}")
+                  continue
+              code, j = upload(path)
+              # The file report page by SHA-256 is permanent; an analysis page can still read "queued" later.
+              if (code == 200 and j) or code == 409:
+                  links.append(f"{path}=https://www.virustotal.com/gui/file/{sha}/detection")
+              else:
+                  failed.append(f"{path}: upload answered {code}")
+          # A partial list would replace the release notes' scan section, so any failure stops the job before that step.
+          for f in failed:
+              print(f, file=sys.stderr)
+          print("analysis=" + ",".join(links))
+          sys.exit(1 if failed else 0)
+          PY
+      - name: The report shown under Deployments
+        id: report
+        if: ${{ env.VT_API_KEY != '' && steps.vt.outputs.analysis != '' }}
+        env:
+          ANALYSIS: ${{ steps.vt.outputs.analysis }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          items = dict(i.split("=", 1) for i in os.environ["ANALYSIS"].split(","))
+          pick = next((u for p, u in sorted(items.items()) if p.endswith("-Setup.exe")), next(iter(items.values())))
+          print(f"url={pick}")
+          PY
+      - name: Add the links to the release notes
+        if: ${{ env.VT_API_KEY != '' && steps.vt.outputs.analysis != '' }}
+        env:
+          ANALYSIS: ${{ steps.vt.outputs.analysis }}
+        run: |
+          gh release view "$TAG" --repo "${{ github.repository }}" --json body --jq .body > body.md
+          python3 - <<'PY'
+          import os
+          body = open("body.md", encoding="utf-8").read()
+          body = body.split("<!-- virustotal -->")[0].rstrip()
+          rows = []
+          for item in sorted(os.environ["ANALYSIS"].split(",")):
+              path, url = item.split("=", 1)
+              rows.append(f"- [`{os.path.basename(path)}`]({url})")
+          section = "<!-- virustotal -->\n\n**VirusTotal scans**\n\n" + "\n".join(rows) + "\n"
+          open("notes.md", "w", encoding="utf-8").write((body + "\n\n" if body else "") + section)
+          PY
+          gh release edit "$TAG" --repo "${{ github.repository }}" --notes-file notes.md

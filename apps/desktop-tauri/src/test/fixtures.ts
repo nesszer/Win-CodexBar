@@ -73,6 +73,7 @@ export function makeSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     trayPanelMovable: false,
     powertoysStatusPipeEnabled: false,
     shareUsageWithCli: false,
+    errorReportingEnabled: false,
     claudeAvoidKeychainPrompts: false,
     codexSparkUsageVisible: true,
     disableKeychainAccess: false,
