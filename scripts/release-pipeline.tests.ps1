@@ -229,6 +229,7 @@ Assert-True ($builderText -match [regex]::Escape('@($installerAsset, $portableEx
 Assert-True (@(Get-RequiredReleaseAssets '0.48.0').Count -eq 6) 'published asset set stays at six'
 Assert-True ($issText -match [regex]::Escape('{#TargetBinDir}\codexbar-gpui.exe')) 'installer ships the GPUI exe'
 Assert-True ($issText -match [regex]::Escape('{autoprograms}\CodexBar GPUI preview')) 'installer adds the GPUI shortcut'
+Assert-True ($issText -match [regex]::Escape('Filename: "{app}\codexbar-gpui.exe"; Parameters: "menubar"')) 'the GPUI shortcut opens the flyout even when start minimized is on'
 Assert-True ($smokeText -match '-GpuiExe \$gpuiExe') 'smoke verifies the installed GPUI exe'
 Assert-True ($smokeText -match [regex]::Escape('$install.WaitForExit()') -and $smokeText -notmatch '\$installArgs -Wait') 'smoke waits on Setup only, not the app a silent install starts'
 Assert-True ($smokeText -match [regex]::Escape('CodexBar GPUI preview.lnk')) 'smoke checks the GPUI shortcut'

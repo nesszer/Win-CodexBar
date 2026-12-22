@@ -55,7 +55,7 @@ Source: "{#WebView2BootstrapperPath}"; Flags: dontcopy
 [Icons]
 Name: "{autoprograms}\CodexBar"; Filename: "{app}\codexbar.exe"; Parameters: "menubar"; WorkingDir: "{app}"; IconFilename: "{app}\icon.ico"
 Name: "{autodesktop}\CodexBar"; Filename: "{app}\codexbar.exe"; Parameters: "menubar"; WorkingDir: "{app}"; Tasks: desktopicon; IconFilename: "{app}\icon.ico"
-Name: "{autoprograms}\CodexBar GPUI preview"; Filename: "{app}\codexbar-gpui.exe"; WorkingDir: "{app}"; IconFilename: "{app}\icon.ico"
+Name: "{autoprograms}\CodexBar GPUI preview"; Filename: "{app}\codexbar-gpui.exe"; Parameters: "menubar"; WorkingDir: "{app}"; IconFilename: "{app}\icon.ico"
 
 [Run]
 ; Interactive installs: optional checkbox on the finish page.
