@@ -620,9 +620,10 @@ impl SettingsView {
         self.update_with(cx, Settings::save, change);
     }
 
-    /// The flyout's question can be answered while this window is open.
+    /// The flyout's question can be answered while this window is open. After a
+    /// failed save this window may hold an answer that never reached the file.
     fn pick_up_error_report_answer(&mut self) {
-        if crate::error_report_prompt::should_ask(&self.settings) {
+        if self.save_error.is_some() || crate::error_report_prompt::should_ask(&self.settings) {
             let saved = Settings::load();
             self.settings.error_reporting_enabled = saved.error_reporting_enabled;
             self.settings.error_reporting_prompted = saved.error_reporting_prompted;

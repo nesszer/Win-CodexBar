@@ -3,7 +3,7 @@
 //! reporting is off and the question has not been answered.
 
 use codexbar::locale::{LocaleKey, current_language, get_text};
-use codexbar::settings::Settings;
+use codexbar::settings::{Language, Settings};
 use gpui::{
     App, Context, Div, FontWeight, Role, SharedString, Stateful, TextRun, Window, WindowTextSystem,
     div, font, prelude::*, px, transparent_black,
@@ -49,8 +49,8 @@ pub(crate) fn should_ask(settings: &Settings) -> bool {
     !answered && build_dsn().is_some_and(|dsn| !dsn.trim().is_empty())
 }
 
-fn words(key: LocaleKey) -> SharedString {
-    get_text(current_language(), key).into()
+fn words(lang: Language, key: LocaleKey) -> SharedString {
+    get_text(lang, key).into()
 }
 
 /// Height of `text` wrapped to `width`, shaped the way the card draws it.
@@ -84,9 +84,10 @@ fn text_height(
 
 /// The card's height with its bottom margin.
 pub(crate) fn height(cx: &App) -> f32 {
+    let lang = current_language();
     let title = text_height(
         cx,
-        words(LocaleKey::ErrorReportingPromptTitle),
+        words(lang, LocaleKey::ErrorReportingPromptTitle),
         TEXT_SIZE,
         FontWeight::SEMIBOLD,
         TITLE_LINE,
@@ -94,7 +95,7 @@ pub(crate) fn height(cx: &App) -> f32 {
     );
     let body = text_height(
         cx,
-        words(LocaleKey::ErrorReportingHelper),
+        words(lang, LocaleKey::ErrorReportingHelper),
         TEXT_SIZE,
         FontWeight::NORMAL,
         BODY_LINE,
@@ -108,7 +109,7 @@ pub(crate) fn height(cx: &App) -> f32 {
     .map(|key| {
         text_height(
             cx,
-            words(key),
+            words(lang, key),
             ACTION_TEXT,
             FontWeight::SEMIBOLD,
             ACTION_LINE,
@@ -151,7 +152,8 @@ fn action(pal: Palette, id: &'static str, label: SharedString) -> Stateful<Div> 
 }
 
 pub(crate) fn card(pal: Palette, cx: &mut Context<Panel>) -> Stateful<Div> {
-    let title = words(LocaleKey::ErrorReportingPromptTitle);
+    let lang = current_language();
+    let title = words(lang, LocaleKey::ErrorReportingPromptTitle);
     div()
         .id("error-report-prompt")
         .role(Role::Group)
@@ -177,7 +179,7 @@ pub(crate) fn card(pal: Palette, cx: &mut Context<Panel>) -> Stateful<Div> {
             div()
                 .line_height(px(BODY_LINE))
                 .opacity(0.8)
-                .child(words(LocaleKey::ErrorReportingHelper)),
+                .child(words(lang, LocaleKey::ErrorReportingHelper)),
         )
         .child(
             div()
@@ -187,7 +189,7 @@ pub(crate) fn card(pal: Palette, cx: &mut Context<Panel>) -> Stateful<Div> {
                     action(
                         pal,
                         "error-report-accept",
-                        words(LocaleKey::ErrorReportingPromptAccept),
+                        words(lang, LocaleKey::ErrorReportingPromptAccept),
                     )
                     .on_click(cx.listener(|panel, _, window, cx| answer(panel, true, window, cx))),
                 )
@@ -195,7 +197,7 @@ pub(crate) fn card(pal: Palette, cx: &mut Context<Panel>) -> Stateful<Div> {
                     action(
                         pal,
                         "error-report-decline",
-                        words(LocaleKey::ErrorReportingPromptDecline),
+                        words(lang, LocaleKey::ErrorReportingPromptDecline),
                     )
                     .on_click(cx.listener(|panel, _, window, cx| answer(panel, false, window, cx))),
                 ),

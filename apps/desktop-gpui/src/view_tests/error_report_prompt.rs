@@ -194,3 +194,33 @@ fn an_open_settings_window_picks_up_the_answer() {
         .expect("settings window should stay open");
     assert!(on);
 }
+
+/// An answer that Settings could not save must not hide the flyout's later one.
+#[test]
+fn settings_picks_up_the_answer_after_its_own_save_failed() {
+    let _guard = super::save_lock();
+    super::test_cx();
+    let _restore = Restore(Settings::load());
+    save_answer(false, false);
+    TEST_DSN.set(Some(DSN));
+    let path = Settings::settings_path().expect("a settings path");
+    let mut cx = super::test_cx();
+    cx.update(|app| crate::install_store(Vec::new(), None, None, app));
+    let window = cx.add_window(|window, cx| SettingsView::new(Pane::Advanced, window, cx));
+    cx.run_until_parked();
+
+    std::fs::write(&path, "{ broken").expect("break the settings file");
+    window
+        .update(&mut cx, |view, _, cx| view.set_error_reporting(false, cx))
+        .expect("settings window should stay open");
+    cx.run_until_parked();
+    std::fs::remove_file(&path).expect("clear the broken file");
+
+    save_answer(true, true);
+    cx.update(crate::settings_changed);
+    cx.run_until_parked();
+    let on = window
+        .update(&mut cx, |view, _, _| view.settings.error_reporting_enabled)
+        .expect("settings window should stay open");
+    assert!(on);
+}
