@@ -866,11 +866,26 @@ fn parse_language(s: &str) -> Option<Language> {
     Language::resolve(s)
 }
 
+/// Keeps overlapping shortcut changes in order, from registration to save. Take
+/// it before the settings write lock, and never on the main thread.
+static SHORTCUT_CHANGE_LOCK: Mutex<()> = Mutex::new(());
+
 #[tauri::command]
 pub async fn update_settings(
     app: tauri::AppHandle,
     patch: SettingsUpdate,
 ) -> Result<SettingsSnapshot, String> {
+    // Registering a shortcut waits for the main thread, and the main thread takes
+    // the settings write lock (tray toggles, sync commands). So register first.
+    let shortcut_guard = patch.global_shortcut.is_some().then(|| {
+        SHORTCUT_CHANGE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    });
+    if shortcut_guard.is_some() {
+        patch.validate_shortcut_change(&app, &Settings::load().global_shortcut)?;
+    }
+
     let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     let notify_float_bar = patch.notifies_float_bar();
@@ -894,7 +909,6 @@ pub async fn update_settings(
     let status_targets_changed =
         patch.status_checks_enabled.is_some() || patch.enabled_providers.is_some();
 
-    patch.validate_shortcut_change(&app, &settings.global_shortcut)?;
     let float_bar_patch = patch.apply_to(&mut settings)?;
 
     // The only writer of the error-reporting choice: it loaded the file under
@@ -903,6 +917,7 @@ pub async fn update_settings(
         .save_with_error_reporting_choice()
         .map_err(|e| e.to_string())?;
     drop(write_guard);
+    drop(shortcut_guard);
     if settings.ui_language != previous_language {
         let _ = app.emit(events::LOCALE_CHANGED, language_label(settings.ui_language));
     }

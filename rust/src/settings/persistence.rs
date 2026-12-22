@@ -11,6 +11,7 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 impl Settings {
     /// Hold this around a load -> change -> save that [`Self::update`] doesn't
     /// fit. It isn't reentrant: drop it before follow-up work that may save again.
+    /// Don't wait for the main thread while holding it: tray toggles take it there.
     /// Other processes (the CLI) don't see it.
     pub fn lock_writes() -> MutexGuard<'static, ()> {
         WRITE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
