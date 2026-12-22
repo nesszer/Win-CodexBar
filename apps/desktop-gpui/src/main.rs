@@ -1906,10 +1906,8 @@ fn main() {
         }
         return;
     }
+    // Hands off to a running CodexBar (either app) inside claim().
     if let single_instance::Launch::Secondary = single_instance::claim() {
-        if single_instance::reopen_from_args(std::env::args().skip(1)) {
-            single_instance::signal_reopen();
-        }
         return;
     }
     let seeded = seed_mode();
