@@ -132,6 +132,12 @@ describe("MenuTab Windows section", () => {
     expect(set).toHaveBeenCalledWith({ showResetWhenExhausted: true });
   });
 
+  it("saves Keep panel height", () => {
+    const { set } = renderTab();
+    fireEvent.click(screen.getByRole("checkbox", { name: "TrayPanelKeepHeightLabel" }));
+    expect(set).toHaveBeenCalledWith({ trayPanelKeepHeight: true });
+  });
+
   it("puts the panel back next to the tray from a keyboard-reachable button", () => {
     renderTab({ trayPanelMovable: true });
     fireEvent.click(screen.getByRole("button", { name: "TrayPanelResetPositionButton" }));
