@@ -1925,7 +1925,17 @@ pub(crate) fn first_frame_mark(
     window.on_next_frame(move |_, _| launch_mark(&format!("{name} next frame")));
 }
 
+fn error_reporting_config(enabled: bool) -> codexbar::error_reporting::ErrorReportingConfig {
+    codexbar::error_reporting::ErrorReportingConfig {
+        enabled,
+        dsn: option_env!("CODEXBAR_SENTRY_DSN"),
+        release: codexbar::error_reporting::release_name(settings_window::app_version()),
+    }
+}
+
 fn main() {
+    // SAFETY: first statement in main; no other thread exists yet.
+    unsafe { std::env::set_var("CODEXBAR_PROCESS", "desktop") };
     // Velopack runs the exe with --veloapp-* hook arguments during install,
     // update and uninstall; this answers them and exits before any UI starts.
     // A fresh install also retires the Inno-installed Tauri app (owner 2026-12-21).
@@ -1955,6 +1965,13 @@ fn main() {
     if let single_instance::Launch::Secondary = single_instance::claim() {
         return;
     }
+    codexbar::logging::install_panic_hook();
+    codexbar::logging::init_with_error_reporting(false, false)
+        .expect("failed to initialize logging");
+    let settings = codexbar::settings::Settings::load();
+    let _error_reporting_guard =
+        codexbar::error_reporting::init(&error_reporting_config(settings.error_reporting_enabled));
+    codexbar::error_reporting::set_shell_tag("gpui");
     let seeded = seed_mode();
     // Read the seed files on a side thread while the platform starts up;
     // the window still opens with the data, so the panel height is right.
@@ -1985,6 +2002,11 @@ fn main() {
         cx.set_global(Flyout::default());
         single_instance::listen(cx, show_flyout);
         stay_awake::install();
+        cx.on_app_quit(|_| {
+            codexbar::error_reporting::flush(Duration::from_secs(2));
+            std::future::ready(())
+        })
+        .detach();
         // CODEXBAR_PROOF_MODE=floatbar opens only the float bar;
         // settings:<tab> opens only Settings on that tab.
         let proof = std::env::var("CODEXBAR_PROOF_MODE").ok();
@@ -2251,5 +2273,21 @@ mod proof_config_tests {
     #[test]
     fn no_proof_mode_leaves_the_settings_override_alone() {
         assert_eq!(settings_override_for_proof(None), None);
+    }
+}
+
+#[cfg(test)]
+mod error_reporting_tests {
+    use super::*;
+
+    #[test]
+    fn error_reporting_stays_off_by_default() {
+        let config = error_reporting_config(false);
+        assert_eq!(
+            config.release,
+            codexbar::error_reporting::release_name(settings_window::app_version())
+        );
+        assert!(codexbar::error_reporting::init(&config).is_none());
+        assert!(!codexbar::error_reporting::is_active());
     }
 }

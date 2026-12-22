@@ -33,6 +33,7 @@ const CONTENT_W: f32 = 541.0;
 const CONTENT_LEFT: f32 = 44.0;
 const MENU_BG: u32 = 0x2c2c2e;
 mod about_pane;
+pub(crate) use about_pane::app_version;
 pub(crate) use about_pane::updater::{install_ready_on_quit, launch_check_blocking};
 pub(crate) mod advanced_pane;
 mod hooks_pane;
@@ -615,10 +616,26 @@ impl SettingsView {
     /// Load, change, save, then let the tray, flyout, float bar, stay awake
     /// and provider data follow.
     pub(crate) fn update(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+        self.update_with(cx, Settings::save, change);
+    }
+
+    /// Saves the error-reporting choice, which only this save path may change.
+    pub(crate) fn set_error_reporting(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.update_with(cx, Settings::save_with_error_reporting_choice, |s| {
+            s.error_reporting_enabled = on
+        });
+    }
+
+    fn update_with(
+        &mut self,
+        cx: &mut Context<Self>,
+        save: fn(&Settings) -> gpui::Result<()>,
+        change: impl FnOnce(&mut Settings),
+    ) {
         let mut s = Settings::load();
         let before = s.clone();
         change(&mut s);
-        match s.save() {
+        match save(&s) {
             Ok(()) => self.save_error = None,
             Err(e) => {
                 // TODO: switch to tracing::warn once desktop-gpui depends on tracing.

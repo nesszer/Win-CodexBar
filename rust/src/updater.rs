@@ -431,6 +431,7 @@ pub fn apply_update(installer_path: &PathBuf) -> Result<(), String> {
     }
 
     // Exit the application to allow the installer to proceed
+    crate::error_reporting::flush(std::time::Duration::from_secs(2));
     std::process::exit(0);
 }
 

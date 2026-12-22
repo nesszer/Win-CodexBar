@@ -1,5 +1,5 @@
 //! Advanced pane (apps/desktop-tauri/src/surfaces/settings/tabs/AdvancedTab.tsx).
-//! Ported: the privacy and keychain toggles, PowerToys pipe, CLI usage sharing, the
+//! Ported: the privacy (including error reporting) and keychain toggles, PowerToys pipe, CLI usage sharing, the
 //! Codex log dirs, the proxy enable toggle, the proxy URL, user and password text boxes,
 //! the Diagnostics copy (diagnostics.rs), and the HTTP server section (http_server.rs):
 //! enable switch, status, dashboard copy, editable bind, port, cache, timeout and
@@ -269,6 +269,17 @@ impl SettingsView {
                         self.t(K::DisableAllKeychainLabel),
                         s.disable_keychain_access,
                         |this, on, cx| this.update(cx, |s| s.disable_keychain_access = on),
+                        cx,
+                    ),
+                ),
+                Self::field(
+                    self.t(K::ErrorReportingLabel),
+                    Some(self.t(K::ErrorReportingHelper)),
+                    self.toggle(
+                        "advanced-error-reporting",
+                        self.t(K::ErrorReportingLabel),
+                        s.error_reporting_enabled,
+                        |this, on, cx| this.set_error_reporting(on, cx),
                         cx,
                     ),
                 ),

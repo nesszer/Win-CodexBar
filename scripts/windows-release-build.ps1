@@ -560,6 +560,25 @@ try {
     Copy-Item $sourceGpuiExe $desktopExe -Force
     Copy-Item $sourceGpuiExe $legacyDesktopExe -Force
 
+    if ($env:SENTRY_AUTH_TOKEN) {
+        $gpuiPdb = Join-Path $gpuiBinDir "codexbar_desktop_gpui.pdb"
+        if (-not (Test-Path $gpuiPdb)) {
+            throw "Missing $gpuiPdb; the release build must keep debug info for Sentry."
+        }
+        $gpuiSymbolFiles = @(Get-Item -LiteralPath $sourceGpuiExe, $gpuiPdb)
+        Write-Host "Uploading $($gpuiSymbolFiles.Count) debug files to Sentry project $sentryTarget"
+        Push-Location -LiteralPath $desktopAppDir
+        try {
+            Invoke-Native $pnpm.Source (@(
+                "exec", "sentry-cli", "debug-files", "upload",
+                $sentryTarget,
+                "--wait"
+            ) + @($gpuiSymbolFiles.FullName))
+        } finally {
+            Pop-Location
+        }
+    }
+
     Write-Host "CLI Cargo target cache: $CliCargoTargetDir"
     Assert-LoggedCargoBuild $cliBuild
 

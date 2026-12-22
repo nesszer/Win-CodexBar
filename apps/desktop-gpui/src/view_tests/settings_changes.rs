@@ -205,6 +205,35 @@ fn settings_advanced_hide_personal_info_saves() {
 }
 
 #[test]
+fn settings_advanced_error_reporting_saves() {
+    let mut cx = super::test_cx();
+    let _guard = super::save_lock();
+    let window = open(&mut cx, Pane::Advanced);
+    let off = window
+        .update(&mut cx, |view, _, _| view.settings.error_reporting_enabled)
+        .expect("settings window should stay open");
+    assert!(!off, "error reporting is off by default");
+
+    window
+        .update(&mut cx, |view, _, cx| view.set_error_reporting(true, cx))
+        .expect("settings window should stay open");
+    cx.run_until_parked();
+    assert!(Settings::load().error_reporting_enabled);
+
+    let (viewed, saved) = change_and_read_back(&mut cx, window, |s| {
+        s.hide_personal_info = !s.hide_personal_info
+    });
+    assert!(viewed.error_reporting_enabled);
+    assert!(saved.error_reporting_enabled);
+
+    window
+        .update(&mut cx, |view, _, cx| view.set_error_reporting(false, cx))
+        .expect("settings window should stay open");
+    cx.run_until_parked();
+    assert!(!Settings::load().error_reporting_enabled);
+}
+
+#[test]
 fn settings_providers_sort_alphabetically_saves() {
     let mut cx = super::test_cx();
     let _guard = super::save_lock();

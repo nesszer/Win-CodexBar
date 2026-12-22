@@ -52,7 +52,14 @@ fn about_pane_exposes_its_controls_to_screen_readers() {
 #[test]
 fn advanced_pane_exposes_its_controls_to_screen_readers() {
     let json = pane_tree(Pane::Advanced);
-    assert_pane_labeled(&json, &["Enable HTTP server", "Copy diagnostics"]);
+    assert_pane_labeled(
+        &json,
+        &[
+            "Enable HTTP server",
+            "Copy diagnostics",
+            "Send error reports",
+        ],
+    );
 }
 
 #[test]
