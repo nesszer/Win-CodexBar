@@ -198,6 +198,13 @@ impl SettingsView {
             .into_any_element(),
             !placed,
         );
+        let keep_height = self.toggle(
+            "menu-panel-keep-height",
+            t(K::TrayPanelKeepHeightLabel),
+            s.tray_panel_keep_height,
+            |this, v, cx| this.update(cx, |st| st.tray_panel_keep_height = v),
+            cx,
+        );
         let exhausted = self.toggle(
             "menu-reset-exhausted",
             t(K::ShowResetWhenExhausted),
@@ -473,6 +480,12 @@ impl SettingsView {
                         movable,
                     ),
                     reset_button,
+                    Self::field_in(
+                        pal,
+                        t(K::TrayPanelKeepHeightLabel),
+                        Some(t(K::TrayPanelKeepHeightHelper)),
+                        keep_height,
+                    ),
                     Self::field_in(
                         pal,
                         t(K::ShowResetWhenExhausted),
