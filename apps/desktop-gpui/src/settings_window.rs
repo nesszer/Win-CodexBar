@@ -540,6 +540,7 @@ impl SettingsView {
     pub(crate) fn new(pane: Pane, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::launch_mark("settings view new");
         cx.observe(&crate::store(cx), |this, _, cx| {
+            this.pick_up_error_report_answer();
             this.schedule_spend_reload(cx);
             cx.notify();
         })
@@ -619,11 +620,20 @@ impl SettingsView {
         self.update_with(cx, Settings::save, change);
     }
 
+    /// The flyout's question can be answered while this window is open.
+    fn pick_up_error_report_answer(&mut self) {
+        if !self.settings.error_reporting_prompted {
+            let saved = Settings::load();
+            self.settings.error_reporting_enabled = saved.error_reporting_enabled;
+            self.settings.error_reporting_prompted = saved.error_reporting_prompted;
+        }
+    }
+
     /// Saves the error-reporting choice, which only this save path may change.
     pub(crate) fn set_error_reporting(&mut self, on: bool, cx: &mut Context<Self>) {
         self.update_with(cx, Settings::save_with_error_reporting_choice, |s| {
             s.error_reporting_enabled = on;
-            // Answers the Tauri app's one-time question too.
+            // Answers the flyout's one-time question too.
             s.error_reporting_prompted = true;
         });
     }
