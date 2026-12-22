@@ -612,6 +612,7 @@ impl SettingsUpdate {
         }
         if let Some(v) = self.error_reporting_enabled {
             settings.error_reporting_enabled = v;
+            settings.error_reporting_prompted = true;
         }
         if let Some(v) = self.claude_avoid_keychain_prompts {
             settings.set_claude_avoid_keychain_prompts(v);

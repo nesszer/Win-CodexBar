@@ -343,6 +343,8 @@ pub(super) struct RawSettings {
     share_usage_with_cli: bool,
     #[serde(default)]
     error_reporting_enabled: bool,
+    #[serde(default)]
+    error_reporting_prompted: bool,
 
     #[serde(default)]
     float_bar_enabled: bool,
@@ -521,6 +523,7 @@ impl Default for RawSettings {
             powertoys_status_pipe_enabled: s.powertoys_status_pipe_enabled,
             share_usage_with_cli: s.share_usage_with_cli,
             error_reporting_enabled: s.error_reporting_enabled,
+            error_reporting_prompted: s.error_reporting_prompted,
             float_bar_enabled: s.float_bar_enabled,
             float_bar_opacity: s.float_bar_opacity,
             float_bar_scale: s.float_bar_scale,
@@ -896,6 +899,7 @@ impl From<RawSettings> for Settings {
             powertoys_status_pipe_enabled: raw.powertoys_status_pipe_enabled,
             share_usage_with_cli: raw.share_usage_with_cli,
             error_reporting_enabled: raw.error_reporting_enabled,
+            error_reporting_prompted: raw.error_reporting_prompted,
             float_bar_enabled: raw.float_bar_enabled,
             float_bar_opacity: clamp_float_bar_opacity(raw.float_bar_opacity),
             float_bar_scale: clamp_float_bar_scale(raw.float_bar_scale),

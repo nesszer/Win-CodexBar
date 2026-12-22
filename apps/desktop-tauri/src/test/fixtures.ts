@@ -74,6 +74,7 @@ export function makeSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     powertoysStatusPipeEnabled: false,
     shareUsageWithCli: false,
     errorReportingEnabled: false,
+    errorReportingPrompted: false,
     claudeAvoidKeychainPrompts: false,
     codexSparkUsageVisible: true,
     disableKeychainAccess: false,

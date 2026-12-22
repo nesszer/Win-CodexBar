@@ -110,7 +110,7 @@ pnpm --dir apps/desktop-tauri run notices:check  # fail if it is stale (part of 
 
 `scripts/third-party-notices.mjs` uses only tools the build already has:
 
-- `cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --locked` for the normal (not dev or build) dependency closure of `codexbar` and `codexbar-desktop-tauri`. License and notice files (`LICENSE*`, `COPYING*`, `NOTICE*`, `COPYRIGHT*`, `UNLICENSE*` and any `license-file`) are read from the local Cargo registry sources.
+- `cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --locked` for the normal (not dev or build) dependency closure of `codexbar`, `codexbar-desktop-tauri` and `codexbar-desktop-gpui`. License and notice files (`LICENSE*`, `COPYING*`, `NOTICE*`, `COPYRIGHT*`, `UNLICENSE*` and any `license-file`) are read from the local Cargo registry sources.
 - `pnpm licenses list --json --prod` for the production frontend packages, with their license files read from `node_modules`.
 - The repository `NOTICE` for vendored code (codexcontrol).
 

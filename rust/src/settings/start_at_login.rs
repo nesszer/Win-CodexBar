@@ -8,6 +8,7 @@ impl Settings {
         if file_name.is_some_and(|name| {
             name.eq_ignore_ascii_case("codexbar-cli.exe")
                 || name.eq_ignore_ascii_case("codexbar-desktop.exe")
+                || name.eq_ignore_ascii_case("codexbar-gpui.exe")
         }) && let Some(desktop_exe) = current_exe
             .parent()
             .map(|dir| dir.join("codexbar.exe"))

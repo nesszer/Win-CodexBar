@@ -6,6 +6,8 @@ use super::*;
 pub struct ErrorReportingConfigBridge {
     pub enabled: bool,
     pub release: String,
+    /// True when this build has a Sentry DSN, so there is something to report to.
+    pub available: bool,
 }
 
 /// What the webview needs to start its own error reporting: the switch as it
@@ -16,7 +18,12 @@ pub fn get_error_reporting_config() -> ErrorReportingConfigBridge {
     ErrorReportingConfigBridge {
         enabled: codexbar::error_reporting::enabled_at_launch(),
         release: codexbar::error_reporting::release_name(env!("CARGO_PKG_VERSION")),
+        available: dsn_available(option_env!("CODEXBAR_SENTRY_DSN")),
     }
+}
+
+fn dsn_available(dsn: Option<&str>) -> bool {
+    dsn.is_some_and(|value| !value.trim().is_empty())
 }
 
 #[tauri::command]
@@ -152,40 +159,19 @@ pub struct WorkAreaRect {
 }
 
 #[tauri::command]
-pub fn get_work_area_rect(app: tauri::AppHandle) -> Result<WorkAreaRect, String> {
-    use tauri::Manager;
-
-    // Prefer the OS-native probe on Windows because it reliably excludes the
-    // taskbar; Tauri's monitor API forwards to the same APIs but we keep the
-    // direct path to preserve parity with the egui build.
-    if let Some(area) = codexbar::host::session::primary_work_area_pixels() {
-        return Ok(WorkAreaRect {
-            x: area.x,
-            y: area.y,
-            width: area.width,
-            height: area.height,
-        });
-    }
-
-    // Cross-platform fallback (macOS: NSScreen.visibleFrame; Linux: GTK /
-    // X11 work-area) via Tauri's monitor wrapper. Require a window so tao's
-    // screen backend is initialised.
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "Main window is not available".to_string())?;
-
+pub fn get_work_area_rect(window: tauri::WebviewWindow) -> Result<WorkAreaRect, String> {
     let monitor = window
         .current_monitor()
         .map_err(|e| e.to_string())?
         .or_else(|| window.primary_monitor().ok().flatten())
         .ok_or_else(|| "No monitor detected".to_string())?;
 
-    let work_area = monitor.work_area();
+    let work_area = crate::shell::monitor_work_area_rect(&monitor);
     Ok(WorkAreaRect {
-        x: work_area.position.x,
-        y: work_area.position.y,
-        width: work_area.size.width as i32,
-        height: work_area.size.height as i32,
+        x: work_area.x,
+        y: work_area.y,
+        width: work_area.width as i32,
+        height: work_area.height as i32,
     })
 }
 
@@ -468,5 +454,18 @@ mod tests {
     fn apps_use_light_theme_zero_or_unreadable_reads_as_dark() {
         assert_eq!(theme_from_apps_use_light(Some(0)), "dark");
         assert_eq!(theme_from_apps_use_light(None), "dark");
+    }
+}
+
+#[cfg(test)]
+mod error_reporting_config_tests {
+    use super::dsn_available;
+
+    #[test]
+    fn dsn_is_available_only_when_present_and_not_blank() {
+        assert!(!dsn_available(None));
+        assert!(!dsn_available(Some("")));
+        assert!(!dsn_available(Some("   ")));
+        assert!(dsn_available(Some("https://key@example.invalid/1")));
     }
 }
