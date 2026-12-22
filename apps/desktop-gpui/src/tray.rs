@@ -211,12 +211,14 @@ pub fn install(cx: &mut App) {
 /// tray_bridge MenuAction::ToggleProvider: flip, save, drop a disabled
 /// provider's card, refresh.
 fn toggle_provider(id: &str, cx: &mut App) {
-    let mut settings = Settings::load();
-    let enable = !settings.enabled_providers.remove(id);
-    if enable {
-        settings.enabled_providers.insert(id.to_string());
-    }
-    if let Err(e) = settings.save() {
+    let mut enable = false;
+    let saved = Settings::update(|settings| {
+        enable = !settings.enabled_providers.remove(id);
+        if enable {
+            settings.enabled_providers.insert(id.to_string());
+        }
+    });
+    if let Err(e) = saved {
         eprintln!("tray: save settings: {e}");
         sync(cx);
         return;

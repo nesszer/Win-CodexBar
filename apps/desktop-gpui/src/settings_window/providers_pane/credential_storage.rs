@@ -42,6 +42,7 @@ fn revoke_stored_credentials(id: ProviderId) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
 
+    let _write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     if settings.management_api_token(id).is_some() {
         settings.set_management_api_token(id, None);
@@ -169,5 +170,77 @@ impl SettingsView {
             fields,
             Some(footer.into_any_element()),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    /// Puts the shared settings back when the test ends, also after a failed assert.
+    struct Restore(Settings);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Err(e) = self.0.save() {
+                eprintln!("restore settings: {e:#}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_revoke_and_a_tray_change_survive_an_overlapping_save() {
+        let _guard = crate::view_tests::save_lock();
+        crate::view_tests::test_cx();
+        let _restore = Restore(Settings::load());
+        let id = ProviderId::Vercel;
+        let mut keys = ApiKeys::load();
+        keys.set(id.cli_name(), "synthetic-key", None);
+        keys.save().expect("keys save");
+        Settings::update(|s| {
+            s.set_management_api_token(id, Some("synthetic-token".to_string()));
+            s.tray_panel_keep_height = false;
+            s.float_bar_enabled = false;
+        })
+        .expect("settings save");
+
+        // One writer is between its load and its save while two others start.
+        let write_guard = Settings::lock_writes();
+        let mut slow = Settings::load();
+        slow.tray_panel_keep_height = true;
+        let (done, finished) = mpsc::channel();
+        let revoke = std::thread::spawn(move || {
+            let result = revoke_stored_credentials(id);
+            done.send(()).ok();
+            result
+        });
+        let float_bar =
+            std::thread::spawn(|| Settings::update(|s| s.float_bar_enabled = true).map(|_| ()));
+        // The API key goes first, so once it is gone the revoke is running. It must
+        // then stop at the settings step until the lock is free.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ApiKeys::load().has_key(id.cli_name()) {
+            assert!(Instant::now() < deadline, "the revoke never started");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            finished.recv_timeout(Duration::from_millis(500)),
+            Err(mpsc::RecvTimeoutError::Timeout),
+            "the revoke didn't wait for the settings lock"
+        );
+        slow.save().expect("settings save");
+        drop(write_guard);
+        revoke.join().expect("revoke thread").expect("revoke");
+        float_bar
+            .join()
+            .expect("float bar thread")
+            .expect("settings save");
+
+        let saved = Settings::load();
+        assert!(saved.management_api_token(id).is_none(), "token came back");
+        assert!(saved.tray_panel_keep_height, "slow change lost");
+        assert!(saved.float_bar_enabled, "float bar change lost");
     }
 }

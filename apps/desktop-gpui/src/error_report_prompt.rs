@@ -207,10 +207,13 @@ pub(crate) fn card(pal: Palette, cx: &mut Context<Panel>) -> Stateful<Div> {
 
 /// Saves the answer. A failed save keeps the card, so the user can try again.
 fn answer(panel: &mut Panel, send: bool, window: &mut Window, cx: &mut Context<Panel>) {
+    let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     settings.error_reporting_enabled = send;
     settings.error_reporting_prompted = true;
-    match settings.save_with_error_reporting_choice() {
+    let saved = settings.save_with_error_reporting_choice();
+    drop(write_guard);
+    match saved {
         Ok(()) => {
             // The clicked button goes away, so the panel takes the keyboard back.
             window.focus(&panel.focus, cx);

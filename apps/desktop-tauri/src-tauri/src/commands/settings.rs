@@ -866,27 +866,36 @@ fn parse_language(s: &str) -> Option<Language> {
     Language::resolve(s)
 }
 
-/// Serializes the load -> patch -> save of `update_settings`. Commands run
-/// concurrently, so two overlapping patches would otherwise both load the same
-/// file and the later save would drop the earlier change.
-pub(super) static UPDATE_SETTINGS_LOCK: Mutex<()> = Mutex::new(());
-
-/// Hold [`UPDATE_SETTINGS_LOCK`] around a settings load -> change -> save made
-/// outside `update_settings`. Drop it before follow-up work that may save again.
-pub(crate) fn lock_settings_writes() -> std::sync::MutexGuard<'static, ()> {
-    UPDATE_SETTINGS_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+/// Keeps overlapping shortcut changes in order, from registration to save. Take
+/// it before the settings write lock, and never on the main thread.
+static SHORTCUT_CHANGE_LOCK: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
 pub async fn update_settings(
     app: tauri::AppHandle,
     patch: SettingsUpdate,
 ) -> Result<SettingsSnapshot, String> {
-    let write_guard = UPDATE_SETTINGS_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Registering a shortcut waits for the main thread, and the main thread takes
+    // the settings write lock (tray toggles, sync commands). So register first.
+    let shortcut_guard = patch.global_shortcut.is_some().then(|| {
+        SHORTCUT_CHANGE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    });
+    if shortcut_guard.is_some() {
+        // `Settings::load` can write the file and the Run key, so only read here.
+        let saved = Settings::load_from_path(Settings::settings_path().as_deref());
+        if saved.load_state.is_unreadable_file() {
+            return Err(
+                "settings.json could not be read, so the shortcut was not changed. \
+                 Repair or move the file, then try again."
+                    .to_string(),
+            );
+        }
+        patch.validate_shortcut_change(&app, &saved.global_shortcut)?;
+    }
+
+    let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     let notify_float_bar = patch.notifies_float_bar();
     let refresh_provider_data = patch.refreshes_provider_data();
@@ -909,7 +918,6 @@ pub async fn update_settings(
     let status_targets_changed =
         patch.status_checks_enabled.is_some() || patch.enabled_providers.is_some();
 
-    patch.validate_shortcut_change(&app, &settings.global_shortcut)?;
     let float_bar_patch = patch.apply_to(&mut settings)?;
 
     // The only writer of the error-reporting choice: it loaded the file under
@@ -918,6 +926,7 @@ pub async fn update_settings(
         .save_with_error_reporting_choice()
         .map_err(|e| e.to_string())?;
     drop(write_guard);
+    drop(shortcut_guard);
     if settings.ui_language != previous_language {
         let _ = app.emit(events::LOCALE_CHANGED, language_label(settings.ui_language));
     }
