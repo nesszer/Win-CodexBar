@@ -70,7 +70,7 @@ impl SettingsView {
         );
         let s2 = save.clone();
         let save_button = Self::button("wayfinder-gateway-save", self.t(K::Save), true)
-            .on_click(cx.listener(move |this, _, _, cx| s2(this, cx)))
+            .on_press(cx.listener(move |this, _, _, cx| s2(this, cx)))
             .into_any_element();
         let mut footer = div().flex().flex_col().gap_2();
         if let Some(err) = self.prov_error(&key) {

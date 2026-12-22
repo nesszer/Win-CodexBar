@@ -32,6 +32,7 @@ mod model;
 mod notify;
 #[cfg(windows)]
 mod powertoys;
+mod press;
 mod provider_icons;
 mod settings_window;
 mod single_instance;
@@ -63,6 +64,7 @@ use gpui::{
 };
 use gpui_platform::application;
 use model::{Display, Provider, Row, RowKind, Spend};
+use press::Press;
 
 actions!(
     codexbar,
@@ -832,7 +834,7 @@ impl Panel {
                     .text_color(rgb(pal.ink))
                     .child("⊞"),
             )
-            .on_click(cx.listener(|this, _, window, cx| this.select(None, window, cx)));
+            .on_press(cx.listener(|this, _, window, cx| this.select(None, window, cx)));
         let mut row = div()
             .h(px(GRID_H))
             .px(px(16.0))
@@ -879,7 +881,7 @@ impl Panel {
                         ),
                 );
             }
-            row = row.child(button.on_click(
+            row = row.child(button.on_press(
                 cx.listener(move |this, _, window, cx| this.select(Some(i), window, cx)),
             ));
         }
@@ -1156,7 +1158,7 @@ impl Panel {
                             .opacity(0.75)
                             .hover(|s| s.opacity(1.0).bg(pal.tint(0.08)))
                             .child(svg().path(icon).size(px(10.0)).text_color(rgb(pal.text_2)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_press(cx.listener(move |this, _, _, cx| {
                                 this.copy_error(n, error.clone(), cx)
                             })),
                     )
@@ -1288,7 +1290,7 @@ impl Panel {
             .child(
                 Self::footer_row(pal, "refresh", "Refresh".into(), None, Some("Ctrl+R"), 24.0)
                     .mt(px(5.0))
-                    .on_click(|_, _, cx| refresh_all(cx)),
+                    .on_press(|_, _, cx| refresh_all(cx)),
             )
             .child(
                 Self::footer_row(
@@ -1299,7 +1301,7 @@ impl Panel {
                     Some("Ctrl+,"),
                     22.0,
                 )
-                .on_click(|_, _, cx| settings_window::open(settings_window::Pane::General, cx)),
+                .on_press(|_, _, cx| settings_window::open(settings_window::Pane::General, cx)),
             );
         if let Some(version) = cx.try_global::<UpdateNotice>().map(|n| n.0.clone()) {
             let prefix = get_text(current_language(), LocaleKey::BannerUpdateAvailablePrefix);
@@ -1312,7 +1314,7 @@ impl Panel {
                     None,
                     UPDATE_ROW_H,
                 )
-                .on_click(|_, _, cx| {
+                .on_press(|_, _, cx| {
                     settings_window::open(settings_window::Pane::from_id("about"), cx)
                 }),
             );
@@ -1327,7 +1329,7 @@ impl Panel {
                     None,
                     22.0,
                 )
-                .on_click(|_, _, cx| settings_window::open(settings_window::Pane::About, cx)),
+                .on_press(|_, _, cx| settings_window::open(settings_window::Pane::About, cx)),
             )
             .child(
                 Self::footer_row(
@@ -1338,7 +1340,7 @@ impl Panel {
                     Some("Ctrl+Q"),
                     22.0,
                 )
-                .on_click(|_, _, cx| quit(cx)),
+                .on_press(|_, _, cx| quit(cx)),
             )
     }
 }

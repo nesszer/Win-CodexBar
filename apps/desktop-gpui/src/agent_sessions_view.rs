@@ -1,12 +1,13 @@
 //! Agent sessions list in the flyout, the GPUI twin of the React `AgentSessions` component.
 
+use crate::press::Press;
 use codexbar::agent_sessions::{
     AgentSession, AgentSessionDiscovery, AgentSessionDiscoveryMode, AgentSessionDiscoveryResult,
     AgentSessionProvider, AgentSessionState, PiSessionDialect, SessionFocusResult, focus_session,
 };
 use codexbar::locale::{LocaleKey, current_language, get_text};
 use codexbar::settings::Settings;
-use gpui::{Context, FontWeight, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{Context, FontWeight, Role, SharedString, Window, div, prelude::*, px, rgb};
 
 const PAD_Y: f32 = 10.0;
 const GAP: f32 = 6.0;
@@ -153,6 +154,13 @@ impl Render for AgentSessions {
                             group.child(
                                 div()
                                     .id(format!("agent-session-{h}-{i}"))
+                                    .role(Role::Button)
+                                    .aria_label(SharedString::from(format!(
+                                        "{}, {}, {}",
+                                        text(provider_label_key(session)),
+                                        session_name(session),
+                                        state_label(session.state)
+                                    )))
                                     .w_full()
                                     .flex()
                                     .items_center()
@@ -162,7 +170,7 @@ impl Render for AgentSessions {
                                     .py(px(6.0))
                                     .rounded(px(6.0))
                                     .bg(pal.tint(0.06))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_press(cx.listener(move |this, _, _, cx| {
                                         this.focus(target.clone(), cx)
                                     }))
                                     .child(

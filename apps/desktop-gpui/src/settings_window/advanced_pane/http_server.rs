@@ -345,10 +345,15 @@ impl SettingsView {
 
     /// Apply: one validation and save path for the whole draft, as in Tauri.
     pub(crate) fn advanced_http_apply(&mut self, cx: &mut Context<Self>) {
+        self.advanced_http_save(false, cx);
+    }
+
+    /// Only `overwrite` replaces a file that couldn't be read. Pressing Apply again just asks again.
+    fn advanced_http_save(&mut self, overwrite: bool, cx: &mut Context<Self>) {
         let candidate = self.advanced.http.candidate(cx);
         let http = &mut self.advanced.http;
         http.notice = None;
-        if http.load_failed && !http.confirm_overwrite {
+        if http.load_failed && !overwrite {
             http.confirm_overwrite = true;
             cx.notify();
             return;
@@ -380,8 +385,7 @@ impl SettingsView {
 
     /// Overwrite in the corrupt-file row: the user has confirmed, so Apply saves.
     pub(crate) fn advanced_http_overwrite(&mut self, cx: &mut Context<Self>) {
-        self.advanced.http.confirm_overwrite = true;
-        self.advanced_http_apply(cx);
+        self.advanced_http_save(true, cx);
     }
 
     pub(crate) fn advanced_http_cancel_overwrite(&mut self, cx: &mut Context<Self>) {
@@ -448,11 +452,11 @@ impl SettingsView {
                     }),
                     false,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.advanced_http_toggle_token(cx))),
+                .on_press(cx.listener(|this, _, _, cx| this.advanced_http_toggle_token(cx))),
             )
             .into_any_element();
         let apply = Self::button("advanced-http-apply", self.t(K::HttpServerApply), true)
-            .on_click(cx.listener(|this, _, _, cx| this.advanced_http_apply(cx)));
+            .on_press(cx.listener(|this, _, _, cx| this.advanced_http_apply(cx)));
         let plain_note = http.plain_http.then(|| self.t(K::HttpServerWarning));
         let mut fields = vec![
             Self::field(
@@ -485,7 +489,7 @@ impl SettingsView {
                     self.t(K::HttpServerGenerateToken),
                     false,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.advanced_http_generate_token(cx)))
+                .on_press(cx.listener(|this, _, _, cx| this.advanced_http_generate_token(cx)))
                 .into_any_element(),
             ),
             Self::field(
@@ -536,10 +540,10 @@ impl SettingsView {
                 .gap(px(8.0))
                 .child(
                     Self::button("advanced-http-overwrite", self.t(K::Overwrite), true)
-                        .on_click(cx.listener(|this, _, _, cx| this.advanced_http_overwrite(cx))),
+                        .on_press(cx.listener(|this, _, _, cx| this.advanced_http_overwrite(cx))),
                 )
                 .child(
-                    Self::button("advanced-http-cancel", self.t(K::Cancel), false).on_click(
+                    Self::button("advanced-http-cancel", self.t(K::Cancel), false).on_press(
                         cx.listener(|this, _, _, cx| this.advanced_http_cancel_overwrite(cx)),
                     ),
                 )
@@ -553,7 +557,7 @@ impl SettingsView {
         if let Some(url) = dashboard {
             let copy_url = url.clone();
             let copy = Self::button("advanced-http-copy-url", self.t(K::HttpServerCopy), false)
-                .on_click(cx.listener(move |_, _, _, cx| {
+                .on_press(cx.listener(move |_, _, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_url.clone()))
                 }));
             fields.push(Self::field(

@@ -115,7 +115,7 @@ impl SettingsView {
             };
             buttons.push(
                 Self::button("quick-switch-account", label, false)
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                    .on_press(cx.listener(move |_, _, _, cx| {
                         if SWITCH.with(|s| s.borrow().busy) {
                             return;
                         }
@@ -144,14 +144,14 @@ impl SettingsView {
                     self.t(K::ActionUsageDashboard),
                     false,
                 )
-                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+                .on_press(cx.listener(move |_, _, _, cx| cx.open_url(url)))
                 .into_any_element(),
             );
         }
         if let Some(url) = meta.status_page_url {
             buttons.push(
                 Self::button("quick-status-page", self.t(K::ActionStatusPage), false)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+                    .on_press(cx.listener(move |_, _, _, cx| cx.open_url(url)))
                     .into_any_element(),
             );
         }
@@ -160,7 +160,7 @@ impl SettingsView {
         {
             buttons.push(
                 Self::button("quick-buy-credits", self.t(K::ActionBuyCredits), false)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+                    .on_press(cx.listener(move |_, _, _, cx| cx.open_url(url)))
                     .into_any_element(),
             );
         }

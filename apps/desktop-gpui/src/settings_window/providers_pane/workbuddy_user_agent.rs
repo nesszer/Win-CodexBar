@@ -41,12 +41,12 @@ impl SettingsView {
 
         let clear_key = box_key.clone();
         let clear = Self::button("workbuddy-ua-clear", self.t(K::ShortcutClearButton), false)
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_press(cx.listener(move |this, _, _, cx| {
                 this.prov_field_clear(&clear_key, cx);
                 this.update(cx, move |s| s.set_manual_user_agent(id, ""));
             }));
         let save_button = Self::button("workbuddy-ua-save", self.t(K::Save), has_value)
-            .on_click(cx.listener(move |this, _, _, cx| s2(this, cx)));
+            .on_press(cx.listener(move |this, _, _, cx| s2(this, cx)));
 
         let control = div()
             .flex()

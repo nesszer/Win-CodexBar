@@ -514,7 +514,7 @@ impl SettingsView {
                     self.t(K::ClaudeAccountsCancelLogin),
                     false,
                 )
-                .on_click(cx.listener(|_this, _, _, _cx| claude_accounts::cancel_login())),
+                .on_press(cx.listener(|_this, _, _, _cx| claude_accounts::cancel_login())),
             );
         }
         fields.push(actions.into_any_element());
@@ -624,7 +624,7 @@ impl SettingsView {
         let button = SettingsView::button(id, label, primary);
         if enabled {
             button
-                .on_click(cx.listener(move |_this, _, _, cx| {
+                .on_press(cx.listener(move |_this, _, _, cx| {
                     claude_run(cx, Some(op.clone()));
                 }))
                 .into_any_element()

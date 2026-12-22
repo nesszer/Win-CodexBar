@@ -522,7 +522,7 @@ impl SettingsView {
                 })
                 .child(check)
                 .child(line)
-                .on_click(cx.listener({
+                .on_press(cx.listener({
                     let key = key.clone();
                     move |this, _, _, cx| {
                         let key = key.clone();
@@ -549,7 +549,7 @@ impl SettingsView {
         let restore = if hidden.is_empty() {
             restore.opacity(0.5)
         } else {
-            restore.on_click(cx.listener(move |this, _, _, cx| {
+            restore.on_press(cx.listener(move |this, _, _, cx| {
                 this.update(cx, move |s| s.set_hidden_usage_item_ids(id, Vec::new()))
             }))
         };

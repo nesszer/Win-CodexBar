@@ -156,7 +156,7 @@ impl SettingsView {
         let revoke = if busy {
             revoke.opacity(0.5)
         } else {
-            revoke.on_click(cx.listener(move |this, _, _, cx| this.revoke_stored(cx, id)))
+            revoke.on_press(cx.listener(move |this, _, _, cx| this.revoke_stored(cx, id)))
         };
         let error_key = format!("credential-revoke:{}", id.cli_name());
         let mut footer = div().flex().flex_col().gap(px(8.0)).child(revoke);

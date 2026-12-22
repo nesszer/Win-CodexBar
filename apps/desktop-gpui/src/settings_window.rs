@@ -23,6 +23,7 @@ use gpui::{
     WindowKind, WindowOptions, anchored, deferred, div, img, point, prelude::*, px, rgb, size, svg,
 };
 
+use crate::press::{Press, cover_if, disabled_if};
 use crate::{FONT, KeyboardFocus, status_poller, white};
 
 pub(crate) const WIN_W: f32 = 880.0;
@@ -866,14 +867,14 @@ impl SettingsView {
                     .h(px(6.0))
                     .text_color(rgb(pal.text_2)),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_popup(Popup::Select(id), cx)));
+            .on_press(cx.listener(move |this, _, _, cx| this.toggle_popup(Popup::Select(id), cx)));
         if open {
             let mut menu = self.popup_menu(cx);
             for (n, (value, label)) in options.into_iter().enumerate() {
                 let on = value == selected;
                 menu = menu.child(
                     Self::menu_item(pal, format!("{id}-opt-{n}").into(), label, Some(on), true)
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_press(cx.listener(move |this, _, _, cx| {
                             this.popup = None;
                             pick(this, &value, cx);
                         })),
@@ -931,7 +932,7 @@ impl SettingsView {
                     .rounded_full()
                     .bg(knob),
             )
-            .on_click(cx.listener(move |this, _, _, cx| flip(this, !on, cx)))
+            .on_press(cx.listener(move |this, _, _, cx| flip(this, !on, cx)))
             .into_any_element()
     }
 
@@ -1020,7 +1021,7 @@ impl SettingsView {
                     self.t(K::SettingsHistoryBack),
                     !self.back.is_empty(),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
+                .on_press(cx.listener(|this, _, _, cx| this.go_back(cx))),
             )
             .child(
                 history(
@@ -1029,7 +1030,7 @@ impl SettingsView {
                     self.t(K::SettingsHistoryForward),
                     !self.forward.is_empty(),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
+                .on_press(cx.listener(|this, _, _, cx| this.go_forward(cx))),
             )
             .child(
                 div()
@@ -1058,7 +1059,7 @@ impl SettingsView {
                             .rounded(px(1.0))
                             .bg(pal.tint(0.82)),
                     )
-                    .on_click(|_, window, _| window.minimize_window()),
+                    .on_press(|_, window, _| window.minimize_window()),
             )
             .child(
                 Self::control("win-close")
@@ -1073,7 +1074,7 @@ impl SettingsView {
                             .size(px(12.0))
                             .text_color(pal.tint(0.82)),
                     )
-                    .on_click(|_, window, _| window.remove_window()),
+                    .on_press(|_, window, _| window.remove_window()),
             )
     }
 
@@ -1151,13 +1152,13 @@ impl SettingsView {
                                 .size(px(10.0))
                                 .text_color(rgb(pal.text_2)),
                         )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_press(cx.listener(|this, _, _, cx| {
                             this.search.clear();
                             cx.notify();
                         })),
                 )
             })
-            .on_click(cx.listener(|this, _, window, cx| {
+            .on_press(cx.listener(|this, _, window, cx| {
                 window.focus(&this.search_focus, cx);
                 cx.notify();
             }))
@@ -1211,7 +1212,7 @@ impl SettingsView {
                     .size(px(10.0))
                     .text_color(rgb(pal.text_2)),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(Popup::Filter, cx)));
+            .on_press(cx.listener(|this, _, _, cx| this.toggle_popup(Popup::Filter, cx)));
         if filter_open {
             let menu = self
                 .popup_menu(cx)
@@ -1223,7 +1224,7 @@ impl SettingsView {
                         Some(s.providers_enabled_only),
                         true,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_press(cx.listener(|this, _, _, cx| {
                         this.popup = None;
                         let on = !this.settings.providers_enabled_only;
                         this.update(cx, |s| s.providers_enabled_only = on);
@@ -1239,7 +1240,7 @@ impl SettingsView {
                         reorderable,
                     );
                     if reorderable {
-                        item.on_click(cx.listener(|this, _, _, cx| {
+                        item.on_press(cx.listener(|this, _, _, cx| {
                             this.popup = None;
                             this.undo_order = Some((
                                 this.settings.provider_order.clone(),
@@ -1266,7 +1267,7 @@ impl SettingsView {
                         can_undo,
                     );
                     if can_undo {
-                        item.on_click(cx.listener(|this, _, _, cx| {
+                        item.on_press(cx.listener(|this, _, _, cx| {
                             this.popup = None;
                             if let Some((order, sorted)) = this.undo_order.take() {
                                 this.update(cx, |s| {
@@ -1330,7 +1331,7 @@ impl SettingsView {
                                 rgb(pal.text_2)
                             }),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_press(cx.listener(|this, _, _, cx| {
                         this.undo_order = Some((
                             this.settings.provider_order.clone(),
                             this.settings.providers_sorted_alphabetically,
@@ -1384,7 +1385,7 @@ impl SettingsView {
                     .whitespace_nowrap()
                     .child(self.t(pane.key())),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_press(cx.listener(move |this, _, _, cx| {
                 this.navigate(
                     Nav {
                         pane,
@@ -1483,7 +1484,7 @@ impl SettingsView {
                     .child(p.name),
             )
             .children(dot.flatten())
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_press(cx.listener(move |this, _, _, cx| {
                 this.navigate(
                     Nav {
                         pane: Pane::Providers,
@@ -2013,11 +2014,11 @@ impl SettingsView {
                 .gap(px(8.0))
                 .child(
                     Self::button_in(pal, "prefs-export", t(K::PreferencesExportButton), false)
-                        .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
+                        .on_press(cx.listener(|this, _, _, cx| this.export(cx))),
                 )
                 .child(
                     Self::button_in(pal, "prefs-import", t(K::PreferencesImportButton), false)
-                        .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
+                        .on_press(cx.listener(|this, _, _, cx| this.import(cx))),
                 )
                 .into_any_element(),
             div()
@@ -2030,7 +2031,7 @@ impl SettingsView {
                         t(K::SwitcherShortcutsOpenButton),
                         false,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_press(cx.listener(|this, _, _, cx| {
                         this.switcher_sheet = true;
                         cx.notify();
                     })),
@@ -2097,7 +2098,7 @@ impl SettingsView {
             .child(version)
             .child(
                 Self::button_in(pal, "quit", t(K::QuitCodexBar), true)
-                    .on_click(|_, _, cx| crate::quit(cx)),
+                    .on_press(|_, _, cx| crate::quit(cx)),
             );
 
         div()
@@ -2192,7 +2193,7 @@ impl SettingsView {
             }),
             400.0,
         )
-        .on_click(cx.listener(|this, _, window, cx| {
+        .on_press(cx.listener(|this, _, window, cx| {
             this.recording = !this.recording;
             if this.recording {
                 window.focus(&this.chip_focus, cx);
@@ -2200,7 +2201,7 @@ impl SettingsView {
             cx.notify();
         }));
         let clear = capture_button("shortcut-clear", self.t(K::ShortcutClearButton), 600.0)
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_press(cx.listener(|this, _, _, cx| {
                 this.recording = false;
                 this.commit_shortcut(String::new(), cx);
             }));
@@ -2390,6 +2391,11 @@ impl Render for SettingsView {
         if f32::from(self.content_scroll.bounds().size.height) <= 0.0 {
             window.request_animation_frame();
         }
+        let covered = cover_if(self.switcher_sheet || self.spend.share.open);
+        let title_bar = self.title_bar(cx);
+        let sidebar = self.sidebar(window, cx);
+        let content = self.content(cx);
+        drop(covered);
         div()
             .id("settings-root")
             .track_focus(&self.root_focus)
@@ -2431,14 +2437,14 @@ impl Render for SettingsView {
                     }
                 }),
             )
-            .child(self.title_bar(cx))
+            .child(title_bar)
             .child(
                 div()
                     .flex_1()
                     .min_h(px(0.0))
                     .flex()
-                    .child(self.sidebar(window, cx))
-                    .child(self.content(cx)),
+                    .child(sidebar)
+                    .child(content),
             )
             .when(self.switcher_sheet, |d| d.child(self.sheet(cx)))
             .children(self.share_overlay(cx))

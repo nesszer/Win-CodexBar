@@ -611,7 +611,7 @@ impl SettingsView {
                         crate::theme::current().text_2
                     }))
                     .when(active, |d| d.bg(hsla(0.0, 0.0, 1.0, 0.08)))
-                    .on_click(cx.listener(move |_this, _, _, cx| {
+                    .on_press(cx.listener(move |_this, _, _, cx| {
                         CHART_TAB.with(|t| t.borrow_mut().insert(key, tab));
                         cx.notify();
                     }))
