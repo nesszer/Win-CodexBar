@@ -6,6 +6,42 @@ This file is dot-sourced by the preflight, manifest, publisher, and focused test
 
 Set-StrictMode -Version Latest
 
+$ReleaseVpkVersion = '1.2.161'
+
+function Get-GlobalVpkPath {
+    $root = $env:DOTNET_CLI_HOME
+    if ([string]::IsNullOrWhiteSpace($root)) {
+        $root = $env:USERPROFILE
+    }
+    if ([string]::IsNullOrWhiteSpace($root)) {
+        return $null
+    }
+    return (Join-Path $root '.dotnet\tools\vpk.exe')
+}
+
+function Get-GlobalVpkVersion {
+    param([Parameter(Mandatory)][string]$DotnetPath)
+
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $listing = @(& $DotnetPath tool list --global 2>&1)
+        $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    if ($exitCode -ne 0) {
+        throw "$DotnetPath tool list --global exited with code $exitCode"
+    }
+    foreach ($line in $listing) {
+        $text = [string]$line
+        if ($text -match '^\s*vpk\s+(\S+)(?:\s|$)') {
+            return $Matches[1]
+        }
+    }
+    return $null
+}
+
 function Get-NodeMajor {
     param([Parameter(Mandatory)][string]$Version)
 

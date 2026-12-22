@@ -3,6 +3,7 @@
 
 use super::ProviderId;
 use super::ProviderId as P;
+use crate::locale::LocaleKey as K;
 
 /// Metadata about a provider
 #[derive(Debug, Clone)]
@@ -55,6 +56,9 @@ pub(crate) struct ProviderSpec {
     /// Cookie sources offered in the Settings picker, in display order. The
     /// first value is the default. Empty when the provider declares no list here (its picker, if any, is still in the shell's per-id table).
     pub(crate) cookie_source_values: &'static [&'static str],
+    /// Help text per cookie source, as `(source, locale key)`. Sources without
+    /// a row show none.
+    pub(crate) cookie_source_help: &'static [(&'static str, K)],
     /// The provider has its own native local usage scanner whose history coverage the spend Models view can report as partial.
     pub(crate) has_native_cost_history: bool,
     /// This provider's local history repeats sessions that other providers' native scanners also read, so it stays out of the shared spend overview and, when its row is shown, those scanners skip its sessions.
@@ -179,6 +183,11 @@ impl ProviderSpec {
         self.cookie_source_values = values;
         self
     }
+
+    const fn cookie_source_help(mut self, help: &'static [(&'static str, K)]) -> Self {
+        self.cookie_source_help = help;
+        self
+    }
 }
 
 const fn spec(
@@ -213,6 +222,7 @@ const fn spec(
         prepaid_balance_in_auto_status: false,
         status_page_polled: false,
         cookie_source_values: &[],
+        cookie_source_help: &[],
         has_native_cost_history: false,
         replays_other_provider_sessions: false,
         usage_decrease_tolerance_percent: 0.0,
@@ -238,6 +248,11 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Codex, "codex", "Codex", "#49A3B0")
         .labels("Session", "Weekly")
         .cookie("chatgpt.com")
+        .cookie_source_help(&[
+            ("auto", K::ProviderCodexAutoImportHelp),
+            ("manual", K::CookieHelpCodexManual),
+            ("off", K::CookieHelpCodexOff),
+        ])
         .credits()
         .default_enabled()
         .primary()
@@ -248,6 +263,10 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Claude, "claude", "Claude", "#CC7C5E")
         .labels("Session (5h)", "Weekly")
         .cookie("claude.ai")
+        .cookie_source_help(&[
+            ("auto", K::ProviderClaudeCookiesHelp),
+            ("manual", K::ProviderClaudeCookiesHelp),
+        ])
         .opus()
         .credits()
         .default_enabled()
@@ -266,11 +285,19 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Cursor, "cursor", "Cursor", "#F54E00")
         .labels("Plan", "Cursor")
         .cookie("cursor.com")
+        .cookie_source_help(&[
+            ("auto", K::ProviderCursorCookieSourceHelp),
+            ("manual", K::CookieHelpCursorManual),
+        ])
         .default_enabled()
         .dashboard("https://cursor.com/dashboard/usage"),
     spec(P::Factory, "factory", "Factory", "#FF6B35")
         .labels("Standard", "Premium")
         .cookie("app.factory.ai")
+        .cookie_source_help(&[
+            ("auto", K::CookieHelpFactoryAuto),
+            ("manual", K::CookieHelpFactoryManual),
+        ])
         .metadata_name("Droid")
         .credits()
         .dashboard("https://app.factory.ai")
@@ -306,6 +333,11 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::MiniMax, "minimax", "MiniMax", "#FE603C")
         .labels("Usage", "Monthly")
         .cookie("platform.minimax.io")
+        .cookie_sources(&["manual", "auto"])
+        .cookie_source_help(&[
+            ("auto", K::CookieHelpMiniMaxAuto),
+            ("manual", K::CookieHelpMiniMaxManual),
+        ])
         .credits()
         .dashboard("https://platform.minimax.io/user-center/payment/coding-plan?cycle_type=3"),
     spec(P::Kiro, "kiro", "Kiro", "#9046FF")
@@ -331,16 +363,32 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::OpenCode, "opencode", "OpenCode", "#3B82F6")
         .labels("5-hour", "Weekly")
         .cookie("opencode.ai")
+        .cookie_source_help(&[
+            ("auto", K::CookieHelpOpenCodeAuto),
+            ("manual", K::CookieHelpOpenCodeManual),
+        ])
         .dashboard("https://opencode.ai"),
     spec(P::Kimi, "kimi", "Kimi", "#FE603C")
         .labels("Weekly", "Rate Limit")
         .cookie("kimi.moonshot.cn")
+        .cookie_sources(&["auto", "manual", "off"])
+        .cookie_source_help(&[
+            ("auto", K::CookieHelpAutoBrowserCookies),
+            ("manual", K::CookieHelpKimiManual),
+            ("off", K::CookieHelpKimiOff),
+        ])
         .dashboard("https://kimi.moonshot.cn")
         .parse_aliases(&["moonshot"]),
     // Soft-removed (upstream #2254); still resolvable via CLI for legacy configs.
     spec(P::KimiK2, "kimik2", "Kimi K2 (removed)", "#4C00FF")
         .labels("Balance", "Cash")
         .cookie("platform.moonshot.cn")
+        .cookie_sources(&["manual", "auto", "off"])
+        .cookie_source_help(&[
+            ("auto", K::CookieHelpAutoBrowserCookies),
+            ("manual", K::CookieHelpKimiManual),
+            ("off", K::CookieHelpKimiOff),
+        ])
         .metadata_name("Moonshot / Kimi Open Platform")
         .credits()
         .dashboard("https://platform.moonshot.ai/console/account")
@@ -348,6 +396,11 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Amp, "amp", "Amp", "#F34E3F")
         .labels("Amp Free", "Balance")
         .cookie("sourcegraph.com")
+        .cookie_sources(&["manual", "auto"])
+        .cookie_source_help(&[
+            ("auto", K::CookieHelpAutoBrowserCookies),
+            ("manual", K::CookieHelpAmpManual),
+        ])
         .credits()
         .dashboard("https://ampcode.com/settings/usage")
         .aliases(&["sourcegraph"]),
@@ -383,6 +436,11 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Alibaba, "alibaba", "Alibaba", "#FF6A00")
         .labels("5-Hour", "Weekly")
         .cookie("modelstudio.console.alibabacloud.com")
+        .cookie_sources(&["manual", "auto"])
+        .cookie_source_help(&[
+            ("auto", K::CookieHelpAlibabaAuto),
+            ("manual", K::CookieHelpAlibabaManual),
+        ])
         .dashboard("https://modelstudio.console.alibabacloud.com")
         .aliases(&["tongyi", "qianwen"]),
     spec(
@@ -393,6 +451,11 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     )
     .labels("Credits", "Usage")
     .cookie("bailian.console.aliyun.com")
+    .cookie_sources(&["manual", "auto"])
+    .cookie_source_help(&[
+        ("auto", K::CookieHelpAlibabaAuto),
+        ("manual", K::CookieHelpAlibabaManual),
+    ])
     .dashboard(
         "https://bailian.console.aliyun.com/cn-beijing?tab=plan#/efm/subscription/token-plan",
     )
@@ -526,6 +589,11 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Grok, "grok", "Grok", "#10A37F")
         .labels("Credits", "On-demand")
         .cookie("grok.com")
+        .cookie_source_help(&[
+            ("auto", K::CookieHelpGrokAuto),
+            ("manual", K::CookieHelpGrokManual),
+            ("off", K::CookieHelpGrokOff),
+        ])
         .dashboard("https://grok.com/?_s=usage")
         .status("https://status.x.ai")
         .prepaid_balance_in_auto_status()

@@ -110,7 +110,7 @@ pnpm --dir apps/desktop-tauri run notices:check  # fail if it is stale (part of 
 
 `scripts/third-party-notices.mjs` uses only tools the build already has:
 
-- `cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --locked` for the normal (not dev or build) dependency closure of `codexbar` and `codexbar-desktop-tauri`. License and notice files (`LICENSE*`, `COPYING*`, `NOTICE*`, `COPYRIGHT*`, `UNLICENSE*` and any `license-file`) are read from the local Cargo registry sources.
+- `cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --locked` for the normal (not dev or build) dependency closure of `codexbar`, `codexbar-desktop-tauri` and `codexbar-desktop-gpui`. License and notice files (`LICENSE*`, `COPYING*`, `NOTICE*`, `COPYRIGHT*`, `UNLICENSE*` and any `license-file`) are read from the local Cargo registry sources.
 - `pnpm licenses list --json --prod` for the production frontend packages, with their license files read from `node_modules`.
 - The repository `NOTICE` for vendored code (codexcontrol).
 
@@ -138,9 +138,11 @@ The script renames the binaries for release. The desktop app becomes `codexbar.e
 
 | Asset | Contents |
 | --- | --- |
-| `CodexBar-<version>-Setup.exe` | Inno Setup installer for `codexbar.exe`, `codexbar-cli.exe` and `codexbar-desktop.exe` |
+| `CodexBar-<version>-Setup.exe` | Inno Setup installer for `codexbar.exe`, `codexbar-cli.exe`, `codexbar-desktop.exe` and `codexbar-gpui.exe` |
 | `CodexBar-<version>-portable.exe` | The desktop app as one file |
 | `CodexBarCLI-v<version>-windows-x64.zip` | `codexbar-cli.exe` |
+
+The local builder also writes `CodexBar-<version>-portable.zip` (`codexbar.exe` and `codexbar-gpui.exe`, unsigned) with a `.sha256`; it is not published yet.
 
 Keep the `.sha256` files. They are the source for Winget's `InstallerSha256`.
 
@@ -169,7 +171,7 @@ To test an installer on its own:
 .\scripts\windows-smoke-install.ps1 -InstallerPath <path-to-Setup.exe> -ExpectedVersion X.Y.Z
 ```
 
-The smoke test checks the silent install switches (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), the installed files, the CLI `--help` and `--version` output, the Start Menu shortcut, the uninstall registry entry and the silent uninstall. Add `-LeaveInstalled` to keep the app installed for manual checks, or `-InstallDir` to choose the install folder.
+The smoke test checks the silent install switches (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), the installed files (including the GPUI exe), the CLI `--help` and `--version` output, the Start Menu shortcut (including the GPUI preview shortcut), the uninstall registry entry and the silent uninstall. Add `-LeaveInstalled` to keep the app installed for manual checks, or `-InstallDir` to choose the install folder.
 
 ## Sentry in release builds
 

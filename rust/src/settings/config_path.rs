@@ -73,6 +73,14 @@ pub fn apply_config_path_env() -> Option<&'static Path> {
     Some(SETTINGS_FILE_OVERRIDE.get_or_init(|| resolved).as_path())
 }
 
+/// Point this process's settings file at `path`, as `CODEXBAR_CONFIG` does, without
+/// reading the environment. View tests use it so `Settings::load` never reads or
+/// writes the user's real settings, Run key or migration marker. Returns the file in
+/// effect: the first override wins.
+pub fn set_settings_file_override(path: PathBuf) -> &'static Path {
+    SETTINGS_FILE_OVERRIDE.get_or_init(|| path).as_path()
+}
+
 /// The settings file chosen through `CODEXBAR_CONFIG`, when the CLI applied one.
 pub fn settings_file_override() -> Option<&'static Path> {
     SETTINGS_FILE_OVERRIDE.get().map(PathBuf::as_path)

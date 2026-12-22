@@ -8,6 +8,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$LegacyDesktopExe,
 
+    [string]$GpuiExe,
+
     [switch]$CheckCliStdout
 )
 
@@ -79,9 +81,29 @@ if ($cliSubsystem -ne 3) {
     throw "codexbar-cli.exe must be a Windows console-subsystem CLI binary; got subsystem $cliSubsystem."
 }
 
+if ($GpuiExe) {
+    $gpui = Resolve-RequiredPath -Path $GpuiExe -Label "GPUI executable"
+    $gpuiHash = Get-Sha256 $gpui
+    if ($gpuiHash -eq $desktopHash -or $gpuiHash -eq $cliHash) {
+        throw "codexbar-gpui.exe must not be byte-identical to codexbar.exe or codexbar-cli.exe."
+    }
+    $gpuiVersion = (Get-Item -LiteralPath $gpui).VersionInfo
+    if ([string]::IsNullOrWhiteSpace($gpuiVersion.ProductVersion)) {
+        throw "codexbar-gpui.exe has no version resource (apps/desktop-gpui/build.rs)."
+    }
+    $gpuiSubsystem = Get-PeSubsystem $gpui
+    if ($gpuiSubsystem -ne 2) {
+        throw "codexbar-gpui.exe must be a Windows GUI-subsystem desktop binary; got subsystem $gpuiSubsystem."
+    }
+}
+
 # Release builds link the C runtime statically (+crt-static), so both
 # binaries start on a PC without the Visual C++ Redistributable.
-foreach ($binary in @(@{ Path = $desktop; Name = "codexbar.exe" }, @{ Path = $cli; Name = "codexbar-cli.exe" })) {
+$staticCrtBinaries = @(@{ Path = $desktop; Name = "codexbar.exe" }, @{ Path = $cli; Name = "codexbar-cli.exe" })
+if ($GpuiExe) {
+    $staticCrtBinaries += @{ Path = $gpui; Name = "codexbar-gpui.exe" }
+}
+foreach ($binary in $staticCrtBinaries) {
     $dynamicCrt = @(Get-DynamicCrtImports (Get-PeImportedDllNames $binary.Path))
     if ($dynamicCrt.Count -gt 0) {
         throw "$($binary.Name) links the C runtime dynamically ($($dynamicCrt -join ', ')); release builds must use +crt-static."

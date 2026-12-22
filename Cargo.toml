@@ -14,6 +14,7 @@ members = [
     "rust/provider-groups/g06",
     "rust/provider-groups/g07",
     "apps/desktop-tauri/src-tauri",
+    "apps/desktop-gpui",
 ]
 default-members = ["apps/desktop-tauri/src-tauri"]
 exclude = ["vendor/tray-icon"]
@@ -45,6 +46,13 @@ codegen-units = 1
 debug = "line-tables-only"
 strip = "none"
 
+# The GPUI app's release build: the release profile (unwinding kept) built for
+# size. Measured on 3619f0bc4: 51.3 MB at opt-level 3, 33.2 MB at "z", with the
+# same flyout first paint (about 190 ms warm). See apps/desktop-gpui/MIGRATION.md.
+[profile.release-gpui]
+inherits = "release"
+opt-level = "z"
+
 [workspace.lints.clippy]
 allow_attributes_without_reason = "deny"
 let_underscore_must_use = "deny"
@@ -56,3 +64,6 @@ cast_possible_wrap = "deny"
 # legacy layout and cuts tray tooltips at 64 UTF-16 units. See vendor/tray-icon/PATCHED.md.
 [patch.crates-io]
 tray-icon = { path = "vendor/tray-icon" }
+# GPUI's Windows backend with demand-driven frames (no redraw at every vblank
+# while idle). See apps/desktop-gpui/vendor/gpui_platform_windows/PATCHED.md.
+gpui_platform_windows = { path = "apps/desktop-gpui/vendor/gpui_platform_windows" }

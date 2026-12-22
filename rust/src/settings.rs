@@ -54,7 +54,7 @@ mod types;
 pub use api_keys::*;
 pub use config_path::{
     CONFIG_PATH_ENV, apply_config_path_env, config_store_dir, resolve_config_path,
-    settings_file_override,
+    set_settings_file_override, settings_file_override,
 };
 pub use cost_time_zone::*;
 pub use http_server::*;

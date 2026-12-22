@@ -1,0 +1,1 @@
+{"scenarios":[{"name":"menu","query":"window=settings&tab=menu&theme=dark","size":[880,1400],"steps":[{"screenshot":"menu"}]}]}

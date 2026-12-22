@@ -1,0 +1,17 @@
+{
+ "period": "30d",
+ "rows": [
+  {
+   "providerId": "codex",
+   "periodCost": 0
+  },
+  {
+   "providerId": "claude",
+   "periodCost": null
+  },
+  {
+   "providerId": "gemini",
+   "periodCost": null
+  }
+ ]
+}

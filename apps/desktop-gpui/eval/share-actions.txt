@@ -1,0 +1,1 @@
+wheel:10;wait:300;click:762:572;wait:800;click:117:429;wait:400;snap:copied;click:206:429;wait:400;snap:png-notice

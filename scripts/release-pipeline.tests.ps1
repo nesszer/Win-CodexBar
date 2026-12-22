@@ -204,9 +204,43 @@ Assert-True ($builderText -match '(?s)if \(-not \(Get-Command node -ErrorAction 
 # #761: release binaries link the C runtime statically and the verifier rejects dynamic CRT imports.
 Assert-True ($builderText -match [regex]::Escape('-C target-feature=+crt-static')) 'release build links the C runtime statically'
 Assert-True ($builderText -match [regex]::Escape('$env:STATIC_VCRUNTIME = "false"')) 'release build keeps tauri-build from linking the UCRT dynamically'
+Assert-True ($builderText -match [regex]::Escape('$GpuiCargoTargetDir = Join-Path $CacheDir "cargo-target-gpui"')) 'GPUI builds in its own target dir so it runs beside the Tauri build'
+Assert-True ($builderText -match [regex]::Escape('@("build", "-p", "codexbar-desktop-gpui", "--profile", "release-gpui")')) 'GPUI keeps the release-gpui profile'
+Assert-True ($builderText -match [regex]::Escape('@("build", "--manifest-path", "rust\app\Cargo.toml", "--release", "--bin", "codexbar")')) 'CLI keeps its own release build without the Tauri ts feature'
+Assert-True ($builderText.IndexOf('Start-LoggedCargoBuild -Name "gpui"') -ge 0 -and $builderText.IndexOf('Start-LoggedCargoBuild -Name "gpui"') -lt $builderText.IndexOf('-FilePath "cmd.exe"')) 'GPUI and CLI builds start before the Tauri build'
+Assert-True ($builderText -notmatch 'PriorityClass') 'release build never changes the priority the caller set'
+Assert-True ([regex]::Matches($builderText, 'Assert-LoggedCargoBuild \$(gpuiBuild|cliBuild)').Count -eq 2) 'both parallel builds are checked for failure'
 Assert-True ($builderText -match [regex]::Escape('Push-Location -LiteralPath $desktopAppDir')) 'release build runs pnpm from the app folder so Corepack honors packageManager'
 Assert-True ($builderText -match [regex]::Escape('Join-Path $env:LOCALAPPDATA ''Programs\nodejs''')) 'release build finds the per-user Node the prerequisite check accepts'
 Assert-True ($prerequisiteText -match [regex]::Escape('$env:COREPACK_ENABLE_NETWORK = ''0''')) 'AssertOnly keeps Corepack offline'
+$gpuiCargoText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\apps\desktop-gpui\Cargo.toml')
+$gpuiVpkPin = [regex]::Match($gpuiCargoText, 'velopack\s*=\s*"=([^"]+)"').Groups[1].Value
+Assert-True ($gpuiVpkPin -and $ReleaseVpkVersion -eq $gpuiVpkPin) 'release vpk pin matches the velopack crate pin'
+Assert-True ($builderText -match '\[switch\]\$SkipVelopack') 'release build exposes the SkipVelopack switch'
+Assert-True ($builderText -match [regex]::Escape('$buildVelopack = -not ($WarmCacheOnly -or $SkipVelopack)')) 'release build gates Velopack on both skip switches'
+Assert-True ([regex]::Matches($builderText, 'if \(\$buildVelopack\) \{').Count -ge 2) 'both Velopack preflight and pack call are guarded'
+Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$vpk = Get-GlobalVpkPath') 'Velopack preflight runs only when enabled'
+Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$velopackOut = .*?& \$packer -GpuiExe \$gpuiExe -CliExe \$releaseExe -Version \$version') 'Velopack pack call is guarded and binds the GPUI, CLI and version inputs'
+$smokeText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'windows-smoke-install.ps1')
+$issText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\rust\installer\codexbar.iss')
+Assert-True ($builderText -match [regex]::Escape('Compress-Archive -Path $desktopExe, $gpuiExe -DestinationPath $portableZip')) 'portable zip holds both desktop exes'
+Assert-True ($builderText -match [regex]::Escape('@($installerAsset, $portableExe, $portableZip, $cliZip)')) 'portable zip gets a sha256 sidecar'
+# Guards on behaviour this change must not move: the published set and the installer's GPUI entries.
+Assert-True (@(Get-RequiredReleaseAssets '0.48.0').Count -eq 6) 'published asset set stays at six'
+Assert-True ($issText -match [regex]::Escape('{#TargetBinDir}\codexbar-gpui.exe')) 'installer ships the GPUI exe'
+Assert-True ($issText -match [regex]::Escape('{autoprograms}\CodexBar GPUI preview')) 'installer adds the GPUI shortcut'
+Assert-True ($issText -match [regex]::Escape('Filename: "{app}\codexbar-gpui.exe"; Parameters: "menubar"')) 'the GPUI shortcut opens the flyout even when start minimized is on'
+Assert-True ($smokeText -match '-GpuiExe \$gpuiExe') 'smoke verifies the installed GPUI exe'
+Assert-True ($smokeText -match [regex]::Escape('$install.WaitForExit()') -and $smokeText -notmatch '\$installArgs -Wait') 'smoke waits on Setup only, not the app a silent install starts'
+Assert-True ($smokeText -match [regex]::Escape('CodexBar GPUI preview.lnk')) 'smoke checks the GPUI shortcut'
+Assert-True ($smokeText -match [regex]::Escape('$legacyDesktopExe, $gpuiExe, $gpuiShortcut)')) 'smoke checks GPUI removal on uninstall'
+$circleBuildText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-release-build.ps1')
+Assert-True ($circleBuildText -match "'-SkipVelopack'") 'hosted release wrapper skips Velopack until publishing is decided'
+Assert-True ($prerequisiteText -match '(?s)if \(-not \$SkipVelopack\) \{\s+Refresh-PrerequisitePath\s+\$dotnet = ') 'prerequisites skip the .NET SDK and vpk check with -SkipVelopack'
+foreach ($workflowName in @('release.yml', 'signpath-test.yml')) {
+    $workflowText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot "..\.github\workflows\$workflowName")
+    Assert-True ($workflowText -match 'install-release-prerequisites\.ps1 -RepoRoot \. -SkipVelopack') "$workflowName skips vpk provisioning like its build"
+}
 $builderNodeMinimum = [regex]::Match($builderText, '\$minimumNodeVersion\s*=\s*''(v[\d.]+)''').Groups[1].Value
 $prerequisiteNodeMinimum = [regex]::Match($prerequisiteText, '\$nodeFallbackVersion\s*=\s*''(v[\d.]+)''').Groups[1].Value
 Assert-True ($builderNodeMinimum -and $builderNodeMinimum -eq $prerequisiteNodeMinimum) 'release build requires the same minimum Node as the prerequisites'
@@ -269,6 +303,11 @@ Assert-Throws { Get-SentryDebugFilesTarget -Org 'nesszer' -Project '' } 'empty S
 Assert-Throws { Get-SentryDebugFilesTarget } 'missing Sentry values rejected'
 Assert-True ($builderText -notmatch '\$\(\$env:SENTRY_ORG\)\s*/|\$env:SENTRY_ORG\s*/') 'release build never builds the Sentry target inline'
 Assert-SentryBuilderWiring $builderText
+$builderCode = Remove-PowerShellComments $builderText
+Assert-True ($builderCode -match [regex]::Escape('$gpuiPdb = Join-Path $gpuiBinDir "codexbar_desktop_gpui.pdb"')) 'release build uploads the GPUI PDB'
+Assert-True ($builderCode -match [regex]::Escape('Get-Item -LiteralPath $sourceGpuiExe, $gpuiPdb')) 'release build uploads the GPUI exe and its PDB'
+Assert-Equal ([regex]::Matches($builderCode, '"debug-files",\s*"upload",\s*\$sentryTarget\s*,').Count) 2 'release build uploads both Tauri and GPUI debug files'
+Assert-True ($releaseWorkflowText -match [regex]::Escape('CODEXBAR_SENTRY_DSN: ${{ vars.SENTRY_DSN_DESKTOP }}')) 'release workflow passes the Sentry DSN to the build'
 
 # Mutation checks: each mutant keeps the text but comments part of it out, so it must be rejected.
 $sentryGuardLine = '$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }'

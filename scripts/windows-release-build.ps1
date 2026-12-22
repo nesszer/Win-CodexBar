@@ -7,7 +7,8 @@
     Creates or updates a clean managed checkout for the requested Git ref, builds
     the Tauri desktop release binary with pnpm and Cargo caches outside the
     source tree, packages the Inno Setup installer, and emits the same release
-    assets used by GitHub Releases.
+    assets used by GitHub Releases. Separately packs the GPUI preview with
+    Velopack into assets\velopack-<version>.
 
     This is intended for the Windows build server path. It preserves expensive
     build caches between releases without reusing a dirty source checkout.
@@ -32,6 +33,10 @@
     After packaging, run scripts/windows-smoke-install.ps1 against the generated
     installer and uninstall it again.
 
+.PARAMETER SkipVelopack
+    Skip only the GPUI Velopack packaging. The Inno Setup installer, portable
+    executable, CLI ZIP and sidecars are still built.
+
 
 .EXAMPLE
     .\scripts\windows-release-build.ps1 -Ref v0.27.4
@@ -44,7 +49,8 @@ param(
     [string]$WorkRoot = "C:\code\Win-CodexBar-release",
     [switch]$RefreshInstallerDependencies,
     [switch]$WarmCacheOnly,
-    [switch]$SmokeInstall
+    [switch]$SmokeInstall,
+    [switch]$SkipVelopack
 )
 
 Set-StrictMode -Version Latest
@@ -64,6 +70,7 @@ $InstallerDepsDir = Join-Path $CacheDir "installer-deps"
 $AssetsDir = Join-Path $WorkRoot "assets"
 $DesktopCargoTargetDir = Join-Path $CacheDir "cargo-target"
 $CliCargoTargetDir = Join-Path $CacheDir "cargo-target-cli"
+$GpuiCargoTargetDir = Join-Path $CacheDir "cargo-target-gpui"
 
 function Add-PathIfPresent {
     param([AllowNull()][string]$Path)
@@ -128,6 +135,44 @@ function Invoke-Native {
     }
     if ($nativeExitCode -ne 0) {
         throw "$FilePath exited with code $nativeExitCode"
+    }
+}
+
+function Start-LoggedCargoBuild {
+    param([string]$Name, [string]$CargoPath, [string[]]$ArgumentList,
+          [string]$TargetDir, [string]$WorkingDirectory, [string]$LogDir)
+    # PS 5.1 Start-Process joins arguments with spaces and does not quote them.
+    foreach ($arg in $ArgumentList) { if ($arg -match '\s') { throw "Cargo argument has a space: $arg" } }
+    $log = Join-Path $LogDir "$Name-build.log"
+    $errLog = Join-Path $LogDir "$Name-build.err.log"
+    $previousTargetDir = $env:CARGO_TARGET_DIR
+    try {
+        $env:CARGO_TARGET_DIR = $TargetDir
+        $process = Start-Process -FilePath $CargoPath -ArgumentList $ArgumentList `
+            -WorkingDirectory $WorkingDirectory -NoNewWindow -PassThru `
+            -RedirectStandardOutput $log -RedirectStandardError $errLog
+    } finally {
+        $env:CARGO_TARGET_DIR = $previousTargetDir
+    }
+    $null = $process.Handle  # keeps ExitCode readable after the process exits
+    Write-Host "Started $Name build (PID $($process.Id)), target $TargetDir. Logs: $log and $errLog"
+    return [pscustomobject]@{ Name = $Name; Process = $process; Log = $log; ErrLog = $errLog }
+}
+
+function Assert-LoggedCargoBuild {
+    param($Build)
+    $Build.Process.WaitForExit()
+    $Build.Process.Refresh()
+    $code = $Build.Process.ExitCode
+    $minutes = '?'
+    try { $minutes = [math]::Round(($Build.Process.ExitTime - $Build.Process.StartTime).TotalMinutes, 1) } catch { }
+    Write-Host "$($Build.Name) build finished in $minutes min (exit code $code)"
+    if ($null -eq $code -or $code -ne 0) {
+        Write-Host "$($Build.Name) build failed. Last 200 stdout lines:"
+        if (Test-Path $Build.Log) { Get-Content $Build.Log -Tail 200 }
+        Write-Host "Last 200 stderr lines:"
+        if (Test-Path $Build.ErrLog) { Get-Content $Build.ErrLog -Tail 200 }
+        throw "$($Build.Name) build exited with code $code"
     }
 }
 
@@ -214,6 +259,24 @@ function Get-ObjdumpImportsWebView2Loader {
     return [bool]($output | Select-String -Pattern "DLL Name: WebView2Loader.dll" -Quiet)
 }
 
+. (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
+$buildVelopack = -not ($WarmCacheOnly -or $SkipVelopack)
+if ($buildVelopack) {
+    $vpk = Get-GlobalVpkPath
+    if (-not $vpk -or -not (Test-Path -LiteralPath $vpk -PathType Leaf)) {
+        throw "vpk missing. With .NET SDK 8 or newer, run: dotnet tool install -g vpk --version $ReleaseVpkVersion"
+    }
+    # Resolve dotnet.exe as an Application; the global tool listing needs it.
+    $dotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue
+    if (-not $dotnet) {
+        throw "dotnet.exe not found. With .NET SDK 8 or newer, run scripts\install-release-prerequisites.ps1."
+    }
+    $installedVpkVersion = Get-GlobalVpkVersion $dotnet.Source
+    if ($installedVpkVersion -ne $ReleaseVpkVersion) {
+        $foundVpkVersion = if ($installedVpkVersion) { $installedVpkVersion } else { 'none' }
+        throw "vpk $foundVpkVersion is installed; expected $ReleaseVpkVersion. Run: dotnet tool update -g vpk --version $ReleaseVpkVersion --allow-downgrade"
+    }
+}
 $git = Require-Command "git"
 $rustupBinCandidates = @()
 if ($env:CARGO_HOME) {
@@ -269,7 +332,6 @@ $env:Path = "$rustupBinDir;$env:Path"
 $cargo = Get-Command cargo -ErrorAction Stop
 $rustcCmd = Get-Command rustc -ErrorAction Stop
 $pnpm = Require-Command "pnpm"
-. (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
 # Check the Sentry PDB upload target before the long build, not after it.
 $sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }
 # Same floor as install-release-prerequisites.ps1 ($nodeFallbackVersion).
@@ -283,7 +345,7 @@ Write-Host "Rustup command: $($rustup.Source)"
 Write-Host "Cargo command: $($cargo.Source)"
 Write-Host "Rustc command: $($rustcCmd.Source)"
 
-New-Item -ItemType Directory -Force $WorkRoot, $CacheDir, $DesktopCargoTargetDir, $CliCargoTargetDir, $PnpmStoreDir, $InstallerDepsDir, $AssetsDir | Out-Null
+New-Item -ItemType Directory -Force $WorkRoot, $CacheDir, $DesktopCargoTargetDir, $CliCargoTargetDir, $GpuiCargoTargetDir, $PnpmStoreDir, $InstallerDepsDir, $AssetsDir | Out-Null
 
 if (-not (Test-Path (Join-Path $SourceDir ".git"))) {
     if (Test-Path $SourceDir) {
@@ -330,6 +392,7 @@ try {
     Write-Host "Building Win-CodexBar $version from $commit"
     Write-Host "Source: $SourceDir"
     Write-Host "Cargo target cache: $DesktopCargoTargetDir"
+    Write-Host "GPUI Cargo target cache: $GpuiCargoTargetDir"
     Write-Host "pnpm store cache: $PnpmStoreDir"
 
     # Corepack picks the pnpm version from the package.json above the working
@@ -363,6 +426,13 @@ try {
         Pop-Location
     }
 
+    Write-Host "Starting GPUI and CLI builds alongside the Tauri build"
+    $gpuiBuild = Start-LoggedCargoBuild -Name "gpui" -CargoPath $cargo.Source `
+        -ArgumentList @("build", "-p", "codexbar-desktop-gpui", "--profile", "release-gpui") `
+        -TargetDir $GpuiCargoTargetDir -WorkingDirectory $SourceDir -LogDir $AssetsDir
+    $cliBuild = Start-LoggedCargoBuild -Name "cli" -CargoPath $cargo.Source `
+        -ArgumentList @("build", "--manifest-path", "rust\app\Cargo.toml", "--release", "--bin", "codexbar") `
+        -TargetDir $CliCargoTargetDir -WorkingDirectory $SourceDir -LogDir $AssetsDir
     $tauriBuildLog = Join-Path $AssetsDir "tauri-build.log"
     $tauriBuildErrLog = Join-Path $AssetsDir "tauri-build.err.log"
     Write-Host "Running Tauri build. Logs: $tauriBuildLog and $tauriBuildErrLog"
@@ -392,10 +462,14 @@ try {
         -PassThru `
         -RedirectStandardOutput $tauriBuildLog `
         -RedirectStandardError $tauriBuildErrLog
-    while (-not $process.HasExited) {
+    $parallelProcesses = @($process, $gpuiBuild.Process, $cliBuild.Process)
+    while (@($parallelProcesses | Where-Object { -not $_.HasExited }).Count -gt 0) {
         Start-Sleep -Seconds 30
-        Write-Host "Tauri build still running..."
-        $process.Refresh()
+        $running = @()
+        if (-not $process.HasExited) { $running += "tauri" }
+        if (-not $gpuiBuild.Process.HasExited) { $running += "gpui" }
+        if (-not $cliBuild.Process.HasExited) { $running += "cli" }
+        Write-Host "Builds still running: $($running -join ', ')"
     }
     $process.WaitForExit()
     $process.Refresh()
@@ -473,16 +547,40 @@ try {
         throw "codexbar.exe imports WebView2Loader.dll, but release builds are expected to statically link the loader."
     }
 
-    $env:CARGO_TARGET_DIR = $CliCargoTargetDir
-    Write-Host "Building CLI binary"
+    Assert-LoggedCargoBuild $gpuiBuild
+    $gpuiBinDir = if ($env:CARGO_BUILD_TARGET) {
+        Join-Path $GpuiCargoTargetDir "$($env:CARGO_BUILD_TARGET)\release-gpui"
+    } else {
+        Join-Path $GpuiCargoTargetDir "release-gpui"
+    }
+    $sourceGpuiExe = Join-Path $gpuiBinDir "codexbar-desktop-gpui.exe"
+    if (-not (Test-Path $sourceGpuiExe)) {
+        throw "Missing expected GPUI binary: $sourceGpuiExe"
+    }
+    $gpuiExe = Join-Path $releaseBinDir "codexbar-gpui.exe"
+    Copy-Item $sourceGpuiExe $gpuiExe -Force
+
+    if ($env:SENTRY_AUTH_TOKEN) {
+        $gpuiPdb = Join-Path $gpuiBinDir "codexbar_desktop_gpui.pdb"
+        if (-not (Test-Path $gpuiPdb)) {
+            throw "Missing $gpuiPdb; the release build must keep debug info for Sentry."
+        }
+        $gpuiSymbolFiles = @(Get-Item -LiteralPath $sourceGpuiExe, $gpuiPdb)
+        Write-Host "Uploading $($gpuiSymbolFiles.Count) debug files to Sentry project $sentryTarget"
+        Push-Location -LiteralPath $desktopAppDir
+        try {
+            Invoke-Native $pnpm.Source (@(
+                "exec", "sentry-cli", "debug-files", "upload",
+                $sentryTarget,
+                "--wait"
+            ) + @($gpuiSymbolFiles.FullName))
+        } finally {
+            Pop-Location
+        }
+    }
+
     Write-Host "CLI Cargo target cache: $CliCargoTargetDir"
-    Invoke-Native $cargo.Source @(
-        "build",
-        "--manifest-path", "rust\app\Cargo.toml",
-        "--release",
-        "--bin", "codexbar"
-    )
-    $env:CARGO_TARGET_DIR = $DesktopCargoTargetDir
+    Assert-LoggedCargoBuild $cliBuild
 
     $cliBinDir = if ($env:CARGO_BUILD_TARGET) {
         Join-Path $CliCargoTargetDir "$($env:CARGO_BUILD_TARGET)\release"
@@ -503,6 +601,7 @@ try {
         -DesktopExe $desktopExe `
         -CliExe $releaseExe `
         -LegacyDesktopExe $legacyDesktopExe `
+        -GpuiExe $gpuiExe `
         -CheckCliStdout
 
     if ($WarmCacheOnly) {
@@ -547,7 +646,7 @@ try {
     $installerAsset = Join-Path $AssetsDir "CodexBar-$version-Setup.exe"
     $cliZip = Join-Path $AssetsDir "CodexBarCLI-v$version-windows-x64.zip"
 
-    foreach ($path in @($desktopExe, $releaseExe, $installer)) {
+    foreach ($path in @($desktopExe, $gpuiExe, $releaseExe, $installer)) {
         if (-not (Test-Path $path)) {
             throw "Missing expected asset: $path"
         }
@@ -563,7 +662,21 @@ try {
     if (-not (Test-Path -LiteralPath $extractedCli -PathType Leaf)) { throw "CLI zip missing codexbar-cli.exe entry: $cliZip" }
     if ((Get-FileHash -LiteralPath $extractedCli -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $releaseExe -Algorithm SHA256).Hash) { throw "CLI zip entry hash mismatch: $cliZip" }
 
-    foreach ($asset in @($installerAsset, $portableExe, $cliZip)) {
+    $portableZip = Join-Path $AssetsDir "CodexBar-$version-portable.zip"
+    Compress-Archive -Path $desktopExe, $gpuiExe -DestinationPath $portableZip -Force
+    $portableVerifyDir = Join-Path ([IO.Path]::GetTempPath()) ("codexbar-portable-zip-verify-" + [guid]::NewGuid().ToString('N'))
+    try {
+        Expand-Archive -LiteralPath $portableZip -DestinationPath $portableVerifyDir -Force
+        foreach ($exe in @($desktopExe, $gpuiExe)) {
+            $entry = Join-Path $portableVerifyDir (Split-Path $exe -Leaf)
+            if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { throw "Portable zip missing $(Split-Path $exe -Leaf): $portableZip" }
+            if ((Get-FileHash -LiteralPath $entry -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash) { throw "Portable zip entry hash mismatch: $entry" }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $portableVerifyDir) { Remove-Item -LiteralPath $portableVerifyDir -Recurse -Force }
+    }
+
+    foreach ($asset in @($installerAsset, $portableExe, $portableZip, $cliZip)) {
         $fileName = Split-Path $asset -Leaf
         $hash = (Get-FileHash -Algorithm SHA256 $asset).Hash.ToLower()
         "$hash  $fileName" | Set-Content -Encoding ascii "$asset.sha256"
@@ -580,6 +693,17 @@ try {
         }
     }
 
+    if ($buildVelopack) {
+        $velopackOut = Join-Path $AssetsDir "velopack-$version"
+        $packer = Join-Path $SourceDir 'scripts\velopack-pack.ps1'
+        # vpk refuses to repack a version already in its output folder.
+        if (Test-Path -LiteralPath $velopackOut) {
+            Remove-Item -LiteralPath $velopackOut -Recurse -Force
+        }
+        Write-Host "Packaging GPUI with Velopack: $velopackOut"
+        & $packer -GpuiExe $gpuiExe -CliExe $releaseExe -Version $version `
+            -OutDir $velopackOut -Vpk $vpk
+    }
 
     Write-Host ""
     Write-Host "Release assets:"

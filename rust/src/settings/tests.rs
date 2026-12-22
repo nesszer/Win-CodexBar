@@ -2162,3 +2162,19 @@ fn spend_activity_view_mode_normalizes_unknown_values_to_daily() {
     .expect("parse");
     assert_eq!(loaded.spend_activity_view_mode, "daily");
 }
+
+#[test]
+fn declared_cookie_sources_keep_the_previous_defaults() {
+    use crate::core::ProviderId;
+    let settings = Settings::default();
+    for (id, expected) in [
+        (ProviderId::Alibaba, "manual"),
+        (ProviderId::AlibabaTokenPlan, "manual"),
+        (ProviderId::Kimi, "auto"),
+        (ProviderId::KimiK2, "manual"),
+        (ProviderId::MiniMax, "manual"),
+        (ProviderId::Amp, "manual"),
+    ] {
+        assert_eq!(settings.cookie_source(id), expected, "{id:?}");
+    }
+}

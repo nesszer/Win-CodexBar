@@ -8,4 +8,5 @@
 
 use codexbar_base::*;
 
+pub mod local_usage_summary;
 pub mod providers;
