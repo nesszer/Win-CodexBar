@@ -7,7 +7,7 @@ use codexbar::agent_sessions::{
 };
 use codexbar::locale::{LocaleKey, current_language, get_text};
 use codexbar::settings::Settings;
-use gpui::{Context, FontWeight, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{Context, FontWeight, Role, SharedString, Window, div, prelude::*, px, rgb};
 
 const PAD_Y: f32 = 10.0;
 const GAP: f32 = 6.0;
@@ -154,6 +154,13 @@ impl Render for AgentSessions {
                             group.child(
                                 div()
                                     .id(format!("agent-session-{h}-{i}"))
+                                    .role(Role::Button)
+                                    .aria_label(SharedString::from(format!(
+                                        "{}, {}, {}",
+                                        text(provider_label_key(session)),
+                                        session_name(session),
+                                        state_label(session.state)
+                                    )))
                                     .w_full()
                                     .flex()
                                     .items_center()

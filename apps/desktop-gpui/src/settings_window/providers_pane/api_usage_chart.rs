@@ -194,6 +194,8 @@ impl SettingsView {
             bars = bars.child(
                 div()
                     .id(("openai-day", day_index))
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(utc_date(start)))
                     .flex_1()
                     .h_full()
                     .flex()

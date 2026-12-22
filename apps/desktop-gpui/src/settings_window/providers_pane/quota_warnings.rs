@@ -224,12 +224,18 @@ impl SettingsView {
                             move |this, text, cx| set_threshold(this, id, window, part, &text, cx),
                             cx,
                         );
+                        let lang = self.lang();
                         // Step button: moves the box by dir points, saves, and updates the box text.
                         let stepper = |dir: f64, glyph: &'static str, cx: &mut Context<Self>| {
                             let key = key.clone();
                             div()
                                 .id(SharedString::from(format!(
                                     "quota-step-{cli}-{name}-{part}-{glyph}"
+                                )))
+                                .role(Role::Button)
+                                .aria_label(SharedString::from(format!(
+                                    "{} {glyph}1%",
+                                    get_text(lang, label)
                                 )))
                                 .w(px(22.0))
                                 .h(px(22.0))

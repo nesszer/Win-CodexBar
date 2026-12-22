@@ -345,10 +345,15 @@ impl SettingsView {
 
     /// Apply: one validation and save path for the whole draft, as in Tauri.
     pub(crate) fn advanced_http_apply(&mut self, cx: &mut Context<Self>) {
+        self.advanced_http_save(false, cx);
+    }
+
+    /// Only `overwrite` replaces a file that couldn't be read. Pressing Apply again just asks again.
+    fn advanced_http_save(&mut self, overwrite: bool, cx: &mut Context<Self>) {
         let candidate = self.advanced.http.candidate(cx);
         let http = &mut self.advanced.http;
         http.notice = None;
-        if http.load_failed && !http.confirm_overwrite {
+        if http.load_failed && !overwrite {
             http.confirm_overwrite = true;
             cx.notify();
             return;
@@ -380,8 +385,7 @@ impl SettingsView {
 
     /// Overwrite in the corrupt-file row: the user has confirmed, so Apply saves.
     pub(crate) fn advanced_http_overwrite(&mut self, cx: &mut Context<Self>) {
-        self.advanced.http.confirm_overwrite = true;
-        self.advanced_http_apply(cx);
+        self.advanced_http_save(true, cx);
     }
 
     pub(crate) fn advanced_http_cancel_overwrite(&mut self, cx: &mut Context<Self>) {

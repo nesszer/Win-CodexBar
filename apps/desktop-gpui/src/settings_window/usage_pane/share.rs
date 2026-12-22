@@ -322,6 +322,8 @@ impl SettingsView {
         Some(
             div()
                 .id("share-sheet")
+                .role(Role::Button)
+                .aria_label(self.t(K::ActionClose))
                 .absolute()
                 .inset_0()
                 .occlude()
