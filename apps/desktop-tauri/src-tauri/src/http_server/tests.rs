@@ -370,6 +370,7 @@ fn a_file_that_breaks_after_startup_is_replaced_only_on_request() {
             changed
         );
         controller.shutdown();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     });
 }
 

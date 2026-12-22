@@ -192,7 +192,8 @@ export function createProofRouter(
       return { ...httpServer, status: { state: "invalid", code: "invalidToken" } };
     }
     if (httpServerFileBroken && !overwrite) {
-      return { ...httpServer, status: { state: "loadFailed" } };
+      httpServer = { ...httpServer, status: { state: "loadFailed" } };
+      return httpServer;
     }
     httpServerFileBroken = false;
     const host = config.host.trim() === "localhost" ? "127.0.0.1" : config.host.trim();
