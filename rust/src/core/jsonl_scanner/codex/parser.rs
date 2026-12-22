@@ -857,6 +857,18 @@ impl CodexParserState {
             Some("session_meta") => {
                 if let Some(ledger) = self.request_ledger.as_mut() {
                     ledger.observe_session_meta(&obj);
+                    // A paginated file can start with a nonzero counter even
+                    // without a billing parent. Seed only its first delta.
+                    let payload = &obj["payload"];
+                    let continuation = payload["history_mode"] == "paginated"
+                        && payload["thread_source"] == "user"
+                        && payload["history_base"]["thread_id"].is_string()
+                        && payload.get("forked_from_id").is_none();
+                    if self.previous_totals.is_none()
+                        && (super::paginated_guardian(payload) || continuation)
+                    {
+                        ledger.pending_paginated_opening = true;
+                    }
                 }
                 true
             }
@@ -975,6 +987,9 @@ impl CodexParserState {
             .or(current_turn)
             .or(ledger.turn_id())
             .map(str::to_string);
+        if total.is_some() && last.is_none() {
+            ledger.pending_paginated_opening = false;
+        }
         let usage = last.unwrap_or(CodexTotals {
             input,
             cached,
@@ -1164,14 +1179,18 @@ impl CodexParserState {
         total: CodexTotals,
         last: CodexTotals,
     ) {
-        if !self.paginated_continuation || self.paginated_baseline_checked {
+        let pending_opening = self
+            .request_ledger
+            .as_ref()
+            .is_some_and(|ledger| ledger.pending_paginated_opening);
+        if !(self.paginated_continuation || pending_opening) || self.paginated_baseline_checked {
             return;
         }
         self.paginated_baseline_checked = true;
-        let Some(current_inherited) = self.fork_baseline.clone() else {
-            return;
-        };
         if total.input < last.input || total.cached < last.cached || total.output < last.output {
+            if let Some(ledger) = self.request_ledger.as_mut() {
+                ledger.pending_paginated_opening = false;
+            }
             return;
         }
         let local_inherited = CodexTotals {
@@ -1179,6 +1198,15 @@ impl CodexParserState {
             cached: total.cached.saturating_sub(last.cached),
             output: total.output.saturating_sub(last.output),
             reasoning: subtract_optional(total.reasoning, last.reasoning),
+        };
+        let Some(current_inherited) = self.fork_baseline.clone() else {
+            // Standard mode retains the typed request ledger. Never replace
+            // a counter already observed on an earlier row or resumed scan.
+            if self.previous_totals.is_none() {
+                self.totals_watermark = Some(local_inherited.clone());
+                self.previous_totals = Some(local_inherited);
+            }
+            return;
         };
         let has_positive_usage =
             local_inherited.input > 0 || local_inherited.cached > 0 || local_inherited.output > 0;

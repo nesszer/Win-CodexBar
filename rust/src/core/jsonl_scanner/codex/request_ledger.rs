@@ -55,6 +55,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// legacy rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexRequestLedgerState {
+    /// A paginated opening total includes history owned by an earlier file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) pending_paginated_opening: bool,
     /// Thread identity from the first `session_meta` row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thread_id: Option<String>,
@@ -241,7 +244,10 @@ impl CodexRequestLedgerState {
             snapshot: mirror_key(turn, usage, total, Some(timestamp)),
             adjacent: adjacent_keys(turn, usage, total, timestamp),
         };
-        let covers = counts && total.is_some();
+        // A seeded opening delta represents only the last request. Match its
+        // twin normally, but never retract the whole preceding typed batch.
+        let opening = total.is_some() && std::mem::take(&mut self.pending_paginated_opening);
+        let covers = counts && total.is_some() && !opening;
         let exact = self.mirrored.contains(&observation.snapshot);
         match self.pending.take() {
             Some(PendingTwin::Typed {
