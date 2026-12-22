@@ -883,7 +883,16 @@ pub async fn update_settings(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     });
     if shortcut_guard.is_some() {
-        patch.validate_shortcut_change(&app, &Settings::load().global_shortcut)?;
+        // `Settings::load` can write the file and the Run key, so only read here.
+        let saved = Settings::load_from_path(Settings::settings_path().as_deref());
+        if saved.load_state.is_unreadable_file() {
+            return Err(
+                "settings.json could not be read, so the shortcut was not changed. \
+                 Repair or move the file, then try again."
+                    .to_string(),
+            );
+        }
+        patch.validate_shortcut_change(&app, &saved.global_shortcut)?;
     }
 
     let write_guard = Settings::lock_writes();
