@@ -948,10 +948,11 @@ mod tests {
     }
 
     #[test]
-    fn only_deepseek_is_balance_only() {
+    fn only_deepseek_and_bf16_are_balance_only() {
         assert!(ProviderId::DeepSeek.is_balance_only());
+        assert!(ProviderId::Bf16.is_balance_only());
         for &id in ProviderId::all() {
-            if id != ProviderId::DeepSeek {
+            if id != ProviderId::DeepSeek && id != ProviderId::Bf16 {
                 assert!(!id.is_balance_only(), "{id:?}");
             }
         }

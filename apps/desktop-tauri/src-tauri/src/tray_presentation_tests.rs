@@ -1808,6 +1808,50 @@ fn balance_only_deepseek_icon_is_a_neutral_dash_not_a_meter() {
 }
 
 #[test]
+fn balance_only_bf16_icon_is_a_neutral_dash_and_preserves_balance_text() {
+    let mut bf16 = fake_snapshot("bf16", "bf16.ai", 0.0);
+    bf16.primary.is_informational = true;
+    bf16.primary.hidden_on_card = true;
+    bf16.primary.description_is_detail = true;
+    bf16.primary.reset_description = Some("$24.50".to_string());
+    bf16.display_details = vec![balance_detail("balance", "$24.50")];
+
+    assert_eq!(balance_only_status_text(&bf16).as_deref(), Some("$24.50"));
+    assert!(uses_neutral_balance_glyph(&bf16));
+
+    let snapshots = vec![bf16];
+    let mut settings = Settings {
+        tray_icon_mode: TrayIconMode::PerProvider,
+        show_as_used: false,
+        ..Settings::default()
+    };
+
+    settings.menu_bar_icon_style = codexbar::settings::MenuBarIconStyle::Percent;
+    let percent_plan = TrayPresentationPlan::resolve(&settings, &snapshots, None);
+    assert_eq!(
+        percent_plan.status_labels(Language::English),
+        vec![("bf16".to_string(), "bf16.ai $24.50".to_string())]
+    );
+    let (percent_icon, _, _) = percent_plan.render_icon();
+    assert_eq!(
+        percent_icon,
+        codexbar::tray::render_percent_icon_rgba(codexbar::tray::UNKNOWN_PERCENT, false).0
+    );
+    assert_ne!(
+        percent_icon,
+        codexbar::tray::render_percent_icon_rgba(0.0, false).0,
+        "a prepaid balance must not draw 0%"
+    );
+
+    settings.menu_bar_icon_style = codexbar::settings::MenuBarIconStyle::Bars;
+    let (bar_icon, _, _) = TrayPresentationPlan::resolve(&settings, &snapshots, None).render_icon();
+    assert_eq!(
+        bar_icon,
+        codexbar::tray::render_bar_icon_rgba(codexbar::tray::UNKNOWN_PERCENT, None, false).0
+    );
+}
+
+#[test]
 fn lithosai_status_row_reads_its_prepaid_balance() {
     // Upstream #4240: the tray shows the bare balance, not the
     // "Balance: $2.57" headline, for zero, debt and sub-cent amounts too.

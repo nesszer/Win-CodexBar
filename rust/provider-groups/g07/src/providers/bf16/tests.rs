@@ -93,6 +93,7 @@ fn metadata_matches_provider_spec() {
     assert_eq!(ProviderId::Bf16.cookie_domain(), None);
     assert_eq!(ProviderId::from_cli_name("bf16"), Some(ProviderId::Bf16));
     assert_eq!(ProviderId::from_cli_name("bf16.ai"), Some(ProviderId::Bf16));
+    assert!(ProviderId::Bf16.is_balance_only());
     assert_eq!(ProviderId::Bf16.balance_display_detail_ids(), &["balance"]);
 }
 

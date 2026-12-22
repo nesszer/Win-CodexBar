@@ -923,6 +923,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     .parse_aliases(&["google developer program"]),
     spec(P::Bf16, "bf16", "bf16.ai", "#F7D147")
         .labels("Balance", "Balance")
+        .balance_only()
         .dashboard("https://bf16.ai/dashboard/credits")
         .balance_details(&["balance"])
         .parse_aliases(&["bf16.ai"]),
