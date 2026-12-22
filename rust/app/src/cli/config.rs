@@ -104,6 +104,16 @@ pub enum ConfigCommand {
         #[command(flatten)]
         output: ConfigOutputArgs,
     },
+    /// Set a provider's cookie source (auto or manual)
+    SetCookieSource {
+        #[command(flatten)]
+        target: ConfigProviderArg,
+        /// Cookie source: auto or manual
+        #[arg(long)]
+        source: String,
+        #[command(flatten)]
+        output: ConfigOutputArgs,
+    },
     /// Remove a provider's stored API key and/or manual cookie (both by default)
     ClearCredential {
         #[command(flatten)]
@@ -263,6 +273,11 @@ pub async fn run(args: ConfigArgs) -> anyhow::Result<()> {
             no_enable,
             output,
         } => set_cookie(target.name(), cookie.as_deref(), stdin, !no_enable, output),
+        ConfigCommand::SetCookieSource {
+            target,
+            source,
+            output,
+        } => set_cookie_source(target.name(), &source, output),
         ConfigCommand::ClearCredential {
             target,
             api_key,
@@ -1067,6 +1082,57 @@ fn set_cookie(
     println!(
         "Config: stored manual cookie for {}{suffix}",
         id.display_name()
+    );
+    Ok(())
+}
+
+/// `config set-cookie-source` JSON result.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigSetCookieSourceResult {
+    provider: String,
+    cookie_source: String,
+    config_path: Option<String>,
+}
+
+/// Validate `set-cookie-source` arguments without reading settings, so
+/// argument errors surface before the config file is touched.
+fn config_cookie_source_selection(
+    raw_provider: &str,
+    raw_source: &str,
+) -> anyhow::Result<(ProviderId, &'static str)> {
+    let id = config_cookie_provider(raw_provider)?;
+    let source = match raw_source.trim() {
+        "auto" => "auto",
+        "manual" => "manual",
+        other => {
+            anyhow::bail!("Unknown cookie source '{other}'. Use --source auto|manual.");
+        }
+    };
+    Ok((id, source))
+}
+
+/// Store a provider's cookie source without touching its stored cookie or
+/// enablement.
+fn set_cookie_source(provider: &str, source: &str, output: ConfigOutputArgs) -> anyhow::Result<()> {
+    let (id, source) = config_cookie_source_selection(provider, source)?;
+    let mut settings = Settings::load();
+    if settings.load_state.is_unreadable_file() {
+        anyhow::bail!("settings.json could not be read; nothing was changed.");
+    }
+    settings.set_cookie_source(id, source);
+    settings.save()?;
+    if output.is_json() {
+        return output.print_json(&ConfigSetCookieSourceResult {
+            provider: id.cli_name().to_string(),
+            cookie_source: source.to_string(),
+            config_path: Settings::settings_path().map(|path| path.display().to_string()),
+        });
+    }
+    println!(
+        "Config: {} cookie source set to {}",
+        id.display_name(),
+        source
     );
     Ok(())
 }
