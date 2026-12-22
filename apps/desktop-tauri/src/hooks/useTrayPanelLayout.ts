@@ -12,6 +12,8 @@ import {
   type TrayAutoFitState,
 } from "../lib/traySizing";
 import { TRAY_PANEL_WIDTH_DEFAULT, fitTrayWidthToWorkArea } from "../lib/trayScale";
+import { useTauriEvent } from "./useTauriEvent";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 const TRAY_MAX_MEASURE_HEIGHT = 920;
 const TRAY_OVERVIEW_MIN_HEIGHT = 200;
@@ -102,6 +104,10 @@ export function useTrayPanelLayout({
   useEffect(() => {
     requestLayout();
   }, [layoutKey, requestLayout]);
+
+  // The shell can reopen the panel on another monitor with the same content
+  // and scale; measure again so the height cap follows that work area.
+  useTauriEvent(EVENTS.TRAY_PANEL_SHOWN, requestLayout, [requestLayout]);
 
   useEffect(() => {
     let active = true;

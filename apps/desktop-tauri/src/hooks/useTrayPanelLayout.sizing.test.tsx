@@ -16,6 +16,14 @@ import type { TrayPanelLayoutOptions } from "./useTrayPanelLayout";
 // so each nudge waits for its own marker value.
 const SCALE = 1.25;
 
+const eventListeners = vi.hoisted(() => new Map<string, () => void>());
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, handler: () => void) => {
+    eventListeners.set(name, handler);
+    return () => eventListeners.delete(name);
+  }),
+}));
+
 const tauriMocks = vi.hoisted(() => ({
   getWorkAreaRect: vi
     .fn()
@@ -116,6 +124,7 @@ describe("useTrayPanelLayout sizing", () => {
     feedbackObserverCallbacks = 0;
     nativeScale = SCALE;
     scaleListeners.clear();
+    eventListeners.clear();
     tauriMocks.getWorkAreaRect.mockResolvedValue({ x: 0, y: 0, width: 1280, height: 900 });
     windowMocks.onScaleChanged.mockImplementation(async (handler) => {
       scaleListeners.add(handler);
@@ -452,6 +461,24 @@ describe("useTrayPanelLayout sizing", () => {
       timeout: 3000,
     });
     expect(lastResize()).toEqual({ width: 310, height: 848 });
+  });
+
+  it("refits the height cap when the panel is shown on a taller monitor", async () => {
+    tauriMocks.getWorkAreaRect.mockResolvedValue({ x: 0, y: 0, width: 1920, height: 1080 });
+    setScrollHeight(1_200);
+    const { result } = renderHook(() => useTrayPanelLayout(hookProps()));
+    await waitFor(() => expect(surface.style.maxHeight).toBe("848px"), {
+      timeout: 3000,
+    });
+    // Same scale, same content: only the monitor under the panel changes.
+    tauriMocks.getWorkAreaRect.mockResolvedValue({ x: 0, y: 0, width: 2560, height: 1440 });
+    await waitFor(() => expect(eventListeners.has("tray-panel-shown")).toBe(true));
+    act(() => eventListeners.get("tray-panel-shown")!());
+    await waitFor(() => expect(surface.style.maxHeight).toBe("920px"), {
+      timeout: 3000,
+    });
+    expect(lastResize()).toEqual({ width: 310, height: 920 });
+    expect(result.current.layoutReady).toBe(true);
   });
 
   it("lets the dense overview minimum yield to a short screen", async () => {
