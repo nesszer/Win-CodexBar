@@ -169,33 +169,11 @@ impl ProviderId {
 
     /// Help text for one cookie source of this provider, if it has any.
     pub fn cookie_source_help_key(self, value: &str) -> Option<crate::locale::LocaleKey> {
-        use crate::locale::LocaleKey as K;
-        let key = match (self, value) {
-            (Self::Codex, "auto") => K::ProviderCodexAutoImportHelp,
-            (Self::Codex, "manual") => K::CookieHelpCodexManual,
-            (Self::Codex, "off") => K::CookieHelpCodexOff,
-            (Self::Claude, "auto" | "manual") => K::ProviderClaudeCookiesHelp,
-            (Self::Cursor, "auto") => K::ProviderCursorCookieSourceHelp,
-            (Self::Cursor, "manual") => K::CookieHelpCursorManual,
-            (Self::Grok, "auto") => K::CookieHelpGrokAuto,
-            (Self::Grok, "manual") => K::CookieHelpGrokManual,
-            (Self::Grok, "off") => K::CookieHelpGrokOff,
-            (Self::OpenCode, "auto") => K::CookieHelpOpenCodeAuto,
-            (Self::OpenCode, "manual") => K::CookieHelpOpenCodeManual,
-            (Self::Factory, "auto") => K::CookieHelpFactoryAuto,
-            (Self::Factory, "manual") => K::CookieHelpFactoryManual,
-            (Self::Alibaba | Self::AlibabaTokenPlan, "auto") => K::CookieHelpAlibabaAuto,
-            (Self::Alibaba | Self::AlibabaTokenPlan, "manual") => K::CookieHelpAlibabaManual,
-            (Self::Kimi | Self::KimiK2, "auto") => K::CookieHelpAutoBrowserCookies,
-            (Self::Kimi | Self::KimiK2, "manual") => K::CookieHelpKimiManual,
-            (Self::Kimi | Self::KimiK2, "off") => K::CookieHelpKimiOff,
-            (Self::MiniMax, "auto") => K::CookieHelpMiniMaxAuto,
-            (Self::MiniMax, "manual") => K::CookieHelpMiniMaxManual,
-            (Self::Amp, "auto") => K::CookieHelpAutoBrowserCookies,
-            (Self::Amp, "manual") => K::CookieHelpAmpManual,
-            _ => return None,
-        };
-        Some(key)
+        self.spec()
+            .cookie_source_help
+            .iter()
+            .find(|(source, _)| *source == value)
+            .map(|(_, key)| *key)
     }
 
     /// Static metadata for this provider.
