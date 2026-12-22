@@ -2142,4 +2142,3 @@ function claudeAccountUsageEntry(usedPercent: number) {
 function claudeProviderAccountUsage(accounts: Record<string, ReturnType<typeof claudeAccountUsageEntry>>) {
   return { providerId: "claude", accounts };
 }
-
