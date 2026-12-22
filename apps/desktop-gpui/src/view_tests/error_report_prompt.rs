@@ -12,6 +12,17 @@ use crate::{FlyoutMode, FocusNextControl, Panel};
 const DSN: &str = "https://public@example.invalid/1";
 const CARD: &str = "error-report-prompt";
 
+/// Puts the shared settings back when a test ends, also after a failed assert.
+struct Restore(Settings);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        if let Err(e) = self.0.save_with_error_reporting_choice() {
+            eprintln!("restore settings: {e:#}");
+        }
+    }
+}
+
 fn save_answer(enabled: bool, prompted: bool) {
     let mut s = Settings::load();
     s.error_reporting_enabled = enabled;
@@ -55,6 +66,7 @@ fn press(cx: &mut VisualTestContext, key: &'static str) {
 fn asks_only_in_a_build_with_a_dsn() {
     let _guard = super::save_lock();
     super::test_cx();
+    let _restore = Restore(Settings::load());
     save_answer(false, false);
     for (dsn, shown) in [(None, false), (Some("  "), false), (Some(DSN), true)] {
         let (_, mut cx) = open_flyout(dsn);
@@ -66,22 +78,23 @@ fn asks_only_in_a_build_with_a_dsn() {
 fn does_not_ask_once_answered_or_on() {
     let _guard = super::save_lock();
     super::test_cx();
+    let _restore = Restore(Settings::load());
     for (enabled, prompted) in [(false, true), (true, false), (true, true)] {
         save_answer(enabled, prompted);
         let (_, mut cx) = open_flyout(Some(DSN));
         assert!(!asks(&mut cx), "enabled {enabled}, prompted {prompted}");
     }
-    save_answer(false, false);
 }
 
 #[test]
 fn each_button_saves_its_answer_and_closes_the_card() {
     let _guard = super::save_lock();
     super::test_cx();
+    let _restore = Restore(Settings::load());
     // The card's buttons are the flyout's first two Tab stops.
     for (tabs, enabled) in [(1, true), (2, false)] {
         save_answer(false, false);
-        let (_, mut cx) = open_flyout(Some(DSN));
+        let (window, mut cx) = open_flyout(Some(DSN));
         for _ in 0..tabs {
             press(&mut cx, "tab");
         }
@@ -90,14 +103,18 @@ fn each_button_saves_its_answer_and_closes_the_card() {
         assert_eq!(saved.error_reporting_enabled, enabled, "{tabs} tabs");
         assert!(saved.error_reporting_prompted, "{tabs} tabs");
         assert!(!asks(&mut cx), "{tabs} tabs: the card is gone");
+        let focused = window
+            .update(&mut cx, |panel, window, _| panel.focus.is_focused(window))
+            .expect("the flyout stays open");
+        assert!(focused, "{tabs} tabs: the panel has the keyboard again");
     }
-    save_answer(false, false);
 }
 
 #[test]
 fn the_flyout_makes_room_for_the_card() {
     let _guard = super::save_lock();
     super::test_cx();
+    let _restore = Restore(Settings::load());
     save_answer(false, false);
     let content = |dsn| {
         TEST_DSN.set(dsn);
@@ -121,6 +138,7 @@ fn the_flyout_makes_room_for_the_card() {
 fn the_card_is_named_and_reachable() {
     let _guard = super::save_lock();
     super::test_cx();
+    let _restore = Restore(Settings::load());
     save_answer(false, false);
     let (_, mut cx) = open_flyout(Some(DSN));
     let json = tree_json(&mut cx);
@@ -136,7 +154,9 @@ fn the_card_is_named_and_reachable() {
 fn an_open_settings_window_picks_up_the_answer() {
     let _guard = super::save_lock();
     super::test_cx();
+    let _restore = Restore(Settings::load());
     save_answer(false, false);
+    TEST_DSN.set(Some(DSN));
     let mut cx = super::test_cx();
     cx.update(|app| crate::install_store(Vec::new(), None, None, app));
     let window = cx.add_window(|window, cx| SettingsView::new(Pane::Advanced, window, cx));
@@ -148,5 +168,4 @@ fn an_open_settings_window_picks_up_the_answer() {
         .update(&mut cx, |view, _, _| view.settings.error_reporting_enabled)
         .expect("settings window should stay open");
     assert!(on);
-    save_answer(false, false);
 }

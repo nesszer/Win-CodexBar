@@ -622,7 +622,7 @@ impl SettingsView {
 
     /// The flyout's question can be answered while this window is open.
     fn pick_up_error_report_answer(&mut self) {
-        if !self.settings.error_reporting_prompted {
+        if crate::error_report_prompt::should_ask(&self.settings) {
             let saved = Settings::load();
             self.settings.error_reporting_enabled = saved.error_reporting_enabled;
             self.settings.error_reporting_prompted = saved.error_reporting_prompted;

@@ -31,16 +31,15 @@ const ACTION_W: f32 = (TEXT_W - ACTION_GAP) / 2.0;
 
 #[cfg(test)]
 thread_local! {
-    /// Stands in for the build's DSN; test builds have none.
+    /// Stands in for the build's DSN in tests.
     pub(crate) static TEST_DSN: std::cell::Cell<Option<&'static str>> =
         const { std::cell::Cell::new(None) };
 }
 
 fn build_dsn() -> Option<&'static str> {
     #[cfg(test)]
-    if let Some(dsn) = TEST_DSN.get() {
-        return Some(dsn);
-    }
+    return TEST_DSN.get();
+    #[cfg(not(test))]
     option_env!("CODEXBAR_SENTRY_DSN")
 }
 
