@@ -12,7 +12,7 @@ fn open_settings() -> (WindowHandle<SettingsView>, VisualTestContext) {
     open_settings_on(Pane::General)
 }
 
-fn open_settings_on(pane: Pane) -> (WindowHandle<SettingsView>, VisualTestContext) {
+pub(super) fn open_settings_on(pane: Pane) -> (WindowHandle<SettingsView>, VisualTestContext) {
     let mut cx = super::test_cx();
     cx.update(|app| {
         crate::install_store(Vec::new(), None, None, app);
@@ -33,7 +33,7 @@ fn focused_handle(vcx: &mut VisualTestContext) -> Option<FocusHandle> {
 }
 
 /// The accessible label of the control that has keyboard focus, read from the a11y tree.
-fn focused_label(vcx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn focused_label(vcx: &mut VisualTestContext) -> Option<String> {
     let tree: Value = serde_json::from_str(&tree_json(vcx)).expect("the tree is valid JSON");
     let key = tree["gpui_focus"].as_str()?;
     tree["nodes"][key]["aria"]["label"]

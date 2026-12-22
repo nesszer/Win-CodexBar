@@ -509,6 +509,8 @@ struct Look {
     hide_personal_info: bool,
     /// The one-time error report question is still open.
     ask_error_reports: bool,
+    /// Settings > Menu > "Keep panel height when switching tabs".
+    keep_height: bool,
 }
 
 impl Look {
@@ -521,6 +523,7 @@ impl Look {
             all_accounts: settings.merged_overview_all_accounts,
             hide_personal_info: settings.hide_personal_info,
             ask_error_reports: error_report_prompt::should_ask(&settings),
+            keep_height: settings.tray_panel_keep_height,
             theme: settings.theme,
         }
     }
@@ -700,6 +703,9 @@ pub(crate) struct Panel {
     grows_up: bool,
     /// Where the last height refit moved the panel, so that move is not saved as a user drag.
     reanchored_to: Option<(f32, f32)>,
+    /// The height last fitted. With "keep panel height" on the flyout never goes below it;
+    /// each opening builds a new panel, so it starts over.
+    held_height: f32,
 }
 
 impl Panel {
@@ -744,6 +750,11 @@ impl Panel {
             cx.try_global::<UpdateNotice>().is_some(),
         ) + self.sessions_height(cx)
             + self.look.prompt_height(cx);
+        let content = if self.look.keep_height {
+            content.max(self.held_height)
+        } else {
+            content
+        };
         let centre = (
             f32::from(old.origin.x) + f32::from(old.size.width) / 2.0,
             f32::from(old.origin.y) + f32::from(old.size.height) / 2.0,
@@ -751,6 +762,7 @@ impl Panel {
         let h = work_area(Some(centre), cx).map_or(content, |b| {
             capped_height(content, f32::from(b.size.height))
         });
+        self.held_height = h;
         window.resize(size(px(PANEL_W), px(h)));
         let old_y = f32::from(old.origin.y);
         let y = flyout_placement::reanchored_y(old_y, f32::from(old.size.height), h, self.grows_up);
@@ -1703,7 +1715,7 @@ pub(crate) fn build_panel(
         look,
         sessions,
         movable,
-        ..
+        content_height,
     } = parts;
     let focus = cx.focus_handle();
     window.focus(&focus, cx);
@@ -1759,6 +1771,7 @@ pub(crate) fn build_panel(
         _bounds: bounds_sub,
         grows_up,
         reanchored_to: None,
+        held_height: content_height,
         sessions,
     }
 }
@@ -1769,12 +1782,13 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     if !seed_mode() && settings.refresh_all_providers_on_menu_open {
         refresh_providers_if_stale(&settings.get_enabled_provider_ids(), cx);
     }
-    let parts = flyout_parts(cx, &settings);
+    let mut parts = flyout_parts(cx, &settings);
     let content = parts.content_height;
     let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
     let height = work_area(anchor_point, cx).map_or(content, |b| {
         capped_height(content, f32::from(b.size.height))
     });
+    parts.content_height = height;
     let grows_up = tray_grows_up(anchor.as_ref(), cx);
     let bounds = Bounds::new(
         flyout_origin(anchor, height, &settings, cx),
