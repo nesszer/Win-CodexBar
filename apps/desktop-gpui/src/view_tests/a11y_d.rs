@@ -6,6 +6,8 @@ use super::a11y::{tree_json, unlabeled_controls};
 use crate::settings_window::{Nav, Pane, SettingsView};
 
 fn providers_tree(provider: Option<&str>) -> String {
+    // Turning cost tracking off saves settings to the shared temp file.
+    let _guard = super::save_lock();
     let mut cx = super::test_cx();
     let providers = crate::model::load_providers_from(
         r#"[{"providerId":"codex","accountEmail":"dev@example.com"},{"providerId":"gemini","accountEmail":"dev@example.com"}]"#,

@@ -22,6 +22,8 @@ fn has_label(json: &str, label: &str) -> bool {
 
 #[test]
 fn usage_spend_pane_labels_its_controls() {
+    // Turning cost tracking off saves settings to the shared temp file.
+    let _guard = super::save_lock();
     let mut cx = super::test_cx();
     cx.update(|app| crate::install_store(Vec::new(), None, None, app));
     let window = cx.add_window(|window, cx| SettingsView::new(Pane::UsageSpend, window, cx));

@@ -110,6 +110,31 @@ fn each_button_saves_its_answer_and_closes_the_card() {
     }
 }
 
+/// Settings that cannot be read are never overwritten, so the save fails.
+#[test]
+fn a_failed_save_keeps_the_card_for_another_try() {
+    let _guard = super::save_lock();
+    super::test_cx();
+    let _restore = Restore(Settings::load());
+    save_answer(false, false);
+    let path = Settings::settings_path().expect("a settings path");
+    let (_, mut cx) = open_flyout(Some(DSN));
+
+    std::fs::write(&path, "{ broken").expect("break the settings file");
+    press(&mut cx, "tab");
+    press(&mut cx, "enter");
+    assert!(asks(&mut cx), "the card stays after a failed save");
+    let on_disk = std::fs::read_to_string(&path).expect("read the settings file");
+    assert_eq!(on_disk, "{ broken", "the file is left alone");
+
+    std::fs::remove_file(&path).expect("clear the broken file");
+    save_answer(false, false);
+    // The button kept the keyboard, so Enter alone tries again.
+    press(&mut cx, "enter");
+    assert!(Settings::load().error_reporting_enabled);
+    assert!(!asks(&mut cx), "the card goes once the save works");
+}
+
 #[test]
 fn the_flyout_makes_room_for_the_card() {
     let _guard = super::save_lock();
