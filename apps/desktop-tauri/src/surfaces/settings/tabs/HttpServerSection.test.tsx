@@ -51,11 +51,10 @@ describe("HttpServerSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "HttpServerApply" }));
     await waitFor(() => {
-      expect(tauriMocks.applyHttpServerConfig).toHaveBeenCalledWith({
-        ...defaults,
-        enabled: true,
-        token: token.value,
-      });
+      expect(tauriMocks.applyHttpServerConfig).toHaveBeenCalledWith(
+        { ...defaults, enabled: true, token: token.value },
+        false,
+      );
     });
     expect(await screen.findByText("HttpServerStatusRunning")).toBeTruthy();
     expect(screen.getByText("http://127.0.0.1:8080/")).toBeTruthy();
@@ -147,9 +146,38 @@ describe("HttpServerSection", () => {
     expect(applyButton.disabled).toBe(false);
     fireEvent.click(applyButton);
     await waitFor(() => {
-      expect(tauriMocks.applyHttpServerConfig).toHaveBeenCalled();
+      expect(tauriMocks.applyHttpServerConfig).toHaveBeenCalledWith(defaults, true);
     });
     expect(await screen.findByText("HttpServerStatusRunning")).toBeTruthy();
+  });
+
+  it("asks again each time the settings file turns out unreadable", async () => {
+    const unreadable = { config: defaults, status: { state: "loadFailed" } };
+    tauriMocks.applyHttpServerConfig
+      .mockResolvedValueOnce(unreadable)
+      .mockResolvedValueOnce(stopped)
+      .mockResolvedValueOnce(unreadable);
+    render(<HttpServerSection />);
+    expect(await screen.findByText("HttpServerStatusStopped")).toBeTruthy();
+    const applyButton = screen.getByRole("button", {
+      name: "HttpServerApply",
+    }) as HTMLButtonElement;
+
+    fireEvent.click(applyButton);
+    const confirm = (await screen.findByLabelText("HttpServerCorruptConfirm")) as HTMLInputElement;
+    expect(tauriMocks.applyHttpServerConfig).toHaveBeenLastCalledWith(defaults, false);
+    expect(applyButton.disabled).toBe(true);
+
+    fireEvent.click(confirm);
+    fireEvent.click(applyButton);
+    expect(await screen.findByText("HttpServerStatusStopped")).toBeTruthy();
+    expect(tauriMocks.applyHttpServerConfig).toHaveBeenLastCalledWith(defaults, true);
+
+    fireEvent.click(applyButton);
+    const again = (await screen.findByLabelText("HttpServerCorruptConfirm")) as HTMLInputElement;
+    expect(tauriMocks.applyHttpServerConfig).toHaveBeenLastCalledWith(defaults, false);
+    expect(again.checked).toBe(false);
+    expect(applyButton.disabled).toBe(true);
   });
 });
 

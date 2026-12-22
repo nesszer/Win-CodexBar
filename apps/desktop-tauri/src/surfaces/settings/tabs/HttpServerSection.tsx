@@ -109,7 +109,9 @@ export default function HttpServerSection() {
     setApplyFailed(false);
     try {
       // The draft is kept: an invalid or failed apply should not discard edits.
-      setSnapshot(await applyHttpServerConfig(draft));
+      setSnapshot(await applyHttpServerConfig(draft, corruptFile && overwriteConfirmed));
+      // One confirmation covers one apply; the file can break again later.
+      setOverwriteConfirmed(false);
     } catch {
       setApplyFailed(true);
     } finally {
