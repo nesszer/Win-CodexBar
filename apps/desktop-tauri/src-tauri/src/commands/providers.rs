@@ -204,13 +204,11 @@ async fn do_refresh_providers_with_policy(
             .retire_credential_episodes_except(&enabled_ids);
     }
     if refresh_ids.is_empty() {
-        // A poisoned lock skips the event rather than risk ending a newer batch.
-        let current_generation = state
-            .lock()
-            .ok()
-            .map(|guard| guard.provider_refresh_generation);
-        if current_generation
-            .is_some_and(|current| scope.reports_empty_refresh(expected_generation, current))
+        // Emit under the lock, so a newer batch cannot reserve and start between
+        // the check and the event. A poisoned lock skips the event rather than
+        // risk ending a newer batch.
+        if let Ok(guard) = state.lock()
+            && scope.reports_empty_refresh(expected_generation, guard.provider_refresh_generation)
         {
             events::emit_refresh_complete(app, 0, 0);
         }
@@ -247,13 +245,20 @@ async fn do_refresh_providers_with_policy(
         prune_provider_cache_to_enabled(&mut guard.provider_cache, &inputs.enabled_ids);
     }
 
-    events::emit_refresh_started(
-        app,
-        refresh_ids
-            .iter()
-            .map(|id| id.cli_name().to_string())
-            .collect(),
-    );
+    // A batch superseded before this point never emits `refresh-complete`, so it
+    // must not start the spinner either. Emit under the lock, so an empty refresh
+    // cannot report completion between the check and the event.
+    if let Ok(guard) = state.lock()
+        && is_current_provider_refresh_generation(&guard, generation)
+    {
+        events::emit_refresh_started(
+            app,
+            refresh_ids
+                .iter()
+                .map(|id| id.cli_name().to_string())
+                .collect(),
+        );
+    }
     let enabled_count = refresh_ids.len();
 
     // Non-forced refreshes are automatic (timer, auto-resume, stale-gated launch and
