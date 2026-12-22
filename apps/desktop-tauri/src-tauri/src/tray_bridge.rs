@@ -6,7 +6,7 @@ use crate::commands::ProviderCatalogEntry;
 use codexbar::settings::Settings;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItemBuilder, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
 use crate::shell;
@@ -400,18 +400,29 @@ pub(crate) async fn proof_activate_tray_item(app: AppHandle, id: String) -> Resu
 /// never followed by an earlier proof snapshot. Runs inline when already on
 /// the main thread.
 fn install_tray_menu(app: &AppHandle, menu: Menu<tauri::Wry>) {
-    let handle = app.clone();
-    let posted = app.run_on_main_thread(move || {
-        let Some(tray) = handle.tray_by_id("codexbar-main") else {
-            return;
-        };
+    with_tray(app, move |app, tray| {
         match tray.set_menu(Some(menu.clone())) {
-            Ok(()) => crate::proof_tray_menu::record_installed(&handle, &menu),
+            Ok(()) => crate::proof_tray_menu::record_installed(app, &menu),
             Err(error) => tracing::warn!("Failed to install tray menu: {error}"),
         }
     });
+}
+
+/// Run `task` with the tray icon on the main thread, inline when already there.
+///
+/// Get the tray only through this. Tauri 2.10's `TrayIcon` holds an `Rc` whose
+/// count is not atomic, and `tray_by_id`, `set_icon` and `set_tooltip` all clone
+/// it on the calling thread. From a refresh thread that can lose a count and
+/// free the tray while it is in use, the likely cause of the crash in #1411.
+fn with_tray(app: &AppHandle, task: impl FnOnce(&AppHandle, &TrayIcon) + Send + 'static) {
+    let handle = app.clone();
+    let posted = app.run_on_main_thread(move || {
+        if let Some(tray) = handle.tray_by_id("codexbar-main") {
+            task(&handle, &tray);
+        }
+    });
     if let Err(error) = posted {
-        tracing::warn!("Failed to schedule the tray menu install: {error}");
+        tracing::warn!("Failed to schedule the tray update: {error}");
     }
 }
 
@@ -477,10 +488,6 @@ pub fn update_tray_icon_and_tooltip(
     app: &AppHandle,
     snapshots: &[crate::commands::ProviderUsageSnapshot],
 ) {
-    let Some(tray) = app.tray_by_id("codexbar-main") else {
-        return;
-    };
-
     let settings = Settings::load();
     let rates_cache = app
         .try_state::<crate::commands::CurrencyRateCache>()
@@ -488,8 +495,6 @@ pub fn update_tray_icon_and_tooltip(
     let plan = TrayPresentationPlan::resolve(&settings, snapshots, rates_cache);
     let (rgba, w, h) = plan.render_icon();
     let icon = Image::new_owned(rgba, w, h);
-    let _ = tray.set_icon(Some(icon));
-
     let tooltip = build_tooltip(
         snapshots,
         &settings,
@@ -499,7 +504,10 @@ pub fn update_tray_icon_and_tooltip(
     );
     let tooltip = crate::status_poller::with_incident_lines(app, &settings, tooltip);
     let tooltip = fit_tooltip(&tooltip, TRAY_TOOLTIP_MAX_UTF16);
-    let _ = tray.set_tooltip(Some(tooltip));
+    with_tray(app, move |_, tray| {
+        let _ = tray.set_icon(Some(icon));
+        let _ = tray.set_tooltip(Some(tooltip));
+    });
 }
 
 /// Build a compact multi-line tooltip string from provider snapshots.
