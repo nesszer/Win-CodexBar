@@ -8,6 +8,7 @@ mod a11y_a;
 mod a11y_b;
 mod a11y_c;
 mod a11y_d;
+mod error_report_prompt;
 mod focus;
 mod keyboard;
 mod panes_a;
