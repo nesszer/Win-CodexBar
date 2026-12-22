@@ -640,6 +640,26 @@ fn apply_display_settings_updates_tray_panel_movable() {
 }
 
 #[test]
+fn apply_display_settings_updates_tray_panel_keep_height() {
+    let mut settings = Settings::default();
+    assert!(!settings.tray_panel_keep_height);
+
+    SettingsUpdate {
+        tray_panel_keep_height: Some(true),
+        ..Default::default()
+    }
+    .apply_display_settings(&mut settings);
+    assert!(settings.tray_panel_keep_height);
+
+    SettingsUpdate {
+        tray_panel_keep_height: Some(false),
+        ..Default::default()
+    }
+    .apply_display_settings(&mut settings);
+    assert!(!settings.tray_panel_keep_height);
+}
+
+#[test]
 fn apply_display_settings_sets_tray_panel_look() {
     let mut settings = Settings::default();
 

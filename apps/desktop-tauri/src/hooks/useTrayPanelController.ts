@@ -341,6 +341,7 @@ export function useTrayPanelController(state: BootstrapState) {
     zoom: trayScale,
     baseWidth: panelWidth,
     dark: panelTheme === "dark",
+    keepHeight: settings.trayPanelKeepHeight ?? false,
   });
 
   // Keyboard shortcuts

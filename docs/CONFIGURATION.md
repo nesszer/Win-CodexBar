@@ -224,6 +224,7 @@ These controls set the tray panel and the float bar.
 | Reset times as countdown | `reset_time_relative` | on |
 | Keep the tray panel on top | `tray_panel_always_on_top` | off |
 | Movable panel | `tray_panel_movable` | off |
+| Keep panel height when switching tabs | `tray_panel_keep_height` | off |
 | Show reset time when exhausted | `show_reset_when_exhausted` | off |
 | Panel scale | `tray_scale_percent` (100 to 200, step 5) | 100 |
 | Panel look | `tray_panel_style` (`modern` or `classic`) | `modern` |

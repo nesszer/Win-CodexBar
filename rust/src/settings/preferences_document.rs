@@ -199,6 +199,7 @@ pub const EXCLUDED_KEYS: &[&str] = &[
     "float_bar_click_through",
     "tray_panel_always_on_top",
     "tray_panel_movable",
+    "tray_panel_keep_height",
     "promote_tray_icon",
     "stay_awake_enabled",
     // Update settings.
