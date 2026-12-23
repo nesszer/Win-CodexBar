@@ -95,8 +95,12 @@ run_side_by_side() {
   SIDE_STOP=0
   # A signal during the launch is only noted, so no started check can be missed.
   trap 'SIDE_STOP=1' INT TERM HUP
+  # A closed pipe would end the shell without the cleanup, so exit instead.
+  trap 'trap "" PIPE; exit 141' PIPE
   trap end_side_by_side EXIT
-  SIDE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/precheck.XXXXXX")"
+  # mktemp ignores the signals, so it cannot die after making the folder and
+  # before handing back its name.
+  SIDE_DIR="$(trap '' INT TERM HUP; mktemp -d "${TMPDIR:-/tmp}/precheck.XXXXXX")"
   set -m
   for fn in "$@"; do
     (
@@ -124,14 +128,14 @@ run_side_by_side() {
     SIDE_SECONDS+=("$(cat "$SIDE_DIR/$fn.seconds" 2>/dev/null || echo 0)")
     i=$((i + 1))
   done
-  trap - EXIT INT TERM HUP
   rm -rf "$SIDE_DIR"
+  trap - EXIT INT TERM HUP PIPE
 }
 
 # Ends the recorded check groups and removes the temp folder.
 end_side_by_side() {
   local pid tries
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP PIPE
   set +m
   for pid in ${SIDE_PIDS[@]+"${SIDE_PIDS[@]}"}; do kill -TERM -- "-$pid" 2>/dev/null || true; done
   # A check signalled while it was still starting can miss that TERM, so send it

@@ -48,6 +48,7 @@ cat >"$CLEAN_TMP/driver.sh" <<'EOF'
 export PRECHECK_SOURCE_ONLY=1
 source scripts/precheck.sh
 step_quick() { echo quick; }
+step_late() { sleep 0.3; }
 step_slow() { sleep 1; touch "$CASE/marks/slow"; }
 step_slow2() { sleep 1; touch "$CASE/marks/slow2"; }
 step_stop() { kill -TERM $$; sleep 1; touch "$CASE/marks/stop"; }
@@ -59,16 +60,22 @@ case "$1" in
     nested-signal) run_side_by_side step_nested_stop step_slow ;;
     closed) run_side_by_side step_quick step_slow step_nested_slow >&- ;;
     nested-closed) run_side_by_side step_nested_closed; [ "${SIDE_STATUS[0]}" -ne 0 ] ;;
+    pipe) run_side_by_side step_late step_slow ;;
     normal) run_side_by_side step_quick; trap -p EXIT INT TERM HUP >"$CASE/traps" ;;
 esac
 EOF
 
-CLEAN_CASES="signal:130 nested-signal:130 closed:1 nested-closed:0 normal:0"
+CLEAN_CASES="signal:130 nested-signal:130 closed:1 pipe:141 nested-closed:0 normal:0"
 for spec in $CLEAN_CASES; do
     dir="$CLEAN_TMP/${spec%:*}"
     mkdir -p "$dir/marks" "$dir/tmp"
-    CASE="$dir" TMPDIR="$dir/tmp" "$BASH" "$CLEAN_TMP/driver.sh" "${spec%:*}" >/dev/null 2>&1
-    echo "$?" >"$dir/rc"
+    if [ "${spec%:*}" = pipe ]; then # the reader leaves at once: a real closed pipe
+        CASE="$dir" TMPDIR="$dir/tmp" "$BASH" "$CLEAN_TMP/driver.sh" pipe 2>&1 | true
+        echo "${PIPESTATUS[0]}" >"$dir/rc"
+    else
+        CASE="$dir" TMPDIR="$dir/tmp" "$BASH" "$CLEAN_TMP/driver.sh" "${spec%:*}" >/dev/null 2>&1
+        echo "$?" >"$dir/rc"
+    fi
 done
 sleep 2 # longer than any fake step, so a survivor has written its marker
 for spec in $CLEAN_CASES; do
