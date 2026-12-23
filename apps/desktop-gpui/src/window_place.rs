@@ -1,0 +1,126 @@
+//! Puts a title-bar-less window exactly where it was asked to open.
+//!
+//! gpui_platform_windows 0.3.0 opens such a window half its border height
+//! too high (calculate_window_rect takes a top border the window does not
+//! have), while the origin it reports on a move is the real client top.
+//! A saved position therefore came back 4 px higher on each restore.
+
+use gpui::{App, Pixels, Point, Window};
+
+/// After the window is placed, moves it so its client area starts at `want`.
+pub fn pin_origin(window: &Window, want: Point<Pixels>, cx: &mut App) {
+    window.defer(cx, move |window, _| pin_now(window, want));
+}
+
+#[cfg(windows)]
+fn pin_now(window: &Window, want: Point<Pixels>) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    };
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(h) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = HWND(h.hwnd.get() as *mut core::ffi::c_void);
+    let s = window.scale_factor();
+    let want_x = (f32::from(want.x) * s).round() as i32;
+    let want_y = (f32::from(want.y) * s).round() as i32;
+    unsafe {
+        let mut client = POINT::default();
+        if !ClientToScreen(hwnd, &mut client).as_bool() {
+            return;
+        }
+        let (dx, dy) = (want_x - client.x, want_y - client.y);
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return;
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            r.left + dx,
+            r.top + dy,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn pin_now(_: &Window, _: Point<Pixels>) {}
+
+/// The window's HWND as an integer, so a task can use it after the window
+/// update ends (Win32 calls that send messages must run outside an update).
+#[cfg(windows)]
+pub fn raw_hwnd(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn raw_hwnd(_: &Window) -> Option<isize> {
+    None
+}
+
+/// Shows a hidden window without activating it, with its client area at
+/// `x, y` and `w` x `h` (physical pixels), on top of the topmost band.
+#[cfg(windows)]
+pub fn show_at(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetWindowRect, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
+    };
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    unsafe {
+        let (mut wr, mut cr, mut client) = (RECT::default(), RECT::default(), POINT::default());
+        if GetWindowRect(hwnd, &mut wr).is_err()
+            || GetClientRect(hwnd, &mut cr).is_err()
+            || !ClientToScreen(hwnd, &mut client).as_bool()
+        {
+            return;
+        }
+        // The frame around the client area (none for a WS_POPUP window, but
+        // measured rather than assumed).
+        let (left, top) = (client.x - wr.left, client.y - wr.top);
+        let extra_w = (wr.right - wr.left) - (cr.right - cr.left);
+        let extra_h = (wr.bottom - wr.top) - (cr.bottom - cr.top);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            x - left,
+            y - top,
+            w + extra_w,
+            h + extra_h,
+            SWP_SHOWWINDOW | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn show_at(_: isize, _: i32, _: i32, _: i32, _: i32) {}
+
+/// Hides a window and keeps it (its swap chain and glyph atlas) for reuse.
+#[cfg(windows)]
+pub fn hide(hwnd: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+    unsafe {
+        let _ = ShowWindow(HWND(hwnd as *mut core::ffi::c_void), SW_HIDE);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn hide(_: isize) {}

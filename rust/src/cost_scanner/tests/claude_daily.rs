@@ -338,8 +338,9 @@ fn nonfinite_claude_price_is_unknown_instead_of_zero() {
         u64::MAX
     ))
     .unwrap();
-    let record =
-        claude_usage_record_from_event_with_pricing(&event, &mut pricing).expect("usage row");
+    let record = ClaudeUsageRow::from_event(&event)
+        .expect("usage row")
+        .to_record(&mut pricing);
     let mut summary = CostSummary::default();
 
     assert_eq!(record.cost, None);

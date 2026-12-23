@@ -26,7 +26,7 @@ pub(super) fn tray_panel_size() -> PanelSize {
     surface_panel_size(SurfaceMode::TrayPanel)
 }
 
-pub(super) fn monitor_work_area_rect(monitor: &tauri::Monitor) -> Rect {
+pub(crate) fn monitor_work_area_rect(monitor: &tauri::Monitor) -> Rect {
     let position = monitor.position();
     let size = monitor.size();
     // Monitor dimensions are physical pixels, bounded well below i32::MAX.

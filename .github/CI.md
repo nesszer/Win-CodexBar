@@ -30,11 +30,12 @@ credential.
 The pr-check job runs on three parallel nodes. All nodes run the same job, so
 GitHub still shows one status, `ci/circleci: pr-check`:
 
-- Node 0 runs `-Slice ci-rust-checks`: the CI helper tests, format and
-  write-safety tests, then `cargo clippy --workspace`.
+- Node 0 runs `-Slice ci-rust-checks`: the CircleCI and release-pipeline helper
+  tests, format and write-safety tests, then `cargo clippy --workspace`.
 - Node 1 runs `-Slice ci-tests-a`: `cargo test --no-run --timings`, then
   `cargo test`, both for `-p codexbar-provider-kit`, `-p codexbar-providers`
-  and every `codexbar-providers-<group>` crate under `rust/provider-groups/`.
+  every `codexbar-providers-<group>` crate under `rust/provider-groups/` and
+  `-p codexbar-desktop-gpui`.
 - Node 2 runs `-Slice ci-tests-b`: the same two steps for `-p codexbar-base
   -p codexbar -p codexbar-desktop-tauri`, then the generated bridge types
   drift and orphan checks (every ts-rs export test lives in the Tauri crate).
@@ -74,6 +75,7 @@ and `CIRCLE_NODE_TOTAL`. The hosted PR check delegates to
 
 ~~~powershell
 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\circleci-pr.tests.ps1
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\release-pipeline.tests.ps1
 cargo fmt --all --check
 # Git Bash from Git's own install; a bare `bash` may be missing or start WSL.
 $gitBash = Join-Path (Split-Path (Split-Path (Split-Path (git --exec-path).Trim()))) 'bin\bash.exe'
@@ -83,6 +85,8 @@ node --test .github/scripts/frontend-check-scope.test.mjs
 pnpm --dir apps/desktop-tauri install --frozen-lockfile
 pnpm --dir apps/desktop-tauri run notices:check
 pnpm --dir apps/desktop-tauri run lint
+node scripts/check-toolchain-contract.mjs
+node --test scripts/check-toolchain-contract.test.mjs
 pnpm --dir apps/desktop-tauri run check:anti-slop
 pnpm --dir apps/desktop-tauri run test:anti-slop
 pnpm --dir apps/desktop-tauri run build
@@ -102,12 +106,13 @@ that lacks the other node's files.
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run:
 rustup fetches the pinned Rust version over HTTPS from static.rust-lang.org and
 checks each component against that release's manifest, which comes from the
-same host. No CircleCI node needs Node now; `-Slice ci` and `ci-frontend`
-still provision it when run. If the CircleCI image already
+same host. No CircleCI node needs Node or Bun now; `-Slice ci` and `ci-frontend`
+still provision them when run. If the CircleCI image already
 reports the exact pinned version, that image Node is used as part of the trusted
 base image, with no download. Otherwise, the official zip is downloaded fresh
 and checked against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`
-before it is extracted. Any pipeline can write a
+before it is extracted. Bun works the same way, with its version in `.bun-version`
+and its SHA-256 in `scripts/circleci-pinned-bun.sha256`. Any pipeline can write a
 CircleCI cache, so an executable toolchain is never restored from one. Setup
 seconds are written to
 `setup-timings-<slice>.txt` in the `ci-timings` artifact.
@@ -312,7 +317,8 @@ PR diff gates: after the budget and scope gates, a PR pipeline diffs its base
 against HEAD (`--no-renames`) and halts all three nodes green when every
 changed file is docs-only (`docs/**`, `**/*.md`) or — the frontend-only gate —
 frontend-only: docs paths plus `apps/desktop-tauri/src/**`, the frontend
-`package.json` and `pnpm-lock.yaml`, `vite.config.*`, `vitest.config.*`,
+`package.json` and `pnpm-lock.yaml`, `vite.config.*` (both except the
+never-skip files below), `vitest.config.*`,
 `eslint.config.*`, `tsconfig*.json`, `proof.html`, `index.html`, and the
 `apps/desktop-tauri` `scripts/`, `tools/` and `public/` folders. Anything else,
 including `src-tauri/`, `oxlint.config.ts`, `pnpm-workspace.yaml`, `.npmrc` and
@@ -322,7 +328,9 @@ folders: `src/types/generated/` (the committed bridge-types step rewrites it),
 Rust crate embeds through `include_str!`/`include_bytes!`, computed at CI time
 — today `src/lib/trayScale.ts`, `src/styles/tray-panel.css`,
 `src/styles/tokens-and-forms.css` and `src/surfaces/tray-card-dark.css` under
-`apps/desktop-tauri`. The frontend itself is still checked on Linux by
+`apps/desktop-tauri`, plus `apps/desktop-tauri/vite.config.ts` and
+`apps/desktop-tauri/package.json`, which the release-pipeline helper tests
+read. The frontend itself is still checked on Linux by
 `frontend-check.yml`, so a skipped PR keeps its frontend coverage. 34 of 339
 merges in the 90 days to 2026-12-17 were frontend-only, and each waited about
 10 minutes for a Rust gate its diff can't change. The halt reports success
@@ -509,17 +517,24 @@ it can find something:
   `.github/scripts/frontend-check-scope.mjs`. The paid job runs only when a
   changed file is under `apps/desktop-tauri/` (not `src-tauri/`) or is one of
   the outside files the frontend reads (`FRONTEND_READS`: Cargo manifests and
-  lockfile, NOTICE, locale files, the provider spec, bridge fixtures, the
-  check's own scripts). Rust-only, docs-only and CircleCI-only PRs skip it. Any
+  lockfile, NOTICE, locale files, the provider spec, bridge fixtures,
+  `.bun-version`, the check's own scripts). Rust-only, docs-only and CircleCI-only PRs skip it. Any
   error fails open and runs the check. `frontend-check-scope.test.mjs` fails
   when a frontend file reads a new `rust/` or `src-tauri/` path the list
   doesn't cover.
+- The scope job also runs `scripts/check-toolchain-contract.mjs` and its tests on
+  every PR, so a contract failure turns the status red even on a Rust-only PR.
 - Merge-queue runs skip the paid job: strict branch protection already ran it
   on the PR merged with the current `main`.
 - Fork PRs run on the free `ubuntu-latest` runner, never on Blacksmith.
-- A skipped job reports success, so the required "Frontend check" status never
-  blocks a PR that doesn't need it.
-- `CI_BUDGET_MODE=off` skips the whole workflow.
+- Vitest is split over two parallel jobs ("Frontend shard 1/2" and "2/2", set
+  through `FRONTEND_TEST_SHARD`, which only `-Slice ci-frontend` reads). Shard 1 runs every frontend step and its half
+  of the tests; shard 2 runs the install and the other half. The small "Frontend
+  check" job on the free runner is the required status: it passes when both
+  shards passed or were skipped, so the status never blocks a PR that doesn't
+  need the check.
+- `CI_BUDGET_MODE=off` skips the whole workflow, the status job included, so
+  no runner starts.
 - **Out of Blacksmith minutes:** set the Actions variable
   `FRONTEND_CHECK_RUNNER` to `ubuntu-latest`. Every run moves to GitHub's free
   runner with no code change; unset it to move back. Protect main and the canonical vX.Y.Z tag namespace.
@@ -529,6 +544,9 @@ Do not replace its assets. The first signed release is the next normal version
 after SignPath production onboarding is complete.
 
 ## Local checks
+
+Release-pipeline helper tests run automatically in the `ci` and
+`ci-rust-checks` slices. Use the standalone command below for a focused rerun.
 
 ~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\release-pipeline.tests.ps1

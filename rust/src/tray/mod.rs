@@ -4,6 +4,7 @@
 
 pub mod icon;
 pub mod render;
+pub mod visibility;
 
 pub use icon::LoadingPattern;
 pub use render::{

@@ -209,5 +209,5 @@ where
 
 pub(super) fn claude_usage_record_from_event(event: &ClaudeEvent) -> Option<ClaudeUsageRecord> {
     let mut pricing = ClaudeScanPricingResolver::default();
-    claude_usage_record_from_event_with_pricing(event, &mut pricing)
+    ClaudeUsageRow::from_event(event).map(|row| row.to_record(&mut pricing))
 }

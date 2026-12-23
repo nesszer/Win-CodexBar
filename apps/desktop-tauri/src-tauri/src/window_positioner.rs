@@ -141,7 +141,10 @@ pub fn calculate_panel_position(
     );
     if work_area.x > monitor_bounds.x || work_area.right() < monitor_bounds.right() {
         let (_, ph) = physical_panel_size(panel_size, scale_factor);
-        (position.0, work_area.bottom() - ph - MARGIN)
+        (
+            position.0,
+            (work_area.bottom() - ph - MARGIN).max(work_area.y + MARGIN),
+        )
     } else {
         position
     }
@@ -277,6 +280,17 @@ mod tests {
         let (_, y) = calculate_panel_position(&icon, &monitor, &work_area, &panel(), 1.0);
 
         assert_eq!(y, 1080 - 560 - MARGIN);
+    }
+
+    #[test]
+    fn tall_side_taskbar_panel_stays_on_its_monitor() {
+        let monitor = Rect::new(0, 1080, 1920, 1080);
+        let work_area = Rect::new(0, 1080, 1840, 1080);
+        let icon = Rect::new(1888, 2120, 24, 24);
+
+        let (_, y) = calculate_panel_position(&icon, &monitor, &work_area, &panel(), 2.0);
+
+        assert_eq!(y, 1080 + MARGIN);
     }
 
     #[test]

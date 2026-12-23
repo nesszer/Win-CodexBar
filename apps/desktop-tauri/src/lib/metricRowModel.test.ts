@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fromFtl } from "../test/localeHarness";
 import type { RateWindowSnapshot, WindowPaceSnapshot } from "../types/bridge";
 import {
+  metricResetShortText,
   metricResetText,
   metricRowPresentation,
   type MetricRowInput,
@@ -148,6 +149,29 @@ describe("metricResetText", () => {
       resetRegenerates: true,
     });
     expect(metricResetText(snap, true, NOW, fromFtl(file))?.replace(/\u202f/g, " ")).toBe(expected);
+  });
+});
+
+describe("metricResetShortText", () => {
+  const HOUR = 3_600_000;
+  const short = (offset: number, relative: boolean, file = "en-US.ftl") =>
+    metricResetShortText(NOW + offset, relative, NOW, fromFtl(file)).replace(/\u202f/g, " ");
+
+  it("shows a bare countdown", () => {
+    expect(short(14 * HOUR, true)).toBe("14h");
+    expect(short(125 * HOUR, true)).toBe("5d 5h");
+  });
+
+  it("shows the weekday and time within a week, then the date", () => {
+    const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+    expect(short(100 * HOUR, false)).toMatch(
+      new RegExp(`^${weekday.format(NOW + 100 * HOUR)},? \\d{1,2}:\\d{2} [AP]M$`),
+    );
+    expect(short(7 * 24 * HOUR, false)).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/);
+  });
+
+  it("follows the app language", () => {
+    expect(short(100 * HOUR, false, "ja-JP.ftl")).not.toMatch(/[A-Za-z]/);
   });
 });
 

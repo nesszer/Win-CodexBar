@@ -37,7 +37,8 @@ use ts_rs::TS;
 use super::*;
 use crate::http_server::{HttpServerSnapshot, HttpServerStatus};
 use crate::surface_target::SurfaceTarget;
-use crate::tray_visibility::{PromotionStateSafe, TrayVisibilityStatusDto, TrayVisibilitySupport};
+use crate::tray_visibility::TrayVisibilityStatusDto;
+use codexbar::tray::visibility::{PromotionStateSafe, TrayVisibilitySupport};
 
 fn at(day: u32, hour: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 11, day, hour, 0, 0).unwrap()
@@ -807,4 +808,11 @@ fn settings_update_null_clears_double_option_fields() {
     .expect("null patch parses");
     assert_eq!(update.copilot_seat_credit_entitlement, Some(None));
     assert_eq!(update.weekly_progress_work_days, Some(None));
+}
+
+#[test]
+fn export_bindings_provider_local_usage_summary() {
+    let cfg = ts_rs::Config::from_env();
+    ProviderLocalUsageSummary::export_all(&cfg)
+        .expect("could not export ProviderLocalUsageSummary");
 }

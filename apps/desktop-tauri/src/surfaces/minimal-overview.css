@@ -1,0 +1,121 @@
+/*
+ * Overview layout "Minimal" (Settings > Menu > Overview layout): one line per
+ * provider and a one-line footer. It uses the panel's own tokens, so both panel
+ * looks and the dark palette apply. The dot shows how close the reset is.
+ */
+.menu-surface--tray .minimal-overview {
+  --minimal-reset-within-24h: #d9363e;
+  --minimal-reset-within-48h: #c98500;
+  --minimal-reset-later: #1f9d5b;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto 8px;
+  column-gap: 12px;
+  margin: 0;
+  padding: 0 var(--mac-row-pl);
+  list-style: none;
+}
+
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray .minimal-overview {
+  --minimal-reset-within-24h: #ff6961;
+  --minimal-reset-within-48h: #ffb340;
+  --minimal-reset-later: #30d158;
+}
+
+/* Rows share the list's columns, so values line up whatever their width. */
+.menu-surface--tray .minimal-overview > li,
+.menu-surface--tray .minimal-overview__row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.menu-surface--tray .minimal-overview__row {
+  position: relative;
+  isolation: isolate;
+  align-items: center;
+  min-height: var(--mac-menu-row-h);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--mac-text);
+  font: var(--mac-text-menu);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Reaches into the list's side padding, so the highlight and the click area span
+   the panel like the footer rows. */
+.menu-surface--tray .minimal-overview__row::before {
+  content: "";
+  position: absolute;
+  inset: var(--mac-sel-inset-y) calc(var(--mac-sel-inset-x) - var(--mac-row-pl));
+  z-index: -1;
+  border-radius: var(--mac-sel-r);
+  background: transparent;
+}
+
+.menu-surface--tray:not(.menu-surface--hover-highlight-off) .minimal-overview__row:hover,
+.menu-surface--tray .minimal-overview__row:focus-visible {
+  color: var(--mac-selection-text);
+  outline: none;
+}
+
+.menu-surface--tray:not(.menu-surface--hover-highlight-off) .minimal-overview__row:hover::before,
+.menu-surface--tray .minimal-overview__row:focus-visible::before {
+  background: var(--mac-selection-bg);
+}
+
+.menu-surface--tray .minimal-overview__name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.menu-surface--tray .minimal-overview__value,
+.menu-surface--tray .minimal-overview__reset {
+  text-align: right;
+}
+
+.menu-surface--tray .minimal-overview__value {
+  font-weight: 600;
+}
+
+.menu-surface--tray .minimal-overview__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mac-text-3);
+}
+
+.menu-surface--tray .minimal-overview__dot[data-reset="within24h"] {
+  background: var(--minimal-reset-within-24h);
+}
+
+.menu-surface--tray .minimal-overview__dot[data-reset="within48h"] {
+  background: var(--minimal-reset-within-48h);
+}
+
+.menu-surface--tray .minimal-overview__dot[data-reset="later"] {
+  background: var(--minimal-reset-later);
+}
+
+/* Footer rows side by side under a full-width separator. */
+.menu-surface--tray .menu-surface__footer--inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.menu-surface--tray .menu-surface__footer--inline .menu-surface__footer-sep {
+  flex: 1 1 100%;
+}
+
+.menu-surface--tray .menu-surface__footer--inline .menu-surface__footer-row {
+  width: auto;
+}
+
+.menu-surface--tray .menu-surface__footer--inline .menu-surface__footer-shortcut {
+  display: none;
+}

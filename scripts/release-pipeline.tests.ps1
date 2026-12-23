@@ -28,6 +28,67 @@ function Assert-Throws {
     try { & $Block } catch { $thrown = $true }
     Assert-True $thrown $Message
 }
+
+# vite.config.ts is held to one shape instead of being lexed, so that every line starts in code: it has no
+# multi-line strings (no backtick, no trailing backslash) and no block comments (a slash-star is allowed only
+# inside the exact globs listed below). The handler starts its own line, so a line comment cannot precede it.
+# This catches an accidental removal or disabling, not dead code, an unused object or a later override.
+$viteHandlerPattern = '(?m)^[ \t]*errorHandler:\s*\(err\)\s*=>\s*\{\s*throw\s+err;\s*\}'
+$viteGlobs = '"./dist/**/*.map"', '"src/**/*.{test,spec}.{ts,tsx}"'
+function Assert-ViteSentryErrorHandler {
+    param([Parameter(Mandatory)][string]$Text)
+    Assert-True ($Text -notmatch '`|\\\r?\n') 'vite.config.ts has no multi-line strings: remove the backtick or the trailing backslash'
+    $withoutGlobs = $Text
+    foreach ($glob in $viteGlobs) { $withoutGlobs = $withoutGlobs.Replace($glob, '""') }
+    Assert-True (-not $withoutGlobs.Contains('/*')) 'vite.config.ts uses line comments only; add a new glob containing slash-star to $viteGlobs in scripts/release-pipeline.tests.ps1'
+    Assert-True ($Text -cmatch $viteHandlerPattern) 'Sentry upload errors fail the build: keep "errorHandler: (err) => { throw err; }" in vite.config.ts, starting on its own line'
+}
+
+function Assert-ReleaseDebugProfile {
+    param([Parameter(Mandatory)][string]$Text)
+    $section = [regex]::Match($Text, '(?ms)^[ \t]*\[profile\.release\][ \t]*(?:#[^\r\n]*)?\r?\n(?<body>.*?)(?=^[ \t]*\[|\z)')
+    Assert-True $section.Success 'root release profile exists'
+    $body = $section.Groups['body'].Value
+    Assert-True ($body -match '(?m)^[ \t]*debug[ \t]*=[ \t]*"line-tables-only"[ \t]*(?:#[^\r\n]*)?\r?$') 'release profile writes PDB debug info'
+    Assert-True ($body -match '(?m)^[ \t]*strip[ \t]*=[ \t]*"none"[ \t]*(?:#[^\r\n]*)?\r?$') 'release profile preserves debug info'
+}
+
+# Blanks comment tokens and keeps offsets and newlines, so commented-out code cannot satisfy a text check.
+function Remove-PowerShellComments {
+    param([Parameter(Mandatory)][string]$Text)
+    $tokens = $null
+    $parseErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$parseErrors) | Out-Null
+    $chars = $Text.ToCharArray()
+    # A comment inside $( ) in an expandable string is only in that token's NestedTokens, so walk those too.
+    $pending = [System.Collections.Generic.Queue[object]]::new()
+    foreach ($token in $tokens) { $pending.Enqueue($token) }
+    while ($pending.Count -gt 0) {
+        $token = $pending.Dequeue()
+        if ($token -is [System.Management.Automation.Language.StringExpandableToken] -and $null -ne $token.NestedTokens) {
+            foreach ($nested in $token.NestedTokens) { $pending.Enqueue($nested) }
+        }
+        if ($token.Kind -ne [System.Management.Automation.Language.TokenKind]::Comment) { continue }
+        for ($i = $token.Extent.StartOffset; $i -lt $token.Extent.EndOffset; $i++) {
+            if ($chars[$i] -ne [char]13 -and $chars[$i] -ne [char]10) { $chars[$i] = [char]32 }
+        }
+    }
+    return [string]::new($chars)
+}
+
+function Assert-SentryBuilderWiring {
+    param([Parameter(Mandatory)][string]$Text)
+    $code = Remove-PowerShellComments $Text
+    Assert-True ($code -match '"debug-files",\s*"upload"') 'release build uploads PDBs to Sentry'
+    Assert-True ($code -match [regex]::Escape('Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT')) 'release build resolves the Sentry target through the shared helper'
+    Assert-True ($code -match '"debug-files",\s*"upload",\s*\$sentryTarget\s*,') 'release build passes the resolved target right after the debug-files upload verb'
+    $sentryGuardAt = $code.IndexOf('$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }', [StringComparison]::Ordinal)
+    $tauriStartAt = $code.IndexOf('$process = Start-Process -FilePath "cmd.exe"', [StringComparison]::Ordinal)
+    Assert-True ($sentryGuardAt -ge 0) 'release build resolves the Sentry target only under a token guard'
+    Assert-True ($tauriStartAt -ge 0) 'release build launches the Tauri build step'
+    Assert-True ($sentryGuardAt -lt $tauriStartAt) 'release build checks the Sentry target before the long Tauri build'
+}
+
 Assert-Equal (Get-NodeMajor 'v24.18.0') 24 'Node 24 major parsing'
 Assert-Equal (Assert-NodeMajor 'v24.18.0' 24) 24 'Node 24 requirement'
 Assert-Throws { Assert-NodeMajor 'v23.11.0' 24 } 'non-24 Node major rejected by release prerequisite'
@@ -64,6 +125,17 @@ Assert-Equal $assetNames[5] 'CodexBarCLI-v0.48.0-windows-x64.zip.sha256' 'CLI si
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-release-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
 try {
+    $cleanDist = Join-Path $testRoot 'dist[clean]'
+    [IO.Directory]::CreateDirectory($cleanDist) | Out-Null
+    Assert-NoWebviewSourceMaps -DistDir $cleanDist
+    [IO.File]::WriteAllText((Join-Path $cleanDist 'app.js'), 'fixture')
+    Assert-NoWebviewSourceMaps -DistDir $cleanDist
+    $dirtyDist = Join-Path $testRoot 'dist[dirty]'
+    [IO.Directory]::CreateDirectory((Join-Path $dirtyDist 'assets')) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dirtyDist 'assets\app.js.map'), '{}')
+    Assert-Throws { Assert-NoWebviewSourceMaps -DistDir $dirtyDist } 'nested source map rejected'
+    Assert-Throws { Assert-NoWebviewSourceMaps -DistDir (Join-Path $testRoot 'missing-dist') } 'missing dist rejected'
+
     $asset = Join-Path $testRoot 'CodexBar-0.48.0-Setup.exe'
     [IO.File]::WriteAllText($asset, 'deterministic fixture')
     $hash = Get-AssetSha256 $asset
@@ -132,9 +204,43 @@ Assert-True ($builderText -match '(?s)if \(-not \(Get-Command node -ErrorAction 
 # #761: release binaries link the C runtime statically and the verifier rejects dynamic CRT imports.
 Assert-True ($builderText -match [regex]::Escape('-C target-feature=+crt-static')) 'release build links the C runtime statically'
 Assert-True ($builderText -match [regex]::Escape('$env:STATIC_VCRUNTIME = "false"')) 'release build keeps tauri-build from linking the UCRT dynamically'
+Assert-True ($builderText -match [regex]::Escape('$GpuiCargoTargetDir = Join-Path $CacheDir "cargo-target-gpui"')) 'GPUI builds in its own target dir so it runs beside the Tauri build'
+Assert-True ($builderText -match [regex]::Escape('@("build", "-p", "codexbar-desktop-gpui", "--profile", "release-gpui")')) 'GPUI keeps the release-gpui profile'
+Assert-True ($builderText -match [regex]::Escape('@("build", "--manifest-path", "rust\app\Cargo.toml", "--release", "--bin", "codexbar")')) 'CLI keeps its own release build without the Tauri ts feature'
+Assert-True ($builderText.IndexOf('Start-LoggedCargoBuild -Name "gpui"') -ge 0 -and $builderText.IndexOf('Start-LoggedCargoBuild -Name "gpui"') -lt $builderText.IndexOf('-FilePath "cmd.exe"')) 'GPUI and CLI builds start before the Tauri build'
+Assert-True ($builderText -notmatch 'PriorityClass') 'release build never changes the priority the caller set'
+Assert-True ([regex]::Matches($builderText, 'Assert-LoggedCargoBuild \$(gpuiBuild|cliBuild)').Count -eq 2) 'both parallel builds are checked for failure'
 Assert-True ($builderText -match [regex]::Escape('Push-Location -LiteralPath $desktopAppDir')) 'release build runs pnpm from the app folder so Corepack honors packageManager'
 Assert-True ($builderText -match [regex]::Escape('Join-Path $env:LOCALAPPDATA ''Programs\nodejs''')) 'release build finds the per-user Node the prerequisite check accepts'
 Assert-True ($prerequisiteText -match [regex]::Escape('$env:COREPACK_ENABLE_NETWORK = ''0''')) 'AssertOnly keeps Corepack offline'
+$gpuiCargoText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\apps\desktop-gpui\Cargo.toml')
+$gpuiVpkPin = [regex]::Match($gpuiCargoText, 'velopack\s*=\s*"=([^"]+)"').Groups[1].Value
+Assert-True ($gpuiVpkPin -and $ReleaseVpkVersion -eq $gpuiVpkPin) 'release vpk pin matches the velopack crate pin'
+Assert-True ($builderText -match '\[switch\]\$SkipVelopack') 'release build exposes the SkipVelopack switch'
+Assert-True ($builderText -match [regex]::Escape('$buildVelopack = -not ($WarmCacheOnly -or $SkipVelopack)')) 'release build gates Velopack on both skip switches'
+Assert-True ([regex]::Matches($builderText, 'if \(\$buildVelopack\) \{').Count -ge 2) 'both Velopack preflight and pack call are guarded'
+Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$vpk = Get-GlobalVpkPath') 'Velopack preflight runs only when enabled'
+Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$velopackOut = .*?& \$packer -GpuiExe \$gpuiExe -CliExe \$releaseExe -Version \$version') 'Velopack pack call is guarded and binds the GPUI, CLI and version inputs'
+$smokeText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'windows-smoke-install.ps1')
+$issText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\rust\installer\codexbar.iss')
+Assert-True ($builderText -match [regex]::Escape('Compress-Archive -Path $desktopExe, $gpuiExe -DestinationPath $portableZip')) 'portable zip holds both desktop exes'
+Assert-True ($builderText -match [regex]::Escape('@($installerAsset, $portableExe, $portableZip, $cliZip)')) 'portable zip gets a sha256 sidecar'
+# Guards on behaviour this change must not move: the published set and the installer's GPUI entries.
+Assert-True (@(Get-RequiredReleaseAssets '0.48.0').Count -eq 6) 'published asset set stays at six'
+Assert-True ($issText -match [regex]::Escape('{#TargetBinDir}\codexbar-gpui.exe')) 'installer ships the GPUI exe'
+Assert-True ($issText -match [regex]::Escape('{autoprograms}\CodexBar GPUI preview')) 'installer adds the GPUI shortcut'
+Assert-True ($issText -match [regex]::Escape('Filename: "{app}\codexbar-gpui.exe"; Parameters: "menubar"')) 'the GPUI shortcut opens the flyout even when start minimized is on'
+Assert-True ($smokeText -match '-GpuiExe \$gpuiExe') 'smoke verifies the installed GPUI exe'
+Assert-True ($smokeText -match [regex]::Escape('$install.WaitForExit()') -and $smokeText -notmatch '\$installArgs -Wait') 'smoke waits on Setup only, not the app a silent install starts'
+Assert-True ($smokeText -match [regex]::Escape('CodexBar GPUI preview.lnk')) 'smoke checks the GPUI shortcut'
+Assert-True ($smokeText -match [regex]::Escape('$legacyDesktopExe, $gpuiExe, $gpuiShortcut)')) 'smoke checks GPUI removal on uninstall'
+$circleBuildText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-release-build.ps1')
+Assert-True ($circleBuildText -match "'-SkipVelopack'") 'hosted release wrapper skips Velopack until publishing is decided'
+Assert-True ($prerequisiteText -match '(?s)if \(-not \$SkipVelopack\) \{\s+Refresh-PrerequisitePath\s+\$dotnet = ') 'prerequisites skip the .NET SDK and vpk check with -SkipVelopack'
+foreach ($workflowName in @('release.yml', 'signpath-test.yml')) {
+    $workflowText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot "..\.github\workflows\$workflowName")
+    Assert-True ($workflowText -match 'install-release-prerequisites\.ps1 -RepoRoot \. -SkipVelopack') "$workflowName skips vpk provisioning like its build"
+}
 $builderNodeMinimum = [regex]::Match($builderText, '\$minimumNodeVersion\s*=\s*''(v[\d.]+)''').Groups[1].Value
 $prerequisiteNodeMinimum = [regex]::Match($prerequisiteText, '\$nodeFallbackVersion\s*=\s*''(v[\d.]+)''').Groups[1].Value
 Assert-True ($builderNodeMinimum -and $builderNodeMinimum -eq $prerequisiteNodeMinimum) 'release build requires the same minimum Node as the prerequisites'
@@ -144,6 +250,106 @@ Assert-True ($builderText -match [regex]::Escape('-WorkingDirectory $desktopAppD
 Assert-True ($builderText -notmatch '"--dir",\s*"apps\\desktop-tauri"') 'release build no longer runs pnpm from the source root'
 Assert-True ($builderText -match '\$activePnpm -ne \$expectedPnpm') 'release build rejects a pnpm other than the pinned one'
 Assert-True ($builderText -match [regex]::Escape('$env:CI = "true"')) 'release build keeps pnpm from prompting'
+Assert-True ($builderText -match '(?m)^\s*Assert-NoWebviewSourceMaps -DistDir \(Join-Path \$desktopAppDir "dist"\)\s*$') 'release build runs the source-map guard on the webview dist'
+$viteText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\apps\desktop-tauri\vite.config.ts')
+$handler = 'errorHandler: (err) => { throw err; }'
+Assert-ViteSentryErrorHandler $handler
+Assert-ViteSentryErrorHandler ("// Release.`r`nconst map = [`"./dist/**/*.map`", `"src/**/*.{test,spec}.{ts,tsx}`"]; // note`r`n  errorHandler: (err) => {`r`n    throw err;`r`n  },`r`n")
+$inactive = @(
+    "/*`r`n$handler`r`n*/",
+    "// $handler`r`n",
+    "const x = 1; // $handler",
+    "errorHandler: (err) => {`n  // throw err;`n},",
+    "const ratio = a. delete ! / 2; /*`n$handler`n*/",
+    "/* `"src/**/*.ts`"`n$handler`n*/",
+    'sentryVitePlugin({ telemetry: false })',
+    ('const s = `' + "`n$handler`n" + '`;'),
+    ('const note = ''"**/'';/*"' + "`n$handler`n*/"),
+    ('const s = "\' + "`r`n$handler\`r`n" + '";')
+)
+foreach ($fixture in $inactive) {
+    Assert-Throws { Assert-ViteSentryErrorHandler $fixture } "inactive handler rejected: $fixture"
+}
+Assert-ViteSentryErrorHandler $viteText
+$activeHandler = [regex]::Match($viteText, $viteHandlerPattern).Value
+$handlerMutants = @(
+    "/*$activeHandler*/",
+    ($activeHandler -replace '(?m)^', '//'),
+    '',
+    $activeHandler.Replace('throw err;', '// throw err;')
+)
+foreach ($mutant in $handlerMutants) {
+    Assert-Throws { Assert-ViteSentryErrorHandler $viteText.Replace($activeHandler, $mutant) } "vite.config.ts mutant rejected: '$mutant'"
+}
+Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}')) 'release workflow reads the Sentry token from a secret'
+$rootCargoText = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $scriptRoot) 'Cargo.toml')
+foreach ($eol in @("`n", "`r`n")) {
+    $dev = '[profile.dev]' + $eol + 'debug = "line-tables-only"' + $eol + 'strip = "none"' + $eol
+    $release = '[profile.release]' + $eol + 'debug = "line-tables-only"' + $eol + 'strip = "none"' + $eol
+    Assert-ReleaseDebugProfile ($dev + $release)
+    Assert-ReleaseDebugProfile ($dev + $release + '[profile.release.package."*"]' + $eol + 'debug = false' + $eol)
+    Assert-Throws { Assert-ReleaseDebugProfile $dev } 'dev profile alone rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('debug = "line-tables-only"', ''))) } 'missing release debug rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('debug = "line-tables-only"', 'debug = false'))) } 'wrong release debug rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('strip = "none"', ''))) } 'missing release strip rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('strip = "none"', 'strip = "symbols"'))) } 'wrong release strip rejected'
+}
+Assert-ReleaseDebugProfile $rootCargoText
+Assert-Equal (Get-SentryDebugFilesTarget -Org 'nesszer' -Project 'win-codexbar-desktop') 'nesszer/win-codexbar-desktop' 'Sentry target joins org and project'
+Assert-Equal (Get-SentryDebugFilesTarget -Org ' nesszer ' -Project ' win-codexbar-desktop ') 'nesszer/win-codexbar-desktop' 'Sentry target trims blanks'
+Assert-Throws { Get-SentryDebugFilesTarget -Org '' -Project 'win-codexbar-desktop' } 'empty Sentry org rejected'
+Assert-Throws { Get-SentryDebugFilesTarget -Org '   ' -Project 'win-codexbar-desktop' } 'whitespace-only Sentry org rejected'
+Assert-Throws { Get-SentryDebugFilesTarget -Org 'nesszer' -Project '' } 'empty Sentry project rejected'
+Assert-Throws { Get-SentryDebugFilesTarget } 'missing Sentry values rejected'
+Assert-True ($builderText -notmatch '\$\(\$env:SENTRY_ORG\)\s*/|\$env:SENTRY_ORG\s*/') 'release build never builds the Sentry target inline'
+Assert-SentryBuilderWiring $builderText
+$builderCode = Remove-PowerShellComments $builderText
+Assert-True ($builderCode -match [regex]::Escape('$gpuiPdb = Join-Path $gpuiBinDir "codexbar_desktop_gpui.pdb"')) 'release build uploads the GPUI PDB'
+Assert-True ($builderCode -match [regex]::Escape('Get-Item -LiteralPath $sourceGpuiExe, $gpuiPdb')) 'release build uploads the GPUI exe and its PDB'
+Assert-Equal ([regex]::Matches($builderCode, '"debug-files",\s*"upload",\s*\$sentryTarget\s*,').Count) 2 'release build uploads both Tauri and GPUI debug files'
+Assert-True ($releaseWorkflowText -match [regex]::Escape('CODEXBAR_SENTRY_DSN: ${{ vars.SENTRY_DSN_DESKTOP }}')) 'release workflow passes the Sentry DSN to the build'
+
+# Mutation checks: each mutant keeps the text but comments part of it out, so it must be rejected.
+$sentryGuardLine = '$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }'
+$tauriLine = '$process = Start-Process -FilePath "cmd.exe"'
+$sentryFixture = @'
+$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }
+$process = Start-Process -FilePath "cmd.exe"
+Invoke-Native $pnpm.Source @(
+    "exec", "sentry-cli", "debug-files", "upload",
+    $sentryTarget,
+    "--wait"
+)
+'@
+Assert-SentryBuilderWiring $sentryFixture
+$mutations = @(
+    @($sentryGuardLine, "# $sentryGuardLine"),
+    @($sentryGuardLine, "<#`n$sentryGuardLine`n#>"),
+    @($tauriLine, "# $tauriLine"),
+    @('"debug-files", "upload",', '# "debug-files", "upload",'),
+    @('"debug-files", "upload",', '<# "debug-files", "upload", #>'),
+    @('$sentryTarget,', '# $sentryTarget,'),
+    @('$sentryTarget,', '<# $sentryTarget, #>')
+)
+foreach ($mutation in $mutations) {
+    $mutant = $sentryFixture.Replace($mutation[0], $mutation[1])
+    Assert-Throws { Assert-SentryBuilderWiring $mutant } "commented-out builder text rejected: $($mutation[1])"
+}
+Assert-Equal (Remove-PowerShellComments '$a = "#kept" # gone') ('$a = "#kept" ' + (' ' * 6)) 'comment blanked, quoted hash kept'
+Assert-Equal (Remove-PowerShellComments '"a $( "b $( <# gone #> 1 ) c" ) d"') ('"a $( "b $( ' + (' ' * 10) + ' 1 ) c" ) d"') 'comment in a nested string subexpression blanked'
+foreach ($eol in @("`n", "`r`n")) {
+    Assert-Equal (Remove-PowerShellComments ('"a $( # gone' + $eol + '1 ) b"')) ('"a $( ' + (' ' * 6) + $eol + '1 ) b"') 'comment in a string subexpression blanked'
+    Assert-Equal (Remove-PowerShellComments ('@"' + $eol + '$( # gone' + $eol + '1 )' + $eol + '"@')) ('@"' + $eol + '$( ' + (' ' * 6) + $eol + '1 )' + $eol + '"@') 'comment in a here-string subexpression blanked'
+}
+# The upload arguments survive only in a nested comment, so the builder text must be rejected.
+$noUploadFixture = $sentryFixture.Replace('"debug-files", "upload",', '"debug", "files",')
+$nestedComment = 'a $( # "debug-files", "upload", $sentryTarget,' + "`n1 ) b"
+foreach ($quoted in @(('"' + $nestedComment + '"'), ("@`"`n" + $nestedComment + "`n`"@"))) {
+    $mutant = $noUploadFixture + "`n" + '$x = ' + $quoted
+    Assert-Throws { Assert-SentryBuilderWiring $mutant } "nested-comment builder text rejected: $quoted"
+}
+Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_ORG: nesszer')) 'release workflow sets the Sentry org'
+Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_DESKTOP_PROJECT: win-codexbar-desktop')) 'release workflow sets the desktop Sentry project'
 Assert-True ($prerequisiteText -match '(?s)function Add-PrerequisitePath.*?if \(\$AssertOnly\) \{\s*return') 'AssertOnly does not persist PATH changes'
 $verifierText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'verify-windows-executables.ps1')
 Assert-True ($verifierText -match 'Get-DynamicCrtImports \(Get-PeImportedDllNames') 'executable verifier rejects dynamic CRT imports'

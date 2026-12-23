@@ -43,11 +43,14 @@ const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Appl
 const ACTION_BODY: &str = r#"[{"includeAgreement":true}]"#;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Upstream discovery limits.
-const MAX_PAGE_CHUNKS: usize = 96;
+const MAX_PAGE_CHUNKS: usize = 192;
 const MAX_SETTINGS_CHUNKS: usize = 32;
 const CHUNK_BATCH: usize = 8;
-const MAX_DISCOVERY_TEXT: usize = 8 * 1024 * 1024;
+const MAX_DISCOVERY_TEXT: usize = 12 * 1024 * 1024;
 const MAX_ACTION_BYTES: usize = 1024 * 1024;
+/// How long the settings chunks are searched alone before the remaining page
+/// chunks are searched alongside them.
+const SETTINGS_HEAD_START: Duration = Duration::from_secs(2);
 
 const SESSION_EXPIRED: &str = "muse.ai session expired. Sign in at muse.ai and refresh.";
 const MISSING_SESSION: &str = "No muse.ai session found. Sign in at muse.ai in the selected browser, or paste a Cookie header in Settings.";
@@ -248,8 +251,12 @@ fn http_failure(status: u16) -> ProviderError {
     ProviderError::Other(format!("muse.ai returned HTTP {status}."))
 }
 
-/// Upstream `discover`: the page's chunks lead to the lazy settings module,
-/// whose chunk holds the action ID. `None` means the session is signed out.
+/// Upstream `discover`: current deploys bundle the action into one of the
+/// page's own chunks (upstream #5735). Earlier ones kept it in the lazy settings
+/// module. As soon as that module is known it is searched, with a short head
+/// start over the remaining page chunks. After that both searches run together,
+/// so a slow one cannot use up the fetch deadline before the other finds the
+/// action. `None` means the session is signed out.
 async fn discover(site: &Site<'_>, cookie: &str) -> Result<Option<String>, ProviderError> {
     let page = site.page(cookie).await?;
     if page.is_signed_out() {
@@ -261,29 +268,68 @@ async fn discover(site: &Site<'_>, cookie: &str) -> Result<Option<String>, Provi
     let paths = model::chunk_paths(&page.body);
     let paths = &paths[..paths.len().min(MAX_PAGE_CHUNKS)];
     let mut text = String::new();
-    for batch in paths.chunks(CHUNK_BATCH) {
+    let mut batches = paths.chunks(CHUNK_BATCH);
+    while let Some(batch) = batches.next() {
+        let bodies = site.chunks(batch).await;
+        if let Some(id) = bodies.iter().find_map(|body| model::action_id(body)) {
+            return Ok(Some(id));
+        }
         text.push('\n');
-        text.push_str(&site.chunks(batch).await.join("\n"));
+        text.push_str(&bodies.join("\n"));
         if text.len() > MAX_DISCOVERY_TEXT {
             return Err(model::discovery_failure());
         }
-        let Some(settings) = model::settings_chunk_paths(&text) else {
-            continue;
-        };
-        let settings = &settings[..settings.len().min(MAX_SETTINGS_CHUNKS)];
-        for batch in settings.chunks(CHUNK_BATCH) {
-            if let Some(id) = site
-                .chunks(batch)
-                .await
-                .iter()
-                .find_map(|body| model::action_id(body))
-            {
-                return Ok(Some(id));
-            }
+        if let Some(settings) = model::settings_chunk_paths(&text) {
+            let settings = &settings[..settings.len().min(MAX_SETTINGS_CHUNKS)];
+            return search_settings_and_pages(
+                find_action(site, settings.chunks(CHUNK_BATCH)),
+                find_action(site, batches),
+            )
+            .await
+            .map(Some)
+            .ok_or_else(model::discovery_failure);
         }
-        break;
     }
     Err(model::discovery_failure())
+}
+
+/// The first action ID found by either search. The settings search runs alone
+/// for `SETTINGS_HEAD_START`, which spares the page chunks when it succeeds.
+async fn search_settings_and_pages(
+    settings: impl Future<Output = Option<String>>,
+    pages: impl Future<Output = Option<String>>,
+) -> Option<String> {
+    tokio::pin!(settings, pages);
+    if let Ok(found) = tokio::time::timeout(SETTINGS_HEAD_START, &mut settings).await {
+        return match found {
+            Some(id) => Some(id),
+            None => pages.await,
+        };
+    }
+    tokio::select! {
+        found = &mut settings => match found {
+            Some(id) => Some(id),
+            None => pages.await,
+        },
+        found = &mut pages => match found {
+            Some(id) => Some(id),
+            None => settings.await,
+        },
+    }
+}
+
+/// The action ID in the first batch of chunks that holds one.
+async fn find_action<'a>(
+    site: &Site<'_>,
+    batches: impl Iterator<Item = &'a [String]>,
+) -> Option<String> {
+    for batch in batches {
+        let bodies = site.chunks(batch).await;
+        if let Some(id) = bodies.iter().find_map(|body| model::action_id(body)) {
+            return Some(id);
+        }
+    }
+    None
 }
 
 struct Reply {
@@ -293,13 +339,15 @@ struct Reply {
 }
 
 impl Reply {
-    /// Upstream `signedOut`: 401, 403 or a redirect to the sign-in host.
+    /// Upstream `signedOut`: 401, 403, a redirect to the sign-in host, or the
+    /// logged-out landing page that muse.ai serves with HTTP 200 (upstream #5276).
     fn is_signed_out(&self) -> bool {
         matches!(self.status, 401 | 403)
             || self
                 .location
                 .as_deref()
                 .is_some_and(|location| location.starts_with(SIGN_IN_REDIRECT))
+            || model::is_logged_out_page(&self.body)
     }
 
     /// Upstream `actionNeedsRediscovery`: a redeployed muse.ai answers a

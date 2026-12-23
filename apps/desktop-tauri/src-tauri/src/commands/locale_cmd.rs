@@ -76,6 +76,7 @@ fn parse_locale_language(raw: &str) -> Option<Language> {
 pub fn set_ui_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
     let lang =
         parse_locale_language(&language).ok_or_else(|| format!("unknown language: {language}"))?;
+    let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     if settings.ui_language == lang && !settings.ui_language_follows_system {
         return Ok(());
@@ -84,6 +85,7 @@ pub fn set_ui_language(app: tauri::AppHandle, language: String) -> Result<(), St
     settings.ui_language_follows_system = false;
     settings.ui_language = lang;
     settings.save().map_err(|e| e.to_string())?;
+    drop(write_guard);
     let _ = app.emit(events::LOCALE_CHANGED, language_label(lang));
     crate::tray_bridge::refresh_tray_presentation(&app);
     Ok(())

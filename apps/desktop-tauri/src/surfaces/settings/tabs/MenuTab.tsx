@@ -153,6 +153,14 @@ export default function MenuTab({ settings, set, saving }: TabProps) {
             {t("TrayPanelResetPositionButton")}
           </button>
         </div>
+        <Field label={t("TrayPanelKeepHeightLabel")} description={t("TrayPanelKeepHeightHelper")}>
+          <Toggle
+            variant="switch"
+            checked={settings.trayPanelKeepHeight ?? false}
+            disabled={saving}
+            onChange={(v) => set({ trayPanelKeepHeight: v })}
+          />
+        </Field>
         <Field
           label={t("ShowResetWhenExhausted")}
           description={t("ShowResetWhenExhaustedHelper")}
@@ -214,6 +222,7 @@ export default function MenuTab({ settings, set, saving }: TabProps) {
             options={[
               { value: "detailed", label: t("OverviewLayoutDetailed") },
               { value: "compact", label: t("OverviewLayoutCompact") },
+              { value: "minimal", label: t("OverviewLayoutMinimal") },
             ]}
             onChange={(v) => set({ overviewLayout: v as OverviewLayout })}
           />

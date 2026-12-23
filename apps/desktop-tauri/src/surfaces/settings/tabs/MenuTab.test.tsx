@@ -22,6 +22,7 @@ const baseSettings = {
   trayIconMode: "single",
   trayPanelAlwaysOnTop: false,
   trayPanelMovable: false,
+  trayPanelKeepHeight: false,
   overviewLayout: "detailed",
   showAsUsed: false,
   showAllTokenAccountsInMenu: false,
@@ -131,6 +132,12 @@ describe("MenuTab Windows section", () => {
     expect(set).toHaveBeenCalledWith({ showResetWhenExhausted: true });
   });
 
+  it("saves Keep panel height", () => {
+    const { set } = renderTab();
+    fireEvent.click(screen.getByRole("checkbox", { name: "TrayPanelKeepHeightLabel" }));
+    expect(set).toHaveBeenCalledWith({ trayPanelKeepHeight: true });
+  });
+
   it("puts the panel back next to the tray from a keyboard-reachable button", () => {
     renderTab({ trayPanelMovable: true });
     fireEvent.click(screen.getByRole("button", { name: "TrayPanelResetPositionButton" }));
@@ -158,6 +165,8 @@ describe("MenuTab Content section", () => {
     const { set } = renderTab();
     fireEvent.change(select("OverviewLayoutLabel"), { target: { value: "compact" } });
     expect(set).toHaveBeenCalledWith({ overviewLayout: "compact" });
+    fireEvent.change(select("OverviewLayoutLabel"), { target: { value: "minimal" } });
+    expect(set).toHaveBeenCalledWith({ overviewLayout: "minimal" });
     fireEvent.click(screen.getByRole("checkbox", { name: "ShowAllTokenAccountsLabel" }));
     expect(set).toHaveBeenCalledWith({ showAllTokenAccountsInMenu: true });
   });

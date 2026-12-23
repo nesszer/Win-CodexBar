@@ -81,6 +81,29 @@ describe("AdvancedTab", () => {
     ).toBeChecked();
   });
 
+  it("toggles sending error reports", () => {
+    const set = vi.fn();
+    const { rerender } = render(
+      <AdvancedTab settings={settings} set={set} saving={false} />,
+    );
+
+    const toggle = screen.getByRole("checkbox", { name: "ErrorReportingLabel" });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(set).toHaveBeenCalledWith({ errorReportingEnabled: true });
+
+    rerender(
+      <AdvancedTab
+        settings={{ ...settings, errorReportingEnabled: true }}
+        set={set}
+        saving={false}
+      />,
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "ErrorReportingLabel" }),
+    ).toBeChecked();
+  });
+
   it("keeps proxy text edits local until blur or Enter", () => {
     const set = vi.fn();
     render(

@@ -2,22 +2,18 @@
 //! records into summaries, daily buckets and quota history.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 use chrono::{DateTime, Utc};
 
 use super::claude_incomplete::ClaudeIncompleteTracker;
 use super::claude_pricing::ClaudeScanPricingResolver;
-use super::claude_usage::{
-    ClaudeUsageDedupKey, claude_usage_dedup_key, session_key_from_path, should_count_claude_record,
-};
-use super::{
-    ClaudeEvent, ClaudeFileScanResult, ClaudeUsageRecord, CostSummary, is_cancelled,
-    is_preliminary_claude_usage, today,
-};
+use super::claude_transcript_cache::{ClaudeTranscriptRow, cached_transcript};
+use super::claude_usage::{ClaudeUsageDedupKey, session_key_from_path, should_count_claude_record};
+use super::{ClaudeFileScanResult, ClaudeUsageRecord, CostSummary, is_cancelled, today};
 use crate::claude_quota_history::{
     ClaudeHistoryAttribution, ClaudeQuotaDedupKey, ClaudeQuotaHistoryRecord,
 };
@@ -35,104 +31,42 @@ pub(super) fn scan_claude_file_with_pricing<F>(
 where
     F: FnMut(&ClaudeUsageRecord),
 {
-    let Ok(file) = File::open(path) else {
-        return ClaudeFileScanResult {
-            read_failures: 1,
-            ..ClaudeFileScanResult::default()
-        };
-    };
-
     let mut result = ClaudeFileScanResult::default();
-    // Use read_until so a final incomplete line (no trailing newline) is still
-    // processed when it is valid UTF-8 JSON, and so a single bad line does not
-    // stop the walk the way `lines().map_while(Result::ok)` would.
-    let line_result = for_each_jsonl_text_line(BufReader::new(file), |line| {
+    let transcript = cached_transcript(path);
+    let mut transcript = transcript.lock().unwrap_or_else(PoisonError::into_inner);
+    if transcript.refresh(path, Instant::now(), cancel).is_err() {
+        result.read_failures = 1;
+    }
+    result.malformed_lines = transcript.malformed_lines();
+    for row in transcript.rows() {
         if is_cancelled(cancel) {
-            return false;
-        }
-        if line.trim().is_empty() {
-            return true;
-        }
-        let Ok(event) = serde_json::from_str::<ClaudeEvent>(line) else {
-            result.malformed_lines = result.malformed_lines.saturating_add(1);
-            return true;
-        };
-        if event.is_vertex_ai_usage_entry() {
-            return true;
-        }
-        if is_preliminary_claude_usage(&event) {
-            result.incomplete_requests = result.incomplete_requests.saturating_add(1);
-            if let Some(message) = event.message.as_ref() {
-                incomplete.record(
-                    claude_usage_dedup_key(
-                        message.id.as_deref(),
-                        event.request_id.as_deref(),
-                        event.session_id(),
-                    ),
-                    message.model.as_deref().unwrap_or("claude-3-5-sonnet"),
-                    event.parsed_timestamp(),
-                    cutoff,
-                );
-            }
-            return true;
-        }
-        if let Some(mut record) = claude_usage_record_from_event_with_pricing(&event, pricing)
-            && should_count_claude_record(&record, cutoff, seen)
-        {
-            record.session_id = event
-                .session_id()
-                .map(str::to_string)
-                .or_else(|| session_key_from_path(path));
-            record.cwd = event.cwd().map(str::to_string);
-            result.counted += 1;
-            on_record(&record);
-        }
-        true
-    });
-    result.malformed_lines = result
-        .malformed_lines
-        .saturating_add(line_result.malformed_lines);
-    result.read_failures = line_result.read_failures;
-    result
-}
-
-/// Walk JSONL text lines from `reader`, including a final incomplete line at EOF.
-/// Continues past invalid UTF-8 segments. `on_line` returns `false` to stop early.
-pub(super) fn for_each_jsonl_text_line<R, F>(mut reader: R, mut on_line: F) -> ClaudeJsonlLineResult
-where
-    R: BufRead,
-    F: FnMut(&str) -> bool,
-{
-    let mut result = ClaudeJsonlLineResult::default();
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(_) => {
-                result.read_failures = result.read_failures.saturating_add(1);
-                break;
-            }
-        }
-        while matches!(buf.last(), Some(b'\n' | b'\r')) {
-            buf.pop();
-        }
-        let Ok(line) = std::str::from_utf8(&buf) else {
-            result.malformed_lines = result.malformed_lines.saturating_add(1);
-            continue;
-        };
-        if !on_line(line) {
             break;
+        }
+        match row {
+            ClaudeTranscriptRow::Preliminary {
+                dedup_key,
+                model,
+                timestamp,
+            } => {
+                result.incomplete_requests = result.incomplete_requests.saturating_add(1);
+                incomplete.record(dedup_key.clone(), model, *timestamp, cutoff);
+            }
+            ClaudeTranscriptRow::Usage(row) => {
+                let mut record = row.to_record(pricing);
+                if should_count_claude_record(&record, cutoff, seen) {
+                    record.session_id = row
+                        .session_id
+                        .as_deref()
+                        .map(str::to_string)
+                        .or_else(|| session_key_from_path(path));
+                    record.cwd = row.cwd.as_deref().map(str::to_string);
+                    result.counted += 1;
+                    on_record(&record);
+                }
+            }
         }
     }
     result
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ClaudeJsonlLineResult {
-    pub(super) malformed_lines: u32,
-    pub(super) read_failures: u32,
 }
 
 pub(super) fn finalize_claude_summary(
@@ -149,60 +83,6 @@ pub(super) fn finalize_claude_summary(
         && summary.output_tokens == 0
         && summary.cached_tokens == 0
         && summary.total_cost_usd == 0.0;
-}
-
-pub(super) fn claude_usage_record_from_event_with_pricing(
-    event: &ClaudeEvent,
-    pricing: &mut ClaudeScanPricingResolver,
-) -> Option<ClaudeUsageRecord> {
-    if event.event_type.as_deref() != Some("assistant") || is_preliminary_claude_usage(event) {
-        return None;
-    }
-
-    let message = event.message.as_ref()?;
-    let usage = message.usage.as_ref()?;
-    let model = message.model.as_deref().unwrap_or("claude-3-5-sonnet");
-
-    let input = usage.input_tokens.unwrap_or(0);
-    let output = usage.output_tokens.unwrap_or(0);
-    let cache_create = usage.cache_creation_input_tokens.unwrap_or(0);
-    let cache_read = usage.cache_read_input_tokens.unwrap_or(0);
-
-    if input == 0 && output == 0 && cache_create == 0 && cache_read == 0 {
-        return None;
-    }
-
-    let cache_create_1h = usage.one_hour_cache_creation_tokens(cache_create);
-    let pricing_known = pricing.is_known(model);
-    let timestamp = event.parsed_timestamp();
-    let computed_cost = pricing.cost_usd_with_cache_ttl(
-        model,
-        timestamp,
-        input,
-        cache_create,
-        cache_create_1h,
-        cache_read,
-        output,
-    );
-    let cost = computed_cost.is_finite().then_some(computed_cost);
-
-    Some(ClaudeUsageRecord {
-        model: model.to_string(),
-        pricing_known,
-        timestamp,
-        dedup_key: claude_usage_dedup_key(
-            message.id.as_deref(),
-            event.request_id.as_deref(),
-            event.session_id(),
-        ),
-        input,
-        output,
-        cache_create,
-        cache_read,
-        cost,
-        session_id: None,
-        cwd: None,
-    })
 }
 
 pub(super) fn add_claude_record_to_summary(

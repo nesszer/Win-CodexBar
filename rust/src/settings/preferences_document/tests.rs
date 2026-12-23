@@ -57,7 +57,7 @@ fn customized_settings() -> Settings {
         tray_icon_mode: TrayIconMode::PerProvider,
         switcher_shows_icons: false,
         providers_sorted_alphabetically: true,
-        overview_layout: "detailed".to_string(),
+        overview_layout: "minimal".to_string(),
         menu_bar_display_mode: "minimal".to_string(),
         // Loading normalizes the order to the full canonical list.
         provider_order: crate::settings::normalize_provider_order(&[

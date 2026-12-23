@@ -89,8 +89,10 @@ pub struct SettingsUpdate {
     pub tray_panel_width: Option<u16>,
     pub tray_panel_always_on_top: Option<bool>,
     pub tray_panel_movable: Option<bool>,
+    pub tray_panel_keep_height: Option<bool>,
     pub powertoys_status_pipe_enabled: Option<bool>,
     pub share_usage_with_cli: Option<bool>,
+    pub error_reporting_enabled: Option<bool>,
     pub claude_avoid_keychain_prompts: Option<bool>,
     pub claude_allow_reading_claude_code_credentials: Option<bool>,
     pub claude_swap_enabled: Option<bool>,
@@ -433,6 +435,9 @@ impl SettingsUpdate {
         if let Some(v) = self.tray_panel_movable {
             settings.tray_panel_movable = v;
         }
+        if let Some(v) = self.tray_panel_keep_height {
+            settings.tray_panel_keep_height = v;
+        }
         if let Some(v) = self.switcher_shows_icons {
             settings.switcher_shows_icons = v;
         }
@@ -608,6 +613,10 @@ impl SettingsUpdate {
         }
         if let Some(v) = self.share_usage_with_cli {
             settings.share_usage_with_cli = v;
+        }
+        if let Some(v) = self.error_reporting_enabled {
+            settings.error_reporting_enabled = v;
+            settings.error_reporting_prompted = true;
         }
         if let Some(v) = self.claude_avoid_keychain_prompts {
             settings.set_claude_avoid_keychain_prompts(v);
@@ -857,27 +866,36 @@ fn parse_language(s: &str) -> Option<Language> {
     Language::resolve(s)
 }
 
-/// Serializes the load -> patch -> save of `update_settings`. Commands run
-/// concurrently, so two overlapping patches would otherwise both load the same
-/// file and the later save would drop the earlier change.
-pub(super) static UPDATE_SETTINGS_LOCK: Mutex<()> = Mutex::new(());
-
-/// Hold [`UPDATE_SETTINGS_LOCK`] around a settings load -> change -> save made
-/// outside `update_settings`. Drop it before follow-up work that may save again.
-pub(crate) fn lock_settings_writes() -> std::sync::MutexGuard<'static, ()> {
-    UPDATE_SETTINGS_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+/// Keeps overlapping shortcut changes in order, from registration to save. Take
+/// it before the settings write lock, and never on the main thread.
+static SHORTCUT_CHANGE_LOCK: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
 pub async fn update_settings(
     app: tauri::AppHandle,
     patch: SettingsUpdate,
 ) -> Result<SettingsSnapshot, String> {
-    let write_guard = UPDATE_SETTINGS_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Registering a shortcut waits for the main thread, and the main thread takes
+    // the settings write lock (tray toggles, sync commands). So register first.
+    let shortcut_guard = patch.global_shortcut.is_some().then(|| {
+        SHORTCUT_CHANGE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    });
+    if shortcut_guard.is_some() {
+        // `Settings::load` can write the file and the Run key, so only read here.
+        let saved = Settings::load_from_path(Settings::settings_path().as_deref());
+        if saved.load_state.is_unreadable_file() {
+            return Err(
+                "settings.json could not be read, so the shortcut was not changed. \
+                 Repair or move the file, then try again."
+                    .to_string(),
+            );
+        }
+        patch.validate_shortcut_change(&app, &saved.global_shortcut)?;
+    }
+
+    let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     let notify_float_bar = patch.notifies_float_bar();
     let refresh_provider_data = patch.refreshes_provider_data();
@@ -900,11 +918,15 @@ pub async fn update_settings(
     let status_targets_changed =
         patch.status_checks_enabled.is_some() || patch.enabled_providers.is_some();
 
-    patch.validate_shortcut_change(&app, &settings.global_shortcut)?;
     let float_bar_patch = patch.apply_to(&mut settings)?;
 
-    settings.save().map_err(|e| e.to_string())?;
+    // The only writer of the error-reporting choice: it loaded the file under
+    // the write lock, so its copy of the choice is current.
+    settings
+        .save_with_error_reporting_choice()
+        .map_err(|e| e.to_string())?;
     drop(write_guard);
+    drop(shortcut_guard);
     if settings.ui_language != previous_language {
         let _ = app.emit(events::LOCALE_CHANGED, language_label(settings.ui_language));
     }
@@ -959,9 +981,9 @@ pub async fn update_settings(
     if tray_promotion_changed {
         let new_promoted = settings.promote_tray_icon;
         if new_promoted
-            || crate::tray_visibility::should_write_demotion(previous_promoted, new_promoted)
+            || codexbar::tray::visibility::should_write_demotion(previous_promoted, new_promoted)
         {
-            crate::tray_visibility::apply_promotion(new_promoted);
+            codexbar::tray::visibility::apply_promotion(new_promoted);
         }
     }
     if tray_panel_always_on_top_changed {

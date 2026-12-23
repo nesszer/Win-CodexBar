@@ -447,9 +447,8 @@ struct ClaudeTrendMemo {
     hourly: HourlyCosts,
 }
 
-/// The Claude trend walk reads every transcript in the window with no
-/// incremental cache, so a complete result is reused for the cost scan
-/// debounce interval instead of re-walking on every summary rebuild.
+/// The Claude trend walk aggregates every transcript row in the window, so a
+/// complete result is reused for the cost scan debounce interval instead of re-walking on every summary rebuild.
 fn claude_trend_history(days: u32, now: chrono::DateTime<Utc>) -> (DailyCosts, HourlyCosts) {
     static MEMO: Mutex<Option<ClaudeTrendMemo>> = Mutex::new(None);
     let zone = codexbar::cost_reporting_period::cost_bucket_zone();

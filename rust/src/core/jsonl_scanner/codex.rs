@@ -55,9 +55,9 @@ use std::ops::ControlFlow;
 /// after a resumed session's counter reset (upstream #4195), so day totals that
 /// older parsers left at zero are rebuilt. Version 10 keeps native Ultrafast
 /// trace requests (`service_tier == "ultrafast"`) apart from Standard and
-/// Priority turns, so version 9 caches rescan the trace database. Rebuild older
-/// artifacts.
-pub(crate) const CODEX_CACHE_SCHEMA_VERSION: u32 = 10;
+/// Priority turns, so version 9 caches rescan the trace database. Version 11
+/// rebuilds paginated segment identities and guardian opening balances.
+pub(crate) const CODEX_CACHE_SCHEMA_VERSION: u32 = 11;
 
 /// Whether a persisted Codex cache artifact matches the current schema.
 /// A mismatched artifact (e.g. a pre-64-bit cache from an older release) is
@@ -75,7 +75,7 @@ pub(crate) fn codex_cache_zone_is_current(bucket_time_zone: Option<&str>) -> boo
 /// Apply the Codex cache schema version and bucket zone policy to a freshly
 /// decoded artifact.
 ///
-/// A mismatched artifact is invalidated: a fresh, current-version cache is
+/// A mismatched artifact is rebuilt. A fresh, current-version cache is
 /// returned with the decoded baseline stamp retained so the caller stays
 /// authoritative over the artifact it just read. A matching artifact keeps its
 /// contents and receives the same stamp.
@@ -86,17 +86,53 @@ pub(crate) fn codex_cache_apply_load_policy(
     if !codex_cache_schema_is_current(cache.codex_cache_schema_version)
         || !codex_cache_zone_is_current(cache.bucket_time_zone.as_deref())
     {
-        return CostUsageCache {
+        let mut rebuilt = CostUsageCache {
             codex_cache_schema_version: CODEX_CACHE_SCHEMA_VERSION,
             loaded_stamp: Some(Some(stamp)),
             ..CostUsageCache::default()
         };
+        // An archived child can outlive its parent. The archive fast path
+        // reuses the child's days without decoding the file, so its baseline
+        // alone is insufficient. Retain only settled forks in the same zone.
+        if cache.codex_cache_schema_version == 10
+            && codex_cache_zone_is_current(cache.bucket_time_zone.as_deref())
+        {
+            cache.files.retain(|path, entry| {
+                !entry.codex_unresolved_fork_parent
+                    && entry
+                        .codex_fork_accounting_state
+                        .as_ref()
+                        .is_some_and(|state| {
+                            state.inherited_totals.is_some() && state.resume.is_none()
+                        })
+                    && !codex_rollout_owns_its_counters(Path::new(path))
+            });
+            if !cache.files.is_empty() {
+                cache
+                    .codex_fork_rows
+                    .retain(|path, _| cache.files.contains_key(path));
+                rebuilt.files = cache.files;
+                rebuilt.codex_fork_rows = cache.codex_fork_rows;
+                rebuilt.scan_since_key = cache.scan_since_key;
+                rebuilt.scan_until_key = cache.scan_until_key;
+                rebuilt.codex_scan_incomplete = true;
+            }
+        }
+        return rebuilt;
     }
     cache.loaded_stamp = Some(Some(stamp));
     if !codex_pricing_fingerprint_is_current(cache.codex_pricing_fingerprint.as_deref()) {
         codex_drop_stale_pricing_report(&mut cache);
     }
     cache
+}
+
+/// A rollout that now reads as not using a parent baseline must be re-read.
+/// Unreadable rollouts keep their cached days.
+fn codex_rollout_owns_its_counters(path: &Path) -> bool {
+    JsonlScanner::read_codex_session_metadata(path).is_ok_and(|metadata| {
+        metadata.session_id.is_some() && !metadata.lineage.uses_parent_baseline()
+    })
 }
 
 /// Stamp the current schema version, bucket zone and pricing fingerprint before
@@ -146,6 +182,41 @@ use helpers::{
     CodexFastPayload, CodexFastTotals, bare_usage_totals, codex_totals_from_fast,
     fast_totals_from_payload, is_candidate_codex_line, parse_codex_timestamp, read_token_totals,
 };
+
+// Guardian reviews carry the conversation parent even when their usage
+// counter starts locally. Do not reinterpret arbitrary parent_thread_id rows.
+fn paginated_guardian(payload: &Value) -> bool {
+    payload["history_mode"] == "paginated"
+        && payload["thread_source"] == "guardian_review"
+        && payload["multi_agent_version"] == "disabled"
+        && matches!(
+            payload["source"]["subagent"]["other"].as_str(),
+            Some("guardian" | "guardian_review")
+        )
+        && payload["parent_thread_id"].is_string()
+        && payload["session_id"] == payload["parent_thread_id"]
+        && payload["id"].is_string()
+        && payload["id"] != payload["session_id"]
+        && payload.get("forked_from_id").is_none()
+}
+
+// A paginated thread can span several physical logs. Only the unsuffixed
+// rollout owns the thread ID for parent lookup. Keep the original metadata
+// intact for the request ledger, which matches typed records by thread ID.
+fn paginated_segment<'a>(path: &'a Path, payload: &Value) -> Option<&'a str> {
+    if payload["history_mode"] != "paginated" || payload["thread_source"] != "user" {
+        return None;
+    }
+    let thread = payload["id"].as_str()?;
+    let name = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
+    let (prefix, segment) = name.strip_prefix("rollout-")?.rsplit_once('_')?;
+    if !prefix.strip_suffix(thread)?.ends_with('-') || payload["session_id"] != thread {
+        return None;
+    }
+    uuid::Uuid::parse_str(thread).ok()?;
+    uuid::Uuid::parse_str(segment).ok()?;
+    (segment != thread).then_some(segment)
+}
 
 impl JsonlScanner {
     /// Get default Codex sessions root directory
@@ -336,8 +407,24 @@ impl JsonlScanner {
     pub(crate) fn read_codex_session_metadata(
         file_path: &Path,
     ) -> std::io::Result<CodexSessionMetadata> {
+        Self::read_codex_metadata(file_path, Some(file_path))
+    }
+
+    /// Typed records name the original thread, even in a suffixed segment.
+    pub(crate) fn read_codex_request_thread_id(
+        file_path: &Path,
+    ) -> std::io::Result<Option<String>> {
+        Ok(Self::read_codex_metadata(file_path, None)?.session_id)
+    }
+
+    fn read_codex_metadata(
+        file_path: &Path,
+        lineage_path: Option<&Path>,
+    ) -> std::io::Result<CodexSessionMetadata> {
         match File::open(file_path) {
-            Ok(file) => Self::read_codex_session_metadata_prefix(&mut BufReader::new(file)),
+            Ok(file) => {
+                Self::read_codex_session_metadata_prefix(&mut BufReader::new(file), lineage_path)
+            }
             Err(error)
                 if error.kind() == std::io::ErrorKind::NotFound
                     && file_path
@@ -346,7 +433,7 @@ impl JsonlScanner {
             {
                 let mut reader =
                     CodexZstReader::open(&codex_zst_twin_path(file_path)).map_err(|_| error)?;
-                Self::read_codex_session_metadata_prefix(&mut reader)
+                Self::read_codex_session_metadata_prefix(&mut reader, lineage_path)
             }
             Err(error) => Err(error),
         }
@@ -354,6 +441,7 @@ impl JsonlScanner {
 
     fn read_codex_session_metadata_prefix<R: BufRead>(
         reader: &mut R,
+        lineage_path: Option<&Path>,
     ) -> std::io::Result<CodexSessionMetadata> {
         let mut bytes_examined = 0_usize;
 
@@ -390,7 +478,8 @@ impl JsonlScanner {
             // but their token counters start at zero. `forked_from_id` describes
             // conversation ancestry, not an inherited billing baseline. Keep
             // legacy/unknown fork formats conservative by requiring all markers.
-            let independent_subagent = payload.is_some_and(|value| {
+            let guardian = payload.is_some_and(paginated_guardian);
+            let v2_subagent = payload.is_some_and(|value| {
                 value.get("history_mode").and_then(Value::as_str) == Some("paginated")
                     && value.get("multi_agent_version").and_then(Value::as_str) == Some("v2")
                     && (value.get("thread_source").and_then(Value::as_str) == Some("subagent")
@@ -408,6 +497,7 @@ impl JsonlScanner {
                 .and_then(|value| value.get("history_base"))
                 .filter(|value| value.is_object())
                 .and_then(|value| session_meta_field(value, None, &["thread_id", "threadId"]));
+            let independent_subagent = guardian || v2_subagent;
             let forked_from_id = (!independent_subagent)
                 .then(|| {
                     session_meta_field(
@@ -425,7 +515,12 @@ impl JsonlScanner {
                 })
                 .flatten();
             return Ok(CodexSessionMetadata {
-                session_id: session_meta_field(&obj, payload, &["id", "session_id", "sessionId"]),
+                session_id: payload
+                    .and_then(|value| paginated_segment(lineage_path?, value))
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        session_meta_field(&obj, payload, &["id", "session_id", "sessionId"])
+                    }),
                 lineage: if independent_subagent {
                     CodexSessionLineage::Independent
                 } else if forked_from_id.is_some() {

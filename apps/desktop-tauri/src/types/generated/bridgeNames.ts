@@ -48,6 +48,7 @@ export const COMMANDS = {
   get_currency_rates: "get_currency_rates",
   get_current_surface_state: "get_current_surface_state",
   get_deepseek_pricing_status: "get_deepseek_pricing_status",
+  get_error_reporting_config: "get_error_reporting_config",
   get_gemini_cli_signed_in: "get_gemini_cli_signed_in",
   get_hooks_config: "get_hooks_config",
   get_http_server_state: "get_http_server_state",
@@ -170,6 +171,7 @@ export const EVENTS = {
   SETTINGS_CHANGE_TAB: "settings-change-tab",
   STAY_AWAKE_CHANGED: "stay-awake-changed",
   SURFACE_MODE_CHANGED: "surface-mode-changed",
+  TRAY_PANEL_HIDDEN: "tray-panel-hidden",
   TRAY_PANEL_SHOWN: "tray-panel-shown",
   UPDATE_STATE_CHANGED: "update-state-changed",
 } as const;

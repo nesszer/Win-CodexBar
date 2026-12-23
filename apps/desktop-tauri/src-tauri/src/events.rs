@@ -51,6 +51,8 @@ event_names! {
     /// Sent only to the tray panel right after the shell shows it again, so a
     /// panel hidden since the last read re-reads the Windows theme.
     TRAY_PANEL_SHOWN = "tray-panel-shown";
+    /// Sent only to the tray panel when the shell hides it.
+    TRAY_PANEL_HIDDEN = "tray-panel-hidden";
 }
 
 // ── Payloads ─────────────────────────────────────────────────────────

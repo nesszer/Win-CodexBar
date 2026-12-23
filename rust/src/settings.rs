@@ -54,7 +54,7 @@ mod types;
 pub use api_keys::*;
 pub use config_path::{
     CONFIG_PATH_ENV, apply_config_path_env, config_store_dir, resolve_config_path,
-    settings_file_override,
+    set_settings_file_override, settings_file_override,
 };
 pub use cost_time_zone::*;
 pub use http_server::*;
@@ -450,6 +450,11 @@ pub struct Settings {
     #[serde(default)]
     pub tray_panel_movable: bool,
 
+    /// Keep the tray flyout at the tallest height it has had since it was
+    /// opened, so switching provider tabs doesn't shrink it. Off by default.
+    #[serde(default)]
+    pub tray_panel_keep_height: bool,
+
     /// Enable the local PowerToys Command Palette status pipe.
     #[serde(default)]
     pub powertoys_status_pipe_enabled: bool,
@@ -459,6 +464,14 @@ pub struct Settings {
     /// Off by default; machine-local.
     #[serde(default)]
     pub share_usage_with_cli: bool,
+
+    #[serde(default)]
+    pub error_reporting_enabled: bool,
+
+    /// Whether the one-time "Send error reports?" card was answered. Set by
+    /// the settings patch that changes `error_reporting_enabled`.
+    #[serde(default)]
+    pub error_reporting_prompted: bool,
 
     /// Show the always-on-top floating capacity bar.
     #[serde(default)]
@@ -947,8 +960,11 @@ impl Default for Settings {
             tray_panel_width: default_tray_panel_width(),
             tray_panel_always_on_top: false,
             tray_panel_movable: false,
+            tray_panel_keep_height: false,
             powertoys_status_pipe_enabled: false,
             share_usage_with_cli: false,
+            error_reporting_enabled: false,
+            error_reporting_prompted: false,
             float_bar_enabled: false,
             float_bar_opacity: default_float_bar_opacity(),
             float_bar_scale: default_float_bar_scale(),
@@ -994,6 +1010,7 @@ pub fn normalize_overview_layout(value: &str) -> String {
     match value.trim().to_ascii_lowercase().as_str() {
         "compact" => "compact".to_string(),
         "detailed" => "detailed".to_string(),
+        "minimal" => "minimal".to_string(),
         _ => default_overview_layout(),
     }
 }

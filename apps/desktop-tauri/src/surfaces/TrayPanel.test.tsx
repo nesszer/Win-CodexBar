@@ -43,6 +43,7 @@ const tauriMocks = vi.hoisted(() => ({
   getProviderChartData: vi.fn(),
   getCurrentSurfaceState: vi.fn(),
   getLocaleStrings: vi.fn(),
+  getErrorReportingConfig: vi.fn(),
   setUiLanguage: vi.fn(),
   getDeepSeekPricingStatus: vi.fn().mockResolvedValue(null),
   getUsageSpendSummary: vi.fn(),
@@ -219,8 +220,11 @@ function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
     trayPanelWidth: 310,
     trayPanelAlwaysOnTop: false,
     trayPanelMovable: false,
+    trayPanelKeepHeight: false,
     powertoysStatusPipeEnabled: false,
     shareUsageWithCli: false,
+    errorReportingEnabled: false,
+    errorReportingPrompted: false,
     claudeAvoidKeychainPrompts: false,
     codexSparkUsageVisible: true,
     disableKeychainAccess: false,
@@ -347,6 +351,7 @@ describe("TrayPanel provider grid", () => {
       target: { kind: "summary" },
     });
     tauriMocks.getSettingsSnapshot.mockResolvedValue(settings());
+    tauriMocks.getErrorReportingConfig.mockResolvedValue({ enabled: false, release: "test", available: false });
     tauriMocks.updateSettings.mockResolvedValue(settings());
     tauriMocks.getUpdateState.mockResolvedValue({
       status: "idle",
@@ -368,6 +373,9 @@ describe("TrayPanel provider grid", () => {
     tauriMocks.getLocaleStrings.mockResolvedValue(
       buildBundle({
         ActionRefresh: "Refresh",
+        ErrorReportingPromptTitle: "Send error reports?",
+        ErrorReportingPromptAccept: "Send reports",
+        ErrorReportingPromptDecline: "No thanks",
         OverviewSpendProviderCoverage: "{} of {} providers have spend",
         MenuAbout: "About CodexBar",
         MenuAboutVersion: "About CodexBar (v{})",
@@ -1113,6 +1121,45 @@ describe("TrayPanel provider grid", () => {
     expect(container.querySelectorAll(".menu-metric")).toHaveLength(3);
   });
 
+  it("shows one line per provider in minimal Overview, soonest reset first", async () => {
+    const ids = ["codex", "claude"];
+    const snapshots = ids.map((id, index) => {
+      const snapshot = providerWithThreeQuotaWindows(id, id);
+      snapshot.secondary = {
+        ...rateWindow(35),
+        windowMinutes: 10_080,
+        resetsAt: new Date(Date.now() + (5 - index * 4) * 86_400_000).toISOString(),
+      };
+      return snapshot;
+    });
+    const { container } = renderTrayPanel(
+      snapshots,
+      { overviewLayout: "minimal", enabledProviders: ids, providerOrder: ids },
+      overviewCatalog(2),
+    );
+
+    await waitFor(() => {
+      expect(container.querySelectorAll(".minimal-overview__row")).toHaveLength(2);
+    });
+    const names = () =>
+      Array.from(container.querySelectorAll(".minimal-overview__name"), (node) => node.textContent);
+    expect(names()).toEqual(["claude", "codex"]);
+    expect(container.querySelector(".provider-grid")).toBeNull();
+    expect(container.querySelector(".menu-stack")).toBeNull();
+    expect(container.querySelector(".menu-surface__footer--inline")).not.toBeNull();
+    expect(container.querySelectorAll(".menu-surface__footer-row")).toHaveLength(2);
+    expect(container.querySelectorAll(".panel-resize-handle")).toHaveLength(2);
+
+    // A line opens the provider's card, and "All providers" leads back.
+    fireEvent.click(container.querySelector(".minimal-overview__row")!);
+    await waitFor(() => {
+      expect(container.querySelector(".card-header__name")?.textContent).toBe("claude");
+    });
+    expect(container.querySelector(".menu-surface__footer--inline")).toBeNull();
+    fireEvent.click(container.querySelector(".provider-grid__item")!);
+    await waitFor(() => expect(names()).toEqual(["claude", "codex"]));
+  });
+
   it("shows the first six providers on Overview when none are chosen", async () => {
     const providers = TEST_PROVIDER_CATALOG.slice(0, 8).map(([id, displayName], index) =>
       provider(id, displayName, (index * 7) % 100),
@@ -1323,6 +1370,79 @@ describe("TrayPanel provider grid", () => {
       ["QuitCtrl+Q", "Control+Q"],
     ]);
     expect(tauriMocks.setSurfaceMode).not.toHaveBeenCalled();
+  });
+
+  it("asks once for error reports in the empty and the normal panel", async () => {
+    tauriMocks.getErrorReportingConfig.mockResolvedValue({ enabled: false, release: "test", available: true });
+    const { unmount } = renderTrayPanel([]);
+    expect(await screen.findByRole("region", { name: "Send error reports?" })).toBeInTheDocument();
+    unmount();
+
+    renderTrayPanel([provider("claude", "Claude", 35)]);
+    const region = await screen.findByRole("region", { name: "Send error reports?" });
+    expect(within(region).getByRole("button", { name: "Send reports" })).toBeEnabled();
+    expect(within(region).getByRole("button", { name: "No thanks" })).toBeEnabled();
+  });
+
+  it("does not read the config or show the question once it is answered", async () => {
+    tauriMocks.getErrorReportingConfig.mockResolvedValue({ enabled: false, release: "test", available: true });
+    renderTrayPanel([provider("claude", "Claude", 35)], { errorReportingPrompted: true });
+    await screen.findByRole("navigation", { name: "Menu" });
+    expect(screen.queryByRole("region", { name: "Send error reports?" })).toBeNull();
+    expect(tauriMocks.getErrorReportingConfig).not.toHaveBeenCalled();
+  });
+
+  it("hides the question when reporting is already on, unavailable, or the config read fails", async () => {
+    tauriMocks.getErrorReportingConfig.mockResolvedValue({ enabled: true, release: "test", available: true });
+    const { unmount } = renderTrayPanel([provider("claude", "Claude", 35)], { errorReportingEnabled: true });
+    await screen.findByRole("navigation", { name: "Menu" });
+    expect(screen.queryByRole("region", { name: "Send error reports?" })).toBeNull();
+    unmount();
+
+    tauriMocks.getErrorReportingConfig.mockResolvedValue({ enabled: false, release: "test", available: false });
+    const unavailable = renderTrayPanel([provider("claude", "Claude", 35)]);
+    await screen.findByRole("navigation", { name: "Menu" });
+    await waitFor(() => expect(tauriMocks.getErrorReportingConfig).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole("region", { name: "Send error reports?" })).toBeNull();
+    unavailable.unmount();
+
+    tauriMocks.getErrorReportingConfig.mockRejectedValue(new Error("no config"));
+    renderTrayPanel([provider("claude", "Claude", 35)]);
+    await screen.findByRole("navigation", { name: "Menu" });
+    await waitFor(() => expect(tauriMocks.getErrorReportingConfig).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole("region", { name: "Send error reports?" })).toBeNull();
+  });
+
+  it.each([
+    ["Send reports", true],
+    ["No thanks", false],
+  ])("answers with only the one key when %s is pressed", async (label, enabled) => {
+    tauriMocks.getErrorReportingConfig.mockResolvedValue({ enabled: false, release: "test", available: true });
+    tauriMocks.updateSettings.mockResolvedValue(settings());
+    renderTrayPanel([provider("claude", "Claude", 35)]);
+    fireEvent.click(await screen.findByRole("button", { name: label }));
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Send error reports?" })).toBeNull(),
+    );
+    expect(
+      tauriMocks.updateSettings.mock.calls.filter(([patch]) => "errorReportingEnabled" in patch),
+    ).toEqual([[{ errorReportingEnabled: enabled }]]);
+  });
+
+  it("keeps the question and re-enables both answers when saving fails", async () => {
+    tauriMocks.getErrorReportingConfig.mockResolvedValue({ enabled: false, release: "test", available: true });
+    tauriMocks.updateSettings.mockRejectedValue(new Error("save failed"));
+    renderTrayPanel([provider("claude", "Claude", 35)]);
+    const region = await screen.findByRole("region", { name: "Send error reports?" });
+    fireEvent.click(within(region).getByRole("button", { name: "Send reports" }));
+    await waitFor(() => expect(tauriMocks.updateSettings).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(within(region).getByRole("button", { name: "Send reports" })).toBeEnabled(),
+    );
+    expect(within(region).getByRole("button", { name: "No thanks" })).toBeEnabled();
+    expect(screen.getByRole("region", { name: "Send error reports?" })).toBeInTheDocument();
   });
 
   it("applies the saved Panel scale and the Windows accent to the panel", async () => {
@@ -1803,6 +1923,9 @@ function codexAccountsState() {
 describe("TrayPanel overview account rows", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    tauriMocks.getErrorReportingConfig.mockResolvedValue({ enabled: false, release: "test", available: false });
+    tauriMocks.refreshProviders.mockResolvedValue(undefined);
+    tauriMocks.refreshProvidersIfStale.mockResolvedValue(undefined);
     eventMocks.listeners.clear();
     tauriMocks.claudeReconciliationState.mockResolvedValue(null);
     tauriMocks.getDeepSeekPricingStatus.mockResolvedValue(null);

@@ -70,11 +70,13 @@ pub fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) -
 /// Toggle the floating bar from the tray menu. Persists the new state
 /// and shows or hides the window accordingly.
 pub fn toggle(app: &tauri::AppHandle) {
+    let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     settings.float_bar_enabled = !settings.float_bar_enabled;
     // Tray-toggle persists state; a save failure keeps the in-memory flag
     // consistent with the UI toggle and is non-fatal.
     let _save = settings.save();
+    drop(write_guard);
     if settings.float_bar_enabled {
         // Best-effort show; window::show logs its own failures and the
         // toggle is fire-and-forget from the tray.

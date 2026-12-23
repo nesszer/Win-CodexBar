@@ -1,0 +1,2326 @@
+//! Spike: CodexBar on GPUI instead of Tauri + WebView2: a tray icon and menu,
+//! the TrayPanel flyout (left click toggles it, losing focus hides it unless a moved
+//! panel stays open) and live
+//! provider refresh through the shared codexbar crate. With
+//! CODEXBAR_SEED_USAGE_JSON it shows that file instead, opens the flyout at
+//! launch and keeps it open, like the Tauri proof harness, so the eval
+//! compares both shells on identical data. Sizes,
+//! colors and strings follow the dark Tauri panel as measured over CDP
+//! (eval/tauri-dom.json); EVAL.md lists what is and isn't ported.
+//! Ported: the movable tray panel (settings.tray_panel_movable). A grip strip at
+//! the top of the flyout drags it; the position goes to the shared
+//! window_geometry.json (key "flyout") and reopens there, clamped to the display.
+//! A double-click on the strip, or Settings > Menu > "Put it back next to the
+//! tray", clears it. A moved panel stays open on blur. Quota cards whose last
+//! refresh failed keep their last good reading and dim, like Tauri's retained bars.
+//! Not ported: the Win32 WM_EXITSIZEMOVE save (we save after a debounce), the
+//! taskbar work-area exclusion, and Tauri's always-on-top blur rule.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod accounts;
+mod agent_sessions_view;
+mod auto_resume;
+mod claude_reconcile;
+mod currency_rates;
+mod error_report_prompt;
+mod floatbar;
+mod flyout_placement;
+mod hotkey;
+mod inno_retire;
+mod live;
+mod model;
+mod notify;
+#[cfg(windows)]
+mod powertoys;
+mod press;
+mod provider_icons;
+mod settings_window;
+mod single_instance;
+#[cfg(feature = "snap")]
+mod snap;
+mod status_poller;
+mod stay_awake;
+mod text_input;
+mod theme;
+mod tray;
+mod tray_plan;
+mod usage_spend;
+#[cfg(test)]
+mod view_tests;
+mod window_place;
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use codexbar::core::ProviderId;
+use codexbar::locale::{LocaleKey, current_language, get_text};
+use gpui::{
+    App, AssetSource, Bounds, BoxShadow, ClipboardItem, Context, Div, Entity, FocusHandle,
+    FontWeight, Global, Hsla, InteractiveElement, KeyBinding, MouseButton, MouseDownEvent,
+    MouseUpEvent, Role, SharedString, Stateful, Window, WindowBounds, WindowControlArea,
+    WindowHandle, WindowKind, WindowOptions, actions, div, point, prelude::*, px, rgb, rgba, size,
+    svg,
+};
+use gpui_platform::application;
+use model::{Display, Provider, Row, RowKind, Spend};
+use press::Press;
+
+actions!(
+    codexbar,
+    [
+        RefreshAll,
+        QuitApp,
+        NextProvider,
+        PrevProvider,
+        FocusNextControl,
+        FocusPrevControl
+    ]
+);
+
+/// Keyboard focus for a control: a Tab stop that shows an accent ring while focused.
+pub(crate) trait KeyboardFocus: InteractiveElement + Sized {
+    fn focus_ring(self, accent: u32) -> Self {
+        self.tab_index(0).focus_visible(|s| {
+            s.shadow(vec![BoxShadow {
+                color: rgb(accent).into(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(2.),
+                inset: false,
+            }])
+        })
+    }
+
+    fn focus_nav(self) -> Self {
+        self.on_action(|_: &FocusNextControl, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPrevControl, window, cx| window.focus_prev(cx))
+    }
+}
+
+impl<E: InteractiveElement> KeyboardFocus for E {}
+
+// ── Tokens (dark theme, measured from the Tauri panel) ────────────────
+const PANEL_W: f32 = 310.0;
+const CONTENT_W: f32 = 268.0;
+pub(crate) const FONT: &str = "Segoe UI Variable Text";
+/// The Tauri app version the reference panel showed in its About row.
+const APP_VERSION: &str = "0.87.0";
+const TEXT: u32 = 0xf5f5f7;
+const TEXT_2: u32 = 0x8e8e93;
+
+fn white(alpha: f32) -> Hsla {
+    rgba(0xffffff00 | (alpha * 255.0).round() as u32).into()
+}
+
+pub(crate) fn accent(id: &str) -> u32 {
+    match id {
+        "codex" => 0x49a3b0,
+        "claude" => 0xcc7c5e,
+        "gemini" => 0xab87ea,
+        _ => 0x0a84ff,
+    }
+}
+
+// ── Assets: provider and footer icons, embedded ───────────────────────
+struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        let bytes: &'static [u8] = match path {
+            "icons/codex.svg" => include_bytes!("../assets/icons/codex.svg"),
+            "icons/claude.svg" => include_bytes!("../assets/icons/claude.svg"),
+            "icons/gemini.svg" => include_bytes!("../assets/icons/gemini.svg"),
+            "icons/settings.svg" => include_bytes!("../assets/icons/settings.svg"),
+            "icons/about.svg" => include_bytes!("../assets/icons/about.svg"),
+            "icons/quit.svg" => include_bytes!("../assets/icons/quit.svg"),
+            "icons/reset.svg" => include_bytes!("../assets/icons/reset.svg"),
+            "icons/copy.svg" => include_bytes!("../assets/icons/copy.svg"),
+            "icons/check.svg" => include_bytes!("../assets/icons/check.svg"),
+            "icons/pane-general.svg" => include_bytes!("../assets/icons/pane-general.svg"),
+            "icons/pane-usageSpend.svg" => include_bytes!("../assets/icons/pane-usageSpend.svg"),
+            "icons/pane-notifications.svg" => {
+                include_bytes!("../assets/icons/pane-notifications.svg")
+            }
+            "icons/pane-menuBar.svg" => include_bytes!("../assets/icons/pane-menuBar.svg"),
+            "icons/pane-menu.svg" => include_bytes!("../assets/icons/pane-menu.svg"),
+            "icons/pane-advanced.svg" => include_bytes!("../assets/icons/pane-advanced.svg"),
+            "icons/pane-hooks.svg" => include_bytes!("../assets/icons/pane-hooks.svg"),
+            "icons/search.svg" => include_bytes!("../assets/icons/search.svg"),
+            "icons/sort.svg" => include_bytes!("../assets/icons/sort.svg"),
+            "icons/chevron-down.svg" => include_bytes!("../assets/icons/chevron-down.svg"),
+            "icons/clear.svg" => include_bytes!("../assets/icons/clear.svg"),
+            "icons/nav-back.svg" => include_bytes!("../assets/icons/nav-back.svg"),
+            "icons/nav-forward.svg" => include_bytes!("../assets/icons/nav-forward.svg"),
+            "icons/win-close.svg" => include_bytes!("../assets/icons/win-close.svg"),
+            "icons/menu-check.svg" => include_bytes!("../assets/icons/menu-check.svg"),
+            "icons/select-chevron.svg" => include_bytes!("../assets/icons/select-chevron.svg"),
+            "icons/app.png" => include_bytes!("../assets/icons/app.png"),
+            other => match provider_icons::load(other) {
+                Some(bytes) => bytes,
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(Cow::Borrowed(bytes)))
+    }
+
+    fn list(&self, _path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(Vec::new())
+    }
+}
+
+pub(crate) fn has_icon(id: &str) -> bool {
+    matches!(id, "codex" | "claude" | "gemini")
+}
+
+// ── Data loading ──────────────────────────────────────────────────────
+fn now_secs() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+fn read_env_file(var: &str) -> Option<String> {
+    std::fs::read_to_string(std::env::var_os(var)?).ok()
+}
+
+/// `CODEXBAR_PROOF_MODE=settings-warm:<tab>`: the pane to open from the warm window.
+fn warm_settings_proof() -> Option<settings_window::Pane> {
+    let proof = std::env::var("CODEXBAR_PROOF_MODE").ok()?;
+    let tab = proof.strip_prefix("settings-warm:")?;
+    Some(settings_window::Pane::from_id(tab))
+}
+
+fn seed_mode() -> bool {
+    std::env::var_os("CODEXBAR_SEED_USAGE_JSON").is_some()
+}
+
+fn load_seed_accounts() -> Option<accounts::Sources> {
+    read_env_file("CODEXBAR_SEED_ACCOUNTS_JSON").and_then(|raw| accounts::from_seed(&raw))
+}
+
+fn load_providers() -> Vec<Provider> {
+    read_env_file("CODEXBAR_SEED_USAGE_JSON")
+        .map(|raw| model::load_providers_from(&raw))
+        .unwrap_or_default()
+}
+
+/// How often the auto-refresh loop checks whether its interval passed, so a
+/// changed interval applies without waiting out the old one.
+const REFRESH_TICK: Duration = Duration::from_secs(30);
+
+/// Tauri's provider cache staleness: a provider refreshed this recently is not fetched again on menu open.
+const PROVIDER_CACHE_STALE_AFTER: Duration = Duration::from_secs(30);
+
+// ── App state shared by the tray and the flyout ───────────────────────
+pub struct Store {
+    pub providers: Vec<Provider>,
+    pub spend: Option<Spend>,
+    /// Overview account rows; None while "Show all accounts" is off.
+    pub accounts: Option<accounts::Sources>,
+    pub refreshing: bool,
+    /// When each provider was last refreshed, failed refreshes included.
+    pub refreshed: HashMap<ProviderId, Instant>,
+}
+
+struct StoreGlobal(Entity<Store>);
+impl Global for StoreGlobal {}
+
+/// Version of an update found by the launch check, shown in the flyout footer.
+struct UpdateNotice(String);
+impl Global for UpdateNotice {}
+
+/// The open flyout, and when blur last closed it: a tray click first blurs
+/// the flyout, so the click that follows must not reopen it.
+#[derive(Default)]
+struct Flyout {
+    handle: Option<WindowHandle<Panel>>,
+    opening: bool,
+    blurred_at: Option<Instant>,
+    /// The tray anchor of the last open, reused when the panel is put back.
+    last_anchor: Option<tray::Anchor>,
+    /// When a drag of the move strip began; blur does not dismiss the flyout during it.
+    gesture_began: Option<Instant>,
+    /// A hidden flyout window kept ready, so a click swaps in fresh content
+    /// and shows it instead of making a new window (swap chain, glyph atlas).
+    spare: Option<WindowHandle<Panel>>,
+    spare_building: bool,
+}
+impl Global for Flyout {}
+
+/// The root of a parked flyout: draws nothing, observes nothing.
+struct Blank;
+impl Render for Blank {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// Keep a ready flyout (off for proof runs and the `CODEXBAR_NO_WARM_FLYOUT` A/B).
+fn warm_flyout_enabled() -> bool {
+    cfg!(windows)
+        && std::env::var_os("CODEXBAR_NO_WARM_FLYOUT").is_none()
+        && std::env::var_os("CODEXBAR_PROOF_MODE").is_none()
+}
+
+/// Closes the flyout: hides it as the ready window when there is none yet,
+/// else removes it.
+fn park_flyout(window: &mut Window, cx: &mut App) {
+    let any = window.window_handle();
+    let handle = any.downcast::<Panel>();
+    let hwnd = window_place::raw_hwnd(window);
+    let free = cx.default_global::<Flyout>().spare.is_none();
+    let (true, true, Some(handle), Some(hwnd)) = (warm_flyout_enabled(), free, handle, hwnd) else {
+        window.remove_window();
+        return;
+    };
+    cx.default_global::<Flyout>().spare = Some(handle);
+    // Hide first, then drop the panel, so the blank root never shows.
+    cx.spawn(async move |cx| {
+        window_place::hide(hwnd);
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.replace_root(cx, |_, _| Blank);
+        });
+    })
+    .detach();
+}
+
+/// Builds the hidden ready flyout once, shortly after launch.
+fn prewarm_flyout(cx: &mut App) {
+    let f = cx.default_global::<Flyout>();
+    if !warm_flyout_enabled() || f.spare.is_some() || f.handle.is_some() || f.spare_building {
+        return;
+    }
+    f.spare_building = true;
+    let settings = codexbar::settings::Settings::load();
+    let parts = flyout_parts(cx, &settings);
+    let bounds = Bounds::new(
+        point(px(0.), px(0.)),
+        size(px(PANEL_W), px(parts.content_height)),
+    );
+    let grows_up = tray_grows_up(None, cx);
+    let opened = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: None,
+            kind: WindowKind::PopUp,
+            is_resizable: false,
+            is_minimizable: false,
+            show: false,
+            focus: false,
+            ..Default::default()
+        },
+        move |window, cx| {
+            cx.new(|cx| {
+                build_panel(
+                    parts,
+                    grows_up,
+                    FlyoutMode::Live {
+                        blur_dismiss: false,
+                    },
+                    window,
+                    cx,
+                )
+            })
+        },
+    );
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            let f = cx.default_global::<Flyout>();
+            f.spare_building = false;
+            match opened {
+                Ok(handle) if f.spare.is_none() && f.handle.is_none() => f.spare = Some(handle),
+                Ok(handle) => {
+                    handle
+                        .update(cx, |_, window, _| window.remove_window())
+                        .ok();
+                }
+                Err(e) => eprintln!("flyout prewarm: {e:#}"),
+            }
+        });
+    })
+    .detach();
+}
+
+fn store(cx: &App) -> Entity<Store> {
+    cx.global::<StoreGlobal>().0.clone()
+}
+
+/// Installs the store global with the given data (the seed files, or empty).
+pub(crate) fn install_store(
+    providers: Vec<Provider>,
+    spend: Option<Spend>,
+    accounts: Option<accounts::Sources>,
+    cx: &mut App,
+) {
+    let store = cx.new(|_| Store {
+        providers,
+        spend,
+        accounts,
+        refreshing: false,
+        refreshed: HashMap::new(),
+    });
+    #[cfg(windows)]
+    cx.observe(&store, |s, cx| powertoys::publish(&s.read(cx).providers))
+        .detach();
+    cx.set_global(StoreGlobal(store));
+}
+
+/// Seed mode reloads the files; live mode fetches every enabled provider off
+/// the UI thread, then updates the store and the tray icon.
+pub fn refresh_all(cx: &mut App) {
+    let store = store(cx);
+    if seed_mode() {
+        store.update(cx, |s, cx| {
+            s.providers = load_providers();
+            s.spend = load_spend();
+            s.accounts = load_seed_accounts();
+            cx.notify();
+        });
+        tray::sync(cx);
+        return;
+    }
+    if store.read(cx).refreshing {
+        return;
+    }
+    store.update(cx, |s, _| s.refreshing = true);
+    let task = cx.background_executor().spawn(async move {
+        let settings = codexbar::settings::Settings::load();
+        let enabled = settings.get_enabled_provider_ids();
+        let providers = live::fetch_all();
+        auto_resume::observe_all(&providers);
+        let sources = accounts::load(&settings, &providers);
+        (enabled, providers, sources)
+    });
+    cx.spawn(async move |cx| {
+        let (enabled, providers, sources) = task.await;
+        cx.update(|cx| {
+            notify::observe(&providers, cx);
+            store.update(cx, |s, cx| {
+                s.providers = providers;
+                s.accounts = sources;
+                s.refreshing = false;
+                let stamp = Instant::now();
+                for id in enabled {
+                    s.refreshed.insert(id, stamp);
+                }
+                cx.notify();
+            });
+            tray::sync(cx);
+        })
+    })
+    .detach();
+    status_poller::spawn_poll(cx, false);
+}
+
+/// Clears one provider's refresh stamp, so the next menu open fetches it again.
+pub(crate) fn invalidate_provider_freshness(
+    refreshed: &mut HashMap<ProviderId, Instant>,
+    id: ProviderId,
+) {
+    refreshed.remove(&id);
+}
+
+/// Called on the UI thread after a credential or account change for `id`, as Tauri's `credentials_changed` does.
+pub fn credentials_changed(cx: &mut App, id: ProviderId) {
+    store(cx).update(cx, |s, _| {
+        invalidate_provider_freshness(&mut s.refreshed, id)
+    });
+}
+
+/// Refreshes the enabled providers unless every one was refreshed within
+/// `PROVIDER_CACHE_STALE_AFTER`, as Tauri's `refresh_providers_if_stale` does.
+pub fn refresh_providers_if_stale(ids: &[ProviderId], cx: &mut App) {
+    let fresh = provider_cache_is_fresh(&store(cx).read(cx).refreshed, ids, Instant::now());
+    if !fresh {
+        refresh_all(cx);
+    }
+}
+
+fn provider_cache_is_fresh(
+    refreshed: &HashMap<ProviderId, Instant>,
+    ids: &[ProviderId],
+    now: Instant,
+) -> bool {
+    ids.iter().all(|id| {
+        refreshed
+            .get(id)
+            .is_some_and(|at| now.saturating_duration_since(*at) <= PROVIDER_CACHE_STALE_AFTER)
+    })
+}
+
+/// Settings changed in the Settings window: redraw the flyout and float bar.
+pub fn settings_changed(cx: &mut App) {
+    store(cx).update(cx, |_, cx| cx.notify());
+}
+
+pub fn quit(cx: &mut App) {
+    tray::remove(cx);
+    stay_awake::shutdown();
+    settings_window::install_ready_on_quit();
+    cx.quit();
+}
+
+/// Left click on the tray icon: hide the flyout when open, else open it
+/// next to the icon.
+pub fn toggle_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
+    let flyout = cx.default_global::<Flyout>();
+    if let Some(handle) = flyout.handle.take()
+        && cx
+            .update_window(handle.into(), |_, window, cx| park_flyout(window, cx))
+            .is_ok()
+    {
+        return;
+    }
+    let recently_blurred = cx
+        .global::<Flyout>()
+        .blurred_at
+        .is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+    if recently_blurred {
+        return;
+    }
+    cx.default_global::<Flyout>().last_anchor = anchor;
+    open_flyout(anchor, cx);
+}
+
+fn load_spend() -> Option<Spend> {
+    read_env_file("CODEXBAR_SEED_SPEND_JSON").and_then(|raw| model::load_spend_from(&raw))
+}
+
+// ── Layout heights (useTrayPanelLayout sizes the window to content) ───
+const GRID_H: f32 = 46.0;
+const GRID_DIVIDER_H: f32 = 13.0; // 7 + 1 + 5
+const SPEND_H: f32 = 75.0;
+const CARD_SEP_H: f32 = 15.0; // 7 + 1 + 7
+const FOOTER_H: f32 = 101.0;
+const UPDATE_ROW_H: f32 = 22.0;
+const SURFACE_PAD: f32 = 5.0;
+
+/// Card display settings and the clock the rows are formatted against.
+#[derive(Clone)]
+struct Look {
+    theme: codexbar::settings::ThemePreference,
+    display: Display,
+    now: chrono::DateTime<chrono::Utc>,
+    /// Overview (no provider selected); compact when the layout setting says so.
+    overview: bool,
+    /// "Show all accounts in Overview".
+    all_accounts: bool,
+    hide_personal_info: bool,
+    /// The one-time error report question is still open.
+    ask_error_reports: bool,
+    /// Settings > Menu > "Keep panel height when switching tabs".
+    keep_height: bool,
+}
+
+impl Look {
+    fn load(providers: &[Provider], now: f64) -> Self {
+        let settings = codexbar::settings::Settings::load();
+        Self {
+            display: Display::from_settings(&settings, providers),
+            now: chrono::DateTime::from_timestamp_millis((now * 1000.0) as i64).unwrap_or_default(),
+            overview: true,
+            all_accounts: settings.merged_overview_all_accounts,
+            hide_personal_info: settings.hide_personal_info,
+            ask_error_reports: error_report_prompt::should_ask(&settings),
+            keep_height: settings.tray_panel_keep_height,
+            theme: settings.theme,
+        }
+    }
+
+    fn prompt_height(&self, cx: &App) -> f32 {
+        if self.ask_error_reports {
+            error_report_prompt::height(cx)
+        } else {
+            0.0
+        }
+    }
+
+    fn compact(&self) -> bool {
+        self.overview && self.display.compact_overview
+    }
+}
+
+fn rows_of(p: &Provider, look: &Look) -> Vec<Row> {
+    p.windows
+        .iter()
+        .map(|(label, w, lane)| {
+            model::row(
+                label,
+                w,
+                *lane,
+                &p.id,
+                &look.display,
+                look.compact(),
+                look.now,
+            )
+        })
+        .collect()
+}
+
+/// The tray draws the "Exhausted" line as a 10 px caption.
+const EXHAUSTED_H: f32 = 13.0;
+const LINE_H: f32 = 13.0;
+
+/// CardMetricRow heights: 6 px gaps between title, bar and text lines.
+fn row_height(r: &Row, classic: bool) -> f32 {
+    let line = 6.0 + LINE_H;
+    match r.kind {
+        RowKind::Blocked | RowKind::Info { .. } => 16.0 + line,
+        RowKind::Metric => {
+            let mut h = 16.0 + 6.0 + if classic { 6.0 } else { 8.0 };
+            if !classic && (r.percent_text.is_some() || r.reset_text.is_some()) {
+                h += line;
+            }
+            h += line * (r.meta_text.is_some() as u8 + r.detail_text.is_some() as u8) as f32;
+            if r.exhausted {
+                h += 6.0 + EXHAUSTED_H;
+            }
+            h
+        }
+    }
+}
+
+/// Tauri clamps an error to 4 lines of 13 px footnote text, wrapped to the
+/// card width; about 50 characters fit on a line.
+fn error_lines(p: &Provider) -> usize {
+    p.error
+        .as_ref()
+        .map_or(1, |e| e.chars().count().div_ceil(50).clamp(1, 4))
+}
+
+/// An error hides the details (describeCard): the card is its header only.
+fn header_only(p: &Provider, rows: &[Row]) -> bool {
+    p.error.is_some() || rows.is_empty()
+}
+
+fn card_height(p: &Provider, look: &Look) -> f32 {
+    let rows = rows_of(p, look);
+    if p.error.is_some() {
+        // The error line sits beside the 18 px copy button.
+        return 6.0 + 16.0 + 4.0 + (13.0 * error_lines(p) as f32).max(COPY_BUTTON) + 6.0;
+    }
+    if rows.is_empty() {
+        return HEADER_ONLY_H;
+    }
+    rows_height(&rows, look.display.classic)
+}
+
+/// 6 px padding, the 33 px header, 6 px padding.
+const HEADER_ONLY_H: f32 = 45.0;
+/// CopyIconButton: 18x18, beside a card's error text.
+const COPY_BUTTON: f32 = 18.0;
+/// The copy button shows its checkmark this long (CardHeader.tsx).
+const COPIED_FOR: Duration = Duration::from_millis(900);
+
+fn rows_height(rows: &[Row], classic: bool) -> f32 {
+    let metrics: f32 = rows.iter().map(|r| row_height(r, classic)).sum::<f32>()
+        + 12.0 * rows.len().saturating_sub(1) as f32;
+    6.0 + 33.0 + 6.0 + 1.0 + 16.0 + metrics + 6.0
+}
+
+/// The cards on screen: the selected provider, or every provider with
+/// Overview account rows when "Show all accounts in Overview" is on.
+fn entries(
+    providers: &[Provider],
+    sources: Option<&accounts::Sources>,
+    selected: Option<usize>,
+    look: &Look,
+) -> Vec<accounts::Entry> {
+    match (selected, sources) {
+        (Some(i), _) if i < providers.len() => accounts::plain(&providers[i..=i]),
+        (_, Some(sources)) if look.all_accounts => accounts::expand(
+            providers,
+            sources,
+            look.hide_personal_info,
+            &accounts::Words::current(),
+        ),
+        _ => accounts::plain(providers),
+    }
+}
+
+fn content_height(
+    entries: &[accounts::Entry],
+    spend: Option<&Spend>,
+    selected: Option<usize>,
+    look: &Look,
+    update_notice: bool,
+) -> f32 {
+    let look = Look {
+        overview: selected.is_none(),
+        ..look.clone()
+    };
+    let cards: f32 = entries
+        .iter()
+        .map(|e| card_height(&e.provider, &look))
+        .sum();
+    let seps = CARD_SEP_H * entries.len().saturating_sub(1) as f32;
+    let spend = if selected.is_none() && spend.is_some() {
+        SPEND_H
+    } else {
+        0.0
+    };
+    let update = if update_notice { UPDATE_ROW_H } else { 0.0 };
+    SURFACE_PAD
+        + GRID_H
+        + GRID_DIVIDER_H
+        + spend
+        + cards
+        + seps
+        + 1.0
+        + FOOTER_H
+        + update
+        + SURFACE_PAD
+}
+
+// ── View ──────────────────────────────────────────────────────────────
+pub(crate) struct Panel {
+    providers: Vec<Provider>,
+    accounts: Option<accounts::Sources>,
+    /// The cards on screen, rebuilt when the data, settings or selection change.
+    entries: Vec<accounts::Entry>,
+    spend: Option<Spend>,
+    /// The agent sessions list, when the setting is on.
+    sessions: Option<Entity<agent_sessions_view::AgentSessions>>,
+    /// None is Overview (all cards); Some(i) shows provider i only.
+    selected: Option<usize>,
+    now: f64,
+    look: Look,
+    pal: crate::theme::Palette,
+    /// The Windows accent, read once when the flyout opened.
+    system_accent: Option<u32>,
+    focus: FocusHandle,
+    /// The card whose error was just copied; it shows a checkmark.
+    copied: Option<usize>,
+    /// Settings > Menu > "movable tray panel" was on when the flyout opened.
+    movable: bool,
+    /// When the flyout opened; moves within SETTLE of it are the opening, not the user.
+    opened_at: Instant,
+    tracker: flyout_placement::MoveTracker,
+    /// Keeps the window-bounds observer alive.
+    _bounds: Option<gpui::Subscription>,
+    /// The flyout opens upward from the tray, so a height change keeps its bottom edge.
+    grows_up: bool,
+    /// Where the last height refit moved the panel, so that move is not saved as a user drag.
+    reanchored_to: Option<(f32, f32)>,
+    /// The height last fitted. With "keep panel height" on the flyout never goes below it;
+    /// each opening builds a new panel, so it starts over.
+    held_height: f32,
+}
+
+impl Panel {
+    fn copy_error(&mut self, n: usize, error: SharedString, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(error.to_string()));
+        self.copied = Some(n);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            this.update(cx, |this, cx| {
+                if this.copied == Some(n) {
+                    this.copied = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn rebuild(&mut self) {
+        self.entries = entries(
+            &self.providers,
+            self.accounts.as_ref(),
+            self.selected,
+            &self.look,
+        );
+    }
+
+    fn sessions_height(&self, cx: &App) -> f32 {
+        self.sessions.as_ref().map_or(0.0, |s| s.read(cx).height())
+    }
+
+    fn fit_window(&mut self, window: &mut Window, cx: &mut App) {
+        self.rebuild();
+        let old = window.bounds();
+        let content = content_height(
+            &self.entries,
+            self.spend.as_ref(),
+            self.selected,
+            &self.look,
+            cx.try_global::<UpdateNotice>().is_some(),
+        ) + self.sessions_height(cx)
+            + self.look.prompt_height(cx);
+        let content = if self.look.keep_height {
+            content.max(self.held_height)
+        } else {
+            content
+        };
+        let centre = (
+            f32::from(old.origin.x) + f32::from(old.size.width) / 2.0,
+            f32::from(old.origin.y) + f32::from(old.size.height) / 2.0,
+        );
+        let h = work_area(Some(centre), cx).map_or(content, |b| {
+            capped_height(content, f32::from(b.size.height))
+        });
+        self.held_height = h;
+        window.resize(size(px(PANEL_W), px(h)));
+        let old_y = f32::from(old.origin.y);
+        let y = flyout_placement::reanchored_y(old_y, f32::from(old.size.height), h, self.grows_up);
+        if (y - old_y).abs() >= 0.5 && proof_origin().is_none() && !stays_open_on_blur() {
+            self.reanchored_to = Some((f32::from(old.origin.x), y));
+            window_place::pin_origin(window, point(old.origin.x, px(y)), cx);
+        }
+    }
+
+    fn select(&mut self, selected: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected != selected {
+            self.selected = selected;
+            self.fit_window(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let s = store(cx).read(cx);
+        self.providers = s.providers.clone();
+        self.accounts = s.accounts.clone();
+        self.spend = s.spend.clone();
+        self.now = now_secs();
+        self.look = Look::load(&self.providers, self.now);
+        if self.selected.is_some_and(|i| i >= self.providers.len()) {
+            self.selected = None;
+        }
+        self.fit_window(window, cx);
+        cx.notify();
+    }
+
+    fn step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        // Overview is slot 0, providers follow.
+        let slots = self.providers.len() as isize + 1;
+        let current = self.selected.map_or(0, |i| i as isize + 1);
+        let next = (current + delta).rem_euclid(slots);
+        self.select((next > 0).then(|| next as usize - 1), window, cx);
+    }
+
+    fn grid_item(pal: crate::theme::Palette, id: SharedString, active: bool) -> Stateful<Div> {
+        div()
+            .id(id)
+            .focus_ring(pal.accent)
+            .role(Role::Tab)
+            .aria_selected(active)
+            .relative()
+            .w(px(26.0))
+            .h(px(30.0))
+            .rounded(px(6.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .when(active, |d| d.bg(rgb(pal.selection)))
+            .when(!active, |d| d.hover(|s| s.bg(pal.tint(0.1))))
+    }
+
+    fn grid(&self, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
+        let overview = Self::grid_item(pal, "grid-overview".into(), self.selected.is_none())
+            .aria_label(get_text(current_language(), LocaleKey::PanelAllProviders))
+            .child(
+                div()
+                    .mt(px(6.5))
+                    .h(px(17.0))
+                    .text_size(px(16.0))
+                    .line_height(px(17.0))
+                    .text_color(rgb(pal.ink))
+                    .child("⊞"),
+            )
+            .on_press(cx.listener(|this, _, window, cx| this.select(None, window, cx)));
+        let mut row = div()
+            .h(px(GRID_H))
+            .px(px(16.0))
+            .pt(px(8.0))
+            .flex()
+            .gap(px(8.0))
+            .child(overview);
+        for (i, p) in self.providers.iter().enumerate() {
+            let active = self.selected == Some(i);
+            let color = accent(&p.id);
+            let icon = if has_icon(&p.id) {
+                svg()
+                    .path(SharedString::from(format!("icons/{}.svg", p.id)))
+                    .size(px(17.0))
+                    .text_color(if active { rgb(pal.ink) } else { rgb(color) })
+                    .into_any_element()
+            } else {
+                div()
+                    .size(px(17.0))
+                    .text_size(px(10.0))
+                    .child(p.name.chars().take(2).collect::<String>())
+                    .into_any_element()
+            };
+            let pct = model::switcher_percent(p) as f32;
+            let mut button = Self::grid_item(pal, format!("grid-{}", p.id).into(), active)
+                .aria_label(p.name.clone())
+                .child(div().mt(px(6.5)).child(icon));
+            if !active {
+                button = button.child(
+                    div()
+                        .absolute()
+                        .left(px(3.0))
+                        .top(px(26.0))
+                        .w(px(20.0))
+                        .h(px(2.0))
+                        .rounded(px(1.0))
+                        .bg(pal.tint(0.1))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(px(20.0 * pct / 100.0))
+                                .rounded(px(1.0))
+                                .bg(rgb(color)),
+                        ),
+                );
+            }
+            row = row.child(button.on_press(
+                cx.listener(move |this, _, window, cx| this.select(Some(i), window, cx)),
+            ));
+        }
+        row
+    }
+
+    fn spend_section(pal: crate::theme::Palette, spend: &Spend) -> Div {
+        let total = match spend.total {
+            Some(t) => format!(
+                "{}${t:.2}",
+                if spend.included < spend.considered {
+                    "~"
+                } else {
+                    ""
+                }
+            ),
+            None => "—".into(),
+        };
+        div()
+            .px(px(20.0))
+            .py(px(10.0))
+            .child(
+                div()
+                    .h(px(16.0))
+                    .flex()
+                    .text_size(px(13.0))
+                    .line_height(px(16.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Usage & Spend")
+                    .child(
+                        div()
+                            .ml(px(3.5))
+                            .text_color(rgb(pal.text_2))
+                            .child(format!("· {}", spend.period)),
+                    ),
+            )
+            .child(
+                div()
+                    .mt(px(2.0))
+                    .h(px(22.0))
+                    .text_size(px(17.0))
+                    .line_height(px(22.0))
+                    .font_weight(FontWeight::BOLD)
+                    .child(total),
+            )
+            .child(
+                div()
+                    .mt(px(2.0))
+                    .h(px(13.0))
+                    .text_size(px(10.0))
+                    .line_height(px(13.0))
+                    .text_color(rgb(pal.text_2))
+                    .child(format!(
+                        "{} of {} providers have spend · local/provider estimates",
+                        spend.included, spend.considered
+                    )),
+            )
+    }
+
+    fn bar(pal: crate::theme::Palette, r: &Row, color: u32, height: f32) -> Div {
+        let x = |pct: f64| CONTENT_W * pct as f32 / 100.0;
+        // UsageProgressBar masks: the panel shows through a gap at 90%, then a
+        // thin tick sits on top.
+        let strip = |pct: f64, w: f32, c: Hsla| {
+            div()
+                .absolute()
+                .top_0()
+                .left(px(x(pct) - w / 2.0))
+                .w(px(w))
+                .h(px(height))
+                .bg(c)
+        };
+        let gap: Hsla = rgba((pal.bg << 8) | 0xe6).into();
+        let radius = height / 2.0;
+        let mut bar = div()
+            .relative()
+            .w(px(CONTENT_W))
+            .h(px(height))
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(px(radius))
+                    .bg(pal.tint(0.1)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .h_full()
+                    .w(px(x(r.fill)))
+                    .rounded(px(radius))
+                    .bg(rgb(color)),
+            );
+        let warnings = || r.markers.iter().filter(|m| !m.workday).map(|m| m.percent);
+        for m in warnings() {
+            bar = bar.child(strip(m, 5.0, gap));
+        }
+        if let Some(p) = r.pace_percent {
+            bar = bar.child(strip(p, 6.0, gap));
+        }
+        for m in warnings() {
+            bar = bar.child(strip(m, 1.0, rgba((pal.text << 8) | 0xad).into()));
+        }
+        // Workday ticks: text-primary at 30% (subtle, 1 px) or 85% (2 px).
+        let (tick_w, tick_a) = if r.high_contrast_ticks {
+            (2.0, 0xd9)
+        } else {
+            (1.0, 0x4d)
+        };
+        for m in r.markers.iter().filter(|m| m.workday) {
+            bar = bar.child(strip(
+                m.percent,
+                tick_w,
+                rgba((pal.text << 8) | tick_a).into(),
+            ));
+        }
+        if let Some(p) = r.pace_percent {
+            let c = if r.pace_deficit {
+                pal.deficit
+            } else {
+                pal.reserve
+            };
+            bar = bar.child(strip(p, 2.0, rgb(c).into()));
+        }
+        bar
+    }
+
+    fn small(pal: crate::theme::Palette, text: String) -> Div {
+        div()
+            .h(px(LINE_H))
+            .text_size(px(10.0))
+            .line_height(px(LINE_H))
+            .text_color(rgb(pal.text_2))
+            .child(text)
+    }
+
+    fn title(text: String) -> Div {
+        div()
+            .h(px(16.0))
+            .text_size(px(13.0))
+            .line_height(px(16.0))
+            .font_weight(FontWeight::MEDIUM)
+            .child(text)
+    }
+
+    /// CardMetricRow: blocked status, informational, then classic or modern.
+    fn metric(pal: crate::theme::Palette, r: &Row, color: u32, classic: bool) -> Div {
+        let col = div().flex().flex_col().gap(px(6.0));
+        match &r.kind {
+            RowKind::Blocked => {
+                return col
+                    .child(Self::title(r.label.clone()))
+                    .child(Self::small(pal, "Blocked by monthly limit".into()));
+            }
+            RowKind::Info { primary, secondary } => {
+                return col.child(Self::title(r.label.clone())).child(
+                    div()
+                        .h(px(LINE_H))
+                        .flex()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(Self::small(pal, primary.clone()).text_color(rgb(pal.text)))
+                        .children(secondary.clone().map(|t| Self::small(pal, t))),
+                );
+            }
+            RowKind::Metric => {}
+        }
+        let col = if classic {
+            let title = match &r.percent_text {
+                Some(p) => format!("{} {p}", r.label),
+                None => r.label.clone(),
+            };
+            col.child(
+                div()
+                    .h(px(16.0))
+                    .flex()
+                    .justify_between()
+                    .child(Self::title(title))
+                    .children(
+                        r.reset_text
+                            .clone()
+                            .map(|t| Self::small(pal, t).mt(px(3.0))),
+                    ),
+            )
+            .child(Self::bar(pal, r, color, 6.0))
+        } else {
+            let head = (r.percent_text.is_some() || r.reset_text.is_some()).then(|| {
+                div()
+                    .h(px(LINE_H))
+                    .flex()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .children(
+                        r.percent_text
+                            .clone()
+                            .map(|p| Self::small(pal, p).text_color(rgb(pal.text))),
+                    )
+                    .children(r.reset_text.clone().map(|t| Self::small(pal, t)))
+            });
+            col.child(Self::title(r.label.clone()))
+                .child(Self::bar(pal, r, color, 8.0))
+                .children(head)
+        };
+        col.children(r.meta_text.clone().map(|t| Self::small(pal, t)))
+            .children(r.detail_text.clone().map(|t| Self::small(pal, t)))
+            .children(r.exhausted.then(|| {
+                div()
+                    .h(px(EXHAUSTED_H))
+                    .text_size(px(10.0))
+                    .line_height(px(EXHAUSTED_H))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(pal.error))
+                    .child("Exhausted")
+            }))
+    }
+
+    fn card(&self, n: usize, entry: &accounts::Entry, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
+        let p = &entry.provider;
+        // An account row's label is already privacy-safe; a plain card hides
+        // its email under Hide personal information.
+        let email = p
+            .email
+            .clone()
+            .filter(|_| entry.account || !self.look.hide_personal_info);
+        let look = Look {
+            overview: self.selected.is_none(),
+            ..self.look.clone()
+        };
+        let rows = rows_of(p, &look);
+        let classic = look.display.classic;
+        // Retained (last-good) readings dim to neutral, like Tauri's `retained` bars.
+        let color = if model::is_stale(&p.id) {
+            pal.text_2
+        } else {
+            accent(&p.id)
+        };
+        let subtitle = match &p.error {
+            Some(e) => {
+                let error = SharedString::from(e.clone());
+                let icon = if self.copied == Some(n) {
+                    "icons/check.svg"
+                } else {
+                    "icons/copy.svg"
+                };
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(10.0))
+                            .line_height(px(13.0))
+                            .text_color(rgb(pal.error))
+                            .line_clamp(4)
+                            .child(error.clone()),
+                    )
+                    .child(
+                        div()
+                            .id(("copy-error", n))
+                            .focus_ring(pal.accent)
+                            .role(Role::Button)
+                            .aria_label(get_text(current_language(), LocaleKey::ActionCopyError))
+                            .flex_none()
+                            .size(px(COPY_BUTTON))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.0))
+                            .opacity(0.75)
+                            .hover(|s| s.opacity(1.0).bg(pal.tint(0.08)))
+                            .child(svg().path(icon).size(px(10.0)).text_color(rgb(pal.text_2)))
+                            .on_press(cx.listener(move |this, _, _, cx| {
+                                this.copy_error(n, error.clone(), cx)
+                            })),
+                    )
+                    .into_any_element()
+            }
+            None => {
+                let when = model::relative_updated(p.updated_at, self.now);
+                let text = if model::is_stale(&p.id) {
+                    format!(
+                        "{when} · {}",
+                        get_text(current_language(), LocaleKey::ProviderStatusStale)
+                    )
+                } else {
+                    when
+                };
+                Self::small(pal, text).into_any_element()
+            }
+        };
+        div()
+            .px(px(20.0))
+            .py(px(6.0))
+            .child(
+                div()
+                    .h(px(16.0))
+                    .flex()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .line_height(px(16.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(p.name.clone()),
+                    )
+                    .children(email.map(|e| {
+                        div()
+                            .mt(px(2.0))
+                            .h(px(14.0))
+                            .text_size(px(11.0))
+                            .line_height(px(14.0))
+                            .text_color(rgb(pal.text_2))
+                            .child(e)
+                    })),
+            )
+            .child(
+                div()
+                    .mt(px(4.0))
+                    .min_h(px(13.0))
+                    .flex()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(subtitle)
+                    .children(p.plan.clone().map(|t| Self::small(pal, t))),
+            )
+            .when(!header_only(p, &rows), |card| {
+                card.child(div().mt(px(6.0)).h(px(1.0)).bg(pal.tint(0.12)))
+                    .child(
+                        div()
+                            .mt(px(16.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .children(rows.iter().map(|r| Self::metric(pal, r, color, classic))),
+                    )
+            })
+    }
+
+    fn footer_row(
+        pal: crate::theme::Palette,
+        id: &'static str,
+        label: SharedString,
+        icon: Option<&'static str>,
+        shortcut: Option<&'static str>,
+        height: f32,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .focus_ring(pal.accent)
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .group(id)
+            .relative()
+            .h(px(height))
+            .px(px(15.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(6.0))
+                    .right(px(6.0))
+                    .top(px(2.0))
+                    .bottom(px(2.0))
+                    .rounded(px(6.0))
+                    .group_hover(id, |s| s.bg(rgb(pal.selection))),
+            )
+            .children(icon.map(|path| {
+                svg()
+                    .path(path)
+                    .size(px(16.0))
+                    .text_color(rgb(pal.text))
+                    .group_hover(id, |s| s.text_color(rgb(pal.ink)))
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(13.0))
+                    .line_height(px(16.0))
+                    .group_hover(id, |s| s.text_color(rgb(pal.ink)))
+                    .child(label),
+            )
+            .children(shortcut.map(|s| {
+                div()
+                    .text_size(px(13.0))
+                    .line_height(px(16.0))
+                    .text_color(rgba((pal.soft << 8) | 0x73))
+                    .group_hover(id, |st| st.text_color(rgb(pal.ink)))
+                    .child(s)
+            }))
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
+        let mut footer = div()
+            .mt(px(1.0))
+            .flex()
+            .flex_col()
+            .child(div().mx(px(14.0)).mt(px(5.0)).h(px(1.0)).bg(pal.tint(0.08)))
+            .child(
+                Self::footer_row(pal, "refresh", "Refresh".into(), None, Some("Ctrl+R"), 24.0)
+                    .mt(px(5.0))
+                    .on_press(|_, _, cx| refresh_all(cx)),
+            )
+            .child(
+                Self::footer_row(
+                    pal,
+                    "settings",
+                    "Settings...".into(),
+                    Some("icons/settings.svg"),
+                    Some("Ctrl+,"),
+                    22.0,
+                )
+                .on_press(|_, _, cx| settings_window::open(settings_window::Pane::General, cx)),
+            );
+        if let Some(version) = cx.try_global::<UpdateNotice>().map(|n| n.0.clone()) {
+            let prefix = get_text(current_language(), LocaleKey::BannerUpdateAvailablePrefix);
+            footer = footer.child(
+                Self::footer_row(
+                    pal,
+                    "update",
+                    format!("{prefix} {version}").into(),
+                    Some("icons/about.svg"),
+                    None,
+                    UPDATE_ROW_H,
+                )
+                .on_press(|_, _, cx| {
+                    settings_window::open(settings_window::Pane::from_id("about"), cx)
+                }),
+            );
+        }
+        footer
+            .child(
+                Self::footer_row(
+                    pal,
+                    "about",
+                    format!("About CodexBar (v{APP_VERSION})").into(),
+                    Some("icons/about.svg"),
+                    None,
+                    22.0,
+                )
+                .on_press(|_, _, cx| settings_window::open(settings_window::Pane::About, cx)),
+            )
+            .child(
+                Self::footer_row(
+                    pal,
+                    "quit",
+                    "Quit".into(),
+                    Some("icons/quit.svg"),
+                    Some("Ctrl+Q"),
+                    22.0,
+                )
+                .on_press(|_, _, cx| quit(cx)),
+            )
+    }
+}
+
+impl Render for Panel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        first_frame_mark(&FIRST, "flyout", window);
+        launch_mark("flyout render");
+        let pal = crate::theme::palette(self.look.theme, window.appearance())
+            .with_system_accent(self.system_accent);
+        self.pal = pal;
+        crate::theme::set_current(pal);
+        let mut stack = div().flex().flex_col();
+        for (n, entry) in self.entries.iter().enumerate() {
+            if n > 0 {
+                stack = stack.child(div().mx(px(14.0)).my(px(7.0)).h(px(1.0)).bg(pal.tint(0.08)));
+            }
+            stack = stack.child(self.card(n, entry, cx));
+        }
+        let spend = self
+            .spend
+            .as_ref()
+            .filter(|_| self.selected.is_none())
+            .map(|s| Self::spend_section(pal, s));
+        let strip = self.movable.then(|| self.move_strip(pal, cx));
+        let prompt = self
+            .look
+            .ask_error_reports
+            .then(|| error_report_prompt::card(pal, cx));
+        div()
+            .id("panel")
+            .focus_nav()
+            .key_context("Panel")
+            .track_focus(&self.focus)
+            .on_action(|_: &RefreshAll, _, cx| refresh_all(cx))
+            .on_action(cx.listener(|this, _: &NextProvider, window, cx| this.step(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevProvider, window, cx| this.step(-1, window, cx)))
+            .on_action(|_: &QuitApp, _, cx| quit(cx))
+            .size_full()
+            .bg(rgb(pal.bg))
+            .font_family(FONT)
+            .text_color(rgb(pal.text))
+            .text_size(px(13.0))
+            .px(px(1.0))
+            .py(px(SURFACE_PAD))
+            .flex()
+            .flex_col()
+            .children(strip)
+            .children(prompt)
+            .children(self.sessions.clone())
+            .child(self.grid(cx))
+            .child(
+                div()
+                    .id("flyout-body")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .mx(px(14.0))
+                            .mt(px(7.0))
+                            .mb(px(5.0))
+                            .h(px(1.0))
+                            .bg(pal.tint(0.08)),
+                    )
+                    .children(spend)
+                    .child(stack),
+            )
+            .child(self.footer(cx))
+    }
+}
+
+pub(crate) fn proof_origin() -> Option<gpui::Point<gpui::Pixels>> {
+    let v = std::env::var("CODEXBAR_PROOF_WINDOW_ORIGIN").ok()?;
+    let (x, y) = v.split_once(',')?;
+    Some(point(
+        px(x.trim().parse::<f32>().ok()?),
+        px(y.trim().parse::<f32>().ok()?),
+    ))
+}
+
+/// CODEXBAR_PROOF_WINDOW_ORIGIN=<x>,<y> places the panel like the Tauri proof
+/// harness. Otherwise it centers on the tray icon, above it when the taskbar
+/// is at the bottom, kept on the display; without an anchor it sits at the
+/// bottom right.
+/// True when the tray sits in the lower half of the screen, so the flyout opens upward.
+fn tray_grows_up(anchor: Option<&tray::Anchor>, cx: &App) -> bool {
+    let (Some(a), Some(display)) = (anchor, cx.primary_display()) else {
+        return true;
+    };
+    let b = display.bounds();
+    let (top, bottom) = (
+        f32::from(b.origin.y),
+        f32::from(b.origin.y) + f32::from(b.size.height),
+    );
+    a.y + a.h / 2.0 > (top + bottom) / 2.0
+}
+
+/// The work area (taskbar excluded) of the display under `point`, else the primary display's.
+fn work_area(point: Option<(f32, f32)>, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
+    let holds_point = |b: &gpui::Bounds<gpui::Pixels>| {
+        point.is_some_and(|(x, y)| {
+            let (l, t) = (f32::from(b.origin.x), f32::from(b.origin.y));
+            x >= l && x < l + f32::from(b.size.width) && y >= t && y < t + f32::from(b.size.height)
+        })
+    };
+    cx.displays()
+        .iter()
+        .map(|d| d.visible_bounds())
+        .find(holds_point)
+        .or_else(|| cx.primary_display().map(|d| d.visible_bounds()))
+}
+
+/// The flyout height, capped to the work area with an 8 px margin top and bottom (200 px floor).
+fn capped_height(content: f32, area_h: f32) -> f32 {
+    content.min((area_h - 2.0 * 8.0).max(200.0))
+}
+
+fn flyout_origin(
+    anchor: Option<tray::Anchor>,
+    height: f32,
+    settings: &codexbar::settings::Settings,
+    cx: &App,
+) -> gpui::Point<gpui::Pixels> {
+    if let Some(p) = proof_origin() {
+        return p;
+    }
+    if let Some(p) = stored_origin(height, settings, cx) {
+        return p;
+    }
+    // The same display the height was capped to: the one under the tray icon.
+    let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
+    let Some(b) = work_area(anchor_point, cx) else {
+        return point(px(0.0), px(0.0));
+    };
+    let (left, top) = (f32::from(b.origin.x), f32::from(b.origin.y));
+    let (right, bottom) = (
+        left + f32::from(b.size.width),
+        top + f32::from(b.size.height),
+    );
+    let gap = 8.0;
+    let (x, y) = match anchor {
+        Some(a) => {
+            let x = a.x + a.w / 2.0 - PANEL_W / 2.0;
+            let y = if a.y + a.h / 2.0 > (top + bottom) / 2.0 {
+                a.y - height - gap
+            } else {
+                a.y + a.h + gap
+            };
+            (x, y)
+        }
+        None => (right - PANEL_W - gap, bottom - height - 48.0 - gap),
+    };
+    point(
+        px(x.clamp(left, right - PANEL_W)),
+        px(y.clamp(top, (bottom - height).max(top))),
+    )
+}
+
+/// Tray menu "Open CodexBar": open the flyout unless it is already open.
+pub fn show_flyout(cx: &mut App) {
+    let open = cx.default_global::<Flyout>().handle.is_some();
+    if !open {
+        open_flyout(None, cx);
+    }
+}
+
+/// The saved position when the panel is movable and the position still fits a display.
+fn stored_origin(
+    height: f32,
+    settings: &codexbar::settings::Settings,
+    cx: &App,
+) -> Option<gpui::Point<gpui::Pixels>> {
+    if !settings.tray_panel_movable {
+        return None;
+    }
+    let areas: Vec<flyout_placement::Rect> = cx
+        .displays()
+        .iter()
+        .map(|d| {
+            // The work area (taskbar excluded), as Tauri clamps to.
+            let b = d.visible_bounds();
+            flyout_placement::Rect {
+                x: f32::from(b.origin.x),
+                y: f32::from(b.origin.y),
+                w: f32::from(b.size.width),
+                h: f32::from(b.size.height),
+            }
+        })
+        .collect();
+    let (x, y) =
+        flyout_placement::placed_origin(flyout_placement::stored()?, (PANEL_W, height), &areas)?;
+    Some(point(px(x), px(y)))
+}
+
+/// A moved panel stays open when it loses focus (Tauri: no blur dismiss while placed).
+fn stays_open_on_blur() -> bool {
+    codexbar::settings::Settings::load().tray_panel_movable && flyout_placement::stored().is_some()
+}
+
+/// Forgets the saved position and puts the flyout back next to the tray.
+pub(crate) fn reset_flyout_position(cx: &mut App) {
+    if let Err(e) = flyout_placement::clear() {
+        eprintln!("flyout: {e}");
+    }
+    if let Some(handle) = cx.default_global::<Flyout>().handle.take() {
+        handle
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
+    }
+    let anchor = cx.global::<Flyout>().last_anchor;
+    open_flyout(anchor, cx);
+}
+
+impl Panel {
+    /// Saves where the user dragged the panel. Moves inside the settle window
+    /// after opening are the flyout being placed, so they are not saved.
+    fn on_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.movable || proof_origin().is_some() {
+            return;
+        }
+        let b = window.bounds();
+        let origin = (f32::from(b.origin.x), f32::from(b.origin.y));
+        if self
+            .reanchored_to
+            .is_some_and(|(x, y)| (x - origin.0).abs() < 1.0 && (y - origin.1).abs() < 1.0)
+        {
+            return;
+        }
+        if let Some(ticket) = self.tracker.moved(origin, self.opened_at.elapsed()) {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(flyout_placement::SAVE_DEBOUNCE)
+                    .await;
+                this.update(cx, |this, _| {
+                    if this.tracker.is_current(ticket) {
+                        let _ = flyout_placement::save(origin.0, origin.1);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// The grip above the grid: drag to move, double-click to put the panel back.
+    fn move_strip(
+        &self,
+        pal: crate::theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id("panel-move")
+            .role(Role::Button)
+            .aria_label(get_text(current_language(), LocaleKey::PanelMoveHandle))
+            .w_full()
+            .h(px(18.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(2.0))
+            // GPUI's Windows backend has no start_window_move; a Drag area hit-tests
+            // as the caption, so Windows runs its own move loop from this strip.
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, event: &MouseDownEvent, window, cx| {
+                    if event.click_count >= 2 {
+                        cx.stop_propagation();
+                        cx.defer(reset_flyout_position);
+                    } else {
+                        cx.default_global::<Flyout>().gesture_began = Some(Instant::now());
+                        if !cfg!(windows) {
+                            window.start_window_move();
+                        }
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|_this, _: &MouseUpEvent, _, cx| {
+                    cx.default_global::<Flyout>().gesture_began = None;
+                }),
+            )
+            .child(
+                div()
+                    .w(px(28.0))
+                    .h(px(3.0))
+                    .rounded(px(2.0))
+                    .bg(rgb(pal.text_2)),
+            )
+            .child(Self::small(
+                pal,
+                get_text(current_language(), LocaleKey::TrayMoveHandleHint),
+            ))
+    }
+}
+
+/// The flyout's rows, spend, look and sessions, read from the store, and the
+/// height that fits them. `open_flyout` and the `--snap` path both build it here.
+pub(crate) struct FlyoutParts {
+    providers: Vec<Provider>,
+    accounts: Option<accounts::Sources>,
+    entries: Vec<accounts::Entry>,
+    spend: Option<Spend>,
+    look: Look,
+    sessions: Option<Entity<agent_sessions_view::AgentSessions>>,
+    /// Settings > Menu > "movable tray panel", read with the rest of the settings.
+    movable: bool,
+    content_height: f32,
+}
+
+#[cfg(feature = "snap")]
+pub(crate) fn flyout_parts_from_store(cx: &mut App) -> FlyoutParts {
+    flyout_parts(cx, &codexbar::settings::Settings::load())
+}
+
+fn flyout_parts(cx: &mut App, settings: &codexbar::settings::Settings) -> FlyoutParts {
+    let (providers, accounts, spend) = {
+        let s = store(cx).read(cx);
+        (s.providers.clone(), s.accounts.clone(), s.spend.clone())
+    };
+    let look = Look::load(&providers, now_secs());
+    let shown = entries(&providers, accounts.as_ref(), None, &look);
+    let sessions = settings
+        .agent_sessions_enabled
+        .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(settings, cx)));
+    let sessions_h = sessions.as_ref().map_or(0.0, |s| s.read(cx).height());
+    let height = content_height(
+        &shown,
+        spend.as_ref(),
+        None,
+        &look,
+        cx.try_global::<UpdateNotice>().is_some(),
+    ) + sessions_h
+        + look.prompt_height(cx);
+    FlyoutParts {
+        providers,
+        accounts,
+        entries: shown,
+        spend,
+        look,
+        sessions,
+        movable: settings.tray_panel_movable,
+        content_height: height,
+    }
+}
+
+/// A live flyout dismisses on blur and saves where it was dragged; a snapshot does neither.
+pub(crate) enum FlyoutMode {
+    Live {
+        blur_dismiss: bool,
+    },
+    #[cfg(feature = "snap")]
+    Snapshot,
+}
+
+pub(crate) fn build_panel(
+    parts: FlyoutParts,
+    grows_up: bool,
+    mode: FlyoutMode,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) -> Panel {
+    let FlyoutParts {
+        providers,
+        accounts,
+        entries,
+        spend,
+        look,
+        sessions,
+        movable,
+        content_height,
+    } = parts;
+    let focus = cx.focus_handle();
+    window.focus(&focus, cx);
+    cx.observe_in(&store(cx), window, |this: &mut Panel, _, window, cx| {
+        this.sync(window, cx)
+    })
+    .detach();
+    if let Some(sessions) = &sessions {
+        cx.observe_in(sessions, window, |this: &mut Panel, _, window, cx| {
+            this.fit_window(window, cx)
+        })
+        .detach();
+    }
+    let bounds_sub = match mode {
+        FlyoutMode::Live { blur_dismiss } => {
+            let bounds_sub = cx.observe_window_bounds(window, |this: &mut Panel, window, cx| {
+                this.on_bounds(window, cx)
+            });
+            if blur_dismiss {
+                cx.observe_window_activation(window, |_, window, cx| {
+                    if !window.is_window_active() && !stays_open_on_blur() {
+                        let f = cx.default_global::<Flyout>();
+                        if flyout_placement::gesture_guard_active(f.gesture_began, Instant::now()) {
+                            return;
+                        }
+                        f.handle = None;
+                        f.blurred_at = Some(Instant::now());
+                        park_flyout(window, cx);
+                    }
+                })
+                .detach();
+            }
+            Some(bounds_sub)
+        }
+        #[cfg(feature = "snap")]
+        FlyoutMode::Snapshot => None,
+    };
+    Panel {
+        pal: crate::theme::DARK,
+        system_accent: None,
+        providers,
+        accounts,
+        entries,
+        spend,
+        selected: None,
+        now: now_secs(),
+        look,
+        focus,
+        copied: None,
+        movable,
+        opened_at: Instant::now(),
+        tracker: Default::default(),
+        _bounds: bounds_sub,
+        grows_up,
+        reanchored_to: None,
+        held_height: content_height,
+        sessions,
+    }
+}
+
+fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
+    launch_mark("flyout open asked");
+    let settings = codexbar::settings::Settings::load();
+    if !seed_mode() && settings.refresh_all_providers_on_menu_open {
+        refresh_providers_if_stale(&settings.get_enabled_provider_ids(), cx);
+    }
+    let mut parts = flyout_parts(cx, &settings);
+    let content = parts.content_height;
+    let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
+    let height = work_area(anchor_point, cx).map_or(content, |b| {
+        capped_height(content, f32::from(b.size.height))
+    });
+    parts.content_height = height;
+    let grows_up = tray_grows_up(anchor.as_ref(), cx);
+    let bounds = Bounds::new(
+        flyout_origin(anchor, height, &settings, cx),
+        size(px(PANEL_W), px(height)),
+    );
+    let blur_dismiss = !seed_mode() && std::env::var_os("CODEXBAR_PROOF_MODE").is_none();
+    if std::mem::replace(&mut cx.default_global::<Flyout>().opening, true) {
+        return;
+    }
+    if let Some(spare) = cx.default_global::<Flyout>().spare.take() {
+        let system_accent = codexbar::system_accent::system_accent_color();
+        let placed = cx.update_window(spare.into(), |_, window, cx| {
+            window.replace_root(cx, |window, cx| {
+                let mut panel = build_panel(
+                    parts,
+                    grows_up,
+                    FlyoutMode::Live { blur_dismiss },
+                    window,
+                    cx,
+                );
+                panel.system_accent = system_accent;
+                panel
+            });
+            let s = window.scale_factor();
+            let phys = |v: gpui::Pixels| (f32::from(v) * s).round() as i32;
+            window_place::raw_hwnd(window).map(|hwnd| {
+                (
+                    hwnd,
+                    phys(bounds.origin.x),
+                    phys(bounds.origin.y),
+                    phys(bounds.size.width),
+                    phys(bounds.size.height),
+                )
+            })
+        });
+        let flyout = cx.default_global::<Flyout>();
+        flyout.opening = false;
+        if let Ok(Some((hwnd, x, y, w, h))) = placed {
+            flyout.handle = Some(spare);
+            // Win32 calls that send window messages run outside the update.
+            cx.spawn(async move |cx| {
+                window_place::show_at(hwnd, x, y, w, h);
+                if blur_dismiss {
+                    let _ = cx.update(|cx| {
+                        spare
+                            .update(cx, |_, window, _| window.activate_window())
+                            .ok()
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
+        spare.update(cx, |_, window, _| window.remove_window()).ok();
+        return open_flyout(anchor, cx);
+    }
+    let opened = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: None,
+            kind: WindowKind::PopUp,
+            is_resizable: false,
+            is_minimizable: false,
+            ..Default::default()
+        },
+        move |window, cx| {
+            window_place::pin_origin(window, bounds.origin, cx);
+            // Without this the first paint can find nothing dirty and show a
+            // blank window until something else invalidates it (70-130 ms on
+            // the first open after Settings prewarms).
+            window.on_next_frame(|window, _| window.refresh());
+            // A registry read (microseconds): read it here so the first frame
+            // already has the accent. Fetching it async held the first real
+            // paint until the task came back, ~130 ms on a cold open.
+            let system_accent = codexbar::system_accent::system_accent_color();
+            cx.new(|cx| {
+                let mut panel = build_panel(
+                    parts,
+                    grows_up,
+                    FlyoutMode::Live { blur_dismiss },
+                    window,
+                    cx,
+                );
+                panel.system_accent = system_accent;
+                panel
+            })
+        },
+    );
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            let flyout = cx.default_global::<Flyout>();
+            flyout.opening = false;
+            match opened {
+                Ok(handle) => {
+                    flyout.handle = Some(handle);
+                    if blur_dismiss {
+                        handle
+                            .update(cx, |_, window, _| window.activate_window())
+                            .ok();
+                    }
+                }
+                Err(e) => eprintln!("flyout: {e:#}"),
+            }
+        })
+    })
+    .detach();
+}
+
+/// Whether proof mode is requested, from the raw `CODEXBAR_PROOF_MODE` value.
+/// A set but invalid value still counts, so a broken proof run cannot quietly
+/// fall back to the real settings.
+fn proof_mode_requested(raw: Option<&std::ffi::OsStr>) -> bool {
+    raw.is_some_and(|raw| raw.to_str().is_none_or(|text| !text.trim().is_empty()))
+}
+
+/// Point settings at `CODEXBAR_CONFIG` only in proof mode, as the desktop shell
+/// does, so proof runs never read or write the user's real settings.
+fn settings_override_for_proof(
+    proof: Option<&std::ffi::OsStr>,
+) -> Option<&'static std::path::Path> {
+    if !proof_mode_requested(proof) {
+        return None;
+    }
+    codexbar::settings::apply_config_path_env()
+}
+
+/// Process start, for the launch marks below.
+static LAUNCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// One launch-timing line, only when `CODEXBAR_PAINT_TRACE` is set: `1` prints to stderr,
+/// any other value is a file path to append to (a Windows GUI exe has no stderr).
+pub(crate) fn launch_mark(step: &str) {
+    let Some(dest) = std::env::var_os("CODEXBAR_PAINT_TRACE") else {
+        return;
+    };
+    let ms = LAUNCH.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0;
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or_default();
+    let line = format!("launch: {step}: {ms:.1} ms @{wall:.1}\n");
+    if dest == "1" {
+        eprint!("{line}");
+    } else if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dest)
+    {
+        use std::io::Write;
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// Marks the first render of a surface and the frame after it, once per process.
+pub(crate) fn first_frame_mark(
+    flag: &'static std::sync::atomic::AtomicBool,
+    name: &'static str,
+    window: &Window,
+) {
+    if std::env::var_os("CODEXBAR_PAINT_TRACE").is_none()
+        || flag.swap(true, std::sync::atomic::Ordering::Relaxed)
+    {
+        return;
+    }
+    launch_mark(&format!("{name} first render"));
+    window.on_next_frame(move |_, _| launch_mark(&format!("{name} next frame")));
+}
+
+fn error_reporting_config(enabled: bool) -> codexbar::error_reporting::ErrorReportingConfig {
+    codexbar::error_reporting::ErrorReportingConfig {
+        enabled,
+        dsn: option_env!("CODEXBAR_SENTRY_DSN"),
+        release: codexbar::error_reporting::release_name(settings_window::app_version()),
+    }
+}
+
+fn main() {
+    // SAFETY: first statement in main; no other thread exists yet.
+    unsafe { std::env::set_var("CODEXBAR_PROCESS", "desktop") };
+    // Velopack runs the exe with --veloapp-* hook arguments during install,
+    // update and uninstall; this answers them and exits before any UI starts.
+    // A fresh install also retires the Inno-installed Tauri app (owner 2026-12-21).
+    #[cfg(windows)]
+    velopack::VelopackApp::build()
+        .on_after_install_fast_callback(|_| println!("{}", inno_retire::retire()))
+        .run();
+    LAUNCH.get_or_init(Instant::now);
+    launch_mark("main");
+    settings_override_for_proof(std::env::var_os("CODEXBAR_PROOF_MODE").as_deref());
+    #[cfg(feature = "snap")]
+    if std::env::args().nth(1).as_deref() == Some("--snap") {
+        let (Some(view), Some(out)) = (std::env::args().nth(2), std::env::args().nth(3)) else {
+            eprintln!("usage: --snap <flyout|settings:<tab>> <out.png>");
+            std::process::exit(2);
+        };
+        match snap::run(&view, std::path::Path::new(&out)) {
+            Ok(()) => println!("wrote {out}"),
+            Err(e) => {
+                eprintln!("snap: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    // Hands off to a running CodexBar (either app) inside claim().
+    if let single_instance::Launch::Secondary = single_instance::claim() {
+        return;
+    }
+    codexbar::logging::install_panic_hook();
+    codexbar::logging::init_with_error_reporting(false, false)
+        .expect("failed to initialize logging");
+    let settings = codexbar::settings::Settings::load();
+    let _error_reporting_guard =
+        codexbar::error_reporting::init(&error_reporting_config(settings.error_reporting_enabled));
+    codexbar::error_reporting::set_shell_tag("gpui");
+    let seeded = seed_mode();
+    // Read the seed files on a side thread while the platform starts up;
+    // the window still opens with the data, so the panel height is right.
+    let seed_loads = seeded
+        .then(|| std::thread::spawn(|| (load_providers(), load_spend(), load_seed_accounts())));
+    launch_mark("platform start");
+    application().with_assets(Assets).run(move |cx: &mut App| {
+        launch_mark("app ready");
+        // A tray app lives on with no windows open; only Quit ends it.
+        cx.set_quit_mode(gpui::QuitMode::Explicit);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-r", RefreshAll, None),
+            KeyBinding::new("ctrl-q", QuitApp, None),
+            KeyBinding::new("right", NextProvider, None),
+            KeyBinding::new("left", PrevProvider, None),
+            KeyBinding::new("tab", FocusNextControl, None),
+            KeyBinding::new("shift-tab", FocusPrevControl, None),
+        ]);
+        text_input::bind_keys(cx);
+        let (providers, spend, sources) =
+            seed_loads
+                .and_then(|h| h.join().ok())
+                .unwrap_or((Vec::new(), None, None));
+        install_store(providers, spend, sources, cx);
+        launch_mark("store installed");
+        cx.set_global(Flyout::default());
+        single_instance::listen(cx, show_flyout);
+        stay_awake::install();
+        cx.on_app_quit(|_| {
+            codexbar::error_reporting::flush(Duration::from_secs(2));
+            std::future::ready(())
+        })
+        .detach();
+        // CODEXBAR_PROOF_MODE=floatbar opens only the float bar;
+        // settings:<tab> opens only Settings on that tab.
+        let proof = std::env::var("CODEXBAR_PROOF_MODE").ok();
+        if proof.as_deref() == Some("floatbar") {
+            floatbar::open(cx);
+        } else if let Some(tab) = proof.as_deref().and_then(|p| p.strip_prefix("settings:")) {
+            // settings:providers:<id> also picks that provider (proof runs).
+            let pane = tab.split(':').next().unwrap_or(tab);
+            settings_window::open(settings_window::Pane::from_id(pane), cx);
+        } else if proof
+            .as_deref()
+            .is_some_and(|p| p.starts_with("settings-warm:"))
+        {
+            // Opened from the warm window after startup (below).
+        } else {
+            if seeded
+                || proof.is_some()
+                || single_instance::opens_flyout_at_launch(
+                    std::env::args().skip(1),
+                    codexbar::settings::Settings::load().start_minimized,
+                )
+            {
+                open_flyout(None, cx);
+            }
+        }
+        launch_mark("first window asked");
+        // The tray icon, hotkey, HTTP server and saved float bar come after
+        // the first window has been asked for, so they don't delay it.
+        let bind_port = proof.is_none();
+        let opens_floatbar = proof
+            .as_deref()
+            .is_none_or(|p| p != "floatbar" && !p.starts_with("settings"));
+        if proof.is_none() {
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let found = cx
+                    .background_executor()
+                    .spawn(async { settings_window::launch_check_blocking() })
+                    .await;
+                if let Some(v) = found {
+                    cx.update(|cx| {
+                        cx.set_global(UpdateNotice(v));
+                        settings_changed(cx);
+                    });
+                }
+            })
+            .detach();
+        }
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1))
+                .await;
+            cx.update(|cx| {
+                tray::install(cx);
+                launch_mark("tray installed");
+                cx.background_executor()
+                    .spawn(async {
+                        if let Err(e) =
+                            codexbar::providers::claude::accounts::cleanup_abandoned_logins()
+                        {
+                            eprintln!("claude login cleanup: {e}");
+                        }
+                    })
+                    .detach();
+                if let Err(e) = hotkey::install(cx) {
+                    eprintln!("hotkey: {e}");
+                }
+                // Proof runs never bind a port (as in the Tauri shell).
+                if bind_port {
+                    settings_window::advanced_pane::http_server::start_saved();
+                    #[cfg(windows)]
+                    powertoys::start();
+                }
+            });
+            cx.background_executor()
+                .spawn(async {
+                    if codexbar::settings::Settings::load().promote_tray_icon {
+                        codexbar::tray::visibility::apply_promotion(true);
+                    }
+                })
+                .detach();
+            // Keep a hidden flyout ready so a tray click only shows it.
+            cx.background_executor()
+                .timer(Duration::from_millis(600))
+                .await;
+            cx.update(prewarm_flyout);
+            // Keep a hidden Settings window ready so opening it only shows it.
+            // Proof mode settings-warm:<tab> opens it from warm 2 s later (timing runs).
+            let warm_proof = warm_settings_proof();
+            let no_warm = std::env::var_os("CODEXBAR_NO_WARM_SETTINGS").is_some();
+            if (opens_floatbar && !no_warm) || warm_proof.is_some() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1000))
+                    .await;
+                cx.update(settings_window::prewarm);
+            }
+            if let Some(pane) = warm_proof {
+                cx.background_executor()
+                    .timer(Duration::from_millis(2000))
+                    .await;
+                cx.update(|cx| settings_window::open(pane, cx));
+            }
+            if opens_floatbar {
+                let on = cx
+                    .background_executor()
+                    .spawn(async { codexbar::settings::Settings::load().float_bar_enabled })
+                    .await;
+                if on {
+                    cx.update(floatbar::open);
+                }
+            }
+        })
+        .detach();
+        if !seeded {
+            refresh_all(cx);
+            currency_rates::refresh_for_saved_preference(cx);
+            // auto_refresh: the saved interval (none when Manual), floored
+            // to 30 minutes under Low Power.
+            cx.spawn(async move |cx| {
+                let mut last = Instant::now();
+                loop {
+                    cx.background_executor().timer(REFRESH_TICK).await;
+                    let interval = cx
+                        .background_executor()
+                        .spawn(async {
+                            settings_window::refresh_interval(&codexbar::settings::Settings::load())
+                        })
+                        .await;
+                    if interval.is_some_and(|d| last.elapsed() >= d) {
+                        last = Instant::now();
+                        cx.update(refresh_all);
+                    }
+                }
+            })
+            .detach();
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(auto_resume::REFRESH_INTERVAL)
+                        .await;
+                    cx.background_executor()
+                        .spawn(async {
+                            if auto_resume::watcher_interval(&codexbar::settings::Settings::load())
+                                .is_some()
+                            {
+                                auto_resume::observe_all(&live::fetch_all());
+                            }
+                        })
+                        .await;
+                }
+            })
+            .detach();
+        }
+    });
+}
+
+#[cfg(test)]
+mod provider_staleness_tests {
+    use super::*;
+
+    #[test]
+    fn invalidated_provider_is_stale_on_the_next_check() {
+        let base = Instant::now();
+        let mut refreshed = HashMap::new();
+        refreshed.insert(ProviderId::Codex, base);
+        invalidate_provider_freshness(&mut refreshed, ProviderId::Codex);
+        assert!(!provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Codex],
+            base
+        ));
+    }
+
+    #[test]
+    fn stamp_exactly_at_the_limit_is_still_fresh() {
+        let base = Instant::now();
+        let mut refreshed = HashMap::new();
+        refreshed.insert(ProviderId::Codex, base);
+        let now = base + Duration::from_secs(30);
+        assert!(provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Codex],
+            now
+        ));
+    }
+
+    #[test]
+    fn stamp_older_than_the_limit_is_stale() {
+        let base = Instant::now();
+        let mut refreshed = HashMap::new();
+        refreshed.insert(ProviderId::Codex, base);
+        let now = base + Duration::from_secs(31);
+        assert!(!provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Codex],
+            now
+        ));
+    }
+
+    #[test]
+    fn missing_stamp_is_stale() {
+        let base = Instant::now();
+        let refreshed = HashMap::new();
+        assert!(!provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Codex],
+            base
+        ));
+    }
+
+    #[test]
+    fn every_id_must_be_fresh() {
+        let base = Instant::now();
+        let mut refreshed = HashMap::new();
+        refreshed.insert(ProviderId::Codex, base);
+        refreshed.insert(ProviderId::Claude, base + Duration::from_secs(10));
+        let now = base + Duration::from_secs(35);
+        assert!(!provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Codex, ProviderId::Claude],
+            now
+        ));
+        assert!(provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Claude],
+            now
+        ));
+    }
+}
+
+#[cfg(test)]
+mod flyout_height_tests {
+    use super::*;
+
+    #[test]
+    fn content_below_the_cap_is_unchanged() {
+        assert_eq!(capped_height(500.0, 1400.0), 500.0);
+    }
+
+    #[test]
+    fn content_above_the_cap_is_clamped_to_the_work_area() {
+        assert_eq!(capped_height(1500.0, 1400.0), 1384.0);
+    }
+
+    #[test]
+    fn tiny_work_area_floors_at_200() {
+        assert_eq!(capped_height(500.0, 100.0), 200.0);
+    }
+}
+
+#[cfg(test)]
+mod proof_config_tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn proof_mode_needs_a_non_blank_value() {
+        assert!(!proof_mode_requested(None));
+        assert!(!proof_mode_requested(Some(OsStr::new(""))));
+        assert!(!proof_mode_requested(Some(OsStr::new("  "))));
+        assert!(proof_mode_requested(Some(OsStr::new("settings:menu"))));
+    }
+
+    #[test]
+    fn no_proof_mode_leaves_the_settings_override_alone() {
+        assert_eq!(settings_override_for_proof(None), None);
+    }
+}
+
+#[cfg(test)]
+mod error_reporting_tests {
+    use super::*;
+
+    #[test]
+    fn error_reporting_stays_off_by_default() {
+        let config = error_reporting_config(false);
+        assert_eq!(
+            config.release,
+            codexbar::error_reporting::release_name(settings_window::app_version())
+        );
+        assert!(codexbar::error_reporting::init(&config).is_none());
+        assert!(!codexbar::error_reporting::is_active());
+    }
+}

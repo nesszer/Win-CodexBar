@@ -1,8 +1,32 @@
 //! Loading, migrating and saving `settings.json`.
 
 use super::*;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Serializes every settings load -> change -> save in this process. Two that
+/// overlap would both load the same file, and the later save would drop the
+/// earlier change.
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 impl Settings {
+    /// Hold this around a load -> change -> save that [`Self::update`] doesn't
+    /// fit. It isn't reentrant: drop it before follow-up work that may save again.
+    /// Don't wait for the main thread while holding it: tray toggles take it there.
+    /// Other processes (the CLI) don't see it.
+    pub fn lock_writes() -> MutexGuard<'static, ()> {
+        WRITE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Load, change and save under the write lock. Returns the saved settings.
+    /// `change` must not save settings itself.
+    pub fn update(change: impl FnOnce(&mut Self)) -> anyhow::Result<Self> {
+        let _write_guard = Self::lock_writes();
+        let mut settings = Self::load();
+        change(&mut settings);
+        settings.save()?;
+        Ok(settings)
+    }
+
     /// Get the settings file path (`CODEXBAR_CONFIG` when the CLI applied it).
     pub fn settings_path() -> Option<PathBuf> {
         config_path::settings_file_for(settings_file_override(), crate::logging::config_root())
@@ -246,15 +270,43 @@ impl Settings {
         self.merged_overview_selected_providers = raw::normalize_merged_overview_selection(ids);
     }
 
-    /// Save settings to disk
+    /// Save settings to disk, keeping the error-reporting choice and prompt
+    /// answer already on disk. Only [`Self::save_with_error_reporting_choice`]
+    /// may change them, so a writer holding an older copy can't undo the
+    /// user's opt-out or show the one-time prompt again.
     pub fn save(&self) -> anyhow::Result<()> {
-        let path = Self::settings_path()
-            .ok_or_else(|| anyhow::anyhow!("Could not determine settings path"))?;
-
-        self.save_to_path(&path)
+        self.save_to_path(&Self::required_settings_path()?)
     }
 
+    /// Save settings to disk including `error_reporting_enabled` and
+    /// `error_reporting_prompted`. Only the Tauri settings patch command, which
+    /// loads and saves under the settings write lock, and the GPUI
+    /// error-reporting switch and flyout question call this.
+    pub fn save_with_error_reporting_choice(&self) -> anyhow::Result<()> {
+        self.save_to_path_with_error_reporting_choice(&Self::required_settings_path()?)
+    }
+
+    fn required_settings_path() -> anyhow::Result<std::path::PathBuf> {
+        Self::settings_path().ok_or_else(|| anyhow::anyhow!("Could not determine settings path"))
+    }
+
+    /// [`Self::save`] for an explicit path: the file's error-reporting choice
+    /// and prompt answer win over this copy's (off and unanswered when the
+    /// file is missing or unreadable).
     pub fn save_to_path(&self, path: &Path) -> anyhow::Result<()> {
+        let on_disk = Self::load_from_path(Some(path));
+        if on_disk.error_reporting_enabled == self.error_reporting_enabled
+            && on_disk.error_reporting_prompted == self.error_reporting_prompted
+        {
+            return self.save_to_path_with_error_reporting_choice(path);
+        }
+        let mut kept = self.clone();
+        kept.error_reporting_enabled = on_disk.error_reporting_enabled;
+        kept.error_reporting_prompted = on_disk.error_reporting_prompted;
+        kept.save_to_path_with_error_reporting_choice(path)
+    }
+
+    pub fn save_to_path_with_error_reporting_choice(&self, path: &Path) -> anyhow::Result<()> {
         if self.load_state.is_unreadable_file() {
             tracing::warn!("Not saving settings: settings.json exists but could not be loaded");
             anyhow::bail!(

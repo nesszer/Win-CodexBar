@@ -37,7 +37,7 @@ The release workflow triggers on any `v*.*.*` tag, then fails at once unless the
 
 Porting micro PRs that target a `port/upstream-*` branch save compute in a different way: CircleCI skips them. See `docs/PORTING.md`.
 
-A PR whose diff is docs-only or frontend-only also skips the Windows check: the gate halts all three nodes green with the reason, and the frontend check on Linux still covers the frontend. "Frontend-only" means docs paths plus the `apps/desktop-tauri` files the Windows slices never read; a never-skip list (`src/types/generated/`, the currency catalog the Rust tests read, and every `include_str!`/`include_bytes!` target computed at CI time) forces the full checks. 34 of 339 merges in the 90 days to 2026-12-17 qualified. `.github/CI.md` lists the exact paths.
+A PR whose diff is docs-only or frontend-only also skips the Windows check: the gate halts all three nodes green with the reason, and the frontend check on Linux still covers the frontend. "Frontend-only" means docs paths plus the `apps/desktop-tauri` files the Windows slices never read; a never-skip list (`src/types/generated/`, the currency catalog the Rust tests read, and every `include_str!`/`include_bytes!` target computed at CI time) forces the full checks. 34 of 339 merges in the 90 days to 2026-12-17 qualified. `.github/CI.md` lists the exact paths. The never-skip list also includes `apps/desktop-tauri/vite.config.ts` and `apps/desktop-tauri/package.json`, which the release-pipeline helper tests read.
 
 Set the variable in each CI service's settings, not in source code:
 
@@ -54,31 +54,35 @@ The hosted Windows check runs this command from the repo root:
 .\scripts\local-check.ps1 -Slice ci
 ```
 
-It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 3 and 12,
-`-Slice ci-frontend` runs steps 4 to 11, `-Slice ci-tests-a` runs steps 13
-and 14 on `codexbar-provider-kit`, `codexbar-providers` and the
-`codexbar-providers-<group>` crates under `rust/provider-groups/`, and
-`-Slice ci-tests-b` runs steps 13 to 15 on the other three crates (see
+It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 4 and 15,
+`-Slice ci-frontend` runs steps 5 to 14, `-Slice ci-tests-a` runs steps 16
+and 17 on `codexbar-provider-kit`, `codexbar-providers` and the
+`codexbar-providers-<group>` crates under `rust/provider-groups/` and
+`codexbar-desktop-gpui`, and
+`-Slice ci-tests-b` runs steps 16 to 18 on the other three crates (see
 `.github/CI.md`). On CircleCI the three Rust slices run on
 three parallel nodes (`ci-rust-checks`, `ci-tests-a` and `ci-tests-b` on nodes 0,
 1 and 2) and report one `ci/circleci: pr-check` status. `ci-frontend` runs on a
 Blacksmith Linux runner and reports "Frontend check".
 
 1. `scripts/circleci-pr.tests.ps1` (CI gate tests)
-2. `cargo fmt --all --check`
-3. `scripts/gh-safe.tests.sh` (GitHub write-safety tests, run with Git Bash)
-4. `node --test .github/scripts/frontend-check-scope.test.mjs`
-5. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
-6. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
-7. `pnpm --dir apps/desktop-tauri run lint` (oxlint)
-8. `pnpm --dir apps/desktop-tauri run check:anti-slop`
-9. `pnpm --dir apps/desktop-tauri run test:anti-slop`
-10. `pnpm --dir apps/desktop-tauri run build`
-11. `pnpm --dir apps/desktop-tauri test`
-12. `cargo clippy --workspace --all-targets -- -D warnings`
-13. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report; the test slices pass their own `-p` list instead of `--workspace`)
-14. `cargo test --workspace` (likewise per slice)
-15. Generated bridge types match the committed files and have no orphans
+2. `scripts/release-pipeline.tests.ps1` (release-pipeline helper tests)
+3. `cargo fmt --all --check`
+4. `scripts/gh-safe.tests.sh` (GitHub write-safety tests, run with Git Bash)
+5. `node --test .github/scripts/frontend-check-scope.test.mjs`
+6. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
+7. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
+8. `pnpm --dir apps/desktop-tauri run lint` (`bun lint`)
+9. `node scripts/check-toolchain-contract.mjs`
+10. `node --test scripts/check-toolchain-contract.test.mjs`
+11. `pnpm --dir apps/desktop-tauri run check:anti-slop`
+12. `pnpm --dir apps/desktop-tauri run test:anti-slop`
+13. `pnpm --dir apps/desktop-tauri run build`
+14. `pnpm --dir apps/desktop-tauri test`
+15. `cargo clippy --workspace --all-targets -- -D warnings`
+16. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report; the test slices pass their own `-p` list instead of `--workspace`)
+17. `cargo test --workspace` (likewise per slice)
+18. Generated bridge types match the committed files and have no orphans
 
 The fast checks run first, so a format or frontend mistake fails in about a
 minute. Clippy and the test build run after them; clippy compiles the whole

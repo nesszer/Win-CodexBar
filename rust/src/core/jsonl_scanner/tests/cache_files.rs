@@ -613,8 +613,88 @@ fn codex_cache_save_stamps_current_pricing_fingerprint() {
 }
 
 #[test]
+fn paginated_schema_upgrade_preserves_archived_fork_days() {
+    let mut child = test_file_usage(100, HashMap::new());
+    child.codex_archived = Some(true);
+    child.days.insert(
+        "2026-10-10".into(),
+        HashMap::from([("gpt-5".into(), vec![30, 0, 0])]),
+    );
+    child.codex_lineage = CodexSessionLineage::Child;
+    child.codex_file_identity = Some("physical-child".into());
+    child.codex_fork_accounting_state = Some(
+        serde_json::from_value(serde_json::json!({
+            "session_id": "child",
+            "forked_from_id": "archived",
+            "inherited_totals": {"input": 100, "cached": 0, "output": 0}
+        }))
+        .unwrap(),
+    );
+    let mut old = CostUsageCache {
+        codex_cache_schema_version: 10,
+        ..CostUsageCache::default()
+    };
+    old.files.insert("child".into(), child);
+    old.files
+        .insert("root".into(), test_file_usage(100, HashMap::new()));
+    let loaded = codex_cache_apply_load_policy(old, CacheStamp::from_bytes(b"schema-10"));
+    assert_eq!(loaded.files.len(), 1);
+    let kept = &loaded.files["child"];
+    assert_eq!(kept.codex_file_identity.as_deref(), Some("physical-child"));
+    assert!(loaded.codex_scan_incomplete);
+    assert!(loaded.days.is_empty());
+    assert_eq!(kept.days["2026-10-10"]["gpt-5"][0], 30);
+    let state = kept.codex_fork_accounting_state.as_ref().unwrap();
+    assert_eq!(state.inherited_totals.as_ref().unwrap().input, 100);
+}
+
+#[test]
+fn paginated_schema_upgrade_drops_guardian_but_keeps_explicit_fork() {
+    let root = tempfile::tempdir().unwrap();
+    let guardian = serde_json::json!({"id": "guardian-id", "session_id": "parent-id",
+        "parent_thread_id": "parent-id", "thread_source": "guardian_review",
+        "multi_agent_version": "disabled", "history_mode": "paginated",
+        "source": {"subagent": {"other": "guardian"}}});
+    let fork = serde_json::json!({"id": "fork-id", "forked_from_id": "parent-id"});
+    let mut old = CostUsageCache {
+        codex_cache_schema_version: 10,
+        ..CostUsageCache::default()
+    };
+    let mut keys = Vec::new();
+    for (name, payload) in [
+        ("guardian.jsonl", Some(guardian)),
+        ("fork.jsonl", Some(fork)),
+        ("missing.jsonl", None),
+    ] {
+        let path = root.path().join(name);
+        if let Some(payload) = payload {
+            let line = serde_json::json!({"type": "session_meta", "timestamp": "2026-10-10T00:00:00Z", "payload": payload});
+            std::fs::write(&path, format!("{line}\n")).unwrap();
+        }
+        let mut entry = test_file_usage(100, HashMap::new());
+        entry.codex_lineage = CodexSessionLineage::Child;
+        entry.codex_fork_accounting_state = Some(
+            serde_json::from_value(serde_json::json!({
+                "session_id": name, "forked_from_id": "parent-id",
+                "inherited_totals": {"input": 100, "cached": 0, "output": 0}
+            }))
+            .unwrap(),
+        );
+        let key = path.to_string_lossy().to_string();
+        old.files.insert(key.clone(), entry);
+        keys.push(key);
+    }
+    let loaded = codex_cache_apply_load_policy(old, CacheStamp::from_bytes(b"schema-10"));
+    assert_eq!(loaded.files.len(), 2);
+    assert!(!loaded.files.contains_key(&keys[0]));
+    assert!(loaded.files.contains_key(&keys[1]));
+    assert!(loaded.files.contains_key(&keys[2]));
+    assert!(loaded.codex_scan_incomplete);
+}
+
+#[test]
 fn codex_schema_9_cache_is_rescanned_after_the_ultrafast_bump() {
-    assert_eq!(CODEX_CACHE_SCHEMA_VERSION, 10);
+    assert_eq!(CODEX_CACHE_SCHEMA_VERSION, 11);
     assert!(!codex_cache_schema_is_current(9));
     let root = tempfile::tempdir().unwrap();
     let mut cache = CostUsageCache {

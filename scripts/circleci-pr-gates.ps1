@@ -21,7 +21,9 @@
                         every file Rust reads or embeds (include_str!/
                         include_bytes! targets computed by
                         Get-RustIncludedPaths, plus the currency catalog the
-                        Rust tests read), all from Get-FrontendNeverSkipPaths.
+                        Rust tests read, and the Vite config and package.json
+                        the release-pipeline tests read), all from
+                        Get-FrontendNeverSkipPaths.
                         Any scan error runs the full checks.
     2b. Proven-tree gate - main/master pushes and merge-queue pushes (not PRs)
                         whose HEAD tree equals a parent's tree skip when that

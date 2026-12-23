@@ -75,6 +75,8 @@ nul
 /scripts/*
 !/scripts/circleci-pinned-*.txt
 !/scripts/circleci-pinned-*.sha256
+!/scripts/check-toolchain-contract.mjs
+!/scripts/check-toolchain-contract.test.mjs
 !/scripts/win-config-tools/
 !/scripts/vm.sh
 !/scripts/vm.tests.sh

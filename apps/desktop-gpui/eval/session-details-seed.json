@@ -1,0 +1,193 @@
+{
+ "details": [
+  {
+   "sessionId": "019f0000-0000-7000-8000-00000000b001",
+   "requestCount": 4,
+   "turns": [
+    {
+     "turnId": "turn-one",
+     "firstActivity": "2026-12-17T18:23:21.954Z",
+     "lastActivity": "2026-12-17T18:24:21.954Z",
+     "inputTokens": 124000,
+     "cachedInputTokens": 88000,
+     "outputTokens": 5400,
+     "reasoningTokens": 1800,
+     "totalTokens": 129400,
+     "requestCount": 2,
+     "costUsd": 0.2213,
+     "requests": [
+      {
+       "id": "request-0",
+       "modelName": "gpt-5-codex",
+       "timestamp": "2026-12-17T18:23:21.954Z",
+       "inputTokens": 60000,
+       "cachedInputTokens": 40000,
+       "outputTokens": 3000,
+       "reasoningTokens": 1000,
+       "totalTokens": 63000,
+       "costUsd": 0.12
+      },
+      {
+       "id": "request-1",
+       "modelName": "gpt-5-codex",
+       "timestamp": "2026-12-17T18:24:21.954Z",
+       "inputTokens": 64000,
+       "cachedInputTokens": 48000,
+       "outputTokens": 2400,
+       "reasoningTokens": 800,
+       "totalTokens": 66400,
+       "costUsd": 0.1013
+      }
+     ]
+    },
+    {
+     "turnId": "turn-two",
+     "firstActivity": "2026-12-17T18:33:21.954Z",
+     "lastActivity": "2026-12-17T18:33:21.954Z",
+     "inputTokens": 50000,
+     "cachedInputTokens": 30000,
+     "outputTokens": 3200,
+     "reasoningTokens": 1067,
+     "totalTokens": 53200,
+     "requestCount": 1,
+     "costUsd": 0.15,
+     "requests": [
+      {
+       "id": "request-0",
+       "modelName": "gpt-5-codex",
+       "timestamp": "2026-12-17T18:33:21.954Z",
+       "inputTokens": 50000,
+       "cachedInputTokens": 30000,
+       "outputTokens": 3200,
+       "reasoningTokens": 1067,
+       "totalTokens": 53200,
+       "costUsd": 0.15
+      }
+     ]
+    },
+    {
+     "turnId": null,
+     "firstActivity": null,
+     "lastActivity": null,
+     "inputTokens": 10000,
+     "cachedInputTokens": 2000,
+     "outputTokens": 800,
+     "reasoningTokens": 267,
+     "totalTokens": 10800,
+     "requestCount": 1,
+     "costUsd": 0.05,
+     "requests": [
+      {
+       "id": "request-0",
+       "modelName": "gpt-5-codex",
+       "timestamp": "2026-12-17T18:37:21.954Z",
+       "inputTokens": 10000,
+       "cachedInputTokens": 2000,
+       "outputTokens": 800,
+       "reasoningTokens": 267,
+       "totalTokens": 10800,
+       "costUsd": 0.05
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "detailErrors": {
+  "019f0000-0000-7000-8000-00000000b002": "limitExceeded"
+ },
+ "toolActivity": [
+  {
+   "sessionId": "proof-session-tools",
+   "operations": [
+    {
+     "turnId": "proof-turn-1",
+     "itemId": "proof-item-1",
+     "kind": "command",
+     "name": "shell",
+     "preview": "pnpm test --run",
+     "completedAt": "2026-12-17T18:10:25.435Z",
+     "outcome": "completed",
+     "exitCode": 0,
+     "durationMilliseconds": 48200,
+     "timing": "native",
+     "needsAttention": false,
+     "isSlow": true
+    },
+    {
+     "turnId": "proof-turn-1",
+     "itemId": "proof-item-2",
+     "kind": "command",
+     "name": "shell",
+     "preview": "cargo clippy --all-targets",
+     "completedAt": "2026-12-17T18:07:25.435Z",
+     "outcome": "nonzeroExit",
+     "exitCode": 101,
+     "durationMilliseconds": 12900,
+     "timing": "native",
+     "needsAttention": true,
+     "isSlow": true
+    },
+    {
+     "turnId": "proof-turn-1",
+     "itemId": "proof-item-3",
+     "kind": "mcp",
+     "name": "docs/search",
+     "preview": "{\"query\":\"proof harness\"}",
+     "completedAt": "2026-12-17T18:04:25.435Z",
+     "outcome": "toolError",
+     "exitCode": null,
+     "durationMilliseconds": 870,
+     "timing": "native",
+     "needsAttention": true,
+     "isSlow": false
+    },
+    {
+     "turnId": "proof-turn-1",
+     "itemId": "proof-item-4",
+     "kind": "fileChange",
+     "name": "fileChange",
+     "preview": null,
+     "completedAt": "2026-12-17T18:01:25.435Z",
+     "outcome": "completed",
+     "exitCode": null,
+     "durationMilliseconds": 2400,
+     "timing": "recordedInterval",
+     "needsAttention": false,
+     "isSlow": false
+    },
+    {
+     "turnId": "proof-turn-1",
+     "itemId": "proof-item-5",
+     "kind": "command",
+     "name": "shell",
+     "preview": "git status --short",
+     "completedAt": "2026-12-17T17:58:25.435Z",
+     "outcome": "completed",
+     "exitCode": 0,
+     "durationMilliseconds": 95,
+     "timing": "native",
+     "needsAttention": false,
+     "isSlow": false
+    },
+    {
+     "turnId": "proof-turn-1",
+     "itemId": "proof-item-6",
+     "kind": "webSearch",
+     "name": "webSearch",
+     "preview": null,
+     "completedAt": "2026-12-17T17:55:25.435Z",
+     "outcome": "unknown",
+     "exitCode": null,
+     "durationMilliseconds": null,
+     "timing": null,
+     "needsAttention": false,
+     "isSlow": false
+    }
+   ],
+   "ignoredRecordCount": 1,
+   "isPartial": true,
+   "redacted": false
+  }
+ ]
+}

@@ -118,10 +118,17 @@ export function useProviders(options: UseProvidersOptions = {}): UseProvidersRes
   const refresh = useCallback(() => {
     if (refreshingRef.current) return;
     refreshingRef.current = true;
-    refreshProviders().catch(() => {
-      refreshingRef.current = false;
-      setRefreshingProviderIds(new Set());
-    });
+    // The command awaits the whole batch, so once it resolves this call's
+    // batch has finished or was skipped. A skipped or superseded batch emits
+    // no refresh-complete, so clear the guard here or later refreshes no-op.
+    refreshProviders()
+      .then(() => {
+        refreshingRef.current = false;
+      })
+      .catch(() => {
+        refreshingRef.current = false;
+        setRefreshingProviderIds(new Set());
+      });
   }, []);
 
   useEffect(() => {

@@ -12,6 +12,8 @@ import { useStayAwakeStatus } from "../hooks/useStayAwakeStatus";
 import MenuCard from "../components/MenuCard";
 import MenuSurface, { MenuEmpty } from "../components/MenuSurface";
 import UpdateBanner from "../components/UpdateBanner";
+import ErrorReportingPrompt from "../components/ErrorReportingPrompt";
+import MinimalOverview from "../components/MinimalOverview";
 import ProviderGrid from "../components/ProviderGrid";
 import PanelResizeHandle from "../components/PanelResizeHandle";
 import AgentSessions from "../components/AgentSessions";
@@ -53,6 +55,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
     sorted,
     gridProviders,
     selectedProviderId,
+    minimalOverview,
     gridExpanded,
     setGridExpanded,
     visibleProviders,
@@ -194,6 +197,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
           key: provider.providerId,
           provider,
           accountId: null,
+          accountSession: null,
         }));
 
   const stayAwakeStatus = stayAwakeHeld ? (
@@ -201,6 +205,9 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
       {t("TrayStayAwakeActive")}
     </p>
   ) : null;
+
+  const errorReportingAnswered = settings.errorReportingEnabled || settings.errorReportingPrompted;
+  const errorReportingPrompt = <ErrorReportingPrompt answered={errorReportingAnswered} />;
 
   if (sorted.length === 0) {
     return (
@@ -210,6 +217,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
           statusLine={statusLine} style={surfaceStyle} hoverHighlight={hoverHighlight}
           variant={panelStyle}>
           {stayAwakeStatus}
+          {errorReportingPrompt}
           {settings.agentSessionsEnabled && <AgentSessions key={settings.agentSessionsLocalOnly ? "local-only" : "all-hosts"} />}
           <MenuEmpty
             isLoading={isRefreshing && !hasCachedData}
@@ -224,41 +232,55 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
   return (
     <div className={containerClassName} data-theme={panelTheme}>
       {moveHandle}
-      <MenuSurface banner={banner} footerGroups={footerGroups}
+      <MenuSurface banner={banner} footerGroups={footerGroups} inlineFooter={minimalOverview}
         statusLine={statusLine} style={surfaceStyle} hoverHighlight={hoverHighlight}
         variant={panelStyle}>
         {stayAwakeStatus}
+        {errorReportingPrompt}
         {settings.agentSessionsEnabled && <AgentSessions key={settings.agentSessionsLocalOnly ? "local-only" : "all-hosts"} />}
-        <ProviderGrid
-          providers={gridProviders}
-          selectedProviderId={selectedProviderId}
-          showAsUsed={settings.showAsUsed}
-          showProviderIcons={settings.switcherShowsIcons}
-          variant={panelStyle}
-          expanded={gridExpanded}
-          onExpandedChange={setGridExpanded}
-          onSelect={handleGridClick}
-          onReorder={handleReorder}
-          onGestureStart={handleGestureStart}
-          onGestureEnd={handleGestureEnd}
-        />
-        <div className="provider-grid__divider" />
-        {selectedProviderId === null && (
-          <OverviewSpendSummary
-            providerIds={sorted.map((provider) => provider.providerId)}
-            period={settings.costReportingPeriod}
-            costTrackingEnabled={settings.costUsageEnabled ?? true}
-            t={t}
+        {minimalOverview ? (
+          <MinimalOverview
+            entries={cardEntries}
+            showAsUsed={settings.showAsUsed}
+            resetTimeRelative={settings.resetTimeRelative}
+            hidePersonalInfo={settings.hidePersonalInfo}
+            providerMetrics={settings.providerMetrics}
+            onSelect={handleGridClick}
           />
+        ) : (
+          <>
+            <ProviderGrid
+              providers={gridProviders}
+              selectedProviderId={selectedProviderId}
+              showAsUsed={settings.showAsUsed}
+              showProviderIcons={settings.switcherShowsIcons}
+              variant={panelStyle}
+              expanded={gridExpanded}
+              onExpandedChange={setGridExpanded}
+              onSelect={handleGridClick}
+              onReorder={handleReorder}
+              onGestureStart={handleGestureStart}
+              onGestureEnd={handleGestureEnd}
+            />
+            <div className="provider-grid__divider" />
+            {selectedProviderId === null && (
+              <OverviewSpendSummary
+                providerIds={sorted.map((provider) => provider.providerId)}
+                period={settings.costReportingPeriod}
+                costTrackingEnabled={settings.costUsageEnabled ?? true}
+                t={t}
+              />
+            )}
+            <div className="menu-stack">
+              {cardEntries.map((entry, idx) => (
+                <Fragment key={entry.key}>
+                  {idx > 0 && <div className="menu-stack__sep" />}
+                  {renderProviderCard(entry.provider, entry)}
+                </Fragment>
+              ))}
+            </div>
+          </>
         )}
-        <div className="menu-stack">
-          {cardEntries.map((entry, idx) => (
-            <Fragment key={entry.key}>
-              {idx > 0 && <div className="menu-stack__sep" />}
-              {renderProviderCard(entry.provider, entry)}
-            </Fragment>
-          ))}
-        </div>
       </MenuSurface>
       {resizeHandles}
     </div>

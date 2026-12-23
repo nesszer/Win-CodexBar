@@ -19,6 +19,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
 $Failures = New-Object System.Collections.Generic.List[string]
 $Warnings = New-Object System.Collections.Generic.List[string]
 
@@ -145,6 +146,55 @@ if ($git) {
     }
 } else {
     Write-Warn "git not found; skipped local tag check"
+}
+
+$vpkPath = Get-GlobalVpkPath
+$installVpkCommand = "dotnet tool install -g vpk --version $ReleaseVpkVersion"
+$updateVpkCommand = "dotnet tool update -g vpk --version $ReleaseVpkVersion --allow-downgrade"
+$dotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue
+$dotnetSdkReady = $false
+if (-not $dotnet) {
+    Write-Warn "dotnet.exe not found; .NET SDK 8 or newer is needed for vpk. Install with: winget install --id Microsoft.DotNet.SDK.8 --exact"
+} else {
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $sdkList = @(& $dotnet.Source --list-sdks 2>&1)
+        $sdkExitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    if ($sdkExitCode -ne 0) {
+        Write-Warn "dotnet --list-sdks failed with exit code $sdkExitCode"
+    } else {
+        $hasDotnet8Sdk = $false
+        foreach ($line in $sdkList) {
+            if (([string]$line) -match '^\s*(\d+)\.' -and [int]$Matches[1] -ge 8) {
+                $hasDotnet8Sdk = $true
+                break
+            }
+        }
+        if (-not $hasDotnet8Sdk) {
+            Write-Warn ".NET SDK 8 or newer not found. Install with: winget install --id Microsoft.DotNet.SDK.8 --exact"
+        } else {
+            $dotnetSdkReady = $true
+        }
+    }
+}
+if (-not $vpkPath -or -not (Test-Path -LiteralPath $vpkPath -PathType Leaf)) {
+    Write-Warn "vpk is not installed. With .NET SDK 8 or newer, run: $installVpkCommand"
+} elseif ($dotnetSdkReady) {
+    try {
+        $vpkVersion = Get-GlobalVpkVersion $dotnet.Source
+    } catch {
+        $vpkVersion = $null
+        Write-Warn "vpk version probe failed: $($_.Exception.Message)"
+    }
+    if ($vpkVersion -and $vpkVersion -eq $ReleaseVpkVersion) {
+        Write-Ok "vpk $vpkVersion ($vpkPath)"
+    } elseif ($vpkVersion) {
+        Write-Warn "vpk $vpkVersion is installed; expected $ReleaseVpkVersion. Run: $updateVpkCommand"
+    }
 }
 
 $changelogPath = Join-Path $RepoRoot "CHANGELOG.md"

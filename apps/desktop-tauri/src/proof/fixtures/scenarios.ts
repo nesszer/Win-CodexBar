@@ -82,11 +82,18 @@ export const PROOF_SCENARIO_NAMES = [
   "workbuddy-manual-cookies",
   "mimo-token-plan-key",
   "claude-enterprise-compact",
+  "overview-minimal",
+  "overview-minimal-clock",
   "workbuddy-reward-credits",
   "pi-icon",
   "siliconflow-balance",
   "tripo-credits",
   "opendesign-subscription",
+  "error-report-prompt",
+  "error-report-prompt-classic",
+  "error-report-prompt-empty",
+  "error-report-prompt-long",
+  "http-server-file-breaks",
 ] as const;
 
 export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
@@ -113,6 +120,10 @@ export interface ProofScenario {
   quotaWindowHistory?: QuotaWindowHistoryBridge[];
   /** Synthetic replacements for single locale keys; absent means the shipped English strings. */
   localeOverrides?: Record<string, string>;
+  /** Whether this build offers error reporting (a Sentry DSN is compiled in); absent means it does not. */
+  errorReportingAvailable?: boolean;
+  /** The HTTP server settings file turns unreadable after Settings read it; absent means it stays readable. */
+  httpServerFileBreaks?: boolean;
   /** Local Codex conversations in the Usage & Spend contract, unmasked. */
   codexConversations?: CodexWorkspacesSessionUsage[];
   /** Per-session Codex tool activity, unredacted; the router redacts it under Hide personal information. */
@@ -2050,6 +2061,43 @@ function agentSessionsHostsScenario(now: Date): ProofScenario {
 }
 
 /**
+ * Minimal Overview with weekly resets on each side of the 24 h and 48 h marks,
+ * and Cursor failing with an error that names an account. The clock variant
+ * shows reset times instead of countdowns.
+ */
+function overviewMinimalScenario(
+  now: Date,
+  name: "overview-minimal" | "overview-minimal-clock",
+): ProofScenario {
+  const base = defaultScenario(now);
+  const weekly: Record<string, [usedPercent: number, resetsInHours: number]> = {
+    codex: [15, 5 * 24 + 2],
+    claude: [20, 14],
+    gemini: [48, 36],
+  };
+  return {
+    ...base,
+    name,
+    settings: {
+      ...base.settings,
+      enabledProviders: ["codex", "claude", "cursor", "gemini"],
+      overviewLayout: "minimal",
+      showAsUsed: false,
+      resetTimeRelative: name === "overview-minimal",
+      hidePersonalInfo: true,
+    },
+    providers: base.providers
+      .filter((snapshot) => snapshot.providerId !== "copilot")
+      .map((snapshot) => {
+        const reading = weekly[snapshot.providerId];
+        return reading
+          ? { ...snapshot, secondary: rateWindow(now, reading[0], 7 * DAY_MINUTES, reading[1] * 60) }
+          : { ...snapshot, error: "Sign in again as cursor.user@example.com" };
+      }),
+  };
+}
+
+/**
  * Compact Overview with a Claude Enterprise seat that reports uncapped monthly
  * Extra usage and no quota window, only the session placeholder (upstream
  * #4332). The card draws in full: Limit Reset Credits, the plan date and the
@@ -2196,11 +2244,22 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
   "mimo-token-plan-key": mimoTokenPlanKeyScenario,
   "claude-enterprise-compact": claudeEnterpriseCompactScenario,
+  "overview-minimal": (now) => overviewMinimalScenario(now, "overview-minimal"),
+  "overview-minimal-clock": (now) => overviewMinimalScenario(now, "overview-minimal-clock"),
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,
   "siliconflow-balance": siliconflowBalanceScenario,
   "tripo-credits": tripoCreditsScenario,
   "opendesign-subscription": openDesignSubscriptionScenario,
+  "error-report-prompt": (now) => errorReportPromptScenario(now),
+  "error-report-prompt-classic": errorReportPromptClassicScenario,
+  "error-report-prompt-empty": errorReportPromptEmptyScenario,
+  "error-report-prompt-long": errorReportPromptLongScenario,
+  "http-server-file-breaks": (now) => ({
+    ...defaultScenario(now),
+    name: "http-server-file-breaks",
+    httpServerFileBreaks: true,
+  }),
 };
 
 /**
@@ -2245,6 +2304,40 @@ function openDesignSubscriptionScenario(now: Date): ProofScenario {
         },
       ),
     ],
+  };
+}
+
+/** Default data with the one-time "Send error reports?" card: available, not answered yet. */
+function errorReportPromptScenario(now: Date): ProofScenario {
+  return { ...defaultScenario(now), name: "error-report-prompt", errorReportingAvailable: true };
+}
+
+/** The error-report card in the classic panel look. */
+function errorReportPromptClassicScenario(now: Date): ProofScenario {
+  const base = errorReportPromptScenario(now);
+  return {
+    ...base,
+    name: "error-report-prompt-classic",
+    settings: { ...base.settings, trayPanelStyle: "classic" },
+  };
+}
+
+/** The error-report card on the empty panel, where no provider is configured. */
+function errorReportPromptEmptyScenario(): ProofScenario {
+  return { ...emptyScenario(), name: "error-report-prompt-empty", errorReportingAvailable: true };
+}
+
+/** The error-report card in es-MX, the longest card copy among the shipped locales. */
+function errorReportPromptLongScenario(now: Date): ProofScenario {
+  return {
+    ...errorReportPromptScenario(now),
+    name: "error-report-prompt-long",
+    localeOverrides: {
+      "ErrorReportingHelper": "Envía informes de fallos y errores a los desarrolladores de CodexBar a través de Sentry. Antes se eliminan cookies, claves de API, tokens, correos y el contenido de las solicitudes. Se aplica la próxima vez que se inicie CodexBar.",
+      "ErrorReportingPromptTitle": "¿Enviar informes de errores?",
+      "ErrorReportingPromptAccept": "Enviar informes",
+      "ErrorReportingPromptDecline": "No, gracias"
+},
   };
 }
 

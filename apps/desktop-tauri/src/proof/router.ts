@@ -186,10 +186,16 @@ export function createProofRouter(
     status: { state: "stopped" },
   };
   // Mirrors only the token rule of the shell's validation; enough for scenarios.
-  const applyHttpServer = (config: HttpServerConfig): HttpServerSnapshot => {
+  let httpServerFileBroken = scenario.httpServerFileBreaks ?? false;
+  const applyHttpServer = (config: HttpServerConfig, overwrite: boolean): HttpServerSnapshot => {
     if (config.enabled && config.token.trim() === "") {
       return { ...httpServer, status: { state: "invalid", code: "invalidToken" } };
     }
+    if (httpServerFileBroken && !overwrite) {
+      httpServer = { ...httpServer, status: { state: "loadFailed" } };
+      return httpServer;
+    }
+    httpServerFileBroken = false;
     const host = config.host.trim() === "localhost" ? "127.0.0.1" : config.host.trim();
     httpServer = {
       config,
@@ -245,6 +251,8 @@ export function createProofRouter(
     update_settings: (args) => {
       const patch = argsRecord(args.patch) as SettingsUpdate;
       settings = { ...settings, ...patch } as SettingsSnapshot;
+      // Mirrors commands/settings.rs apply_to: answering the error-report prompt marks it answered.
+      if ("errorReportingEnabled" in patch) settings = { ...settings, errorReportingPrompted: true };
       return settings;
     },
     get_provider_catalog: () => scenario.catalog,
@@ -274,11 +282,19 @@ export function createProofRouter(
     check_for_updates: proofUpdateState,
     dismiss_update: proofUpdateState,
     get_app_info: () => proofAppInfo(appVersion),
+    get_error_reporting_config: () => ({
+      enabled: false,
+      release: `codexbar@${appVersion}`,
+      available: scenario.errorReportingAvailable ?? false,
+    }),
     get_deepseek_pricing_status: () => null,
     get_stay_awake_status: () => false,
     get_http_server_state: () => httpServer,
     apply_http_server_config: (args) =>
-      applyHttpServer(argsRecord(args.config) as unknown as HttpServerConfig),
+      applyHttpServer(
+        argsRecord(args.config) as unknown as HttpServerConfig,
+        args.overwrite === true,
+      ),
     get_system_accent_color: () => "#4c8bf5",
     get_system_theme: () => options.systemTheme ?? "dark",
     // A fixed 1080p desktop minus the taskbar: headless browsers report a

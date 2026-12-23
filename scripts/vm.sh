@@ -220,13 +220,16 @@ cmd_push_file() { push_as user "$1" "$2"; }
 
 cmd_setup() {
     cmd_up
-    local rust node sha pnpm
+    local rust node sha pnpm bun bun_sha
     rust="$(tr -d '[:space:]' < "$REPO_ROOT/scripts/circleci-pinned-rust.txt")"
     node="$(tr -d '[:space:]' < "$REPO_ROOT/scripts/circleci-pinned-node.txt")"
     sha="$(awk '{print $1}' "$REPO_ROOT/scripts/circleci-pinned-node.sha256")"
     pnpm="$(sed -n 's/.*"packageManager": *"pnpm@\([^"]*\)".*/\1/p' "$REPO_ROOT/apps/desktop-tauri/package.json")"
     [ -n "$pnpm" ] || die "could not read the pnpm pin from apps/desktop-tauri/package.json"
-    local args="-RustVersion '$rust' -NodeVersion '$node' -NodeSha256 '$sha' -PnpmVersion '$pnpm'"
+    bun="$(tr -d '[:space:]' < "$REPO_ROOT/.bun-version")"
+    bun_sha="$(awk -v f="bun-v$bun/bun-windows-x64.zip" '$2 == f {print $1}' "$REPO_ROOT/scripts/circleci-pinned-bun.sha256")"
+    [ -n "$bun_sha" ] || die "no checksum for Bun $bun in scripts/circleci-pinned-bun.sha256"
+    local args="-RustVersion '$rust' -NodeVersion '$node' -NodeSha256 '$sha' -PnpmVersion '$pnpm' -BunVersion '$bun' -BunSha256 '$bun_sha'"
     local user_copy="C:\\dev\\tmp\\guest-setup-$$-$RANDOM.ps1"
     sys_run "$REPO_ROOT/scripts/vm/guest-lock.ps1"
     sys_run "$REPO_ROOT/scripts/vm/guest-setup.ps1" "-Phase System $args"
@@ -340,15 +343,17 @@ cmd_doctor() {
         doctor_row ok host-disk "${free_gib} GiB free" ""
     fi
     if [ "$state" = running ]; then
-        local want_rust want_node out line
+        local want_rust want_node want_bun out line
         want_rust="$(tr -d '[:space:]' < "$REPO_ROOT/scripts/circleci-pinned-rust.txt")"
         want_node="$(tr -d '[:space:]' < "$REPO_ROOT/scripts/circleci-pinned-node.txt")"
+        want_bun="$(tr -d '[:space:]' < "$REPO_ROOT/.bun-version")"
         out="$(guest_ps user '$ErrorActionPreference = "Continue"
 function V($cmd, $arg) { try { ((& $cmd $arg 2>$null) | Select-Object -First 1) } catch { "" } }
 "git=" + (V git --version)
 "rustc=" + (V rustc --version)
 "node=" + (V node --version)
 "pnpm=" + (V pnpm --version)
+"bun=" + (V bun --version)
 $vsw = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
 "msvc=" + $(if (Test-Path $vsw) { & $vsw -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion } else { "" })
 "webview2=" + (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" -ErrorAction SilentlyContinue).pv
@@ -365,6 +370,9 @@ $vsw = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
         if [ "$line" = "v$want_node" ]; then doctor_row ok node "$line" ""
         else doctor_row fail node "${line:-missing} (want v$want_node)" "scripts/vm.sh setup"; fi
         line="$(get pnpm)"; [ -n "$line" ] && doctor_row ok pnpm "$line" "" || doctor_row fail pnpm "missing" "scripts/vm.sh setup"
+        line="$(get bun)"
+        if [ "$line" = "$want_bun" ]; then doctor_row ok bun "$line" ""
+        else doctor_row fail bun "${line:-missing} (want $want_bun)" "scripts/vm.sh setup"; fi
         line="$(get webview2)"; [ -n "$line" ] && doctor_row ok webview2 "$line" "" || doctor_row fail webview2 "missing" "install the WebView2 Evergreen runtime in the guest"
         line="$(get cua)"; [ -n "$line" ] && doctor_row ok cua-driver "installed" "" || doctor_row warn cua-driver "missing" "scripts/vm.sh setup-cua"
         line="$(get repo)"; [ -n "$line" ] && doctor_row ok checkout "$line" "" || doctor_row warn checkout "none" "scripts/vm.sh sync"

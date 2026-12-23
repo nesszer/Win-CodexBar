@@ -117,7 +117,9 @@ const ALLOWED_PREFERENCES: &[(&str, Validator)] = &[
     ("tray_icon_mode", typed::<super::TrayIconMode>),
     ("switcher_shows_icons", typed::<bool>),
     ("providers_sorted_alphabetically", typed::<bool>),
-    ("overview_layout", |v| one_of(v, &["compact", "detailed"])),
+    ("overview_layout", |v| {
+        one_of(v, &["compact", "detailed", "minimal"])
+    }),
     ("menu_bar_display_mode", |v| {
         one_of(v, &["minimal", "compact", "detailed"])
     }),
@@ -193,10 +195,13 @@ pub const EXCLUDED_KEYS: &[&str] = &[
     "hide_native_codex_cost_when_open_codex_present",
     "powertoys_status_pipe_enabled",
     "share_usage_with_cli",
+    "error_reporting_enabled",
+    "error_reporting_prompted",
     "float_bar_enabled",
     "float_bar_click_through",
     "tray_panel_always_on_top",
     "tray_panel_movable",
+    "tray_panel_keep_height",
     "promote_tray_icon",
     "stay_awake_enabled",
     // Update settings.

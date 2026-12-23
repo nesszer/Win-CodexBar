@@ -159,7 +159,7 @@ export type ThemePreference = "auto" | "light" | "dark";
 export type TrayPanelStyle = "classic" | "modern";
 
 export type MenuBarDisplayMode = "minimal" | "compact" | "detailed";
-export type OverviewLayout = "detailed" | "compact";
+export type OverviewLayout = "detailed" | "compact" | "minimal";
 
 /** How cost is rendered on provider MenuCards (#2976). */
 export type CostSummaryDisplayStyle = "compact" | "detailed" | "hidden";

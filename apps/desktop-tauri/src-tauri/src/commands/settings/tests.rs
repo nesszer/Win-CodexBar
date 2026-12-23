@@ -640,6 +640,26 @@ fn apply_display_settings_updates_tray_panel_movable() {
 }
 
 #[test]
+fn apply_display_settings_updates_tray_panel_keep_height() {
+    let mut settings = Settings::default();
+    assert!(!settings.tray_panel_keep_height);
+
+    SettingsUpdate {
+        tray_panel_keep_height: Some(true),
+        ..Default::default()
+    }
+    .apply_display_settings(&mut settings);
+    assert!(settings.tray_panel_keep_height);
+
+    SettingsUpdate {
+        tray_panel_keep_height: Some(false),
+        ..Default::default()
+    }
+    .apply_display_settings(&mut settings);
+    assert!(!settings.tray_panel_keep_height);
+}
+
+#[test]
 fn apply_display_settings_sets_tray_panel_look() {
     let mut settings = Settings::default();
 
@@ -930,4 +950,31 @@ fn provider_accent_color_patch_ignores_unknown_provider() {
     ))
     .unwrap();
     assert_eq!(snapshot["providerAccentColors"], serde_json::json!({}));
+}
+
+#[test]
+fn error_reporting_patch_marks_the_prompt_answered() {
+    for enabled in [true, false] {
+        let mut settings = Settings::default();
+        SettingsUpdate {
+            error_reporting_enabled: Some(enabled),
+            ..SettingsUpdate::default()
+        }
+        .apply_to(&mut settings)
+        .expect("apply");
+        assert_eq!(settings.error_reporting_enabled, enabled);
+        assert!(settings.error_reporting_prompted);
+    }
+}
+
+#[test]
+fn patch_without_error_reporting_leaves_the_prompt_unanswered() {
+    let mut settings = Settings::default();
+    SettingsUpdate {
+        preferred_currency_code: Some("TRY".to_string()),
+        ..SettingsUpdate::default()
+    }
+    .apply_to(&mut settings)
+    .expect("apply");
+    assert!(!settings.error_reporting_prompted);
 }
