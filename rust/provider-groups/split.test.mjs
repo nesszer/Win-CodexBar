@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { scanTree } from "./split.mjs";
@@ -129,6 +130,10 @@ const readJson = (root) =>
     fs.readFileSync(path.join(root, "rust/provider-groups/groups.json"), "utf8"),
   );
 
+const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+
+// Hashes, not file bytes: a failed deepEqual on Buffers makes Node diff them
+// byte by byte, which ran past 100 GB of memory.
 function snapshot(root) {
   const out = new Map();
   (function walk(d) {
@@ -136,7 +141,7 @@ function snapshot(root) {
       if (ent.name === ".git") continue;
       const f = path.join(d, ent.name);
       if (ent.isDirectory()) walk(f);
-      else out.set(path.relative(root, f), fs.readFileSync(f));
+      else out.set(path.relative(root, f), sha256(fs.readFileSync(f)));
     }
   })(root);
   return out;
@@ -705,7 +710,10 @@ test("apply leaves an existing group crate that already declares its members", (
   const [g] = Object.keys(groups).filter((k) => k.startsWith("g")).sort();
   const crate = path.join(root, "rust/provider-groups", g);
   fs.mkdirSync(path.join(crate, "src"), { recursive: true });
-  const kept = "//! hand-kept\n" + groups[g].map((m) => `pub mod ${m};`).join("\n") + "\n";
+  const kept =
+    "//! hand-kept\npub mod providers {\n" +
+    groups[g].map((m) => `    pub mod ${m};`).join("\n") +
+    "\n}\n";
   fs.writeFileSync(path.join(crate, "src/lib.rs"), kept);
   fs.writeFileSync(path.join(crate, "Cargo.toml"), "# hand-kept\n");
   const r = run(root, "apply");
@@ -744,4 +752,396 @@ test("apply keeps non-group packages in the ci-tests-a arm", () => {
   const arm = fs.readFileSync(ps1, "utf8").match(/'ci-tests-a'[^\n]*/)[0];
   assert.match(arm, /"codexbar-provider-kit"/);
   assert.match(arm, /"codexbar-providers-g01"/);
+});
+
+test("links are recorded for braced imports with comments", () => {
+  const root = makeRepo();
+  const modRs = path.join(root, "rust/providers/src/providers/mod.rs");
+  fs.writeFileSync(
+    modRs,
+    fs
+      .readFileSync(modRs, "utf8")
+      .replace("pub mod mid;", "pub mod mid;\npub mod pathlink;")
+      .replace(
+        "pub use mid::MidProvider;",
+        "pub use mid::MidProvider;\npub use pathlink::PathlinkProvider;",
+      ),
+  );
+  const dir = path.join(root, "rust/providers/src/providers/pathlink");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "mod.rs"),
+    `pub struct PathlinkProvider;\n` +
+      `use crate::providers::{\n    // leading } note\n    linkeda::Usage,\n    /* c { */ solo,\n};\n` +
+      `use super::{ /* c */ linkedb::Thing, s1 };\n` +
+      PAD(100, "pathlink"),
+  );
+  const { links } = scanTree(root);
+  const targets = new Set(
+    links.filter((l) => l.from === "pathlink").map((l) => l.to),
+  );
+  for (const t of ["linkeda", "solo", "linkedb", "s1"]) {
+    assert.ok(targets.has(t), `pathlink should link ${t}`);
+  }
+});
+
+test("propose lists a linked singleton provider only once", () => {
+  const root = makeRepo();
+  const modRs = path.join(root, "rust/providers/src/providers/mod.rs");
+  fs.writeFileSync(
+    modRs,
+    fs
+      .readFileSync(modRs, "utf8")
+      .replace("pub mod big;", "pub mod antigravity;\npub mod big;\npub mod claude;")
+      .replace(
+        "pub use big::BigProvider;",
+        "pub use antigravity::AntigravityProvider;\npub use big::BigProvider;\npub use claude::ClaudeProvider;",
+      ),
+  );
+  for (const [rel, content] of Object.entries({
+    ...providerDir("claude", 100, "use crate::providers::antigravity::AntigravityProvider;\n"),
+    ...providerDir("antigravity", 100),
+  })) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), content);
+  }
+  const r = run(root, "propose");
+  assert.equal(r.status, 0, r.stderr);
+  const { groups } = readJson(root);
+  const all = Object.values(groups).flat();
+  assert.equal(all.filter((m) => m === "claude").length, 1);
+  assert.equal(all.filter((m) => m === "antigravity").length, 1);
+  assert.equal(run(root, "check").status, 0);
+});
+
+test("check and apply reject a group named facade", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  const f = path.join(root, "rust/provider-groups/groups.json");
+  const d = readJson(root);
+  const first = Object.keys(d.groups)[0];
+  d.groups.facade = d.groups[first];
+  delete d.groups[first];
+  fs.writeFileSync(f, JSON.stringify(d, null, 2));
+  const c = run(root, "check");
+  assert.equal(c.status, 1);
+  assert.match(c.stderr, /reserved/);
+  const before = snapshot(root);
+  const a = run(root, "apply");
+  assert.equal(a.status, 1);
+  assert.match(a.stderr, /reserved/);
+  assert.deepEqual(snapshot(root), before);
+});
+
+test("apply handles a TOML feature array whose last item has an inline comment", () => {
+  const root = makeRepo();
+  const tomlPath = path.join(root, "rust/providers/Cargo.toml");
+  fs.writeFileSync(
+    tomlPath,
+    fs.readFileSync(tomlPath, "utf8").replace(
+      'test-support = ["codexbar-base/test-support"]',
+      'test-support = [\n    "codexbar-base/test-support" # base seam\n]',
+    ),
+  );
+  commitAll(root);
+  run(root, "propose");
+  const r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  const toml = fs.readFileSync(tomlPath, "utf8");
+  assert.match(
+    toml,
+    /"codexbar-base\/test-support", # base seam\n    "codexbar-providers-g01\/test-support",/,
+  );
+});
+
+test("apply refuses to split a linked pair before moving anything", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  const f = path.join(root, "rust/provider-groups/groups.json");
+  const d = readJson(root);
+  const keys = Object.keys(d.groups).sort();
+  const home = keys.find((k) => d.groups[k].includes("linkedb"));
+  const other = keys.find((k) => k !== home);
+  d.groups[home].splice(d.groups[home].indexOf("linkedb"), 1);
+  d.groups[other].push("linkedb");
+  fs.writeFileSync(f, JSON.stringify(d, null, 2));
+  const before = snapshot(root);
+  const r = run(root, "apply");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /linked pair split/);
+  assert.deepEqual(snapshot(root), before);
+});
+
+test("apply refuses a grouped provider that references facade-only symbols", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  const f = path.join(root, "rust/provider-groups/groups.json");
+  const d = readJson(root);
+  const g02 = Object.keys(d.groups).sort().find((k) => d.groups[k].includes("big"));
+  d.groups[g02].push("mid");
+  d.facade = d.facade.filter((x) => x !== "mid");
+  fs.writeFileSync(f, JSON.stringify(d, null, 2));
+  const before = snapshot(root);
+  const r = run(root, "apply");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /facade-only symbol/);
+  assert.deepEqual(snapshot(root), before);
+});
+
+test("apply refuses to move files into a group over the size cap", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  const f = path.join(root, "rust/provider-groups/groups.json");
+  const d = readJson(root);
+  const keys = Object.keys(d.groups).sort();
+  const g01 = keys.find((k) => d.groups[k].includes("linkeda"));
+  const bigHome = keys.find((k) => d.groups[k].includes("big"));
+  d.groups[bigHome].splice(d.groups[bigHome].indexOf("big"), 1);
+  d.groups[g01].push("big");
+  fs.writeFileSync(f, JSON.stringify(d, null, 2));
+  const before = snapshot(root);
+  const r = run(root, "apply");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /> 20000/);
+  assert.deepEqual(snapshot(root), before);
+});
+
+test("apply ignores an old over-cap group it does not touch", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  let r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  fs.appendFileSync(
+    path.join(root, "rust/provider-groups/g01/src/providers/linkeda/mod.rs"),
+    PAD(10000, "fat"),
+  );
+  const modRs = path.join(root, "rust/providers/src/providers/mod.rs");
+  fs.writeFileSync(
+    modRs,
+    fs
+      .readFileSync(modRs, "utf8")
+      .replace("pub mod mid;", "pub mod mid;\npub mod newp;")
+      .replace(
+        "pub use mid::MidProvider;",
+        "pub use mid::MidProvider;\npub use newp::NewpProvider;",
+      ),
+  );
+  for (const [rel, content] of Object.entries(providerDir("newp", 50))) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), content);
+  }
+  const f = path.join(root, "rust/provider-groups/groups.json");
+  const d = readJson(root);
+  const g02 = Object.keys(d.groups).sort().find((k) => d.groups[k].includes("big"));
+  d.groups[g02].push("newp");
+  fs.writeFileSync(f, JSON.stringify(d, null, 2));
+  commitAll(root);
+  r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(
+    fs.existsSync(
+      path.join(root, `rust/provider-groups/${g02}/src/providers/newp/mod.rs`),
+    ),
+  );
+});
+
+test("apply refuses a member that git does not track", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  spawnSync(
+    "git",
+    ["-C", root, "rm", "-r", "-q", "--cached", "rust/providers/src/providers/s1"],
+    { encoding: "utf8" },
+  );
+  const before = snapshot(root);
+  const r = run(root, "apply");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not tracked/);
+  assert.deepEqual(snapshot(root), before);
+});
+
+test("apply preflights the root Cargo.toml member anchor", () => {
+  const root = makeRepo();
+  const rootToml = path.join(root, "Cargo.toml");
+  fs.writeFileSync(
+    rootToml,
+    fs.readFileSync(rootToml, "utf8").replace('"rust/providers",', '"rust/providers", # x'),
+  );
+  commitAll(root);
+  run(root, "propose");
+  const before = snapshot(root);
+  const r = run(root, "apply");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /member anchor/);
+  assert.deepEqual(snapshot(root), before);
+});
+
+test("apply regenerates a group crate whose members are not inside pub mod providers", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  const groups = readJson(root).groups;
+  const [g] = Object.keys(groups).filter((k) => k.startsWith("g")).sort();
+  const crate = path.join(root, "rust/provider-groups", g);
+  fs.mkdirSync(path.join(crate, "src"), { recursive: true });
+  const old =
+    "//! hand-kept\n" + groups[g].map((m) => `pub mod ${m};`).join("\n") + "\n";
+  fs.writeFileSync(path.join(crate, "src/lib.rs"), old);
+  fs.writeFileSync(path.join(crate, "Cargo.toml"), "# hand-kept\n");
+  const r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(
+    fs.readFileSync(path.join(crate, "src/lib.rs"), "utf8"),
+    /pub mod providers \{/,
+  );
+  assert.match(
+    fs.readFileSync(path.join(crate, "Cargo.toml"), "utf8"),
+    /name = "codexbar-providers-/,
+  );
+});
+
+test("apply rewrites pub(crate) in a member moved into its group folder without a lib.rs", () => {
+  const root = makeRepo();
+  const s1Mod = path.join(root, "rust/providers/src/providers/s1/mod.rs");
+  const solo = path.join(root, "rust/providers/src/providers/solo.rs");
+  fs.appendFileSync(s1Mod, "pub(crate) fn hidden() {}\n");
+  fs.appendFileSync(solo, "pub(crate) fn hidden() {}\n");
+  commitAll(root);
+  run(root, "propose");
+  const g02 = path.join(root, "rust/provider-groups/g02/src/providers");
+  fs.mkdirSync(g02, { recursive: true });
+  const git = (...args) =>
+    spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  assert.equal(
+    git("mv", "rust/providers/src/providers/s1", "rust/provider-groups/g02/src/providers/s1").status,
+    0,
+  );
+  assert.equal(
+    git("mv", "rust/providers/src/providers/solo.rs", "rust/provider-groups/g02/src/providers/solo.rs").status,
+    0,
+  );
+  assert.ok(scanTree(root).info.get("s1").lines > 2000);
+  const r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  for (const rel of [
+    "rust/provider-groups/g02/src/providers/s1/mod.rs",
+    "rust/provider-groups/g02/src/providers/solo.rs",
+  ]) {
+    const text = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.match(text, /pub fn hidden/);
+    assert.ok(!text.includes("pub(crate)"), `${rel} keeps pub(crate)`);
+  }
+  fs.appendFileSync(
+    path.join(root, "rust/provider-groups/g02/src/providers/s1/mod.rs"),
+    "pub(crate) fn later() {}\n",
+  );
+  const r2 = run(root, "apply");
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.match(r2.stdout, /nothing to do/);
+  assert.match(
+    fs.readFileSync(
+      path.join(root, "rust/provider-groups/g02/src/providers/s1/mod.rs"),
+      "utf8",
+    ),
+    /pub\(crate\) fn later\(\)/,
+  );
+});
+
+test("apply is a no-op after cargo fmt formats the group re-exports", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  const f = path.join(root, "rust/provider-groups/groups.json");
+  const d = readJson(root);
+  const g02 = Object.keys(d.groups)
+    .sort()
+    .find((k) => d.groups[k].includes("solo"));
+  d.groups[g02] = d.groups[g02].filter((m) => m !== "solo");
+  d.groups.solo = ["solo"];
+  fs.writeFileSync(f, JSON.stringify(d, null, 2));
+  let r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  const ps1 = path.join(root, "scripts/local-check.ps1");
+  fs.writeFileSync(
+    ps1,
+    fs.readFileSync(ps1, "utf8").replace(
+      /('ci-tests-a' \{ @\([^)]*)\) \}/,
+      '$1, "-p", "codexbar-desktop-gpui") }',
+    ),
+  );
+  const modRs = path.join(root, "rust/providers/src/providers/mod.rs");
+  fs.writeFileSync(
+    modRs,
+    fs.readFileSync(modRs, "utf8").replace(
+      /(pub use codexbar_providers_\w+::providers::)\{([^}]*)\};/g,
+      (_, head, body) => {
+        const ms = body.split(", ").reverse();
+        return ms.length === 1
+          ? `${head}${ms[0]};`
+          : `${head}{\n    ${ms.join(", ")},\n};`;
+      },
+    ),
+  );
+  const before = snapshot(root);
+  r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /nothing to do/);
+  assert.deepEqual(snapshot(root), before);
+
+  // A new member replaces the formatted lines with fresh single-line imports.
+  fs.writeFileSync(
+    modRs,
+    fs
+      .readFileSync(modRs, "utf8")
+      .replace("pub mod mid;", "pub mod mid;\npub mod newp;")
+      .replace(
+        "pub use mid::MidProvider;",
+        "pub use mid::MidProvider;\npub use newp::NewpProvider;",
+      ),
+  );
+  for (const [rel, content] of Object.entries(providerDir("newp", 50))) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), content);
+  }
+  const d2 = readJson(root);
+  const g02b = Object.keys(d2.groups)
+    .sort()
+    .find((k) => d2.groups[k].includes("big"));
+  d2.groups[g02b].push("newp");
+  fs.writeFileSync(f, JSON.stringify(d2, null, 2));
+  commitAll(root);
+  r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  const facade = fs.readFileSync(modRs, "utf8");
+  assert.equal(
+    (facade.match(/codexbar_providers_g02::providers::/g) || []).length,
+    1,
+  );
+  assert.match(facade, /codexbar_providers_g02::providers::\{big, newp, s1\};/);
+  assert.ok(!/^ /m.test(facade), "no formatted indentation lines remain");
+});
+
+test("apply adds new groups to every CircleCI cache-key group list", () => {
+  const root = makeRepo();
+  const cfg = path.join(root, ".circleci/config.yml");
+  fs.mkdirSync(path.dirname(cfg), { recursive: true });
+  const keyLine =
+    '            - k-v6-{{ checksum "rust/provider-groups/claude/Cargo.toml" }}-{{ checksum "rust/providers/Cargo.toml" }}';
+  const saveLine =
+    '          key: k-v6-{{ checksum "rust/provider-groups/claude/Cargo.toml" }}-{{ checksum "rust/providers/Cargo.toml" }}';
+  const lockLine = '            - k-{{ checksum "Cargo.lock" }}-';
+  fs.writeFileSync(cfg, `${keyLine}\n${saveLine}\n${lockLine}\n`);
+  commitAll(root);
+  run(root, "propose");
+  const r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  const lines = fs.readFileSync(cfg, "utf8").split("\n");
+  const wantGroups =
+    /"rust\/provider-groups\/claude\/Cargo\.toml" \}\}-\{\{ checksum "rust\/provider-groups\/g01\/Cargo\.toml" \}\}-\{\{ checksum "rust\/provider-groups\/g02\/Cargo\.toml" \}\}-\{\{ checksum "rust\/providers\/Cargo\.toml" \}\}/;
+  assert.match(lines[0], wantGroups);
+  assert.match(lines[1], wantGroups);
+  assert.equal(lines[2], lockLine);
+  const before = fs.readFileSync(cfg, "utf8");
+  const r2 = run(root, "apply");
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.match(r2.stdout, /nothing to do/);
+  assert.equal(fs.readFileSync(cfg, "utf8"), before);
 });

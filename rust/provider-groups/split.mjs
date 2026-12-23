@@ -132,7 +132,7 @@ export function listGroupCrates(root) {
 export function groupCrateMembers(libText) {
   const block = libText.match(/pub mod providers\s*\{([\s\S]*?)\n\}/);
   if (!block) return [];
-  return [...block[1].matchAll(/pub mod ([A-Za-z_]\w*)\s*;/g)].map((m) => m[1]);
+  return [...block[1].matchAll(/^\s*pub mod ([A-Za-z_]\w*)\s*;/gm)].map((m) => m[1]);
 }
 
 /** All module names a group crate declares (providers + satellites). */
@@ -157,12 +157,25 @@ export function listSatellites(root, providers) {
   );
 }
 
+/** Provider source roots: the facade plus every group crate's providers dir. */
+function providerRoots(root) {
+  const roots = [path.join(root, PROVIDERS_REL)];
+  const base = path.join(root, GROUPS_REL);
+  if (fs.existsSync(base)) {
+    for (const ent of fs.readdirSync(base, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    )) {
+      if (!ent.isDirectory()) continue;
+      const dir = path.join(base, ent.name, "src", "providers");
+      if (fs.existsSync(dir)) roots.push(dir);
+    }
+  }
+  return roots;
+}
+
 /** Resolve a provider/satellite name to its .rs files in the current layout. */
 export function moduleFiles(root, name) {
-  const bases = [path.join(root, PROVIDERS_REL)];
-  for (const g of listGroupCrates(root)) {
-    bases.push(path.join(g.dir, "src", "providers"));
-  }
+  const bases = providerRoots(root);
   for (const base of bases) {
     const dir = path.join(base, name);
     const modFile = path.join(dir, "mod.rs");
@@ -208,20 +221,28 @@ function* braceBodies(text, re) {
   for (const m of text.matchAll(re)) {
     const open = m.index + m[0].length - 1;
     let depth = 0;
-    let end = -1;
+    let body = "";
     for (let i = open; i < text.length; i++) {
+      const two = text.slice(i, i + 2);
+      if (two === "//" || two === "/*") {
+        const close = two === "//" ? "\n" : "*/";
+        const at = text.indexOf(close, i + 2);
+        if (at < 0) break;
+        i = at + close.length - 1;
+        body += " ";
+        continue;
+      }
       const c = text[i];
       if (c === "{") depth++;
       else if (c === "}") {
         depth--;
         if (depth === 0) {
-          end = i;
+          yield { prefix: m[1] ?? "", body: body.slice(1) };
           break;
         }
       }
+      body += c;
     }
-    if (end < 0) continue;
-    yield { prefix: m[1] ?? "", body: text.slice(open + 1, end) };
   }
 }
 
@@ -267,6 +288,8 @@ export function scanTree(root) {
     if (!set) facadeSignals.set(name, (set = new Set()));
     set.add(signal);
   };
+  const providersRoot = path.join(root, PROVIDERS_REL);
+  const roots = providerRoots(root);
 
   const scanName = (name) => {
     const files = moduleFiles(root, name);
@@ -288,11 +311,6 @@ export function scanTree(root) {
     }
 
     const targets = new Set();
-    const providersRoot = path.join(root, PROVIDERS_REL);
-    const roots = [providersRoot];
-    for (const g of listGroupCrates(root)) {
-      roots.push(path.join(g.dir, "src", "providers"));
-    }
     for (const f of files) {
       const text = readText(f);
       const rootFor = roots.find((r) => f.startsWith(r + path.sep));
@@ -440,7 +458,7 @@ function computeGroups(root) {
   const placed = new Set();
   for (const name of SINGLETON_GROUPS) {
     const unit = placeable.find((u) => u.providers.has(name));
-    if (!unit) continue;
+    if (!unit || placed.has(unit)) continue;
     groups[name] = [...unit.providers, ...unit.satellites].sort();
     placed.add(unit);
   }
@@ -519,6 +537,95 @@ function loadGroupsJson(root) {
   return { file, data: JSON.parse(readText(file)) };
 }
 
+/**
+ * Placement problems for a groups config against a scanned tree: split links,
+ * split forced pairs, group size cap and facade-only signals. `sizeGroups`
+ * limits the size-cap check to the groups a run touches.
+ */
+function placementProblems(scan, groups, facadeList, sizeGroups = Object.keys(groups)) {
+  const problems = [];
+  const { providers, satellites, info, links, facadeSignals } = scan;
+  // Location of a name: its group key, "facade", or null when unlisted.
+  // Unlisted satellites count as facade (they stay in rust/providers).
+  const loc = new Map();
+  for (const [g, members] of Object.entries(groups)) {
+    for (const m of members) {
+      if (!loc.has(m)) loc.set(m, g);
+    }
+  }
+  for (const f of facadeList) {
+    if (!loc.has(f)) loc.set(f, "facade");
+  }
+  const locationOf = (name) => {
+    if (loc.has(name)) return loc.get(name);
+    if (satellites.has(name)) return "facade";
+    if (providers.has(name)) return null;
+    return "facade";
+  };
+
+  // (c) linked pairs must share a location. Detected links are directional:
+  // a grouped source must colocate with its target; a facade source sees
+  // every group through the facade re-exports. Forced pairs are symmetric.
+  for (const { from, to } of links) {
+    if (!providers.has(from)) continue; // satellite sources handled below
+    const lf = locationOf(from);
+    if (lf === null || lf === "facade") continue;
+    const lt = locationOf(to);
+    if (lt !== lf) {
+      problems.push(
+        `linked pair split: '${from}' is in group '${lf}' but '${to}' is in '${lt ?? "no group"}'`,
+      );
+    }
+  }
+  for (const { from, to } of links) {
+    if (!satellites.has(from)) continue;
+    const lf = locationOf(from);
+    if (lf === null || lf === "facade") continue;
+    const lt = locationOf(to);
+    if (lt !== lf) {
+      problems.push(
+        `linked pair split: '${from}' is in group '${lf}' but '${to}' is in '${lt ?? "no group"}'`,
+      );
+    }
+  }
+  for (const [a, b] of FORCED_PAIRS) {
+    const known = providers.has(a) || satellites.has(a);
+    const knownB = providers.has(b) || satellites.has(b);
+    if (!known || !knownB) continue;
+    const la = locationOf(a);
+    const lb = locationOf(b);
+    if (la !== lb) {
+      problems.push(`forced pair split: '${a}' is in '${la ?? "no group"}' but '${b}' is in '${lb ?? "no group"}'`);
+    }
+  }
+
+  // (d) group size cap; single-provider groups are exempt.
+  for (const [g, members] of Object.entries(groups).sort()) {
+    if (!sizeGroups.includes(g)) continue;
+    const providerCount = members.filter((m) => providers.has(m)).length;
+    const total = members.reduce((sum, m) => sum + (info.get(m)?.lines ?? 0), 0);
+    if (providerCount > 1 && total > MAX_GROUP_LINES) {
+      problems.push(
+        `group '${g}' has ${providerCount} providers and ${total} lines (> ${MAX_GROUP_LINES})`,
+      );
+    }
+  }
+
+  // (e) grouped members must not reference facade-only symbols: a group
+  // crate cannot see rust/providers, so such a member can only live in the
+  // facade (propose locks these automatically; this catches hand edits).
+  for (const [name, signals] of [...facadeSignals.entries()].sort()) {
+    const l = locationOf(name);
+    if (l === null || l === "facade") continue;
+    for (const s of [...signals].sort()) {
+      problems.push(
+        `member '${name}' references facade-only symbol '${s}' but is in group '${l}'`,
+      );
+    }
+  }
+  return problems;
+}
+
 export function check(root) {
   const problems = [];
   let data;
@@ -532,10 +639,14 @@ export function check(root) {
   const groups = data.groups && typeof data.groups === "object" ? data.groups : {};
   const facadeList = Array.isArray(data.facade) ? data.facade : [];
   for (const g of Object.keys(groups)) {
+    if (g === "facade") {
+      problems.push("group name 'facade' is reserved for the facade crate");
+    }
     if (!GROUP_NAME.test(g)) problems.push(`group name '${g}' must match ${GROUP_NAME}`);
   }
 
-  const { providers, satellites, names, info, links, facadeSignals } = scanTree(root);
+  const scan = scanTree(root);
+  const { providers, satellites, names } = scan;
 
   // Location of a name: its group key, "facade", or null when unlisted.
   // Unlisted satellites count as facade (they stay in rust/providers).
@@ -579,65 +690,7 @@ export function check(root) {
     }
   }
 
-  // (c) linked pairs must share a location. Detected links are directional:
-  // a grouped source must colocate with its target; a facade source sees
-  // every group through the facade re-exports. Forced pairs are symmetric.
-  for (const { from, to } of links) {
-    if (!providers.has(from)) continue; // satellite sources handled below
-    const lf = locationOf(from);
-    if (lf === null || lf === "facade") continue;
-    const lt = locationOf(to);
-    if (lt !== lf) {
-      problems.push(
-        `linked pair split: '${from}' is in group '${lf}' but '${to}' is in '${lt ?? "no group"}'`,
-      );
-    }
-  }
-  for (const { from, to } of links) {
-    if (!satellites.has(from)) continue;
-    const lf = locationOf(from);
-    if (lf === null || lf === "facade") continue;
-    const lt = locationOf(to);
-    if (lt !== lf) {
-      problems.push(
-        `linked pair split: '${from}' is in group '${lf}' but '${to}' is in '${lt ?? "no group"}'`,
-      );
-    }
-  }
-  for (const [a, b] of FORCED_PAIRS) {
-    const known = providers.has(a) || satellites.has(a);
-    const knownB = providers.has(b) || satellites.has(b);
-    if (!known || !knownB) continue;
-    const la = locationOf(a);
-    const lb = locationOf(b);
-    if (la !== lb) {
-      problems.push(`forced pair split: '${a}' is in '${la ?? "no group"}' but '${b}' is in '${lb ?? "no group"}'`);
-    }
-  }
-
-  // (d) group size cap; single-provider groups are exempt.
-  for (const [g, members] of Object.entries(groups).sort()) {
-    const providerCount = members.filter((m) => providers.has(m)).length;
-    const total = members.reduce((sum, m) => sum + (info.get(m)?.lines ?? 0), 0);
-    if (providerCount > 1 && total > MAX_GROUP_LINES) {
-      problems.push(
-        `group '${g}' has ${providerCount} providers and ${total} lines (> ${MAX_GROUP_LINES})`,
-      );
-    }
-  }
-
-  // (e) grouped members must not reference facade-only symbols: a group
-  // crate cannot see rust/providers, so such a member can only live in the
-  // facade (propose locks these automatically; this catches hand edits).
-  for (const [name, signals] of [...facadeSignals.entries()].sort()) {
-    const l = locationOf(name);
-    if (l === null || l === "facade") continue;
-    for (const s of [...signals].sort()) {
-      problems.push(
-        `member '${name}' references facade-only symbol '${s}' but is in group '${l}'`,
-      );
-    }
-  }
+  problems.push(...placementProblems(scan, groups, facadeList));
 
   report(problems);
   return problems;
@@ -693,6 +746,13 @@ function tomlSectionSpan(text, name) {
   return { start, end };
 }
 
+/** Blank TOML comments while preserving string literals and text length. */
+function blankTomlComments(text) {
+  return text.replace(/("(?:[^"\\\n]|\\.)*"|'[^'\n]*')|#[^\n]*/g, (m, str) =>
+    str ?? " ".repeat(m.length),
+  );
+}
+
 /** Append `refs` (bare `a/b` feature refs) to a TOML inline/multiline array body. */
 function extendTomlArray(inner, refs) {
   const quoted = refs.map((r) => `"${r}"`);
@@ -704,18 +764,18 @@ function extendTomlArray(inner, refs) {
     if (hasItems) b += " ";
     return b + quoted.join(", ") + trailing;
   }
+  const end = blankTomlComments(inner).trimEnd().length;
+  const sep = end > 0 && inner[end - 1] !== "," ? "," : "";
+  const withSep = inner.slice(0, end) + sep + inner.slice(end);
   const nl = inner.lastIndexOf("\n");
   const tail = inner.slice(nl + 1);
   if (/\S/.test(tail)) {
     // The closing bracket shares the last item's line; append inline.
     const trailWs = inner.match(/[ \t]*$/)[0];
-    let b = inner.slice(0, inner.length - trailWs.length);
-    if (b.trim().length > 0 && !b.endsWith(",")) b += ",";
+    const b = withSep.replace(/[ \t]*$/, "");
     return b + " " + quoted.join(", ") + trailWs;
   }
-  const head = inner.slice(0, nl);
-  let h = head;
-  if (h.trim().length > 0 && !h.endsWith(",")) h += ",";
+  const h = withSep.slice(0, withSep.lastIndexOf("\n"));
   const indentM = inner.match(/\n([ \t]*)"/);
   const indent = indentM ? indentM[1] : "    ";
   return (
@@ -734,17 +794,18 @@ function extendTomlArray(inner, refs) {
  */
 function ensureFeatureRefs(body, feature, refs, { create = false } = {}) {
   const re = new RegExp(`(^|\\n)([ \\t]*${escapeRe(feature)}[ \\t]*=[ \\t]*)\\[`, "m");
-  const m = body.match(re);
+  const code = blankTomlComments(body);
+  const m = code.match(re);
   if (!m) {
     if (!create) return body;
     const line = `${feature} = [${refs.map((r) => `"${r}"`).join(", ")}]`;
     return body.replace(/\s*$/, "\n") + line + "\n";
   }
   const open = m.index + m[0].length - 1;
-  const close = body.indexOf("]", open);
+  const close = code.indexOf("]", open);
   if (close === -1) return body;
   const inner = body.slice(open + 1, close);
-  const missing = refs.filter((r) => !inner.includes(`"${r}"`));
+  const missing = refs.filter((r) => !code.slice(open + 1, close).includes(`"${r}"`));
   if (missing.length === 0) return body;
   return body.slice(0, open + 1) + extendTomlArray(inner, missing) + body.slice(close);
 }
@@ -914,24 +975,33 @@ function removeModLines(lines, names) {
 /** Insert group re-export lines into the facade providers/mod.rs. */
 function addGroupReexports(lines, groups) {
   const gnames = Object.keys(groups).sort();
-  const libNames = gnames.map((g) => `codexbar_providers_${g.replace(/-/g, "_")}`);
+  const libOf = (g) => `codexbar_providers_${g.replace(/-/g, "_")}`;
   const wanted = gnames.map((g) => {
-    const lib = `codexbar_providers_${g.replace(/-/g, "_")}`;
+    const lib = libOf(g);
     const members = [...new Set(groups[g])].sort().join(", ");
     return `pub use ${lib}::providers::{${members}};`;
   });
-  // Drop this run's earlier group import lines first: a rerun replaces them
-  // (membership may have changed) instead of appending duplicates.
-  const libRe = new RegExp(
-    `^\\s*pub use (?:${libNames.map(escapeRe).join("|")})::providers::`,
+  // Match whole group re-export statements (cargo fmt may wrap them over
+  // several lines) and compare their member sets to the wanted ones.
+  const stmtRe = new RegExp(
+    `^[ \\t]*pub use (${gnames.map(libOf).map(escapeRe).join("|")})::providers::([^;]*);[ \\t]*\\r?(?:\\n|$)`,
+    "gm",
   );
-  const kept = lines.filter((l) => !libRe.test(l));
-  if (kept.length === lines.length) {
-    const present = new Set(kept.map((l) => l.trim()));
-    if (wanted.every((w) => present.has(w))) return lines;
+  const text = lines.join("\n");
+  const found = new Map();
+  for (const m of text.matchAll(stmtRe)) {
+    const lib = m[1];
+    if (!found.has(lib)) found.set(lib, new Set());
+    for (const n of m[2].split(/[{},\s]+/).filter(Boolean)) found.get(lib).add(n);
   }
+  const same = gnames.every((g) => {
+    const got = [...(found.get(libOf(g)) ?? [])].sort().join();
+    const want = [...new Set(groups[g])].sort().join();
+    return got === want;
+  });
+  if (same) return lines;
 
-  const out = [...kept];
+  const out = text.replace(stmtRe, "").split("\n");
   const anchor = out.findIndex((l) => l.includes("Re-export provider implementations"));
   const insertAt = anchor >= 0 ? anchor + 1 : out.length;
   // Skip a blank line right after the comment so re-exports sit tight.
@@ -983,6 +1053,13 @@ function updateLocalCheck(root, groups, dryRun, actions) {
     actions.push({ kind: "error", path: file, content: "ci-tests-a arm not found" });
     return;
   }
+  // Another package (e.g. codexbar-desktop-gpui) may sit after the group
+  // list; leave the arm alone when every facade and group crate is listed.
+  const listed = [...m[2].matchAll(/"([A-Za-z0-9_-]+)"/g)]
+    .map((x) => x[1])
+    .filter((p) => p === "codexbar-providers" || p.startsWith("codexbar-providers-"));
+  const want = ["codexbar-providers", ...Object.keys(groups).map((g) => `codexbar-providers-${g}`)];
+  if (listed.sort().join() === want.sort().join()) return;
   // Keep the arm's other packages (e.g. codexbar-provider-kit); only the
   // facade and group crates are regenerated.
   const kept = [...m[2].matchAll(/"([A-Za-z0-9_-]+)"/g)]
@@ -1085,6 +1162,38 @@ function updateProvidersCargoToml(root, groups, dryRun, actions) {
   }
 }
 
+/** Add group Cargo.toml checksums to every CircleCI target-cache key line. */
+function updateCircleCi(root, groups, dryRun, actions) {
+  const file = path.join(root, ".circleci", "config.yml");
+  if (!fs.existsSync(file)) return;
+  const text = readText(file);
+  const lines = text.split("\n");
+  const gnames = Object.keys(groups).sort();
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const found = [
+      ...line.matchAll(/-\{\{ checksum "rust\/provider-groups\/[^"\/]+\/Cargo\.toml" \}\}/g),
+    ];
+    if (found.length === 0) continue;
+    const missing = gnames.filter(
+      (g) => !line.includes(`rust/provider-groups/${g}/Cargo.toml`),
+    );
+    if (missing.length === 0) continue;
+    const last = found[found.length - 1];
+    const at = last.index + last[0].length;
+    const ins = missing
+      .map((g) => `-{{ checksum "rust/provider-groups/${g}/Cargo.toml" }}`)
+      .join("");
+    lines[i] = line.slice(0, at) + ins + line.slice(at);
+    changed = true;
+  }
+  if (!changed) return;
+  const next = lines.join("\n");
+  actions.push({ kind: "write", path: file, content: next });
+  if (!dryRun) fs.writeFileSync(file, next);
+}
+
 export function apply(root, { dryRun = false } = {}) {
   const kit = path.join(root, PROVIDER_KIT_REL);
   if (!fs.existsSync(kit)) {
@@ -1166,6 +1275,12 @@ export function apply(root, { dryRun = false } = {}) {
   // not a plain lowercase name so groups.json can't write outside
   // rust/provider-groups/<g>.
   for (const group of Object.keys(groups)) {
+    if (group === "facade") {
+      plan.errors.push({
+        path: GROUPS_REL,
+        content: "group name 'facade' is reserved for the facade crate",
+      });
+    }
     if (!GROUP_NAME.test(group)) {
       plan.errors.push({
         path: GROUPS_REL,
@@ -1184,6 +1299,10 @@ export function apply(root, { dryRun = false } = {}) {
     if (!GROUP_NAME.test(group)) continue;
     const members = [...new Set(groups[group])].sort();
     const provDir = path.join(GROUPS_REL, group, "src", "providers");
+    const libPath = path.join(root, GROUPS_REL, group, "src", "lib.rs");
+    const declared = new Set(
+      fs.existsSync(libPath) ? groupCrateMembers(readText(libPath)) : [],
+    );
     for (const m of members) {
       if (memberGroup.has(m) && memberGroup.get(m) !== group) {
         plan.errors.push({
@@ -1244,6 +1363,14 @@ export function apply(root, { dryRun = false } = {}) {
       }
       // Otherwise the member is already fully applied; nothing to move.
 
+      // A member in the group folder but not declared yet was moved by an
+      // apply that stopped early; declared members keep their own pub(crate)
+      // items.
+      if (!declared.has(m)) {
+        if (inGroupDir) planRewrites(rsPairs(dstDir, dstDir));
+        if (inGroupFile) planRewrites([[dstFile, dstFile]]);
+      }
+
       // Fixtures move independently so a rerun after a partial apply still
       // picks them up.
       const fixDir = path.join(root, PROVIDERS_REL, "fixtures", m);
@@ -1252,6 +1379,34 @@ export function apply(root, { dryRun = false } = {}) {
         planMove(fixDir, fixDst);
       }
     }
+  }
+
+  if (plan.errors.length === 0) {
+    const receiving = [...new Set(plan.moves.map((mv) => mv.dst.split(path.sep)[2]))];
+    for (const content of placementProblems(
+      scanTree(root),
+      groups,
+      Array.isArray(data.facade) ? data.facade : [],
+      receiving,
+    )) {
+      plan.errors.push({ path: GROUPS_JSON_REL, content });
+    }
+  }
+  // Refuse untracked sources and bad anchors in preflight so a failure cannot
+  // leave the tree half-moved.
+  for (const mv of plan.moves) {
+    if (git(["ls-files", "--", mv.src]).length === 0) {
+      plan.errors.push({
+        path: mv.src,
+        content: `'${mv.src}' is not tracked by git; git add it first`,
+      });
+    }
+  }
+  const dry = [];
+  updateRootCargo(root, groups, true, dry);
+  updateLocalCheck(root, groups, true, dry);
+  for (const a of dry) {
+    if (a.kind === "error") plan.errors.push({ path: a.path, content: a.content });
   }
 
   if (plan.errors.length > 0) {
@@ -1276,13 +1431,9 @@ export function apply(root, { dryRun = false } = {}) {
     // A group crate that already declares every member (e.g. 8a's claude
     // crate) is hand-kept: leave its Cargo.toml and lib.rs alone.
     const existingLib = path.join(crateDir, "src", "lib.rs");
-    if (
-      fs.existsSync(existingLib) &&
-      members.every((m) =>
-        new RegExp(`^\\s*pub mod ${m}\\s*;`, "m").test(fs.readFileSync(existingLib, "utf8")),
-      )
-    ) {
-      continue;
+    if (fs.existsSync(existingLib)) {
+      const declared = new Set(groupCrateMembers(readText(existingLib)));
+      if (members.every((m) => declared.has(m))) continue;
     }
     writeFile(
       path.join(crateDir, "Cargo.toml"),
@@ -1299,6 +1450,7 @@ export function apply(root, { dryRun = false } = {}) {
   updateLocalCheck(root, groups, dryRun, actions);
   updatePrecheckClippy(root, groups, dryRun, actions);
   updateProvidersCargoToml(root, groups, dryRun, actions);
+  updateCircleCi(root, groups, dryRun, actions);
 
   for (const a of actions) {
     if (a.kind === "mv") console.log(`mv ${a.from} -> ${a.to}`);
