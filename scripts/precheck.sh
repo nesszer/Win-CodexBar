@@ -70,6 +70,10 @@ scope_for_files() {
     steps+=(ghscripts)
   fi
 
+  if printf '%s\n' "$files" | grep -qE '^rust/provider-groups/split[^/]*\.mjs$'; then
+    steps+=(split)
+  fi
+
   if [ "${PRECHECK_WIN_CLIPPY:-0}" = "1" ]; then
     steps+=(clippy-win)
   fi
@@ -199,6 +203,8 @@ step_ciscripts() {
 }
 
 step_ghscripts() { node --test .github/scripts/*.test.mjs; }
+
+step_split() { node --test rust/provider-groups/split.test.mjs; }
 
 step_clippy_win() {
   if [ ! -f scripts/precheck-win-clippy.sh ]; then
