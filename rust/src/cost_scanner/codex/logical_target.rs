@@ -1,5 +1,7 @@
 use super::*;
-use crate::core::{CodexArchiveState, codex_archive_state, codex_rollout_source};
+use crate::core::{
+    CodexArchiveState, CodexTotals, codex_archive_state, codex_rollout_source, codex_segment_ids,
+};
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -38,6 +40,9 @@ struct CodexLineageNode {
 struct CodexLineageGraph {
     nodes: Vec<CodexLineageNode>,
     session_owners: HashMap<String, Vec<usize>>,
+    /// Continuation logs of a paginated thread, keyed by the thread ID that
+    /// only its unsuffixed rollout owns.
+    thread_segments: HashMap<String, Vec<usize>>,
     parent_indices: Vec<Option<usize>>,
     gates: Vec<CodexLineageGate>,
     candidate_node_indices: Vec<usize>,
@@ -151,8 +156,17 @@ impl CodexLineageGraph {
         }
 
         let mut session_owners = HashMap::<String, Vec<usize>>::new();
+        let mut thread_segments = HashMap::<String, Vec<usize>>::new();
         for (index, node) in nodes.iter().enumerate() {
             if let Some(session_id) = node.session_id.as_ref() {
+                if let Some((thread, segment)) = codex_segment_ids(Path::new(&node.path))
+                    && segment == session_id
+                {
+                    thread_segments
+                        .entry(thread.to_string())
+                        .or_default()
+                        .push(index);
+                }
                 session_owners
                     .entry(session_id.clone())
                     .or_default()
@@ -235,6 +249,7 @@ impl CodexLineageGraph {
         Self {
             nodes,
             session_owners,
+            thread_segments,
             parent_indices,
             gates,
             candidate_node_indices,
@@ -248,6 +263,42 @@ impl CodexLineageGraph {
             Some([index]) => Ok(Some(*index)),
             Some(_) => Err(()),
         }
+    }
+
+    /// Continuation logs of the thread that `owner_index` started.
+    fn segments_of(&self, owner_index: usize) -> &[usize] {
+        self.nodes[owner_index]
+            .session_id
+            .as_ref()
+            .and_then(|thread| self.thread_segments.get(thread))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Logs that can hold a thread's counters at `cutoff`: the rollout that
+    /// owns the thread ID, then every segment not known to start after it.
+    fn thread_logs(
+        &self,
+        cache: &CostUsageCache,
+        owner_index: usize,
+        cutoff: Option<&str>,
+    ) -> Vec<usize> {
+        let starts_after_cutoff = |index: usize| {
+            cache
+                .files
+                .get(&self.nodes[index].path)
+                .and_then(|usage| usage.codex_fork_timestamp.as_deref())
+                .zip(cutoff)
+                .and_then(|(start, cutoff)| JsonlScanner::codex_timestamp_cmp(start, cutoff))
+                .is_some_and(std::cmp::Ordering::is_gt)
+        };
+        let segments = self.segments_of(owner_index).iter().copied();
+        std::iter::once(owner_index)
+            .chain(segments.filter(|&index| !starts_after_cutoff(index)))
+            .collect()
+    }
+
+    fn archive_state(&self, index: usize) -> CodexArchiveState {
+        codex_archive_state(Path::new(&self.nodes[index].path))
     }
 
     fn apply_candidate_plan(
@@ -374,9 +425,37 @@ impl CodexLineagePlanner {
         match self.decision_for_usage(cache, usage) {
             CodexLineageDecision::Root => true,
             CodexLineageDecision::ParentAbsent => locally_resolved,
-            CodexLineageDecision::ParentReady(_) => !locally_resolved,
+            CodexLineageDecision::ParentReady(baseline) => {
+                !locally_resolved && !self.segments_changed_baseline(usage, &baseline)
+            }
             CodexLineageDecision::Unsafe => false,
         }
+    }
+
+    /// Whether a cached fork of a continued thread was billed against other
+    /// counters than its parent's logs now give. A segment can be scanned after
+    /// the fork, which then has to be counted again.
+    fn segments_changed_baseline(
+        &self,
+        usage: &CostUsageFileUsage,
+        baseline: &CodexTotals,
+    ) -> bool {
+        let parent_has_segments = self
+            .graph()
+            .zip(usage.codex_forked_from_id.as_deref())
+            .and_then(|(graph, parent)| {
+                let owner_index = graph.unique_owner(parent).ok()??;
+                Some(!graph.segments_of(owner_index).is_empty())
+            })
+            .unwrap_or(false);
+        parent_has_segments
+            && !usage
+                .codex_fork_accounting_state
+                .as_ref()
+                .is_some_and(|state| {
+                    state.inherited_totals.as_ref() == Some(baseline)
+                        || continuation_raised_baseline(state, baseline)
+                })
     }
 
     pub(super) fn decision_for_scan(
@@ -447,25 +526,19 @@ impl CodexLineagePlanner {
         // own replay (`archived_parent_baseline`). A parent whose archive state
         // cannot be told is treated the same way, so a cached child's days are
         // not dropped, and it never supplies a baseline to a new child.
-        if codex_archive_state(Path::new(&graph.nodes[node_index].path))
-            != CodexArchiveState::NotArchived
+        // The same holds when a segment that can cover the fork is archived.
+        if graph
+            .thread_logs(cache, node_index, child_fork_timestamp)
+            .into_iter()
+            .any(|index| graph.archive_state(index) != CodexArchiveState::NotArchived)
         {
             return CodexLineageDecision::ParentAbsent;
         }
-        self.parent_owner_baseline(cache, node_index, child_fork_timestamp)
+        self.thread_baseline_at_depth(cache, node_index, child_fork_timestamp, 0, false)
             .map_or(
                 CodexLineageDecision::Unsafe,
                 CodexLineageDecision::ParentReady,
             )
-    }
-
-    fn parent_owner_baseline(
-        &self,
-        cache: &CostUsageCache,
-        node_index: usize,
-        child_fork_timestamp: Option<&str>,
-    ) -> Option<crate::core::CodexTotals> {
-        self.parent_owner_baseline_at_depth(cache, node_index, child_fork_timestamp, 0, false)
     }
 
     /// Cached counters of an archived parent at a child's fork time, from a
@@ -480,41 +553,85 @@ impl CodexLineagePlanner {
     ) -> Option<crate::core::CodexTotals> {
         let graph = self.graph()?;
         let node_index = graph.unique_owner(parent_session_id?).ok()??;
-        if codex_archive_state(Path::new(&graph.nodes[node_index].path))
-            != CodexArchiveState::Archived
+        if !graph
+            .thread_logs(cache, node_index, child_fork_timestamp)
+            .into_iter()
+            .any(|index| graph.archive_state(index) == CodexArchiveState::Archived)
         {
             return None;
         }
-        self.parent_owner_baseline_at_depth(cache, node_index, child_fork_timestamp, 0, true)
+        self.thread_baseline_at_depth(cache, node_index, child_fork_timestamp, 0, true)
     }
 
-    /// Whether a fork's parent is cached and is archived, or its archive state
-    /// cannot be told. A cached baseline of such a child is tied to the physical
-    /// file that replayed or resolved it, as nothing live can recheck it.
+    /// Whether a fork's parent is cached and one of its logs is archived, or an
+    /// archive state cannot be told. A cached baseline of such a child is tied
+    /// to the physical file that replayed or resolved it, as nothing live can
+    /// recheck it.
     pub(super) fn parent_may_be_archived(&self, parent_session_id: Option<&str>) -> bool {
         self.graph()
             .zip(parent_session_id)
             .and_then(|(graph, parent)| {
                 let node_index = graph.unique_owner(parent).ok()??;
                 Some(
-                    codex_archive_state(Path::new(&graph.nodes[node_index].path))
-                        != CodexArchiveState::NotArchived,
+                    std::iter::once(node_index)
+                        .chain(graph.segments_of(node_index).iter().copied())
+                        .any(|index| graph.archive_state(index) != CodexArchiveState::NotArchived),
                 )
             })
             .unwrap_or(false)
     }
 
-    /// Cumulative counters of one parent at a descendant's fork time. Ancestors
-    /// are revalidated on the way up, and a chain deeper than
-    /// [`CODEX_MAX_LINEAGE_DEPTH`] stays unresolved.
-    fn parent_owner_baseline_at_depth(
+    /// Cumulative counters of one parent thread at a descendant's fork time.
+    /// The segments of a continued thread carry one running counter, so the log
+    /// with the latest token row at or before the fork holds them. A log whose
+    /// counters at the fork cannot be told leaves the thread unresolved.
+    fn thread_baseline_at_depth(
         &self,
         cache: &CostUsageCache,
-        node_index: usize,
+        owner_index: usize,
         child_fork_timestamp: Option<&str>,
         depth: usize,
         archived_parent: bool,
-    ) -> Option<crate::core::CodexTotals> {
+    ) -> Option<CodexTotals> {
+        let mut latest: Option<(&str, &CodexTotals)> = None;
+        let mut origin = None;
+        for index in self
+            .graph()?
+            .thread_logs(cache, owner_index, child_fork_timestamp)
+        {
+            let is_segment = index != owner_index;
+            let log = self.validated_log(cache, index, depth, archived_parent, is_segment)?;
+            match log.counters_at(child_fork_timestamp?)? {
+                LogCounters::Own(timestamp, totals) => {
+                    let order = latest.map_or(Some(std::cmp::Ordering::Greater), |(last, _)| {
+                        JsonlScanner::codex_timestamp_cmp(timestamp, last)
+                    })?;
+                    match order {
+                        std::cmp::Ordering::Greater => latest = Some((timestamp, totals)),
+                        std::cmp::Ordering::Equal if latest.is_some_and(|(_, t)| t != totals) => {
+                            return None;
+                        }
+                        _ => {}
+                    }
+                }
+                LogCounters::Inherited(totals) if !is_segment => origin = Some(totals),
+                LogCounters::Inherited(_) | LogCounters::Empty => {}
+            }
+        }
+        latest.map(|(_, totals)| totals).or(origin).cloned()
+    }
+
+    /// One log of a parent thread whose cached counters may be used. Ancestors
+    /// are revalidated on the way up, and a chain deeper than
+    /// [`CODEX_MAX_LINEAGE_DEPTH`] stays unresolved.
+    fn validated_log<'a>(
+        &self,
+        cache: &'a CostUsageCache,
+        node_index: usize,
+        depth: usize,
+        archived_parent: bool,
+        is_segment: bool,
+    ) -> Option<ValidatedLog<'a>> {
         if depth >= CODEX_MAX_LINEAGE_DEPTH {
             return None;
         }
@@ -535,14 +652,16 @@ impl CodexLineagePlanner {
             let state = usage.codex_fork_accounting_state.as_ref()?;
             let inherited = state.inherited_totals.as_ref()?;
             let parent_index = graph.parent_indices[node_index]?;
-            let baseline = self.parent_owner_baseline_at_depth(
+            let baseline = self.thread_baseline_at_depth(
                 cache,
                 parent_index,
                 usage.codex_fork_timestamp.as_deref(),
                 depth + 1,
                 false,
             )?;
-            if &baseline != inherited {
+            if &baseline != inherited
+                && !(is_segment && continuation_raised_baseline(state, &baseline))
+            {
                 return None;
             }
             Some((state, inherited))
@@ -579,27 +698,66 @@ impl CodexLineagePlanner {
             }
         }
 
-        let child_fork_timestamp = child_fork_timestamp?;
-        if let Some(last_token_timestamp) = usage.codex_last_token_timestamp.as_deref()
-            && JsonlScanner::codex_timestamp_cmp(last_token_timestamp, child_fork_timestamp)
+        Some(ValidatedLog { usage, fork_origin })
+    }
+}
+
+/// Whether a paginated continuation billed from counters at or above its
+/// parent's: the parser raises such a baseline from the log's own first row.
+fn continuation_raised_baseline(state: &CodexForkAccountingState, baseline: &CodexTotals) -> bool {
+    state.history_base_thread_id.is_some()
+        && state.history_base_thread_id != state.forked_from_id
+        && state.inherited_totals.as_ref().is_some_and(|inherited| {
+            inherited.input >= baseline.input
+                && inherited.cached >= baseline.cached
+                && inherited.output >= baseline.output
+        })
+}
+
+struct ValidatedLog<'a> {
+    usage: &'a CostUsageFileUsage,
+    fork_origin: Option<(&'a CodexForkAccountingState, &'a CodexTotals)>,
+}
+
+/// What one log says about its thread's counters at a cutoff.
+enum LogCounters<'a> {
+    /// Its last token row, at or before the cutoff.
+    Own(&'a str, &'a CodexTotals),
+    /// No token row yet: a fork still at the counters it inherited.
+    Inherited(&'a CodexTotals),
+    /// No token row and nothing inherited; another log holds the counters.
+    Empty,
+}
+
+impl<'a> ValidatedLog<'a> {
+    /// `None` when the log does not prove its counters at `cutoff`, as when it
+    /// has token rows on both sides of it: only its last counters are cached.
+    fn counters_at(&self, cutoff: &str) -> Option<LogCounters<'a>> {
+        let usage = self.usage;
+        let last_token_timestamp = usage.codex_last_token_timestamp.as_deref();
+        if let Some(last) = last_token_timestamp
+            && JsonlScanner::codex_timestamp_cmp(last, cutoff)
                 .is_some_and(std::cmp::Ordering::is_le)
         {
-            return usage.last_totals.clone();
+            return Some(LogCounters::Own(last, usage.last_totals.as_ref()?));
+        }
+        if self.fork_origin.is_none() && last_token_timestamp.is_none() {
+            return Some(LogCounters::Empty);
         }
 
         // No token snapshot of this fork exists at the descendant's cutoff, so
         // its counters are still the origin it inherited when it forked.
-        let (state, inherited) = fork_origin?;
+        let (state, inherited) = self.fork_origin?;
         let forked_before_cutoff = usage.codex_fork_timestamp.as_deref().is_some_and(|forked| {
-            JsonlScanner::codex_timestamp_cmp(forked, child_fork_timestamp)
-                .is_some_and(std::cmp::Ordering::is_le)
+            JsonlScanner::codex_timestamp_cmp(forked, cutoff).is_some_and(std::cmp::Ordering::is_le)
         });
-        let first_own_token_after_cutoff = usage.codex_last_token_timestamp.is_none()
+        let first_own_token_after_cutoff = last_token_timestamp.is_none()
             || state.first_token_timestamp.as_deref().is_some_and(|first| {
-                JsonlScanner::codex_timestamp_cmp(child_fork_timestamp, first)
+                JsonlScanner::codex_timestamp_cmp(cutoff, first)
                     .is_some_and(std::cmp::Ordering::is_lt)
             });
-        (forked_before_cutoff && first_own_token_after_cutoff).then(|| inherited.clone())
+        (forked_before_cutoff && first_own_token_after_cutoff)
+            .then_some(LogCounters::Inherited(inherited))
     }
 }
 

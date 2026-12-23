@@ -207,15 +207,20 @@ fn paginated_segment<'a>(path: &'a Path, payload: &Value) -> Option<&'a str> {
     if payload["history_mode"] != "paginated" || payload["thread_source"] != "user" {
         return None;
     }
-    let thread = payload["id"].as_str()?;
+    let (thread, segment) = codex_segment_ids(path)?;
+    (payload["id"] == thread && payload["session_id"] == thread).then_some(segment)
+}
+
+/// Thread and segment IDs in the name of a continued paginated log,
+/// `rollout-<time>-<thread>_<segment>.jsonl`.
+pub(crate) fn codex_segment_ids(path: &Path) -> Option<(&str, &str)> {
+    const UUID_LEN: usize = 36;
     let name = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
     let (prefix, segment) = name.strip_prefix("rollout-")?.rsplit_once('_')?;
-    if !prefix.strip_suffix(thread)?.ends_with('-') || payload["session_id"] != thread {
-        return None;
-    }
+    let (time, thread) = prefix.split_at_checked(prefix.len().checked_sub(UUID_LEN)?)?;
     uuid::Uuid::parse_str(thread).ok()?;
     uuid::Uuid::parse_str(segment).ok()?;
-    (segment != thread).then_some(segment)
+    (time.ends_with('-') && segment != thread).then_some((thread, segment))
 }
 
 impl JsonlScanner {

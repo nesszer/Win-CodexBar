@@ -54,6 +54,9 @@ mod lineage_cache;
 #[path = "tests/paginated.rs"]
 mod paginated;
 #[cfg(test)]
+#[path = "tests/segment_fork.rs"]
+mod segment_fork;
+#[cfg(test)]
 #[path = "tests/support.rs"]
 mod support;
 
