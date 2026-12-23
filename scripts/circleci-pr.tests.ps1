@@ -110,6 +110,7 @@ $releaseInputs = @(
     'apps/desktop-tauri/vite.config.ts', 'apps/desktop-tauri/package.json',
     'Cargo.toml', '.circleci/config.yml', '.signpath/artifact-configuration.xml',
     '.github/workflows/release.yml', '.github/workflows/signpath-test.yml',
+    '.github/workflows/unsigned-release-build.yml',
     'scripts/windows-release-build.ps1', 'scripts/install-release-prerequisites.ps1',
     'scripts/publish-github-release.ps1', 'scripts/finalize-signed-release.ps1',
     'scripts/verify-windows-executables.ps1'
