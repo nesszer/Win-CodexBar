@@ -123,7 +123,11 @@ pub(crate) fn provider_usage_source_lookup(
 }
 
 #[tauri::command]
-pub fn set_provider_usage_source(provider_id: String, source: String) -> Result<(), String> {
+pub fn set_provider_usage_source(
+    app: tauri::AppHandle,
+    provider_id: String,
+    source: String,
+) -> Result<(), String> {
     let id = parse_provider_arg(&provider_id)?;
     let mode = SourceMode::parse(source.trim())
         .ok_or_else(|| format!("Invalid usage source '{source}' for provider '{provider_id}'"))?;
@@ -139,9 +143,14 @@ pub fn set_provider_usage_source(provider_id: String, source: String) -> Result<
         SourceMode::OAuth => "oauth",
         SourceMode::Web => "web",
     };
-    Settings::update(|settings| settings.set_usage_source(id, value))
-        .map_err(|e| e.to_string())
-        .map(|_| ())
+    let write_guard = Settings::lock_writes();
+    let mut settings = Settings::load();
+    let before = settings.clone();
+    settings.set_usage_source(id, value);
+    settings.save().map_err(|e| e.to_string())?;
+    drop(write_guard);
+    super::provider_refresh::inputs_changed(&app, &before, &settings);
+    Ok(())
 }
 
 fn auto_resume_provider(provider_id: &str) -> Result<ProviderId, String> {
@@ -288,6 +297,7 @@ pub fn get_provider_azure_api_version(provider_id: String) -> Result<Option<Stri
 
 #[tauri::command]
 pub fn set_provider_azure_api_version(
+    app: tauri::AppHandle,
     provider_id: String,
     api_version: String,
 ) -> Result<(), String> {
@@ -297,11 +307,16 @@ pub fn set_provider_azure_api_version(
         return Err("Azure OpenAI API version is invalid".to_string());
     }
     let mut keys = ApiKeys::load();
+    let before = keys.api_version(id.cli_name()).map(ToOwned::to_owned);
     keys.set_api_version(
         id.cli_name(),
         (!value.is_empty()).then_some(value.to_string()),
     );
-    keys.save().map_err(|error| error.to_string())
+    keys.save().map_err(|error| error.to_string())?;
+    if keys.api_version(id.cli_name()) != before.as_deref() {
+        super::provider_refresh::credentials_changed(&app, id);
+    }
+    Ok(())
 }
 
 // ── Per-provider cookie source + region ───────────────────────────────
@@ -367,11 +382,13 @@ pub(crate) fn provider_cookie_source_set(
     Ok(())
 }
 
-#[tauri::command]
-pub fn set_provider_cookie_source(provider_id: String, source: String) -> Result<(), String> {
+pub(crate) fn write_provider_cookie_source(
+    provider_id: &str,
+    source: &str,
+) -> Result<(Settings, Settings), String> {
     let source = source.trim();
     if source.is_empty()
-        || !cookie_source_options_for(&provider_id, Language::English)
+        || !cookie_source_options_for(provider_id, Language::English)
             .iter()
             .any(|option| option.value == source)
     {
@@ -381,8 +398,21 @@ pub fn set_provider_cookie_source(provider_id: String, source: String) -> Result
     }
     let _write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
-    provider_cookie_source_set(&mut settings, &provider_id, source.to_string())?;
-    settings.save().map_err(|e| e.to_string())
+    let before = settings.clone();
+    provider_cookie_source_set(&mut settings, provider_id, source.to_string())?;
+    settings.save().map_err(|e| e.to_string())?;
+    Ok((before, settings))
+}
+
+#[tauri::command]
+pub fn set_provider_cookie_source(
+    app: tauri::AppHandle,
+    provider_id: String,
+    source: String,
+) -> Result<(), String> {
+    let (before, after) = write_provider_cookie_source(&provider_id, &source)?;
+    super::provider_refresh::inputs_changed(&app, &before, &after);
+    Ok(())
 }
 
 fn region_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
@@ -440,11 +470,13 @@ pub(crate) fn provider_region_set(
     Ok(())
 }
 
-#[tauri::command]
-pub fn set_provider_region(provider_id: String, region: String) -> Result<(), String> {
+pub(crate) fn write_provider_region(
+    provider_id: &str,
+    region: &str,
+) -> Result<(Settings, Settings), String> {
     let region = region.trim();
     if region.is_empty()
-        || !region_options_for(&provider_id, Language::English)
+        || !region_options_for(provider_id, Language::English)
             .iter()
             .any(|option| option.value == region)
     {
@@ -454,8 +486,21 @@ pub fn set_provider_region(provider_id: String, region: String) -> Result<(), St
     }
     let _write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
-    provider_region_set(&mut settings, &provider_id, region.to_string())?;
-    settings.save().map_err(|e| e.to_string())
+    let before = settings.clone();
+    provider_region_set(&mut settings, provider_id, region.to_string())?;
+    settings.save().map_err(|e| e.to_string())?;
+    Ok((before, settings))
+}
+
+#[tauri::command]
+pub fn set_provider_region(
+    app: tauri::AppHandle,
+    provider_id: String,
+    region: String,
+) -> Result<(), String> {
+    let (before, after) = write_provider_region(&provider_id, &region)?;
+    super::provider_refresh::inputs_changed(&app, &before, &after);
+    Ok(())
 }
 
 fn workspace_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
@@ -482,16 +527,24 @@ fn workspace_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
 }
 
 #[tauri::command]
-pub fn set_provider_workspace_id(provider_id: String, workspace_id: String) -> Result<(), String> {
+pub fn set_provider_workspace_id(
+    app: tauri::AppHandle,
+    provider_id: String,
+    workspace_id: String,
+) -> Result<(), String> {
     let id = workspace_provider(&provider_id).ok_or_else(|| {
         format!("Provider '{provider_id}' does not expose a workspace/project id")
     })?;
     let workspace_id = codexbar::settings::validate_provider_workspace_value(id, &workspace_id)?;
-    let _write_guard = Settings::lock_writes();
+    let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
+    let before = settings.clone();
     prevent_litellm_key_retargeting(id, settings.workspace_id(id), &workspace_id)?;
     settings.set_workspace_id(id, workspace_id);
-    settings.save().map_err(|e| e.to_string())
+    settings.save().map_err(|e| e.to_string())?;
+    drop(write_guard);
+    super::provider_refresh::inputs_changed(&app, &before, &settings);
+    Ok(())
 }
 
 fn prevent_litellm_key_retargeting(
@@ -709,7 +762,11 @@ pub fn get_provider_gateway_url(provider_id: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn set_provider_gateway_url(provider_id: String, gateway_url: String) -> Result<(), String> {
+pub fn set_provider_gateway_url(
+    app: tauri::AppHandle,
+    provider_id: String,
+    gateway_url: String,
+) -> Result<(), String> {
     let id = gateway_provider(&provider_id)
         .ok_or_else(|| format!("Provider '{provider_id}' does not expose a gateway URL"))?;
     let gateway_url = gateway_url.trim();
@@ -733,9 +790,14 @@ pub fn set_provider_gateway_url(provider_id: String, gateway_url: String) -> Res
         _ => unreachable!("gateway_provider only returns gateway providers"),
     }
 
-    Settings::update(|settings| settings.set_gateway_url(id, gateway_url.to_string()))
-        .map_err(|error| error.to_string())
-        .map(|_| ())
+    let write_guard = Settings::lock_writes();
+    let mut settings = Settings::load();
+    let before = settings.clone();
+    settings.set_gateway_url(id, gateway_url.to_string());
+    settings.save().map_err(|error| error.to_string())?;
+    drop(write_guard);
+    super::provider_refresh::inputs_changed(&app, &before, &settings);
+    Ok(())
 }
 
 // ── Phase 6c — cookie source & region option catalogs ────────────────

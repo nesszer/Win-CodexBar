@@ -355,7 +355,10 @@ async fn run_cli_provider_login(
     }
 
     match result.outcome {
-        LoginOutcome::Success => Ok(()),
+        LoginOutcome::Success => {
+            super::provider_refresh::credentials_changed(app, ProviderId::Kiro);
+            Ok(())
+        }
         LoginOutcome::MissingBinary => Err(format!(
             "{display_name} CLI not found. Install it and ensure it is on your PATH."
         )),
@@ -379,6 +382,7 @@ async fn run_copilot_device_login(app: &tauri::AppHandle) -> Result<(), String> 
     };
     events::emit_login_phase(app, provider_id, end, None, None);
     result?;
+    super::provider_refresh::credentials_changed(app, ProviderId::Copilot);
 
     let _ = app.emit(
         events::PROVIDER_UPDATED,

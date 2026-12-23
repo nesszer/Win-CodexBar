@@ -432,6 +432,10 @@ pub async fn claude_account_save_current(app: tauri::AppHandle) -> Result<(), St
         .and_then(|m| m.save_current())
         .map_err(|e| e.to_string())?;
     crate::auto_resume::clear(&app, ProviderId::Claude);
+    // The saved account is fetched only while reading Claude Code's login is off.
+    if !codexbar::settings::Settings::load().claude_allow_reading_claude_code_credentials {
+        super::provider_refresh::credentials_changed(&app, ProviderId::Claude);
+    }
     changed(&app);
     Ok(())
 }
@@ -447,6 +451,10 @@ pub async fn claude_account_remove(app: tauri::AppHandle, id: String) -> Result<
         .map_err(|e| e.to_string())?;
     super::forget_managed_account(&app, &id);
     crate::auto_resume::clear(&app, ProviderId::Claude);
+    // The saved account is fetched only while reading Claude Code's login is off.
+    if !codexbar::settings::Settings::load().claude_allow_reading_claude_code_credentials {
+        super::provider_refresh::credentials_changed(&app, ProviderId::Claude);
+    }
     changed(&app);
     Ok(())
 }

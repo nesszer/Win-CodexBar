@@ -1,5 +1,6 @@
 use crate::state::AppState;
 use codexbar::core::ProviderId;
+use codexbar::settings::Settings;
 
 use super::PROVIDER_CACHE_STALE_AFTER;
 
@@ -153,15 +154,93 @@ pub(crate) fn invalidate_provider_freshness(state: &mut AppState, id: ProviderId
     state.provider_cache_updated_at_by_provider.remove(&id);
 }
 
+/// Forgets everything held for `id`'s old credentials, so a running refresh
+/// cannot publish them and last-good retention cannot bring them back.
+pub(crate) fn invalidate_provider_credentials(state: &mut AppState, id: ProviderId) {
+    let epoch = state.provider_credential_epochs.entry(id).or_default();
+    *epoch = epoch.wrapping_add(1);
+    state.auto_resume.clear_provider(id);
+    invalidate_provider_freshness(state, id);
+    state.transient_provider_failure_counts.remove(&id);
+    state.last_good_owners.remove(&id);
+    state.cli_usage_entries.remove(&id);
+    state.seeded_provider_ids.remove(&id);
+    state
+        .provider_cache
+        .retain(|snapshot| snapshot.provider_id != id.cli_name());
+}
+
+/// Whether a result of batch `generation`, started when `id` was at `epoch`,
+/// may still be published.
+pub(super) fn refresh_result_is_current(
+    state: &AppState,
+    id: ProviderId,
+    generation: u64,
+    epoch: u64,
+) -> bool {
+    state.provider_refresh_generation == generation
+        && state
+            .provider_credential_epochs
+            .get(&id)
+            .copied()
+            .unwrap_or(0)
+            == epoch
+}
+
 /// Call after a command changes what `id` will fetch with (API key, cookie,
-/// token account, management token, revoke): drops pending auto-resume state
-/// and the freshness stamp, so the next refresh fetches `id` again.
+/// token account, management token, revoke): drops the cached result, the
+/// freshness stamp and pending auto-resume, and supersedes a running fetch of
+/// `id`.
 pub(crate) fn credentials_changed(app: &tauri::AppHandle, id: ProviderId) {
     use tauri::Manager;
     let state = app.state::<std::sync::Mutex<AppState>>();
     if let Ok(mut guard) = state.lock() {
-        guard.auto_resume.clear_provider(id);
-        invalidate_provider_freshness(&mut guard, id);
+        invalidate_provider_credentials(&mut guard, id);
+    }
+    // All three lock the state themselves, so they run after the guard is gone.
+    crate::commands::cli_usage_cache::publish(&state, Settings::load().share_usage_with_cli);
+    crate::tray_bridge::refresh_tray_presentation(app);
+    crate::events::emit_settings_changed(app);
+}
+
+/// Providers whose fetch reads a setting that differs between the two.
+pub(crate) fn providers_with_changed_inputs(
+    before: &Settings,
+    after: &Settings,
+) -> Vec<ProviderId> {
+    fn inputs(settings: &Settings, id: ProviderId) -> ([&str; 7], [bool; 3]) {
+        (
+            [
+                settings.usage_source(id),
+                settings.cookie_source(id),
+                settings.api_region(id),
+                settings.workspace_id(id),
+                settings.gateway_url(id),
+                settings.organization_id(id),
+                if id == ProviderId::JetBrains {
+                    settings.jetbrains_ide_base_path()
+                } else {
+                    ""
+                },
+            ],
+            [
+                id == ProviderId::Claude && settings.claude_allow_reading_claude_code_credentials,
+                id == ProviderId::Claude && settings.claude_desktop_cookies_enabled(),
+                id == ProviderId::Codex && settings.codex_external_oauth_sources_allowed,
+            ],
+        )
+    }
+    ProviderId::all()
+        .iter()
+        .copied()
+        .filter(|id| inputs(before, *id) != inputs(after, *id))
+        .collect()
+}
+
+/// Call after a settings save, once the settings write lock is released.
+pub(crate) fn inputs_changed(app: &tauri::AppHandle, before: &Settings, after: &Settings) {
+    for id in providers_with_changed_inputs(before, after) {
+        credentials_changed(app, id);
     }
 }
 
@@ -405,5 +484,236 @@ mod tests {
             ProviderRefreshCompletion::Published { .. }
         ));
         assert!(!state.is_refreshing);
+    }
+
+    #[test]
+    fn credential_epoch_supersedes_running_results_for_that_provider_only() {
+        let mut state = AppState::new();
+        let generation = state.provider_refresh_generation;
+        assert!(refresh_result_is_current(
+            &state,
+            ProviderId::Codex,
+            generation,
+            0
+        ));
+
+        invalidate_provider_credentials(&mut state, ProviderId::Codex);
+        assert!(!refresh_result_is_current(
+            &state,
+            ProviderId::Codex,
+            generation,
+            0
+        ));
+        assert!(refresh_result_is_current(
+            &state,
+            ProviderId::Claude,
+            generation,
+            0
+        ));
+        assert!(refresh_result_is_current(
+            &state,
+            ProviderId::Codex,
+            generation,
+            1
+        ));
+    }
+
+    #[test]
+    fn invalidating_credentials_forgets_cached_seeded_failed_and_fresh_state() {
+        let mut state = state_with_codex_seed();
+        state.seeded_provider_ids.insert(ProviderId::Codex);
+        state
+            .transient_provider_failure_counts
+            .insert(ProviderId::Codex, 1);
+        record_provider_refresh_result(&mut state, ProviderId::Codex, false);
+        state.cli_usage_entries.insert(
+            ProviderId::Codex,
+            codexbar::cli_usage_cache::Entry {
+                provider: "codex".to_string(),
+                usage: codexbar::core::UsageSnapshot::new(
+                    codexbar::core::RateWindow::with_details(42.0, Some(300), None, None),
+                ),
+            },
+        );
+
+        invalidate_provider_credentials(&mut state, ProviderId::Codex);
+
+        assert!(
+            state
+                .provider_cache
+                .iter()
+                .all(|snapshot| snapshot.provider_id != ProviderId::Codex.cli_name())
+        );
+        assert!(!state.seeded_provider_ids.contains(&ProviderId::Codex));
+        assert!(!state.cli_usage_entries.contains_key(&ProviderId::Codex));
+        assert!(
+            !state
+                .transient_provider_failure_counts
+                .contains_key(&ProviderId::Codex)
+        );
+        assert!(
+            !state
+                .provider_cache_updated_at_by_provider
+                .contains_key(&ProviderId::Codex)
+        );
+    }
+
+    #[test]
+    fn changed_settings_inputs_map_to_the_providers_that_read_them() {
+        let before = Settings::default();
+        assert!(providers_with_changed_inputs(&before, &before).is_empty());
+
+        type Change = fn(&mut Settings);
+        let cases: Vec<(&str, ProviderId, Change)> = vec![
+            ("usage_source", ProviderId::Claude, |s| {
+                s.set_usage_source(ProviderId::Claude, "cli")
+            }),
+            ("cookie_source", ProviderId::Codex, |s| {
+                s.set_cookie_source(ProviderId::Codex, "off")
+            }),
+            ("api_region", ProviderId::Zai, |s| {
+                s.set_api_region(ProviderId::Zai, "test-region")
+            }),
+            ("workspace_id", ProviderId::Devin, |s| {
+                s.set_workspace_id(ProviderId::Devin, "w")
+            }),
+            ("gateway_url", ProviderId::Bifrost, |s| {
+                s.set_gateway_url(ProviderId::Bifrost, "http://127.0.0.1:1")
+            }),
+            ("organization_id", ProviderId::OpenAIApi, |s| {
+                s.set_organization_id(ProviderId::OpenAIApi, "org-test")
+            }),
+            ("jetbrains_ide_base_path", ProviderId::JetBrains, |s| {
+                s.set_jetbrains_ide_base_path("C:/ide")
+            }),
+            (
+                "claude_allow_reading_claude_code_credentials",
+                ProviderId::Claude,
+                |s| {
+                    s.claude_allow_reading_claude_code_credentials =
+                        !s.claude_allow_reading_claude_code_credentials;
+                },
+            ),
+            ("claude_desktop_cookies_enabled", ProviderId::Claude, |s| {
+                s.set_claude_desktop_cookies_enabled(true)
+            }),
+            (
+                "codex_external_oauth_sources_allowed",
+                ProviderId::Codex,
+                |s| {
+                    s.codex_external_oauth_sources_allowed =
+                        !s.codex_external_oauth_sources_allowed;
+                },
+            ),
+        ];
+
+        for (name, expected, change) in cases {
+            let mut after = before.clone();
+            change(&mut after);
+            assert_eq!(
+                providers_with_changed_inputs(&before, &after),
+                vec![expected],
+                "change {name} should invalidate only {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fetch_changing_commands_invalidate() {
+        let rows: [(&str, &str, &str); 16] = [
+            (
+                include_str!("provider_refresh.rs"),
+                "credentials_changed",
+                "cli_usage_cache::publish(",
+            ),
+            (
+                include_str!("provider_refresh.rs"),
+                "credentials_changed",
+                "refresh_tray_presentation(",
+            ),
+            (
+                include_str!("provider_refresh.rs"),
+                "credentials_changed",
+                "emit_settings_changed(",
+            ),
+            (
+                include_str!("provider_settings.rs"),
+                "set_provider_usage_source",
+                "inputs_changed(",
+            ),
+            (
+                include_str!("provider_settings.rs"),
+                "set_provider_cookie_source",
+                "inputs_changed(",
+            ),
+            (
+                include_str!("provider_settings.rs"),
+                "set_provider_region",
+                "inputs_changed(",
+            ),
+            (
+                include_str!("provider_settings.rs"),
+                "set_provider_workspace_id",
+                "inputs_changed(",
+            ),
+            (
+                include_str!("provider_settings.rs"),
+                "set_provider_gateway_url",
+                "inputs_changed(",
+            ),
+            (
+                include_str!("provider_settings.rs"),
+                "set_provider_azure_api_version",
+                "credentials_changed(",
+            ),
+            (
+                include_str!("credential_detection.rs"),
+                "set_jetbrains_ide_path",
+                "inputs_changed(",
+            ),
+            (
+                include_str!("settings.rs"),
+                "update_settings",
+                "inputs_changed(",
+            ),
+            (
+                include_str!("claude_accounts.rs"),
+                "claude_account_save_current",
+                "credentials_changed(",
+            ),
+            (
+                include_str!("claude_accounts.rs"),
+                "claude_account_remove",
+                "credentials_changed(",
+            ),
+            (
+                include_str!("codex_accounts.rs"),
+                "codex_account_remove",
+                "credentials_changed(",
+            ),
+            (
+                include_str!("system.rs"),
+                "run_copilot_device_login",
+                "credentials_changed(",
+            ),
+            (
+                include_str!("providers.rs"),
+                "refresh_provider",
+                "refresh_result_is_current(",
+            ),
+        ];
+        for (source, name, needle) in rows {
+            let start = source
+                .find(&format!("fn {name}("))
+                .unwrap_or_else(|| panic!("{name} not found"));
+            let body = &source[start..];
+            let end = body.find("\n}").unwrap_or(body.len());
+            assert!(body[..end].contains(needle), "{name} must call {needle}");
+        }
+        let login = include_str!("system.rs");
+        let start = login.find("fn run_cli_provider_login(").expect("login fn");
+        let body = &login[start..];
+        let end = body.find("\n}").unwrap_or(body.len());
+        assert!(body[..end].contains("credentials_changed(app, ProviderId::Kiro)"));
     }
 }

@@ -181,6 +181,9 @@ pub struct AppState {
     /// Providers whose cache entry came from a validated proof seed. A
     /// non-forced refresh leaves these providers' snapshots in place.
     pub seeded_provider_ids: std::collections::HashSet<ProviderId>,
+    /// Bumped each time a provider's credentials or fetch inputs change; a
+    /// refresh that started under an older value drops its result.
+    pub provider_credential_epochs: HashMap<ProviderId, u64>,
     /// Persistent notification manager — tracks which alerts have fired to prevent spam.
     pub notification_manager: codexbar::notifications::NotificationManager,
     /// Instant when the tray panel was last shown — used to suppress
@@ -254,6 +257,7 @@ impl AppState {
             installer_path: None,
             proof_config: None,
             seeded_provider_ids: std::collections::HashSet::new(),
+            provider_credential_epochs: HashMap::new(),
             notification_manager: codexbar::notifications::NotificationManager::new(),
             last_shown_at: None,
             last_blur_dismissed_at: None,

@@ -897,6 +897,7 @@ pub async fn update_settings(
 
     let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
+    let before = settings.clone();
     let notify_float_bar = patch.notifies_float_bar();
     let refresh_provider_data = patch.refreshes_provider_data();
     let clear_local_usage_cache = patch.codex_custom_sessions_dirs.is_some()
@@ -927,6 +928,7 @@ pub async fn update_settings(
         .map_err(|e| e.to_string())?;
     drop(write_guard);
     drop(shortcut_guard);
+    super::provider_refresh::inputs_changed(&app, &before, &settings);
     if settings.ui_language != previous_language {
         let _ = app.emit(events::LOCALE_CHANGED, language_label(settings.ui_language));
     }

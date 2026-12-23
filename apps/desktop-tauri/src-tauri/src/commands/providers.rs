@@ -83,12 +83,7 @@ pub(crate) fn invalidate_account_usage(
     state.provider_refresh_generation = state.provider_refresh_generation.wrapping_add(1);
     state.is_refreshing = false;
     state.provider_refresh_started_at = None;
-    state.transient_provider_failure_counts.remove(&id);
-    state.last_good_owners.remove(&id);
-    state.auto_resume.clear_provider(id);
-    state
-        .provider_cache
-        .retain(|snapshot| snapshot.provider_id != id.cli_name());
+    super::provider_refresh::invalidate_provider_credentials(state, id);
     let pending = ProviderUsageSnapshot::from_error(
         id,
         instantiate_provider(id).metadata(),
@@ -185,16 +180,39 @@ pub(crate) async fn do_refresh_auto_resume_providers_if_stale(
         .map(|_| ())
 }
 
+/// Ends a published batch. `refresh-complete` is sent even if `publish` fails,
+/// and under the state lock only while no newer batch is running, so it cannot
+/// end that batch's spinner.
+fn finish_published_refresh(
+    state: &Mutex<AppState>,
+    publish: impl FnOnce() -> Result<(), String>,
+    emit_complete: impl FnOnce(),
+) -> Result<(), String> {
+    let published = publish();
+    {
+        let guard = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !guard.is_refreshing {
+            emit_complete();
+        }
+    }
+    published
+}
+
 async fn do_refresh_providers_with_policy(
     app: &tauri::AppHandle,
     force: bool,
     scope: RefreshScope,
 ) -> Result<ProviderRefreshOutcome, String> {
     let state = app.state::<Mutex<AppState>>();
-    let expected_generation = state
-        .lock()
-        .map_err(|e| e.to_string())?
-        .provider_refresh_generation;
+    let (expected_generation, credential_epochs) = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        (
+            guard.provider_refresh_generation,
+            guard.provider_credential_epochs.clone(),
+        )
+    };
     let settings = Settings::load();
     let enabled_ids = settings.get_enabled_provider_ids();
     let refresh_ids = scope.provider_ids(&settings, &enabled_ids);
@@ -273,6 +291,7 @@ async fn do_refresh_providers_with_policy(
         &inputs,
         &refresh_ids,
         generation,
+        &credential_epochs,
         scope.refresh_account_lanes(),
         interaction,
     );
@@ -296,11 +315,22 @@ async fn do_refresh_providers_with_policy(
             });
         }
     };
-    update_tray_and_notifications(app, &state, &inputs.settings, &inputs.token_accounts)?;
-    cli_usage_cache::publish(&state, inputs.settings.share_usage_with_cli);
-
-    events::emit_refresh_complete(app, enabled_count, error_count);
+    let finished = finish_published_refresh(
+        &state,
+        || {
+            let tray = update_tray_and_notifications(
+                app,
+                &state,
+                &inputs.settings,
+                &inputs.token_accounts,
+            );
+            cli_usage_cache::publish(&state, inputs.settings.share_usage_with_cli);
+            tray
+        },
+        || events::emit_refresh_complete(app, enabled_count, error_count),
+    );
     crate::auto_refresh::schedule_refresh_enrichment(&inputs.settings);
+    finished?;
 
     Ok(ProviderRefreshOutcome::Published { generation })
 }
@@ -332,11 +362,18 @@ impl ProviderRefreshInputs {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RefreshStamp {
+    generation: u64,
+    credential_epoch: u64,
+}
+
 fn spawn_provider_refreshes(
     app: &tauri::AppHandle,
     inputs: &ProviderRefreshInputs,
     provider_ids: &[ProviderId],
     generation: u64,
+    credential_epochs: &std::collections::HashMap<ProviderId, u64>,
     refresh_account_lanes: bool,
     interaction: RefreshInteraction,
 ) -> Vec<tokio::task::JoinHandle<()>> {
@@ -364,6 +401,10 @@ fn spawn_provider_refreshes(
         let token_account_label = active_account.and_then(|account| header_label(&account.label));
         let hooks_enabled = inputs.settings.hooks_enabled;
         let pace_work_days = inputs.settings.weekly_progress_work_days;
+        let stamp = RefreshStamp {
+            generation,
+            credential_epoch: credential_epochs.get(&id).copied().unwrap_or(0),
+        };
 
         handles.push(tokio::spawn(async move {
             let Ok(_permit) = fetch_permits.acquire_owned().await else {
@@ -375,7 +416,7 @@ fn spawn_provider_refreshes(
                     app_handle,
                     id,
                     ctx,
-                    generation,
+                    stamp,
                     ActiveTokenAccount {
                         id: token_account_id,
                         label: token_account_label,
@@ -434,11 +475,15 @@ async fn refresh_provider(
     app: tauri::AppHandle,
     id: ProviderId,
     ctx: FetchContext,
-    generation: u64,
+    stamp: RefreshStamp,
     token_account: ActiveTokenAccount,
     hooks_enabled: bool,
     pace_work_days: Option<u8>,
 ) {
+    let RefreshStamp {
+        generation,
+        credential_epoch,
+    } = stamp;
     let (mut snapshot, account_identity, retention, fresh_usage, reset_credits, upcoming_reset) =
         fetch_provider_snapshot(id, ctx, token_account.id, pace_work_days).await;
     snapshot.account_label = token_account.label;
@@ -451,12 +496,18 @@ async fn refresh_provider(
     let state = app.state::<Mutex<AppState>>();
     let mut account_usage_to_persist: Option<CacheSnapshot> = None;
     let published = if let Ok(mut guard) = state.lock() {
-        if !is_current_provider_refresh_generation(&guard, generation) {
+        if !super::provider_refresh::refresh_result_is_current(
+            &guard,
+            id,
+            generation,
+            credential_epoch,
+        ) {
             tracing::debug!(
                 provider = id.cli_name(),
                 generation,
                 current = guard.provider_refresh_generation,
-                "dropping superseded provider refresh result"
+                credential_epoch,
+                "dropping provider refresh result superseded by generation or changed credentials"
             );
             None
         } else {
@@ -964,6 +1015,52 @@ mod usage_updated_hook_tests {
         };
         let (_, _, plan) = usage_updated_hook_inputs(&labelled);
         assert!(plan.is_none());
+    }
+}
+
+#[cfg(test)]
+mod finish_refresh_tests {
+    use super::*;
+
+    #[test]
+    fn a_tray_error_still_emits_complete_and_is_returned() {
+        let state = Mutex::new(AppState::new());
+        let emitted = std::cell::Cell::new(false);
+        let result = finish_published_refresh(&state, || Err("tray".into()), || emitted.set(true));
+        assert!(emitted.get());
+        assert_eq!(result, Err("tray".to_string()));
+    }
+
+    #[test]
+    fn a_newer_running_batch_keeps_its_spinner() {
+        let state = Mutex::new(AppState::new());
+        let emitted = std::cell::Cell::new(false);
+        let result = finish_published_refresh(
+            &state,
+            || {
+                state.lock().unwrap().is_refreshing = true;
+                Ok(())
+            },
+            || emitted.set(true),
+        );
+        assert_eq!(result, Ok(()));
+        assert!(!emitted.get());
+    }
+
+    #[test]
+    fn complete_is_emitted_while_holding_the_state_lock() {
+        let state = Mutex::new(AppState::new());
+        let ran = std::cell::Cell::new(false);
+        let result = finish_published_refresh(
+            &state,
+            || Ok(()),
+            || {
+                assert!(state.try_lock().is_err());
+                ran.set(true);
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert!(ran.get());
     }
 }
 

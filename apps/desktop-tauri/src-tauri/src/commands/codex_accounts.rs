@@ -389,9 +389,17 @@ pub fn codex_account_remove(app: tauri::AppHandle, id: String) -> Result<(), Str
         .find(|account| account.id.to_string() == id)
         .ok_or_else(|| "Codex account not found.".to_string())?;
 
+    // Codex fetches from CODEX_HOME when set; removing that home changes the account.
+    let fetched_auth = std::env::var_os("CODEX_HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| std::path::PathBuf::from(home).join("auth.json"))
+        .filter(|path| path.is_file());
     manager
         .remove_managed_files_if_owned(target, &accounts)
         .map_err(into_user_message)?;
+    if fetched_auth.is_some_and(|path| !path.is_file()) {
+        super::provider_refresh::credentials_changed(&app, ProviderId::Codex);
+    }
     runtime
         .invalidate_restart_for_removed_account(target)
         .map_err(into_user_message)?;
