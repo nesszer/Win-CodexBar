@@ -483,6 +483,10 @@ A signing failure stops the workflow. It cannot publish unsigned assets. The
 manual signpath-test.yml workflow uses test-signing, retains its final bundle
 as an Actions artifact, and never publishes a release.
 
+The manual unsigned-release-build.yml workflow builds the six files for an
+unsigned interim release from a commit on main and keeps them as an Actions
+artifact. It has read-only permissions and can't publish.
+
 The production workflow requires SIGNPATH_API_TOKEN as its only SignPath
 repository secret. The organization ID, project slug, release-signing and
 test-signing policy names, and codexbar-installer artifact configuration are

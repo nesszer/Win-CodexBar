@@ -80,7 +80,23 @@ through this manual path instead:
 
 1. Merge the release pull request (version files plus the changelog entry) and
    note the full merge commit SHA on main. Wait for main's CircleCI to pass.
-2. Build from that exact commit with the local release builder. It needs
+2. Build from that exact commit with the manual workflow
+   `.github/workflows/unsigned-release-build.yml`. Only GitHub Actions can read
+   the Sentry upload token, so this is the build with symbolicated error reports:
+
+   ~~~powershell
+   gh workflow run unsigned-release-build.yml --repo nesszer/Win-CodexBar --ref main -f tag=vX.Y.Z -f sha=<full-40-character-sha>
+   ~~~
+
+   It refuses a commit that isn't on main, and it publishes nothing: the six
+   assets, their manifest and the logs are kept for 14 days as the artifact
+   `codexbar-unsigned-vX.Y.Z`. Download it with `gh run download <run-id>`,
+   recompute each hash and compare it with its sidecar. For a trial build, add
+   `-f error_reporting=false`: it leaves Sentry out, and its artifact name ends
+   in `-trial`. Never release a trial build.
+
+   The local release builder makes the same files without error reporting,
+   unless the Sentry variables are set. It needs
    Node 24 and the pnpm version pinned by `packageManager` in
    `apps/desktop-tauri/package.json`; `install-release-prerequisites.ps1`
    sets both up, and `-AssertOnly` only checks them. The builder runs pnpm

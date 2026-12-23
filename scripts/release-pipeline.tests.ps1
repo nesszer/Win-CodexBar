@@ -195,6 +195,13 @@ Assert-True ($testWorkflowText -match 'AllowTagSourceMismatch') 'SignPath test s
 Assert-True ($testWorkflowText -notmatch 'gh release create|Publish draft') 'SignPath test cannot publish a release'
 Assert-True ($testWorkflowText -match '(?s)actions/setup-node@v4\s+with:\s+node-version: 24\.22\.1') 'SignPath test pins Node 24 over the runner default'
 
+$unsignedWorkflowText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\.github\workflows\unsigned-release-build.yml')
+Assert-True ($unsignedWorkflowText -match '(?m)^on:\r?\n  workflow_dispatch:' -and $unsignedWorkflowText -notmatch '(?m)^  (push|pull_request|pull_request_target|schedule|workflow_run|release):') 'unsigned build runs only when dispatched by hand'
+Assert-True ($unsignedWorkflowText -match '(?m)^permissions:\r?\n  contents: read\r?\n' -and $unsignedWorkflowText -notmatch ':\s*write\b|write-all') 'unsigned build has no write permission'
+Assert-True ($unsignedWorkflowText -notmatch 'gh release|git push|publish-github-release|SIGNPATH') 'unsigned build cannot publish or sign'
+Assert-True ($unsignedWorkflowText -match [regex]::Escape('git merge-base --is-ancestor $sha origin/main')) 'unsigned build accepts only commits on main'
+Assert-True ($unsignedWorkflowText -match '(?s)actions/setup-node@v4\s+with:\s+node-version: 24\.22\.1') 'unsigned build pins Node 24 over the runner default'
+
 $circleConfigText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\.circleci\config.yml')
 Assert-True ($circleConfigText -notmatch 'release-build|release-publish|release-approval') 'CircleCI has no tag release jobs'
 Assert-True ($circleConfigText -notmatch '(?ms)^  release:\s*$') 'CircleCI has no tag release workflow'
@@ -237,7 +244,7 @@ Assert-True ($smokeText -match [regex]::Escape('$legacyDesktopExe, $gpuiExe, $gp
 $circleBuildText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-release-build.ps1')
 Assert-True ($circleBuildText -match "'-SkipVelopack'") 'hosted release wrapper skips Velopack until publishing is decided'
 Assert-True ($prerequisiteText -match '(?s)if \(-not \$SkipVelopack\) \{\s+Refresh-PrerequisitePath\s+\$dotnet = ') 'prerequisites skip the .NET SDK and vpk check with -SkipVelopack'
-foreach ($workflowName in @('release.yml', 'signpath-test.yml')) {
+foreach ($workflowName in @('release.yml', 'signpath-test.yml', 'unsigned-release-build.yml')) {
     $workflowText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot "..\.github\workflows\$workflowName")
     Assert-True ($workflowText -match 'install-release-prerequisites\.ps1 -RepoRoot \. -SkipVelopack') "$workflowName skips vpk provisioning like its build"
 }

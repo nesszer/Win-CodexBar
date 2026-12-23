@@ -1,0 +1,138 @@
+name: Unsigned release build
+
+# Builds the six release files for an unsigned interim release and keeps them as
+# a workflow artifact. It has no write permission: a maintainer checks the files
+# and creates the GitHub release by hand (docs/release/ci-cd.md).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag the release will get (for example v0.60.3); it does not have to exist yet'
+        required: true
+        type: string
+      sha:
+        description: 'Full 40-character commit SHA on main to build'
+        required: true
+        type: string
+      error_reporting:
+        description: 'Compile in Sentry error reporting and upload symbols (turn off for a trial build)'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unsigned-release-build-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build unsigned release files
+    runs-on: windows-latest
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout main history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Resolve immutable build identity
+        id: release
+        shell: pwsh
+        env:
+          BUILD_TAG: ${{ inputs.tag }}
+          BUILD_SHA: ${{ inputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:BUILD_TAG
+          $sha = $env:BUILD_SHA.ToLowerInvariant()
+          if (-not ($tag -cmatch '\Av(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\z')) {
+            throw "Only canonical vX.Y.Z tags are accepted; received '$tag'."
+          }
+          if (-not ($sha -match '\A[0-9a-f]{40}\z')) { throw "A full 40-character commit SHA is required; received '$sha'." }
+          git merge-base --is-ancestor $sha origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Commit $sha is not on main." }
+          git show-ref --verify --quiet "refs/tags/$tag"
+          if ($LASTEXITCODE -eq 0) {
+            $tagSha = (& git rev-parse --verify "$tag^{commit}").Trim().ToLowerInvariant()
+            if ($tagSha -ne $sha) { throw "Tag '$tag' already exists on $tagSha, not on $sha." }
+          } else {
+            # Local to this runner: the preflight needs a tag to compare, and nothing is pushed.
+            git tag $tag $sha
+            if ($LASTEXITCODE -ne 0) { throw "Could not create the local tag '$tag'." }
+          }
+          git checkout --quiet --detach $sha
+          if ($LASTEXITCODE -ne 0) { throw "Could not check out $sha." }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$($tag.Substring(1))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "[ok] build identity: $tag ($sha)"
+
+      - name: Release preflight
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The switch is needed because a manual run starts from a branch; the step above already tied the tag to the SHA.
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/release-preflight.ps1 -Tag $env:RELEASE_TAG -Sha $env:RELEASE_SHA -RepoRoot . -AllowTagSourceMismatch
+          if ($LASTEXITCODE -ne 0) { throw "release-preflight failed: $LASTEXITCODE" }
+
+      - name: Verify error reporting configuration
+        if: ${{ inputs.error_reporting }}
+        shell: pwsh
+        env:
+          SENTRY_DSN_DESKTOP: ${{ vars.SENTRY_DSN_DESKTOP }}
+          SENTRY_DSN_FRONTEND: ${{ vars.SENTRY_DSN_FRONTEND }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('SENTRY_DSN_DESKTOP', 'SENTRY_DSN_FRONTEND', 'SENTRY_AUTH_TOKEN')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "$name is required; refusing to build a release without error reporting."
+            }
+          }
+          Write-Host '[ok] error reporting is configured'
+
+      - name: Pin Node 24 ahead of the runner default
+        # windows-latest ships a newer Node major; the release build requires 24.x.
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+
+      - name: Install release prerequisites
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/install-release-prerequisites.ps1 -RepoRoot . -SkipVelopack
+          if ($LASTEXITCODE -ne 0) { throw "install-release-prerequisites failed: $LASTEXITCODE" }
+
+      - name: Build unsigned release files
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          CODEXBAR_SENTRY_DSN: ${{ inputs.error_reporting && vars.SENTRY_DSN_DESKTOP || '' }}
+          VITE_SENTRY_DSN: ${{ inputs.error_reporting && vars.SENTRY_DSN_FRONTEND || '' }}
+          SENTRY_AUTH_TOKEN: ${{ inputs.error_reporting && secrets.SENTRY_AUTH_TOKEN || '' }}
+          SENTRY_ORG: nesszer
+          SENTRY_PROJECT: win-codexbar-frontend
+          SENTRY_DESKTOP_PROJECT: win-codexbar-desktop
+          SENTRY_RELEASE: codexbar@${{ steps.release.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/circleci-release-build.ps1 -Tag $env:RELEASE_TAG -Sha $env:RELEASE_SHA -RepoRoot . -OutputDir release-output
+          if ($LASTEXITCODE -ne 0) { throw "release build failed: $LASTEXITCODE" }
+
+      - name: Retain unsigned release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: codexbar-unsigned-${{ steps.release.outputs.tag }}${{ !inputs.error_reporting && '-trial' || '' }}
+          path: release-output
+          if-no-files-found: error
+          retention-days: 14
