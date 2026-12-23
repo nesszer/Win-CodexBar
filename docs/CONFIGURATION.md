@@ -238,7 +238,7 @@ These controls set the tray panel and the float bar.
 | Cost summary | `cost_summary_display_style` (`compact`, `detailed`, `hidden`) | `compact` |
 | Cost reporting period | `cost_reporting_period` | `rolling:30` |
 
-The `minimal` Overview layout shows one line per Overview provider, soonest reset first: the percent, the reset time, and a dot for how close the reset is (red within 24 hours, amber within 48 hours, green later, gray when unknown). A provider's own metric choice picks the quota; Automatic shows the weekly quota, or the usual Automatic pick when there is none. Click a line for the provider's card. Refresh stays on `Ctrl+R`. The GPUI preview shows `minimal` as `compact` for now.
+The `minimal` Overview layout shows one line per Overview provider, soonest reset first: the percent, the reset time, and a dot for how close the reset is (red within 24 hours, amber within 48 hours, green later, gray when unknown). A provider's own metric choice picks the quota; Automatic shows the weekly quota, or the usual Automatic pick when there is none. An account line shows a dash when that account has no reading for the chosen metric. Click a line for the provider's card. Refresh stays on `Ctrl+R`. The GPUI preview shows `minimal` as `compact` for now.
 
 Workday ticks are disabled while Work days is Automatic. SSH hosts are disabled while agent sessions are off or local-only is on.
 

@@ -15,6 +15,25 @@ const NOW = Date.parse("2026-12-21T16:00:00Z");
 const HOUR = 3_600_000;
 const en = fromFtl("en-US.ftl");
 
+function makeCost(): NonNullable<ProviderUsageSnapshot["cost"]> {
+  return {
+    used: 0,
+    limit: null,
+    remaining: null,
+    currencyCode: "USD",
+    period: "Monthly",
+    resetsAt: null,
+    formattedUsed: "$0.00",
+    formattedLimit: null,
+    balance: null,
+    balanceUpdatedAt: null,
+    accountId: null,
+    formattedBalance: null,
+    daily: [],
+    alwaysVisible: false,
+  };
+}
+
 function weekly(usedPercent: number, resetsInHours: number | null) {
   return makeRateWindow(usedPercent, {
     windowMinutes: WEEK_MINUTES,
@@ -87,10 +106,26 @@ describe("minimalOverviewWindow", () => {
     ).toBe(extra);
   });
 
-  it("uses an account row's own weekly quota unless Session is chosen", () => {
+  it("resolves a chosen metric from an account row's own data", () => {
     const row = entry("codex", lanes, "work");
+    expect(minimalOverviewWindow(row, "automatic")).toBe(week);
     expect(minimalOverviewWindow(row, "weekly")).toBe(week);
     expect(minimalOverviewWindow(row, "session")).toBe(session);
+    expect(minimalOverviewWindow(row, "average")?.usedPercent).toBe(50);
+  });
+
+  it.each(["model", "tertiary", "credits", "extraUsage", "monthlyPlan", "extra:spark"] as const)(
+    "never swaps in another quota when an account has no %s reading",
+    (metric) => {
+      expect(minimalOverviewWindow(entry("codex", lanes, "work"), metric)).toBeNull();
+    },
+  );
+
+  it("reads an account's credits from its own spend limit", () => {
+    const cost = { ...makeCost(), used: 5, limit: 20, resetsAt: week.resetsAt };
+    expect(minimalOverviewWindow(entry("codex", { ...lanes, cost }, "work"), "credits")).toMatchObject(
+      { usedPercent: 25, resetsAt: week.resetsAt },
+    );
   });
 });
 
@@ -145,6 +180,15 @@ describe("minimalOverviewRows", () => {
   it("keeps the last reading after a failed refresh", () => {
     const retained = entry("codex", { secondary: weekly(20, 24), quotaRefreshFailed: true });
     expect(rows([retained])[0]).toMatchObject({ value: "80%", proximity: "within24h" });
+  });
+
+  it("shows no reading for an account without the chosen metric", () => {
+    const row = entry("claude", { secondary: weekly(20, 24) }, "work");
+    expect(rows([row], { providerMetrics: { claude: "model" } })[0]).toMatchObject({
+      value: "—",
+      reset: "—",
+      proximity: "unknown",
+    });
   });
 
   it("names the account on an account row", () => {

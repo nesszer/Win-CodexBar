@@ -2,7 +2,7 @@ import { weeklyLane } from "../components/providerGridUtils";
 import type { LocaleKey } from "../i18n/keys";
 import type { MetricPreference, RateWindowSnapshot } from "../types/bridge";
 import { metricResetShortText, metricResetText, quotaPercentText } from "./metricRowModel";
-import type { OverviewEntry } from "./overviewAccountRows";
+import { accountMetricWindow, type OverviewEntry } from "./overviewAccountRows";
 import { hideEmailsInText } from "./personalInfo";
 import { localizeProviderText } from "./providerText";
 
@@ -48,16 +48,17 @@ export function resetProximity(resetsAt: number, now: number): ResetProximity {
  * The one quota a row shows. A metric chosen in the provider's settings wins,
  * as resolved by the backend (`selectedMetric`). Automatic means the weekly
  * quota here, because this layout is for planning around resets, and falls back
- * to the backend's Automatic pick for providers without one. Account rows carry
- * only their primary lane as `selectedMetric`, so they use the weekly rule for
- * every choice but Session.
+ * to the backend's Automatic pick for providers without one. Null means an
+ * account has no reading for the chosen metric.
  */
 export function minimalOverviewWindow(
   { provider, accountId }: OverviewEntry,
   metric: MetricPreference,
-): RateWindowSnapshot {
-  const prefersWeekly = metric === "automatic" || (accountId !== null && metric !== "session");
-  const weekly = prefersWeekly ? weeklyLane(provider) : null;
+): RateWindowSnapshot | null {
+  if (metric !== "automatic") {
+    return accountId === null ? provider.selectedMetric : accountMetricWindow(provider, metric);
+  }
+  const weekly = weeklyLane(provider);
   return weekly && !weekly.isInformational ? weekly : provider.selectedMetric;
 }
 
@@ -79,20 +80,21 @@ export function minimalOverviewRows(
 
 function minimalOverviewRow(
   { key, provider, accountId }: OverviewEntry,
-  window: RateWindowSnapshot,
+  window: RateWindowSnapshot | null,
   { showAsUsed, resetTimeRelative, hidePersonalInfo, now }: MinimalOverviewOptions,
   t: Translate,
 ): { row: MinimalOverviewRow; sortKey: number } {
-  const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
+  const resetsAt = window?.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
   // A passed reset means the reading is from the previous window.
   const isStale = resetsAt <= now;
   const error = provider.quotaRefreshFailed ? null : provider.error;
   const failed = error !== null;
-  const measured = !failed && !isStale && !window.isInformational && !window.isPlaceholder;
+  const reading =
+    failed || isStale || window?.isInformational || window?.isPlaceholder ? null : window;
   const balance = failed ? null : localizeProviderText(provider.balanceText?.trim(), t) || null;
-  const proximity = measured ? resetProximity(resetsAt, now) : "unknown";
+  const proximity = reading ? resetProximity(resetsAt, now) : "unknown";
 
-  const percent = measured ? quotaPercentText(window, showAsUsed) : null;
+  const percent = reading ? quotaPercentText(reading, showAsUsed) : null;
   const estimate = provider.quotaEstimated ? "~" : "";
   const value = balance ?? (percent === null ? NO_VALUE : `${estimate}${percent}`);
   const spokenValue =
@@ -106,7 +108,7 @@ function minimalOverviewRow(
   const name = account ? `${provider.displayName} · ${account}` : provider.displayName;
   const details = failed
     ? [localizeProviderText(hidePersonalInfo ? hideEmailsInText(error) : error, t)]
-    : [spokenValue, measured ? metricResetText(window, resetTimeRelative, now, t) : null];
+    : [spokenValue, reading ? metricResetText(reading, resetTimeRelative, now, t) : null];
 
   return {
     row: {

@@ -1,5 +1,6 @@
 import { buildCodexAccountSurfaceLabels } from "../components/codexAccountDisplay";
 import { buildAccountOrdinals } from "../components/claudeAccountDisplay";
+import { weeklyLane } from "../components/providerGridUtils";
 import type {
   AccountUsageEntryBridge,
   AccountUsageWindowBridge,
@@ -7,6 +8,7 @@ import type {
   CodexAccount,
   CodexAccountUsageSnapshot,
   CodexUsageWindow,
+  MetricPreference,
   ProviderUsageSnapshot,
   RateWindowSnapshot,
 } from "../types/bridge";
@@ -256,6 +258,38 @@ function claudeAccountOverviewSnapshot(
     fetchDurationMs: null,
     wayfinderUsage: null,
   };
+}
+
+/**
+ * The quota a chosen metric means on one account's row, or null when the
+ * account's cached usage doesn't hold it. The backend resolves `selectedMetric`
+ * for the active account only, so account rows resolve it from their own data.
+ */
+export function accountMetricWindow(
+  account: ProviderUsageSnapshot,
+  metric: Exclude<MetricPreference, "automatic">,
+): RateWindowSnapshot | null {
+  switch (metric) {
+    case "session":
+    // A rate, not a quota: like the backend, it keeps the usual lane.
+    case "tokensPerMinute":
+      return account.primary;
+    case "weekly":
+      return weeklyLane(account);
+    case "credits":
+    case "extraUsage": {
+      const { cost } = account;
+      return cost?.limit && cost.limit > 0
+        ? rateWindow((cost.used / cost.limit) * 100, null, cost.resetsAt)
+        : null;
+    }
+    case "average":
+      return account.secondary
+        ? rateWindow((account.primary.usedPercent + account.secondary.usedPercent) / 2, null, null)
+        : null;
+    default:
+      return null;
+  }
 }
 
 function codexRateWindow(window: CodexUsageWindow | null | undefined): RateWindowSnapshot | null {
