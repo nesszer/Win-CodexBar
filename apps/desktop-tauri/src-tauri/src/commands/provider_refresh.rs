@@ -228,10 +228,13 @@ where
     enabled_changed
 }
 
-fn start_provider_refresh(app: &tauri::AppHandle) {
+/// Starts a background refresh, not a forced one: Kiro's offline check and
+/// Bedrock's cost reuse still apply to the providers that did not change. A
+/// changed provider has no freshness stamp left, so it is always fetched.
+pub(super) fn start_provider_refresh(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = crate::commands::do_refresh_providers(&app).await;
+        let _ = crate::commands::do_refresh_providers_if_stale(&app).await;
     });
 }
 
@@ -658,6 +661,39 @@ mod tests {
     }
 
     #[test]
+    fn a_background_refresh_runs_after_a_change_even_when_the_rest_is_fresh() {
+        let ids = [ProviderId::Codex, ProviderId::Claude];
+        let mut state = AppState::new();
+        for id in ids {
+            state.provider_cache.push(snapshot_for(id));
+            record_provider_refresh_result(&mut state, id, true);
+        }
+        let generation = state.provider_refresh_generation;
+        assert_eq!(
+            reserve_provider_refresh(&mut state, false, &ids, generation),
+            ProviderRefreshReservation::Skipped(ProviderRefreshSkipReason::CacheFresh {
+                generation
+            })
+        );
+        let state = std::sync::Mutex::new(state);
+
+        assert!(apply_changed_providers(
+            &state,
+            &[ProviderId::Codex],
+            &ids,
+            |_| {},
+            || {},
+        ));
+
+        let mut state = state.into_inner().unwrap();
+        let generation = state.provider_refresh_generation;
+        assert!(matches!(
+            reserve_provider_refresh(&mut state, false, &ids, generation),
+            ProviderRefreshReservation::Reserved { .. }
+        ));
+    }
+
+    #[test]
     fn three_enabled_provider_changes_share_one_refresh_start() {
         let state = std::sync::Mutex::new(AppState::new());
         let emitted = std::cell::RefCell::new(Vec::new());
@@ -762,7 +798,27 @@ mod tests {
 
     #[test]
     fn fetch_changing_commands_invalidate() {
-        let rows: [(&str, &str, &str); 16] = [
+        let rows: [(&str, &str, &str); 20] = [
+            (
+                include_str!("provider_refresh.rs"),
+                "start_provider_refresh",
+                "do_refresh_providers_if_stale(",
+            ),
+            (
+                include_str!("provider_refresh.rs"),
+                "credentials_changed",
+                "start_provider_refresh(",
+            ),
+            (
+                include_str!("provider_refresh.rs"),
+                "inputs_changed",
+                "start_provider_refresh(",
+            ),
+            (
+                include_str!("settings.rs"),
+                "update_settings",
+                "start_provider_refresh(",
+            ),
             (
                 include_str!("provider_refresh.rs"),
                 "clear_and_notify_changed_inputs",
