@@ -687,6 +687,49 @@ async fn known_settings_are_tried_before_scanning_remaining_page_chunks() {
     assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
 }
 
+/// Longer than any test should wait; a search that blocks on it is a failure.
+const STALL: std::time::Duration = std::time::Duration::from_secs(20);
+
+#[tokio::test]
+async fn a_stalled_settings_chunk_does_not_block_the_page_chunks() {
+    fn chunks(path: &str) -> Option<String> {
+        if path.ends_with("/settings.js") {
+            std::thread::sleep(STALL);
+        }
+        action_at_81(path)
+    }
+    let started = std::time::Instant::now();
+    let run = fetch(Options {
+        chunks,
+        ..Options::new(None, FREE)
+    })
+    .await;
+    assert!(run.result.is_ok());
+    assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
+    assert!(started.elapsed() < STALL);
+}
+
+#[tokio::test]
+async fn stalled_page_chunks_do_not_block_a_slow_settings_chunk() {
+    fn chunks(path: &str) -> Option<String> {
+        if path.ends_with("/settings.js") {
+            std::thread::sleep(SETTINGS_HEAD_START + std::time::Duration::from_secs(1));
+        } else if path.ends_with("/filler6.js") {
+            std::thread::sleep(STALL);
+        }
+        settings_action_with_many_page_chunks(path)
+    }
+    let started = std::time::Instant::now();
+    let run = fetch(Options {
+        chunks,
+        ..Options::new(None, FREE)
+    })
+    .await;
+    assert!(run.result.is_ok());
+    assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
+    assert!(started.elapsed() < STALL);
+}
+
 #[tokio::test]
 async fn a_logged_out_landing_page_reports_an_expired_session_before_discovery() {
     let run = fetch(Options {

@@ -48,6 +48,9 @@ const MAX_SETTINGS_CHUNKS: usize = 32;
 const CHUNK_BATCH: usize = 8;
 const MAX_DISCOVERY_TEXT: usize = 12 * 1024 * 1024;
 const MAX_ACTION_BYTES: usize = 1024 * 1024;
+/// How long the settings chunks are searched alone before the remaining page
+/// chunks are searched alongside them.
+const SETTINGS_HEAD_START: Duration = Duration::from_secs(2);
 
 const SESSION_EXPIRED: &str = "muse.ai session expired. Sign in at muse.ai and refresh.";
 const MISSING_SESSION: &str = "No muse.ai session found. Sign in at muse.ai in the selected browser, or paste a Cookie header in Settings.";
@@ -250,10 +253,10 @@ fn http_failure(status: u16) -> ProviderError {
 
 /// Upstream `discover`: current deploys bundle the action into one of the
 /// page's own chunks (upstream #5735). Earlier ones kept it in the lazy settings
-/// module. As soon as that module is known it is tried promptly, so slow page
-/// chunks cannot consume the fetch deadline before the settings fallback is
-/// reached; if it lacks the action, page-chunk scanning continues. `None`
-/// means the session is signed out.
+/// module. As soon as that module is known it is searched, with a short head
+/// start over the remaining page chunks. After that both searches run together,
+/// so a slow one cannot use up the fetch deadline before the other finds the
+/// action. `None` means the session is signed out.
 async fn discover(site: &Site<'_>, cookie: &str) -> Result<Option<String>, ProviderError> {
     let page = site.page(cookie).await?;
     if page.is_signed_out() {
@@ -265,14 +268,11 @@ async fn discover(site: &Site<'_>, cookie: &str) -> Result<Option<String>, Provi
     let paths = model::chunk_paths(&page.body);
     let paths = &paths[..paths.len().min(MAX_PAGE_CHUNKS)];
     let mut text = String::new();
-    let mut settings_tried = false;
-    for batch in paths.chunks(CHUNK_BATCH) {
+    let mut batches = paths.chunks(CHUNK_BATCH);
+    while let Some(batch) = batches.next() {
         let bodies = site.chunks(batch).await;
         if let Some(id) = bodies.iter().find_map(|body| model::action_id(body)) {
             return Ok(Some(id));
-        }
-        if settings_tried {
-            continue;
         }
         text.push('\n');
         text.push_str(&bodies.join("\n"));
@@ -280,19 +280,50 @@ async fn discover(site: &Site<'_>, cookie: &str) -> Result<Option<String>, Provi
             return Err(model::discovery_failure());
         }
         if let Some(settings) = model::settings_chunk_paths(&text) {
-            settings_tried = true;
-            if let Some(id) = settings_action(site, &settings).await {
-                return Ok(Some(id));
-            }
+            let settings = &settings[..settings.len().min(MAX_SETTINGS_CHUNKS)];
+            return search_settings_and_pages(
+                find_action(site, settings.chunks(CHUNK_BATCH)),
+                find_action(site, batches),
+            )
+            .await
+            .map(Some)
+            .ok_or_else(model::discovery_failure);
         }
     }
     Err(model::discovery_failure())
 }
 
-/// The action ID in the lazy settings module's chunks, if it holds one.
-async fn settings_action(site: &Site<'_>, settings: &[String]) -> Option<String> {
-    let settings = &settings[..settings.len().min(MAX_SETTINGS_CHUNKS)];
-    for batch in settings.chunks(CHUNK_BATCH) {
+/// The first action ID found by either search. The settings search runs alone
+/// for `SETTINGS_HEAD_START`, which spares the page chunks when it succeeds.
+async fn search_settings_and_pages(
+    settings: impl Future<Output = Option<String>>,
+    pages: impl Future<Output = Option<String>>,
+) -> Option<String> {
+    tokio::pin!(settings, pages);
+    if let Ok(found) = tokio::time::timeout(SETTINGS_HEAD_START, &mut settings).await {
+        return match found {
+            Some(id) => Some(id),
+            None => pages.await,
+        };
+    }
+    tokio::select! {
+        found = &mut settings => match found {
+            Some(id) => Some(id),
+            None => pages.await,
+        },
+        found = &mut pages => match found {
+            Some(id) => Some(id),
+            None => settings.await,
+        },
+    }
+}
+
+/// The action ID in the first batch of chunks that holds one.
+async fn find_action<'a>(
+    site: &Site<'_>,
+    batches: impl Iterator<Item = &'a [String]>,
+) -> Option<String> {
+    for batch in batches {
         let bodies = site.chunks(batch).await;
         if let Some(id) = bodies.iter().find_map(|body| model::action_id(body)) {
             return Some(id);
