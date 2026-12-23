@@ -974,6 +974,26 @@ test("apply refuses a member directory holding an untracked file", () => {
   assert.deepEqual(snapshot(root), before);
 });
 
+test("apply refuses a member directory holding an ignored .rs file", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  fs.writeFileSync(path.join(root, ".gitignore"), "extra.rs\nnotes.tmp\n");
+  const dir = path.join(root, "rust/providers/src/providers/s1");
+  fs.writeFileSync(path.join(dir, "notes.tmp"), "scratch\n");
+  fs.writeFileSync(path.join(dir, "extra.rs"), "pub fn extra() {}\n");
+  const before = snapshot(root);
+  const r = run(root, "apply");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /s1\/extra\.rs' is not tracked/);
+  assert.doesNotMatch(r.stderr, /notes\.tmp/);
+  assert.deepEqual(snapshot(root), before);
+
+  // Other ignored files do not block the move.
+  fs.unlinkSync(path.join(dir, "extra.rs"));
+  const ok = run(root, "apply");
+  assert.equal(ok.status, 0, ok.stderr);
+});
+
 test("apply preflights the root Cargo.toml member anchor", () => {
   const root = makeRepo();
   const rootToml = path.join(root, "Cargo.toml");
@@ -1094,6 +1114,15 @@ test("apply is a no-op after cargo fmt formats the group re-exports", () => {
       },
     ),
   );
+  // Comment openers and quotes inside literals do not start a comment.
+  const literals = [
+    '#![doc = "/*"]',
+    '#![doc = r#"" /*"#]',
+    `const Q: (char, char, &str) = ('"', '\\'', "\\" /*");`,
+    "fn id<'a>(s: &'a str) -> &'a str { s }",
+    "",
+  ].join("\n");
+  fs.writeFileSync(modRs, literals + fs.readFileSync(modRs, "utf8"));
   const before = snapshot(root);
   r = run(root, "apply");
   assert.equal(r.status, 0, r.stderr);
@@ -1131,6 +1160,7 @@ test("apply is a no-op after cargo fmt formats the group re-exports", () => {
   );
   assert.match(facade, /codexbar_providers_g02::providers::\{big, newp, s1\};/);
   assert.ok(!/^ /m.test(facade), "no formatted indentation lines remain");
+  assert.ok(facade.startsWith(literals), "literals stay unchanged");
 });
 
 test("apply adds new groups to every CircleCI cache-key group list", () => {

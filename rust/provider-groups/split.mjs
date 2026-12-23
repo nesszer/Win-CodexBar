@@ -234,11 +234,24 @@ function commentEnd(text, i) {
   return text.length;
 }
 
-/** Replace comments with spaces, keeping every other character's index. */
-function blankComments(text) {
+// A Rust raw string, string or character literal. Lifetimes do not match.
+const LITERAL_RE =
+  /[bc]?r(#*)"[\s\S]*?"\1|[bc]?"[^"\\]*(?:\\[\s\S][^"\\]*)*"|b?'(?:\\[^\n][^'\n]*|[^'\\\n])'/uy;
+
+/** End index of the Rust literal starting at `i`, or `i` when none does. */
+function literalEnd(text, i) {
+  LITERAL_RE.lastIndex = i;
+  return LITERAL_RE.test(text) ? LITERAL_RE.lastIndex : i;
+}
+
+/**
+ * Replace comments and literals with spaces, keeping every other character's
+ * index. Literals are skipped whole, so a `/*` inside one opens no comment.
+ */
+function blankNonCode(text) {
   let out = "";
   for (let i = 0; i < text.length; ) {
-    const end = commentEnd(text, i);
+    const end = Math.max(commentEnd(text, i), literalEnd(text, i));
     if (end > i) out += " ".repeat(end - i);
     else out += text[i];
     i = Math.max(end, i + 1);
@@ -1014,14 +1027,14 @@ function addGroupReexports(lines, groups) {
   });
   // Match whole group re-export statements (cargo fmt may wrap them over
   // several lines) and compare their member sets to the wanted ones. Comments
-  // are blanked first, so one inside or after a statement does not hide it.
+  // and literals are blanked first, so neither can hide or fake a statement.
   const stmtRe = new RegExp(
     `^[ \\t]*pub use (${gnames.map(libOf).map(escapeRe).join("|")})::providers::([^;]*);[ \\t]*\\r?(?:\\n|$)`,
     "gm",
   );
   const text = lines.join("\n");
   const found = new Map();
-  const stmts = [...blankComments(text).matchAll(stmtRe)];
+  const stmts = [...blankNonCode(text).matchAll(stmtRe)];
   for (const m of stmts) {
     const lib = m[1];
     if (!found.has(lib)) found.set(lib, new Set());
@@ -1440,6 +1453,14 @@ export function apply(root, { dryRun = false } = {}) {
       .toString()
       .split("\n")
       .filter(Boolean);
+    // Ignored sources are left behind the same way; other ignored files
+    // (build output, OS metadata) may stay.
+    untracked.push(
+      ...git(["ls-files", "--others", "--ignored", "--exclude-standard", "--", mv.src])
+        .toString()
+        .split("\n")
+        .filter((p) => p.endsWith(".rs")),
+    );
     if (untracked.length === 0 && git(["ls-files", "--", mv.src]).length === 0) {
       untracked.push(mv.src);
     }
