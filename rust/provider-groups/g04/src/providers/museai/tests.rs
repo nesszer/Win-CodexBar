@@ -636,7 +636,8 @@ async fn an_action_bundled_into_a_page_chunk_is_found_without_the_settings_modul
         let result = run.result.as_ref().expect("free plan");
         assert_eq!(result.usage.primary.used_percent, 28.0);
         let lines = run.lines();
-        assert!(!lines.contains(&"GET /_next/static/immutable/chunks/settings.js".to_owned()));
+        // Settings is tried promptly once known, then scanning continues.
+        assert!(lines.contains(&"GET /_next/static/immutable/chunks/settings.js".to_owned()));
         assert_eq!(lines.last(), Some(&format!("POST / {ACTION_ID}")));
         assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
         for chunk in run
@@ -647,6 +648,43 @@ async fn an_action_bundled_into_a_page_chunk_is_found_without_the_settings_modul
             assert_eq!(chunk.header("cookie"), None, "{}", chunk.path);
         }
     }
+}
+
+/// App and loader first, then enough filler page chunks for several more
+/// batches; the action lives only in the settings module.
+fn settings_action_with_many_page_chunks(path: &str) -> Option<String> {
+    if path == "/" {
+        let mut page = concat!(
+            r#"<script src="/_next/static/chunks/app.js"></script>"#,
+            r#"<script src="/_next/static/chunks/loader.js"></script>"#
+        )
+        .to_owned();
+        for index in 0..40 {
+            page.push_str(&format!(
+                r#"<script src="/_next/static/chunks/filler{index}.js"></script>"#
+            ));
+        }
+        return Some(page);
+    }
+    upstream_chunks(path)
+}
+
+#[tokio::test]
+async fn known_settings_are_tried_before_scanning_remaining_page_chunks() {
+    let run = fetch(Options {
+        chunks: settings_action_with_many_page_chunks,
+        ..Options::new(None, FREE)
+    })
+    .await;
+    let result = run.result.as_ref().expect("free plan");
+    assert_eq!(result.usage.primary.used_percent, 28.0);
+    let lines = run.lines();
+    assert!(lines.contains(&"GET /_next/static/chunks/settings.js".to_owned()));
+    // The first batch holds app, loader and filler0..=5; nothing past it is
+    // requested, so slow later chunks cannot starve the settings fallback.
+    assert!(!lines.contains(&"GET /_next/static/chunks/filler6.js".to_owned()));
+    assert_eq!(lines.last(), Some(&format!("POST / {ACTION_ID}")));
+    assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
 }
 
 #[tokio::test]

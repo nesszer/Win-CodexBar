@@ -250,8 +250,10 @@ fn http_failure(status: u16) -> ProviderError {
 
 /// Upstream `discover`: current deploys bundle the action into one of the
 /// page's own chunks (upstream #5735). Earlier ones kept it in the lazy settings
-/// module, which is searched only after every page chunk. `None` means the
-/// session is signed out.
+/// module. As soon as that module is known it is tried promptly, so slow page
+/// chunks cannot consume the fetch deadline before the settings fallback is
+/// reached; if it lacks the action, page-chunk scanning continues. `None`
+/// means the session is signed out.
 async fn discover(site: &Site<'_>, cookie: &str) -> Result<Option<String>, ProviderError> {
     let page = site.page(cookie).await?;
     if page.is_signed_out() {
@@ -263,13 +265,13 @@ async fn discover(site: &Site<'_>, cookie: &str) -> Result<Option<String>, Provi
     let paths = model::chunk_paths(&page.body);
     let paths = &paths[..paths.len().min(MAX_PAGE_CHUNKS)];
     let mut text = String::new();
-    let mut settings: Option<Vec<String>> = None;
+    let mut settings_tried = false;
     for batch in paths.chunks(CHUNK_BATCH) {
         let bodies = site.chunks(batch).await;
         if let Some(id) = bodies.iter().find_map(|body| model::action_id(body)) {
             return Ok(Some(id));
         }
-        if settings.is_some() {
+        if settings_tried {
             continue;
         }
         text.push('\n');
@@ -277,17 +279,26 @@ async fn discover(site: &Site<'_>, cookie: &str) -> Result<Option<String>, Provi
         if text.len() > MAX_DISCOVERY_TEXT {
             return Err(model::discovery_failure());
         }
-        settings = model::settings_chunk_paths(&text);
+        if let Some(settings) = model::settings_chunk_paths(&text) {
+            settings_tried = true;
+            if let Some(id) = settings_action(site, &settings).await {
+                return Ok(Some(id));
+            }
+        }
     }
-    let settings = settings.unwrap_or_default();
+    Err(model::discovery_failure())
+}
+
+/// The action ID in the lazy settings module's chunks, if it holds one.
+async fn settings_action(site: &Site<'_>, settings: &[String]) -> Option<String> {
     let settings = &settings[..settings.len().min(MAX_SETTINGS_CHUNKS)];
     for batch in settings.chunks(CHUNK_BATCH) {
         let bodies = site.chunks(batch).await;
         if let Some(id) = bodies.iter().find_map(|body| model::action_id(body)) {
-            return Ok(Some(id));
+            return Some(id);
         }
     }
-    Err(model::discovery_failure())
+    None
 }
 
 struct Reply {
