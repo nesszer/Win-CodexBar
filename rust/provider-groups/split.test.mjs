@@ -7,7 +7,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { scanTree } from "./split.mjs";
+import { groupCrateMembers, scanTree } from "./split.mjs";
 
 const SPLIT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -994,6 +994,34 @@ test("apply refuses a member directory holding an ignored .rs file", () => {
   assert.equal(ok.status, 0, ok.stderr);
 });
 
+test("apply names non-ASCII untracked and ignored .rs files it refuses", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  fs.writeFileSync(path.join(root, ".gitignore"), "ignor\u00e9.*\n");
+  const dir = path.join(root, "rust/providers/src/providers/s1");
+  const ignored = path.join(dir, "ignor\u00e9.rs");
+  const untracked = path.join(dir, "\u65b0.rs");
+  fs.writeFileSync(path.join(dir, "ignor\u00e9.tmp"), "scratch\n");
+  fs.writeFileSync(ignored, "pub fn extra() {}\n");
+  const before = snapshot(root);
+  const r = run(root, "apply");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /s1\/ignor\u00e9\.rs' is not tracked/);
+  assert.doesNotMatch(r.stderr, /\.tmp/);
+  assert.deepEqual(snapshot(root), before);
+
+  fs.unlinkSync(ignored);
+  fs.writeFileSync(untracked, "pub fn extra() {}\n");
+  const r2 = run(root, "apply");
+  assert.equal(r2.status, 1);
+  assert.match(r2.stderr, /s1\/\u65b0\.rs' is not tracked/);
+
+  // A non-ASCII ignored file that is not a source does not block the move.
+  fs.unlinkSync(untracked);
+  const ok = run(root, "apply");
+  assert.equal(ok.status, 0, ok.stderr);
+});
+
 test("apply preflights the root Cargo.toml member anchor", () => {
   const root = makeRepo();
   const rootToml = path.join(root, "Cargo.toml");
@@ -1188,4 +1216,66 @@ test("apply adds new groups to every CircleCI cache-key group list", () => {
   assert.equal(r2.status, 0, r2.stderr);
   assert.match(r2.stdout, /nothing to do/);
   assert.equal(fs.readFileSync(cfg, "utf8"), before);
+});
+
+test("group members are only the direct modules of the providers block", () => {
+  const lib = `//! pub mod providers { pub mod doc; }
+/* pub mod providers {
+    pub mod commented_block;
+} */
+mod other {
+    pub mod providers {
+        pub mod elsewhere;
+    }
+}
+pub mod outside;
+pub mod providers {
+    #![doc = "} pub mod literal;"]
+    pub mod first;
+    // pub mod line_comment;
+    /*
+    pub mod block_comment;
+    /* } */
+    pub mod nested_comment;
+    */
+    pub mod inline {
+        pub mod nested;
+        pub mod deeper {
+            pub mod deepest;
+}
+    }
+    pub mod second; pub mod third;
+    #[cfg(windows)]
+    pub mod last;
+}
+pub mod after;
+`;
+  const want = ["first", "second", "third", "last"];
+  assert.deepEqual(groupCrateMembers(lib), want);
+  assert.deepEqual(groupCrateMembers(lib.replaceAll("\n", "\r\n")), want);
+  assert.deepEqual(groupCrateMembers("pub mod providers;\npub mod a;\n"), []);
+  assert.deepEqual(groupCrateMembers("pub mod providers {}\npub mod a;\n"), []);
+});
+
+test("apply regenerates a group crate that only nests or comments out a member", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  const groups = readJson(root).groups;
+  const [g] = Object.keys(groups).filter((k) => k.startsWith("g")).sort();
+  const [hidden, ...rest] = groups[g];
+  const crate = path.join(root, "rust/provider-groups", g);
+  fs.mkdirSync(path.join(crate, "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(crate, "src/lib.rs"),
+    "pub mod providers {\n" +
+      rest.map((m) => `    pub mod ${m};\n`).join("") +
+      `    /*\n    pub mod ${hidden};\n    */\n` +
+      `    pub mod inline {\n        pub mod ${hidden};\n    }\n}\n`,
+  );
+  fs.writeFileSync(path.join(crate, "Cargo.toml"), "# hand-kept\n");
+  const r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  const lib = fs.readFileSync(path.join(crate, "src/lib.rs"), "utf8");
+  assert.deepEqual(groupCrateMembers(lib), [...groups[g]].sort());
+  assert.doesNotMatch(lib, /inline/);
 });
