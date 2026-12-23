@@ -43,10 +43,10 @@ const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Appl
 const ACTION_BODY: &str = r#"[{"includeAgreement":true}]"#;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Upstream discovery limits.
-const MAX_PAGE_CHUNKS: usize = 96;
+const MAX_PAGE_CHUNKS: usize = 192;
 const MAX_SETTINGS_CHUNKS: usize = 32;
 const CHUNK_BATCH: usize = 8;
-const MAX_DISCOVERY_TEXT: usize = 8 * 1024 * 1024;
+const MAX_DISCOVERY_TEXT: usize = 12 * 1024 * 1024;
 const MAX_ACTION_BYTES: usize = 1024 * 1024;
 
 const SESSION_EXPIRED: &str = "muse.ai session expired. Sign in at muse.ai and refresh.";
@@ -248,8 +248,10 @@ fn http_failure(status: u16) -> ProviderError {
     ProviderError::Other(format!("muse.ai returned HTTP {status}."))
 }
 
-/// Upstream `discover`: the page's chunks lead to the lazy settings module,
-/// whose chunk holds the action ID. `None` means the session is signed out.
+/// Upstream `discover`: current deploys bundle the action into one of the
+/// page's own chunks (upstream #5735). Earlier ones kept it in the lazy settings
+/// module, which is searched only after every page chunk. `None` means the
+/// session is signed out.
 async fn discover(site: &Site<'_>, cookie: &str) -> Result<Option<String>, ProviderError> {
     let page = site.page(cookie).await?;
     if page.is_signed_out() {
@@ -261,27 +263,29 @@ async fn discover(site: &Site<'_>, cookie: &str) -> Result<Option<String>, Provi
     let paths = model::chunk_paths(&page.body);
     let paths = &paths[..paths.len().min(MAX_PAGE_CHUNKS)];
     let mut text = String::new();
+    let mut settings: Option<Vec<String>> = None;
     for batch in paths.chunks(CHUNK_BATCH) {
+        let bodies = site.chunks(batch).await;
+        if let Some(id) = bodies.iter().find_map(|body| model::action_id(body)) {
+            return Ok(Some(id));
+        }
+        if settings.is_some() {
+            continue;
+        }
         text.push('\n');
-        text.push_str(&site.chunks(batch).await.join("\n"));
+        text.push_str(&bodies.join("\n"));
         if text.len() > MAX_DISCOVERY_TEXT {
             return Err(model::discovery_failure());
         }
-        let Some(settings) = model::settings_chunk_paths(&text) else {
-            continue;
-        };
-        let settings = &settings[..settings.len().min(MAX_SETTINGS_CHUNKS)];
-        for batch in settings.chunks(CHUNK_BATCH) {
-            if let Some(id) = site
-                .chunks(batch)
-                .await
-                .iter()
-                .find_map(|body| model::action_id(body))
-            {
-                return Ok(Some(id));
-            }
+        settings = model::settings_chunk_paths(&text);
+    }
+    let settings = settings.unwrap_or_default();
+    let settings = &settings[..settings.len().min(MAX_SETTINGS_CHUNKS)];
+    for batch in settings.chunks(CHUNK_BATCH) {
+        let bodies = site.chunks(batch).await;
+        if let Some(id) = bodies.iter().find_map(|body| model::action_id(body)) {
+            return Ok(Some(id));
         }
-        break;
     }
     Err(model::discovery_failure())
 }
@@ -293,13 +297,15 @@ struct Reply {
 }
 
 impl Reply {
-    /// Upstream `signedOut`: 401, 403 or a redirect to the sign-in host.
+    /// Upstream `signedOut`: 401, 403, a redirect to the sign-in host, or the
+    /// logged-out landing page that muse.ai serves with HTTP 200 (upstream #5276).
     fn is_signed_out(&self) -> bool {
         matches!(self.status, 401 | 403)
             || self
                 .location
                 .as_deref()
                 .is_some_and(|location| location.starts_with(SIGN_IN_REDIRECT))
+            || model::is_logged_out_page(&self.body)
     }
 
     /// Upstream `actionNeedsRediscovery`: a redeployed muse.ai answers a

@@ -58,6 +58,57 @@ fn immutable_chunks(path: &str) -> Option<String> {
     upstream_chunks(&path).map(|body| body.replace(LEGACY, IMMUTABLE))
 }
 
+/// The December 2026 deploy (upstream #5735): 119 page chunks with the action
+/// in page chunk `index`, and a settings module that no longer holds it.
+fn page_chunk_action(path: &str, index: usize) -> Option<String> {
+    let name = |chunk: usize| match chunk {
+        2 => "app".to_owned(),
+        3 => "loader".to_owned(),
+        _ if chunk == index => "action".to_owned(),
+        _ => format!("page{chunk}"),
+    };
+    match path {
+        "/" => Some(
+            (0..119)
+                .map(|chunk| {
+                    format!(
+                        r#"<script src="/_next/static/immutable/chunks/{}.js"></script>"#,
+                        name(chunk)
+                    )
+                })
+                .collect(),
+        ),
+        "/_next/static/immutable/chunks/action.js" => Some(format!(
+            r#"563938,a=>{{var b=a.i(694942);let c=(0,b.createServerReference)("{ACTION_ID}",b.callServer,void 0,b.findSourceMapURL,"fetchSubscriptionAction");a.s(["f",0,c])}},"#
+        )),
+        "/_next/static/immutable/chunks/settings.js" => Some("preloadHatchSettingsData".to_owned()),
+        _ => immutable_chunks(path),
+    }
+}
+
+fn action_at_81(path: &str) -> Option<String> {
+    page_chunk_action(path, 81)
+}
+
+/// Past the former limit of 96 page chunks.
+fn action_at_118(path: &str) -> Option<String> {
+    page_chunk_action(path, 118)
+}
+
+/// The signed-out landing page: HTTP 200 with its own chunks.
+fn logged_out_page(path: &str) -> Option<String> {
+    match path {
+        "/" => Some(
+            concat!(
+                r#"<script src="/_next/static/immutable/chunks/app.js"></script>"#,
+                r#"<script>self.__next_f.push([1,"{\"prelude\":{\"user\":{\"kind\":\"loggedOut\"}}}"])</script>"#
+            )
+            .to_owned(),
+        ),
+        _ => immutable_chunks(path),
+    }
+}
+
 fn at(seconds: i64) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(seconds, 0)
 }
@@ -575,6 +626,45 @@ async fn immutable_chunk_paths_discover_the_subscription_action() {
 }
 
 #[tokio::test]
+async fn an_action_bundled_into_a_page_chunk_is_found_without_the_settings_module() {
+    for chunks in [action_at_81 as fn(&str) -> Option<String>, action_at_118] {
+        let run = fetch(Options {
+            chunks,
+            ..Options::new(None, FREE)
+        })
+        .await;
+        let result = run.result.as_ref().expect("free plan");
+        assert_eq!(result.usage.primary.used_percent, 28.0);
+        let lines = run.lines();
+        assert!(!lines.contains(&"GET /_next/static/immutable/chunks/settings.js".to_owned()));
+        assert_eq!(lines.last(), Some(&format!("POST / {ACTION_ID}")));
+        assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
+        for chunk in run
+            .requests
+            .iter()
+            .filter(|seen| seen.path.starts_with("/_next/"))
+        {
+            assert_eq!(chunk.header("cookie"), None, "{}", chunk.path);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_logged_out_landing_page_reports_an_expired_session_before_discovery() {
+    let run = fetch(Options {
+        chunks: logged_out_page,
+        ..Options::new(None, FREE)
+    })
+    .await;
+    assert_eq!(run.lines(), vec!["GET /".to_owned()]);
+    assert_eq!(run.stored, None);
+    assert_eq!(
+        run.result.expect_err("expired session").to_string(),
+        SESSION_EXPIRED
+    );
+}
+
+#[tokio::test]
 async fn sign_in_redirects_and_forbidden_actions_report_an_expired_session() {
     let provider = MuseAIProvider::new();
     for (page_status, action_status) in [(307, 200), (200, 403)] {
@@ -653,7 +743,7 @@ async fn transient_action_failures_do_not_rediscover_or_discard_the_cached_actio
 
 fn many_page_chunks(path: &str) -> Option<String> {
     (path == "/").then(|| {
-        (0..120)
+        (0..240)
             .map(|index| format!(r#"<script src="/_next/static/chunks/chunk{index}.js"></script>"#))
             .collect()
     })
@@ -676,7 +766,7 @@ async fn discovery_caps_page_chunk_requests() {
         .iter()
         .filter(|seen| seen.path.starts_with("/_next/"))
         .count();
-    assert_eq!(chunk_requests, 96);
+    assert_eq!(chunk_requests, 192);
 }
 
 const DISCOVERY_FAILURE_TEXT: &str = "Could not find a working muse.ai subscription action. muse.ai may have changed. Refresh to retry.";

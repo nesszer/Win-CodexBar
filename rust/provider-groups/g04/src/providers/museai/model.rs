@@ -27,6 +27,9 @@ static SETTINGS_MODULE: LazyLock<Regex> =
     LazyLock::new(|| compile(r"\.A\((\d+)\)\.then\(\(\{[^}]*Settings"));
 static ACTION_ID: LazyLock<Regex> =
     LazyLock::new(|| compile(r#""([0-9a-f]{40,})",[^"]{0,200}"fetchSubscriptionAction""#));
+/// The page state is JSON inside a script string, so its quotes are escaped.
+static LOGGED_OUT: LazyLock<Regex> =
+    LazyLock::new(|| compile(r#""prelude\\*":\{\\*"user\\*":\{\\*"kind\\*":\\*"loggedOut\\*""#));
 static TOKENS_LEFT: LazyLock<Regex> = LazyLock::new(|| compile(r"\(([^()]+ tokens left)\)"));
 
 fn compile(pattern: &str) -> Regex {
@@ -68,8 +71,17 @@ pub(super) fn settings_chunk_paths(text: &str) -> Option<Vec<String>> {
     Some(chunk_paths(files))
 }
 
-/// The `fetchSubscriptionAction` server reference ID in a settings chunk.
+/// Whether the page state says that nobody is signed in.
+pub(super) fn is_logged_out_page(body: &str) -> bool {
+    LOGGED_OUT.is_match(body)
+}
+
+/// The `fetchSubscriptionAction` server reference ID in a page or settings chunk.
 pub(super) fn action_id(body: &str) -> Option<String> {
+    // Most page chunks lack the name; skip the slower pattern for them.
+    if !body.contains("fetchSubscriptionAction") {
+        return None;
+    }
     ACTION_ID
         .captures(body)
         .and_then(|captures| captures.get(1))
