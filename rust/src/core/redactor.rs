@@ -149,13 +149,10 @@ fn quoted_basic_secret_regex() -> &'static Regex {
 fn quoted_value_end(text: &str, quote: u8) -> usize {
     let mut escaped = false;
     for (index, byte) in text.bytes().enumerate() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
         match byte {
-            b'\\' => escaped = true,
             b'\r' | b'\n' => return index,
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
             byte if byte == quote => return index,
             _ => {}
         }
@@ -608,6 +605,13 @@ mod tests {
             assert_eq!(once, expected, "{input}");
             assert_eq!(SecretRedactor::redact(&once), once, "{input}");
         }
+    }
+
+    #[test]
+    fn an_unclosed_quoted_value_ends_at_its_line_even_after_a_backslash() {
+        assert_eq!(quoted_value_end("ab\\\nnext\"", b'"'), 3);
+        assert_eq!(quoted_value_end("ab\\\r\nnext\"", b'"'), 3);
+        assert_eq!(quoted_value_end(r#"a\"b" rest"#, b'"'), 4);
     }
 
     /// Bug #1285: secret shapes the rules used to leave in clear.
