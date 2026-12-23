@@ -817,6 +817,7 @@ OverviewLayoutLabel = Diseño de Overview
 OverviewLayoutHelper = Elige cuánta información muestra Overview.
 OverviewLayoutDetailed = Detallado
 OverviewLayoutCompact = Compacto
+OverviewLayoutMinimal = Mínimo
 EnableAnimationsLabel = Habilitar animaciones
 EnableAnimationsHelper = Transiciones suaves y barras de progreso animadas.
 UpdateChannelStableOption = Estable

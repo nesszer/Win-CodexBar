@@ -34,7 +34,7 @@ describe("settings wire guards", () => {
 
 describe("toSettingsSnapshot", () => {
   it("keeps a known snapshot unchanged", () => {
-    const settings = makeSettings({ theme: "dark", providerMetrics: { codex: "extra:spark" } });
+    const settings = makeSettings({ theme: "dark", overviewLayout: "minimal", providerMetrics: { codex: "extra:spark" } });
     expect(toSettingsSnapshot(settings)).toEqual(settings);
   });
 

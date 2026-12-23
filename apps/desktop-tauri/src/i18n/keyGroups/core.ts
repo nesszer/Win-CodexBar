@@ -975,6 +975,7 @@ export const CORE_LOCALE_KEYS = [
   "OverviewLayoutHelper",
   "OverviewLayoutDetailed",
   "OverviewLayoutCompact",
+  "OverviewLayoutMinimal",
   "ShowAllTokenAccountsLabel",
   "ShowAllTokenAccountsHelper",
   "EnableAnimationsLabel",

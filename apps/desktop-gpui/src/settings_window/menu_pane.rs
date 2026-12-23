@@ -235,6 +235,7 @@ impl SettingsView {
             vec![
                 ("detailed".to_string(), t(K::OverviewLayoutDetailed)),
                 ("compact".to_string(), t(K::OverviewLayoutCompact)),
+                ("minimal".to_string(), t(K::OverviewLayoutMinimal)),
             ],
             &s.overview_layout,
             |this, v, cx| this.update(cx, |st| st.overview_layout = v.to_string()),

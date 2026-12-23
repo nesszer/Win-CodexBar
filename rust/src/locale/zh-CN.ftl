@@ -743,6 +743,7 @@ OverviewLayoutLabel = 概览布局
 OverviewLayoutHelper = 选择概览显示的信息量。
 OverviewLayoutDetailed = 详细
 OverviewLayoutCompact = 紧凑
+OverviewLayoutMinimal = 最简
 EnableAnimationsLabel = 启用动画
 EnableAnimationsHelper = 平滑过渡与动画进度条。
 UpdateChannelStableOption = 稳定版

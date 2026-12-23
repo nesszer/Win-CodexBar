@@ -1010,6 +1010,7 @@ pub fn normalize_overview_layout(value: &str) -> String {
     match value.trim().to_ascii_lowercase().as_str() {
         "compact" => "compact".to_string(),
         "detailed" => "detailed".to_string(),
+        "minimal" => "minimal".to_string(),
         _ => default_overview_layout(),
     }
 }

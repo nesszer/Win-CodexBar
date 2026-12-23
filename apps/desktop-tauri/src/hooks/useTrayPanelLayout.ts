@@ -17,6 +17,7 @@ import { EVENTS } from "../types/generated/bridgeNames";
 
 const TRAY_MAX_MEASURE_HEIGHT = 920;
 const TRAY_OVERVIEW_MIN_HEIGHT = 200;
+const TRAY_MINIMAL_OVERVIEW_MIN_HEIGHT = 80;
 const TRAY_DETAIL_MIN_HEIGHT = 420;
 const TRAY_DENSE_OVERVIEW_HEIGHT = 776;
 const TRAY_HEIGHT_SLACK = 1;
@@ -24,6 +25,8 @@ const TRAY_HEIGHT_SLACK = 1;
 export interface TrayPanelLayoutOptions {
   canMeasure: boolean;
   denseOverview: boolean;
+  /** The one-line-per-provider Overview, which fits below the usual minimum height. */
+  minimalOverview?: boolean;
   detailMode: boolean;
   layoutKey: string;
   zoom?: number;
@@ -45,6 +48,7 @@ export interface TrayPanelLayout {
 export function useTrayPanelLayout({
   canMeasure,
   denseOverview,
+  minimalOverview = false,
   detailMode,
   layoutKey,
   zoom = 1,
@@ -160,7 +164,9 @@ export function useTrayPanelLayout({
       ? TRAY_DETAIL_MIN_HEIGHT
       : denseOverview
         ? TRAY_DENSE_OVERVIEW_HEIGHT
-        : TRAY_OVERVIEW_MIN_HEIGHT;
+        : minimalOverview
+          ? TRAY_MINIMAL_OVERVIEW_MIN_HEIGHT
+          : TRAY_OVERVIEW_MIN_HEIGHT;
     const requestedWidth = Math.round(baseWidth * zoom);
 
     const resize = async () => {
@@ -367,7 +373,7 @@ export function useTrayPanelLayout({
       window.clearTimeout(timer);
       resizeRunRef.current += 1;
     };
-  }, [canMeasure, denseOverview, detailMode, layoutRevision, nativeScaleRevision, applySize, zoom, baseWidth, keepHeight]);
+  }, [canMeasure, denseOverview, minimalOverview, detailMode, layoutRevision, nativeScaleRevision, applySize, zoom, baseWidth, keepHeight]);
 
   return { layoutReady, requestLayout };
 }

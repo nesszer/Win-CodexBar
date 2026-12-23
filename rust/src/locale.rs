@@ -1298,6 +1298,7 @@ locale_keys! {
     OverviewLayoutHelper,
     OverviewLayoutDetailed,
     OverviewLayoutCompact,
+    OverviewLayoutMinimal,
     ShowAllTokenAccountsLabel,
     ShowAllTokenAccountsHelper,
     EnableAnimationsLabel,

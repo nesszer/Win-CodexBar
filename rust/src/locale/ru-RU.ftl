@@ -789,6 +789,7 @@ OverviewLayoutLabel = Компоновка обзора
 OverviewLayoutHelper = Выберите объём информации, отображаемой в обзоре.
 OverviewLayoutDetailed = Подробно
 OverviewLayoutCompact = Компактно
+OverviewLayoutMinimal = Минимально
 EnableAnimationsLabel = Включить анимацию
 EnableAnimationsHelper = Плавные переходы и анимированные индикаторы выполнения.
 UpdateChannelStableOption = Стабильный

@@ -787,6 +787,7 @@ OverviewLayoutLabel = Overview layout
 OverviewLayoutHelper = Choose how much information Overview shows.
 OverviewLayoutDetailed = Detailed
 OverviewLayoutCompact = Compact
+OverviewLayoutMinimal = Minimal
 ShowAllTokenAccountsLabel = Show all token accounts
 ShowAllTokenAccountsHelper = List all token accounts in provider menus instead of collapsing them.
 EnableAnimationsLabel = Enable animations

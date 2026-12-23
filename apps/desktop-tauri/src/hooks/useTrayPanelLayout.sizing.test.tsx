@@ -450,6 +450,22 @@ describe("useTrayPanelLayout sizing", () => {
     expect(lastResize()).toEqual({ width: 465, height: 600 });
   });
 
+  it("fits the minimal Overview below the usual minimum height", async () => {
+    setScrollHeight(130);
+    const { result, rerender } = renderHook(useTrayPanelLayout, {
+      initialProps: hookProps({ detailMode: false, minimalOverview: true }),
+    });
+    await waitFor(() => expect(result.current.layoutReady).toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(surface.style.maxHeight).toBe("131px"), { timeout: 3000 });
+    expect(lastResize()).toEqual({ width: 310, height: 131 });
+
+    // Another layout brings the usual minimum back without a new layout request.
+    rerender(hookProps({ detailMode: false }));
+    await waitFor(() => expect(lastResize()).toEqual({ width: 310, height: 200 }), {
+      timeout: 3000,
+    });
+  });
+
   it("caps the height in logical px on a scaled monitor", async () => {
     tauriMocks.getWorkAreaRect.mockResolvedValue({ x: 0, y: 0, width: 1920, height: 1080 });
     setScrollHeight(1_200);

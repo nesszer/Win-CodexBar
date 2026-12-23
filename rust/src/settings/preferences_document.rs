@@ -117,7 +117,9 @@ const ALLOWED_PREFERENCES: &[(&str, Validator)] = &[
     ("tray_icon_mode", typed::<super::TrayIconMode>),
     ("switcher_shows_icons", typed::<bool>),
     ("providers_sorted_alphabetically", typed::<bool>),
-    ("overview_layout", |v| one_of(v, &["compact", "detailed"])),
+    ("overview_layout", |v| {
+        one_of(v, &["compact", "detailed", "minimal"])
+    }),
     ("menu_bar_display_mode", |v| {
         one_of(v, &["minimal", "compact", "detailed"])
     }),

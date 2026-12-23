@@ -166,12 +166,14 @@ fn overview_layout_defaults_to_detailed_and_round_trips() {
     let defaulted = defaulted();
     assert_eq!(defaulted.overview_layout, "detailed");
 
-    let compact = Settings {
-        overview_layout: "compact".to_string(),
-        ..Settings::default()
-    };
-    let (_, loaded) = round_trip(&compact);
-    assert_eq!(loaded.overview_layout, "compact");
+    for layout in ["compact", "minimal"] {
+        let settings = Settings {
+            overview_layout: layout.to_string(),
+            ..Settings::default()
+        };
+        let (_, loaded) = round_trip(&settings);
+        assert_eq!(loaded.overview_layout, layout);
+    }
 
     let unknown: Settings =
         serde_json::from_str(r#"{ "enabled_providers": [], "overview_layout": "unsupported" }"#)

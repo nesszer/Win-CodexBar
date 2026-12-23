@@ -82,6 +82,8 @@ export const PROOF_SCENARIO_NAMES = [
   "workbuddy-manual-cookies",
   "mimo-token-plan-key",
   "claude-enterprise-compact",
+  "overview-minimal",
+  "overview-minimal-clock",
   "workbuddy-reward-credits",
   "pi-icon",
   "siliconflow-balance",
@@ -2059,6 +2061,43 @@ function agentSessionsHostsScenario(now: Date): ProofScenario {
 }
 
 /**
+ * Minimal Overview with weekly resets on each side of the 24 h and 48 h marks,
+ * and Cursor failing with an error that names an account. The clock variant
+ * shows reset times instead of countdowns.
+ */
+function overviewMinimalScenario(
+  now: Date,
+  name: "overview-minimal" | "overview-minimal-clock",
+): ProofScenario {
+  const base = defaultScenario(now);
+  const weekly: Record<string, [usedPercent: number, resetsInHours: number]> = {
+    codex: [15, 5 * 24 + 2],
+    claude: [20, 14],
+    gemini: [48, 36],
+  };
+  return {
+    ...base,
+    name,
+    settings: {
+      ...base.settings,
+      enabledProviders: ["codex", "claude", "cursor", "gemini"],
+      overviewLayout: "minimal",
+      showAsUsed: false,
+      resetTimeRelative: name === "overview-minimal",
+      hidePersonalInfo: true,
+    },
+    providers: base.providers
+      .filter((snapshot) => snapshot.providerId !== "copilot")
+      .map((snapshot) => {
+        const reading = weekly[snapshot.providerId];
+        return reading
+          ? { ...snapshot, secondary: rateWindow(now, reading[0], 7 * DAY_MINUTES, reading[1] * 60) }
+          : { ...snapshot, error: "Sign in again as cursor.user@example.com" };
+      }),
+  };
+}
+
+/**
  * Compact Overview with a Claude Enterprise seat that reports uncapped monthly
  * Extra usage and no quota window, only the session placeholder (upstream
  * #4332). The card draws in full: Limit Reset Credits, the plan date and the
@@ -2205,6 +2244,8 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
   "mimo-token-plan-key": mimoTokenPlanKeyScenario,
   "claude-enterprise-compact": claudeEnterpriseCompactScenario,
+  "overview-minimal": (now) => overviewMinimalScenario(now, "overview-minimal"),
+  "overview-minimal-clock": (now) => overviewMinimalScenario(now, "overview-minimal-clock"),
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,
   "siliconflow-balance": siliconflowBalanceScenario,

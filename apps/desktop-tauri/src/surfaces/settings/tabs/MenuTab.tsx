@@ -222,6 +222,7 @@ export default function MenuTab({ settings, set, saving }: TabProps) {
             options={[
               { value: "detailed", label: t("OverviewLayoutDetailed") },
               { value: "compact", label: t("OverviewLayoutCompact") },
+              { value: "minimal", label: t("OverviewLayoutMinimal") },
             ]}
             onChange={(v) => set({ overviewLayout: v as OverviewLayout })}
           />
