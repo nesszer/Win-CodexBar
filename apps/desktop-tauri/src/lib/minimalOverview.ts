@@ -52,11 +52,15 @@ export function resetProximity(resetsAt: number, now: number): ResetProximity {
  * account has no reading for the chosen metric.
  */
 export function minimalOverviewWindow(
-  { provider, accountId }: OverviewEntry,
+  entry: OverviewEntry,
   metric: MetricPreference,
 ): RateWindowSnapshot | null {
-  if (metric !== "automatic") {
-    return accountId === null ? provider.selectedMetric : accountMetricWindow(provider, metric);
+  const { provider } = entry;
+  if (entry.accountId === null) {
+    if (metric !== "automatic") return provider.selectedMetric;
+  } else if (metric !== "automatic" && metric !== "tokensPerMinute") {
+    // Tokens per minute is a rate, not a quota, so it keeps the Automatic one.
+    return accountMetricWindow(entry, metric);
   }
   const weekly = weeklyLane(provider);
   return weekly && !weekly.isInformational ? weekly : provider.selectedMetric;

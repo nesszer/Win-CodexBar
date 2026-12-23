@@ -197,6 +197,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
           key: provider.providerId,
           provider,
           accountId: null,
+          accountSession: null,
         }));
 
   const stayAwakeStatus = stayAwakeHeld ? (

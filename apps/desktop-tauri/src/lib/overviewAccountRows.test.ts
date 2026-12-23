@@ -7,6 +7,7 @@ import type {
   CodexAccountUsageSnapshot,
 } from "../types/bridge";
 import {
+  accountMetricWindow,
   expandOverviewAccountRows,
   type ClaudeTokenOverviewAccounts,
   type CodexOverviewAccounts,
@@ -416,5 +417,43 @@ describe("expandOverviewAccountRows for claude-swap and tcr pools", () => {
     ]);
     const keys = entries.map((e) => e.key);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe("the session quota of an account row", () => {
+  const week = { usedPercent: 41, windowMinutes: 10_080 };
+  const unused = { usedPercent: 0, windowMinutes: 300 };
+
+  it("is missing when a Codex account reported only its weekly window", () => {
+    const codex = codexState({ snapshots: { "acc-work": usage({ primaryWindow: null }) } });
+    const [row] = expandOverviewAccountRows([activeCodex], codex, OPTIONS);
+    expect(row.provider.primary.usedPercent).toBe(10);
+    expect(accountMetricWindow(row, "session")).toBeNull();
+    expect(accountMetricWindow(row, "weekly")?.usedPercent).toBe(10);
+  });
+
+  it("tells a missing Claude session apart from an unused one", () => {
+    const updatedAt = "2026-05-24T00:00:00Z";
+    const claudeTokens = claudeState({
+      usage: {
+        "tok-work": { primary: null, secondary: week, updatedAt },
+        "tok-personal": { primary: unused, secondary: week, updatedAt },
+      },
+    });
+    const rows = expandOverviewAccountRows([activeClaude], null, OPTIONS, claudeTokens);
+    expect(rows.map((row) => accountMetricWindow(row, "session")?.usedPercent)).toEqual([
+      undefined,
+      0,
+    ]);
+  });
+
+  it("is missing for a claude-swap account with only weekly usage", () => {
+    const updatedAt = "2026-05-24T00:00:00Z";
+    const pool = swapState({
+      usage: { "claude-swap:1": { primary: null, secondary: week, updatedAt } },
+    });
+    const [row] = expandOverviewAccountRows([activeClaude], null, OPTIONS, null, pool);
+    expect(accountMetricWindow(row, "session")).toBeNull();
+    expect(accountMetricWindow(row, "weekly")?.usedPercent).toBe(41);
   });
 });

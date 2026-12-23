@@ -39,6 +39,12 @@ export interface OverviewEntry {
   provider: ProviderUsageSnapshot;
   /** The account a row belongs to; null for an ordinary provider card. */
   accountId: string | null;
+  /**
+   * The account's own session window, or null when it reported none. The card
+   * model can't say so: `primary` then holds another lane or an empty window.
+   * Always null for an ordinary provider card.
+   */
+  accountSession: RateWindowSnapshot | null;
 }
 
 export interface OverviewRowOptions {
@@ -74,6 +80,7 @@ export function expandOverviewAccountRows(
     key: provider.providerId,
     provider,
     accountId: null,
+    accountSession: null,
   });
   return providers.flatMap((provider): OverviewEntry[] => {
     if (provider.providerId === CODEX_PROVIDER_ID && codex && codex.accounts.length > 1) {
@@ -112,6 +119,7 @@ function codexAccountRows(
       options.unavailableText,
     ),
     accountId: account.id,
+    accountSession: codexRateWindow(codex.snapshots[account.id]?.primaryWindow),
   }));
 }
 
@@ -137,6 +145,7 @@ function claudeTokenAccountRows(
         options.unavailableText,
       ),
       accountId: account.id,
+      accountSession: claudeRateWindow(claude.usage[account.id]?.primary),
     };
   });
 }
@@ -163,6 +172,7 @@ function claudeSwapAccountRows(
         options.unavailableText,
       ),
       accountId: account.id,
+      accountSession: claudeRateWindow(swap.usage[account.id]?.primary),
     };
   });
 }
@@ -266,26 +276,24 @@ function claudeAccountOverviewSnapshot(
  * for the active account only, so account rows resolve it from their own data.
  */
 export function accountMetricWindow(
-  account: ProviderUsageSnapshot,
-  metric: Exclude<MetricPreference, "automatic">,
+  { provider, accountSession }: OverviewEntry,
+  metric: MetricPreference,
 ): RateWindowSnapshot | null {
   switch (metric) {
     case "session":
-    // A rate, not a quota: like the backend, it keeps the usual lane.
-    case "tokensPerMinute":
-      return account.primary;
+      return accountSession;
     case "weekly":
-      return weeklyLane(account);
+      return weeklyLane(provider);
     case "credits":
     case "extraUsage": {
-      const { cost } = account;
+      const { cost } = provider;
       return cost?.limit && cost.limit > 0
         ? rateWindow((cost.used / cost.limit) * 100, null, cost.resetsAt)
         : null;
     }
     case "average":
-      return account.secondary
-        ? rateWindow((account.primary.usedPercent + account.secondary.usedPercent) / 2, null, null)
+      return accountSession && provider.secondary
+        ? rateWindow((accountSession.usedPercent + provider.secondary.usedPercent) / 2, null, null)
         : null;
     default:
       return null;

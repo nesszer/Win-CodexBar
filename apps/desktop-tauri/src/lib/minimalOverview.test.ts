@@ -46,10 +46,12 @@ function entry(
   overrides: Partial<ProviderUsageSnapshot> = {},
   accountId: string | null = null,
 ): OverviewEntry {
+  const provider = makeUsageSnapshot(id, overrides);
   return {
     key: accountId === null ? id : `${id}/${accountId}`,
-    provider: makeUsageSnapshot(id, overrides),
+    provider,
     accountId,
+    accountSession: accountId === null ? null : provider.primary,
   };
 }
 
@@ -112,6 +114,14 @@ describe("minimalOverviewWindow", () => {
     expect(minimalOverviewWindow(row, "weekly")).toBe(week);
     expect(minimalOverviewWindow(row, "session")).toBe(session);
     expect(minimalOverviewWindow(row, "average")?.usedPercent).toBe(50);
+    expect(minimalOverviewWindow(row, "tokensPerMinute")).toBe(week);
+  });
+
+  it("shows no session or average for an account that reported no session", () => {
+    const row = { ...entry("codex", lanes, "work"), accountSession: null };
+    expect(minimalOverviewWindow(row, "session")).toBeNull();
+    expect(minimalOverviewWindow(row, "average")).toBeNull();
+    expect(minimalOverviewWindow(row, "automatic")).toBe(week);
   });
 
   it.each(["model", "tertiary", "credits", "extraUsage", "monthlyPlan", "extra:spark"] as const)(
