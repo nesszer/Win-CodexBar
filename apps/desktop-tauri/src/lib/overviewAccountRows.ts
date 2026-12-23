@@ -291,10 +291,6 @@ export function accountMetricWindow(
         ? rateWindow((cost.used / cost.limit) * 100, null, cost.resetsAt)
         : null;
     }
-    case "average":
-      return accountSession && provider.secondary
-        ? rateWindow((accountSession.usedPercent + provider.secondary.usedPercent) / 2, null, null)
-        : null;
     default:
       return null;
   }

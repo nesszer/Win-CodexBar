@@ -113,18 +113,24 @@ describe("minimalOverviewWindow", () => {
     expect(minimalOverviewWindow(row, "automatic")).toBe(week);
     expect(minimalOverviewWindow(row, "weekly")).toBe(week);
     expect(minimalOverviewWindow(row, "session")).toBe(session);
-    expect(minimalOverviewWindow(row, "average")?.usedPercent).toBe(50);
     expect(minimalOverviewWindow(row, "tokensPerMinute")).toBe(week);
   });
 
-  it("shows no session or average for an account that reported no session", () => {
+  it("shows no session for an account that reported none", () => {
     const row = { ...entry("codex", lanes, "work"), accountSession: null };
     expect(minimalOverviewWindow(row, "session")).toBeNull();
-    expect(minimalOverviewWindow(row, "average")).toBeNull();
     expect(minimalOverviewWindow(row, "automatic")).toBe(week);
   });
 
-  it.each(["model", "tertiary", "credits", "extraUsage", "monthlyPlan", "extra:spark"] as const)(
+  it.each([
+    "model",
+    "tertiary",
+    "credits",
+    "extraUsage",
+    "monthlyPlan",
+    "average",
+    "extra:spark",
+  ] as const)(
     "never swaps in another quota when an account has no %s reading",
     (metric) => {
       expect(minimalOverviewWindow(entry("codex", lanes, "work"), metric)).toBeNull();

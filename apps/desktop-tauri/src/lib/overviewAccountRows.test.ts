@@ -447,13 +447,17 @@ describe("the session quota of an account row", () => {
     ]);
   });
 
-  it("is missing for a claude-swap account with only weekly usage", () => {
+  it("tells a missing claude-swap session apart from an unused one", () => {
     const updatedAt = "2026-05-24T00:00:00Z";
     const pool = swapState({
-      usage: { "claude-swap:1": { primary: null, secondary: week, updatedAt } },
+      usage: {
+        "claude-swap:1": { primary: null, secondary: week, updatedAt },
+        "claude-swap:2": { primary: unused, secondary: week, updatedAt },
+      },
     });
-    const [row] = expandOverviewAccountRows([activeClaude], null, OPTIONS, null, pool);
-    expect(accountMetricWindow(row, "session")).toBeNull();
-    expect(accountMetricWindow(row, "weekly")?.usedPercent).toBe(41);
+    const [weeklyOnly, idle] = expandOverviewAccountRows([activeClaude], null, OPTIONS, null, pool);
+    expect(accountMetricWindow(weeklyOnly, "session")).toBeNull();
+    expect(accountMetricWindow(weeklyOnly, "weekly")?.usedPercent).toBe(41);
+    expect(accountMetricWindow(idle, "session")?.usedPercent).toBe(0);
   });
 });
