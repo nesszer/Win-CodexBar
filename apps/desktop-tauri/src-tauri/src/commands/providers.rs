@@ -324,7 +324,7 @@ async fn do_refresh_providers_with_policy(
                 &inputs.settings,
                 &inputs.token_accounts,
             );
-            cli_usage_cache::publish(&state, inputs.settings.share_usage_with_cli);
+            cli_usage_cache::publish(&state);
             tray
         },
         || events::emit_refresh_complete(app, enabled_count, error_count),
@@ -598,6 +598,9 @@ async fn refresh_provider(
                     Utc::now(),
                 );
             }
+            // Emit while still holding the state lock so an old result can never
+            // be delivered after the pending card of a newer credential change.
+            events::emit_provider_updated(&app, &snapshot);
             Some(snapshot)
         }
     } else {
@@ -607,25 +610,24 @@ async fn refresh_provider(
         persist(&cache);
     }
 
-    if let Some(snapshot) = published {
-        events::emit_provider_updated(&app, &snapshot);
-        if fresh_snapshot {
-            dispatch_usage_updated_hook(
-                hooks_enabled,
-                id,
-                &snapshot,
-                account_identity.as_deref(),
-                token_account_id,
-            );
-            crate::auto_resume::observe_fresh_snapshot(
-                &app,
-                id,
-                &snapshot,
-                token_account_id,
-                account_identity.as_deref(),
-            )
-            .await;
-        }
+    if let Some(snapshot) = published
+        && fresh_snapshot
+    {
+        dispatch_usage_updated_hook(
+            hooks_enabled,
+            id,
+            &snapshot,
+            account_identity.as_deref(),
+            token_account_id,
+        );
+        crate::auto_resume::observe_fresh_snapshot(
+            &app,
+            id,
+            &snapshot,
+            token_account_id,
+            account_identity.as_deref(),
+        )
+        .await;
     }
 }
 

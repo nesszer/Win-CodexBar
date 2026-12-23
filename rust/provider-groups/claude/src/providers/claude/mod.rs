@@ -398,6 +398,15 @@ impl Provider for ClaudeProvider {
         ProviderId::Claude
     }
 
+    fn extra_fetch_inputs(&self, settings: &crate::settings::Settings) -> Vec<String> {
+        vec![
+            settings
+                .claude_allow_reading_claude_code_credentials
+                .to_string(),
+            settings.claude_desktop_cookies_enabled().to_string(),
+        ]
+    }
+
     fn retains_last_good_on_transport_failure(&self) -> bool {
         true
     }

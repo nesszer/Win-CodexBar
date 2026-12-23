@@ -127,9 +127,12 @@ pub fn import_browser_cookies(
 
     // Persist as manual cookie.
     let mut manual = ManualCookies::load();
-    manual.set(pid.cli_name(), &cookie_header);
+    let changed =
+        super::credentials::store_manual_cookie(&mut manual, pid.cli_name(), &cookie_header);
     manual.save().map_err(|e| e.to_string())?;
-    super::provider_refresh::credentials_changed(&app, pid);
+    if changed {
+        super::provider_refresh::credentials_changed(&app, pid);
+    }
 
     Ok(get_manual_cookies())
 }

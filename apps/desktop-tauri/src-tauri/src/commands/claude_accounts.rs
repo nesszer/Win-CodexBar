@@ -149,14 +149,13 @@ fn grace_outcome(
 async fn refresh_after_claude_change(
     app: tauri::AppHandle,
 ) -> Result<claude_reconciliation::ClaudeReconciliationSnapshot, String> {
-    let (usage_pending, reconciliation, reconciliation_pending) = {
+    let (reconciliation, reconciliation_pending) = {
         let state = app.state::<Mutex<AppState>>();
         let mut state = state.lock().map_err(|e| e.to_string())?;
         let usage_pending = invalidate_account_usage(&mut state, ProviderId::Claude);
-        let (token, snapshot) = state.claude_reconciliation.begin();
-        (usage_pending, token, snapshot)
+        crate::events::emit_provider_updated(&app, &usage_pending);
+        state.claude_reconciliation.begin()
     };
-    crate::events::emit_provider_updated(&app, &usage_pending);
     claude_reconciliation::emit(&app, &reconciliation_pending);
     let refresh_app = app.clone();
     let mut ambient = tauri::async_runtime::spawn(async move {
@@ -422,18 +421,47 @@ pub fn claude_account_cancel_login() {
     accounts::cancel_login();
 }
 
+/// Compare the standalone usage credentials the saved Claude account fetches
+/// with across `apply`. Returns `false` while Claude Code's own login is read
+/// (the saved account is not fetched). A snapshot that fails before or after
+/// `apply` counts as changed, so a read failure never blocks the change or
+/// fails the command after it happened.
+fn standalone_credentials_changed(
+    manager: &AccountManager,
+    apply: impl FnOnce() -> Result<(), String>,
+) -> Result<bool, String> {
+    if codexbar::settings::Settings::load().claude_allow_reading_claude_code_credentials {
+        apply()?;
+        return Ok(false);
+    }
+    let before = manager.standalone_usage_credentials_snapshot();
+    if let Err(error) = &before {
+        tracing::warn!("Claude standalone credentials snapshot before change failed: {error}");
+    }
+    apply()?;
+    let after = manager.standalone_usage_credentials_snapshot();
+    if let Err(error) = &after {
+        tracing::warn!("Claude standalone credentials snapshot after change failed: {error}");
+    }
+    Ok(match (before, after) {
+        (Ok(before), Ok(after)) => before != after,
+        _ => true,
+    })
+}
+
 #[tauri::command]
 pub async fn claude_account_save_current(app: tauri::AppHandle) -> Result<(), String> {
     let _mutation = MUTATION
         .try_lock()
         .map_err(|_| "A Claude account operation is already in progress.")?;
     let _credentials = accounts::CREDENTIAL_OPERATION.lock().await;
-    AccountManager::new()
-        .and_then(|m| m.save_current())
-        .map_err(|e| e.to_string())?;
-    crate::auto_resume::clear(&app, ProviderId::Claude);
-    // The saved account is fetched only while reading Claude Code's login is off.
-    if !codexbar::settings::Settings::load().claude_allow_reading_claude_code_credentials {
+    let manager = AccountManager::new().map_err(|e| e.to_string())?;
+    let credentials_changed = standalone_credentials_changed(&manager, || {
+        manager.save_current().map_err(|e| e.to_string())?;
+        crate::auto_resume::clear(&app, ProviderId::Claude);
+        Ok(())
+    })?;
+    if credentials_changed {
         super::provider_refresh::credentials_changed(&app, ProviderId::Claude);
     }
     changed(&app);
@@ -446,13 +474,14 @@ pub async fn claude_account_remove(app: tauri::AppHandle, id: String) -> Result<
         .try_lock()
         .map_err(|_| "A Claude account operation is already in progress.")?;
     let _credentials = accounts::CREDENTIAL_OPERATION.lock().await;
-    AccountManager::new()
-        .and_then(|m| m.remove(&id))
-        .map_err(|e| e.to_string())?;
-    super::forget_managed_account(&app, &id);
-    crate::auto_resume::clear(&app, ProviderId::Claude);
-    // The saved account is fetched only while reading Claude Code's login is off.
-    if !codexbar::settings::Settings::load().claude_allow_reading_claude_code_credentials {
+    let manager = AccountManager::new().map_err(|e| e.to_string())?;
+    let credentials_changed = standalone_credentials_changed(&manager, || {
+        manager.remove(&id).map_err(|e| e.to_string())?;
+        super::forget_managed_account(&app, &id);
+        crate::auto_resume::clear(&app, ProviderId::Claude);
+        Ok(())
+    })?;
+    if credentials_changed {
         super::provider_refresh::credentials_changed(&app, ProviderId::Claude);
     }
     changed(&app);

@@ -99,6 +99,18 @@ pub struct AccountManager {
     config_file: PathBuf,
 }
 
+/// Opaque, comparable snapshot of the standalone saved credentials. The shell
+/// can tell whether what the next fetch sends changed without receiving the
+/// credential values; `Debug` prints no fields.
+#[derive(Clone, PartialEq)]
+pub struct StandaloneUsageCredentialsSnapshot(Option<(String, Value)>);
+
+impl std::fmt::Debug for StandaloneUsageCredentialsSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StandaloneUsageCredentialsSnapshot")
+    }
+}
+
 pub fn config_dir() -> io::Result<PathBuf> {
     if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
         let path = PathBuf::from(dir);
@@ -243,6 +255,15 @@ impl AccountManager {
             return Ok(None);
         }
         Ok(Some((id, account.oauth)))
+    }
+
+    /// Comparable, redacted snapshot of `standalone_usage_credentials`.
+    pub fn standalone_usage_credentials_snapshot(
+        &self,
+    ) -> io::Result<StandaloneUsageCredentialsSnapshot> {
+        Ok(StandaloneUsageCredentialsSnapshot(
+            self.standalone_usage_credentials()?,
+        ))
     }
 
     /// Display fields (never credentials) of one saved account.
@@ -917,6 +938,36 @@ mod tests {
         // A saved account that is the only one left but is shared is not offered.
         manager.remove("a:one").unwrap();
         assert!(manager.standalone_usage_credentials().unwrap().is_none());
+    }
+
+    #[test]
+    fn standalone_credentials_snapshot_detects_only_changes_to_what_is_fetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        manager
+            .import(login("a", "one", "standalone-secret"))
+            .unwrap();
+        let before = manager.standalone_usage_credentials_snapshot().unwrap();
+        assert!(!format!("{before:?}").contains("standalone-secret"));
+
+        // Saving a different shared Claude Code login leaves the standalone
+        // account as the only candidate, so what the next fetch sends is unchanged.
+        activate(&manager, &login("b", "two", "live-secret"));
+        manager.save_current().unwrap();
+        let after_save = manager.standalone_usage_credentials_snapshot().unwrap();
+        assert_eq!(before, after_save);
+
+        // Removing that unrelated account is also a no-op for the fetch.
+        manager.remove("b:two").unwrap();
+        let after_remove = manager.standalone_usage_credentials_snapshot().unwrap();
+        assert_eq!(before, after_remove);
+
+        // Removing the standalone account itself changes what is fetched.
+        manager.remove("a:one").unwrap();
+        assert_ne!(
+            before,
+            manager.standalone_usage_credentials_snapshot().unwrap()
+        );
     }
 
     #[cfg(unix)]

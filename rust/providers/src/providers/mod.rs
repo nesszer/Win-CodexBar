@@ -177,7 +177,7 @@ pub use codexbar_provider_kit::providers::*;
 
 // Provider dispatch and fetch-context orchestration
 pub use dispatch::instantiate as instantiate_provider;
-pub use dispatch::{cost_cli_extension_for, cost_cli_extensions};
+pub use dispatch::{cost_cli_extension_for, cost_cli_extensions, providers_with_changed_inputs};
 #[cfg(test)]
 pub(crate) use fetch_context_builder::test_browser_cookie;
 pub use fetch_context_builder::{

@@ -89,22 +89,39 @@ pub fn set_api_key(
     api_key: String,
     label: Option<String>,
 ) -> Result<Vec<ApiKeyInfoBridge>, String> {
-    let canonical_provider = write_api_key(&provider_id, &api_key, label)?;
-    if let Ok(id) = parse_provider_arg(&canonical_provider) {
+    let (canonical_provider, changed) = write_api_key(&provider_id, &api_key, label)?;
+    if changed && let Ok(id) = parse_provider_arg(&canonical_provider) {
         super::provider_refresh::credentials_changed(&app, id);
     }
     events::emit_api_keys_updated(&app, &canonical_provider);
     Ok(get_api_keys())
 }
 
+fn store_api_key(
+    keys: &mut ApiKeys,
+    canonical_provider: &str,
+    api_key: &str,
+    label: Option<&str>,
+) -> bool {
+    let before = keys.get(canonical_provider).map(str::to_owned);
+    keys.set(canonical_provider, api_key, label);
+    before.as_deref() != keys.get(canonical_provider)
+}
+
+fn remove_stored_key(keys: &mut ApiKeys, canonical_provider: &str) -> bool {
+    let before = keys.get(canonical_provider).map(str::to_owned);
+    keys.remove(canonical_provider);
+    before.as_deref() != keys.get(canonical_provider)
+}
+
 /// Validates and persists one provider's API key, returning the canonical
-/// provider id. Emission is left to the command so this stays testable without
-/// an `AppHandle`.
+/// provider id and whether the stored key value changed. Emission is left to
+/// the command so this stays testable without an `AppHandle`.
 pub(super) fn write_api_key(
     provider_id: &str,
     api_key: &str,
     label: Option<String>,
-) -> Result<String, String> {
+) -> Result<(String, bool), String> {
     let canonical_provider = canonical_provider_arg(provider_id)?;
     if !codexbar::settings::get_api_key_providers()
         .iter()
@@ -118,9 +135,14 @@ pub(super) fn write_api_key(
     let label = sanitize_optional_label(label)?;
 
     let mut keys = ApiKeys::load();
-    keys.set(&canonical_provider, api_key.trim(), label.as_deref());
+    let changed = store_api_key(
+        &mut keys,
+        &canonical_provider,
+        api_key.trim(),
+        label.as_deref(),
+    );
     keys.save().map_err(|e| e.to_string())?;
-    Ok(canonical_provider)
+    Ok((canonical_provider, changed))
 }
 
 #[tauri::command]
@@ -128,21 +150,22 @@ pub fn remove_api_key(
     app: tauri::AppHandle,
     provider_id: String,
 ) -> Result<Vec<ApiKeyInfoBridge>, String> {
-    let canonical_provider = remove_stored_api_key(&provider_id)?;
-    if let Ok(id) = parse_provider_arg(&canonical_provider) {
+    let (canonical_provider, changed) = remove_stored_api_key(&provider_id)?;
+    if changed && let Ok(id) = parse_provider_arg(&canonical_provider) {
         super::provider_refresh::credentials_changed(&app, id);
     }
     events::emit_api_keys_updated(&app, &canonical_provider);
     Ok(get_api_keys())
 }
 
-/// Removes one provider's stored API key, returning the canonical provider id.
-pub(super) fn remove_stored_api_key(provider_id: &str) -> Result<String, String> {
+/// Removes one provider's stored API key, returning the canonical provider id
+/// and whether a stored key value was removed.
+pub(super) fn remove_stored_api_key(provider_id: &str) -> Result<(String, bool), String> {
     let canonical_provider = canonical_provider_arg(provider_id)?;
     let mut keys = ApiKeys::load();
-    keys.remove(&canonical_provider);
+    let changed = remove_stored_key(&mut keys, &canonical_provider);
     keys.save().map_err(|e| e.to_string())?;
-    Ok(canonical_provider)
+    Ok((canonical_provider, changed))
 }
 
 #[tauri::command]
@@ -165,17 +188,37 @@ pub fn set_manual_cookie(
     provider_id: String,
     cookie_header: String,
 ) -> Result<Vec<CookieInfoBridge>, String> {
-    let id = write_manual_cookie(&provider_id, &cookie_header)?;
-    super::provider_refresh::credentials_changed(&app, id);
+    let (id, changed) = write_manual_cookie(&provider_id, &cookie_header)?;
+    if changed {
+        super::provider_refresh::credentials_changed(&app, id);
+    }
     Ok(get_manual_cookies())
 }
 
+/// Store a manual cookie and return whether the stored header value changed.
+pub(super) fn store_manual_cookie(
+    cookies: &mut ManualCookies,
+    provider_id: &str,
+    cookie_header: &str,
+) -> bool {
+    let before = cookies.get(provider_id).map(str::to_owned);
+    cookies.set(provider_id, cookie_header);
+    before.as_deref() != cookies.get(provider_id)
+}
+
+fn remove_stored_cookie(cookies: &mut ManualCookies, provider_id: &str) -> bool {
+    let before = cookies.get(provider_id).map(str::to_owned);
+    cookies.remove(provider_id);
+    before.as_deref() != cookies.get(provider_id)
+}
+
 /// Validates and persists one provider's manual cookie header, returning its
-/// id. Kept apart from the command so it is testable without an `AppHandle`.
+/// id and whether the stored cookie value changed. Kept apart from the command
+/// so it is testable without an `AppHandle`.
 pub(super) fn write_manual_cookie(
     provider_id: &str,
     cookie_header: &str,
-) -> Result<ProviderId, String> {
+) -> Result<(ProviderId, bool), String> {
     let id = parse_provider_arg(provider_id)?;
     if id.cookie_domain().is_none() {
         return Err(format!(
@@ -186,9 +229,9 @@ pub(super) fn write_manual_cookie(
     validate_single_line_secret(cookie_header, "Cookie header", MAX_COOKIE_HEADER_LEN)?;
 
     let mut cookies = ManualCookies::load();
-    cookies.set(id.cli_name(), cookie_header.trim());
+    let changed = store_manual_cookie(&mut cookies, id.cli_name(), cookie_header.trim());
     cookies.save().map_err(|e| e.to_string())?;
-    Ok(id)
+    Ok((id, changed))
 }
 
 #[tauri::command]
@@ -196,18 +239,52 @@ pub fn remove_manual_cookie(
     app: tauri::AppHandle,
     provider_id: String,
 ) -> Result<Vec<CookieInfoBridge>, String> {
-    let canonical_provider = remove_stored_manual_cookie(&provider_id)?;
-    if let Ok(id) = parse_provider_arg(&canonical_provider) {
+    let (canonical_provider, changed) = remove_stored_manual_cookie(&provider_id)?;
+    if changed && let Ok(id) = parse_provider_arg(&canonical_provider) {
         super::provider_refresh::credentials_changed(&app, id);
     }
     Ok(get_manual_cookies())
 }
 
-/// Removes one provider's manual cookie, returning the canonical provider id.
-pub(super) fn remove_stored_manual_cookie(provider_id: &str) -> Result<String, String> {
+/// Removes one provider's manual cookie, returning the canonical provider id
+/// and whether a stored cookie value was removed.
+pub(super) fn remove_stored_manual_cookie(provider_id: &str) -> Result<(String, bool), String> {
     let canonical_provider = canonical_provider_arg(provider_id)?;
     let mut cookies = ManualCookies::load();
-    cookies.remove(&canonical_provider);
+    let changed = remove_stored_cookie(&mut cookies, &canonical_provider);
     cookies.save().map_err(|e| e.to_string())?;
-    Ok(canonical_provider)
+    Ok((canonical_provider, changed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storing_or_removing_the_same_credential_is_a_noop() {
+        let mut keys = ApiKeys::default();
+        assert!(store_api_key(
+            &mut keys,
+            "openrouter",
+            "sk-test",
+            Some("Work")
+        ));
+        // A label-only change keeps the stored key value.
+        assert!(!store_api_key(
+            &mut keys,
+            "openrouter",
+            "sk-test",
+            Some("Other")
+        ));
+        assert!(store_api_key(&mut keys, "openrouter", "sk-other", None));
+        assert!(remove_stored_key(&mut keys, "openrouter"));
+        assert!(!remove_stored_key(&mut keys, "openrouter"));
+
+        let mut cookies = ManualCookies::default();
+        assert!(store_manual_cookie(&mut cookies, "codex", "session=a"));
+        assert!(!store_manual_cookie(&mut cookies, "codex", "session=a"));
+        assert!(store_manual_cookie(&mut cookies, "codex", "session=b"));
+        assert!(remove_stored_cookie(&mut cookies, "codex"));
+        assert!(!remove_stored_cookie(&mut cookies, "codex"));
+    }
 }

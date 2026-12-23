@@ -899,7 +899,7 @@ pub async fn update_settings(
     let mut settings = Settings::load();
     let before = settings.clone();
     let notify_float_bar = patch.notifies_float_bar();
-    let refresh_provider_data = patch.refreshes_provider_data();
+    let mut refresh_provider_data = patch.refreshes_provider_data();
     let clear_local_usage_cache = patch.codex_custom_sessions_dirs.is_some()
         || patch.codex_opencode_local_history_enabled.is_some()
         || patch.antigravity_additional_profile_homes.is_some()
@@ -928,7 +928,8 @@ pub async fn update_settings(
         .map_err(|e| e.to_string())?;
     drop(write_guard);
     drop(shortcut_guard);
-    super::provider_refresh::inputs_changed(&app, &before, &settings);
+    refresh_provider_data |=
+        super::provider_refresh::clear_changed_inputs(&app, &before, &settings);
     if settings.ui_language != previous_language {
         let _ = app.emit(events::LOCALE_CHANGED, language_label(settings.ui_language));
     }
@@ -948,10 +949,7 @@ pub async fn update_settings(
         crate::commands::clear_provider_local_usage_cache();
     }
     if share_usage_with_cli_changed {
-        crate::commands::cli_usage_cache::publish(
-            &app.state::<Mutex<AppState>>(),
-            settings.share_usage_with_cli,
-        );
+        crate::commands::cli_usage_cache::publish(&app.state::<Mutex<AppState>>());
     }
 
     if overview_all_accounts_turned_on {

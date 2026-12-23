@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn codex_home_path_is_trimmed_and_falls_back_to_the_ambient_home() {
+    use std::path::PathBuf;
+    assert_eq!(
+        resolve_fetched_codex_auth_path(
+            Some("  fixture-codex-home  "),
+            PathBuf::from("ambient-home")
+        ),
+        PathBuf::from("fixture-codex-home").join("auth.json")
+    );
+    let ambient = PathBuf::from("ambient-home").join(".codex");
+    assert_eq!(
+        resolve_fetched_codex_auth_path(Some("   "), ambient.clone()),
+        ambient.join("auth.json")
+    );
+    assert_eq!(
+        resolve_fetched_codex_auth_path(None, ambient.clone()),
+        ambient.join("auth.json")
+    );
+}
+
+#[test]
+fn codex_remove_credentials_change_survives_a_later_removal_error() {
+    let (changed, removal) =
+        codex_account_remove_outcome(true, false, Err("another managed home failed".to_string()));
+    assert!(changed, "file gone although removal returned an error");
+    assert_eq!(removal.unwrap_err(), "another managed home failed");
+    assert!(!codex_account_remove_outcome(true, true, Ok(())).0);
+    assert!(!codex_account_remove_outcome(false, false, Ok(())).0);
+}
+
+#[test]
 fn authentication_status_recovers_and_rejects_stale_accounts() {
     let mut state = AppState::new();
     let generation = state.provider_refresh_generation;

@@ -133,6 +133,36 @@ fn header_value_secret_regex() -> &'static Regex {
     })
 }
 
+/// A secret key whose value starts with a quoted `Authorization: Basic`
+/// value. Group 2 is the `Basic` word (with its leading whitespace) and group
+/// 3 is the opening quote.
+fn quoted_basic_secret_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)authorization[ \t]*:([ \t]*basic)[ \t]*(["'])"#,
+        )
+        .expect("Invalid quoted basic secret regex")
+    })
+}
+
+fn quoted_value_end(text: &str, quote: u8) -> usize {
+    let mut escaped = false;
+    for (index, byte) in text.bytes().enumerate() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match byte {
+            b'\\' => escaped = true,
+            b'\r' | b'\n' => return index,
+            byte if byte == quote => return index,
+            _ => {}
+        }
+    }
+    text.len()
+}
+
 /// A quoted secret pair, plain or escaped. Group 1 is the backslash run
 /// before the value's opening quote.
 fn quoted_secret_regex() -> &'static Regex {
@@ -248,6 +278,19 @@ fn hide_leftovers(original: &str, masked: &mut Masked) -> bool {
     for captures in header_value_secret_regex().captures_iter(original) {
         if let Some(tail) = (2..=4).find_map(|group| captures.get(group)) {
             secret[tail.range()].fill(true);
+        }
+    }
+    for captures in quoted_basic_secret_regex().captures_iter(original) {
+        if let Some(basic) = captures.get(2) {
+            secret[basic.range()].fill(true);
+        }
+        if let Some(quote) = captures.get(3) {
+            let start = quote.end();
+            let quote_byte = quote.as_str().as_bytes()[0];
+            let end = start + quoted_value_end(&original[start..], quote_byte);
+            if start < end {
+                secret[start..end].fill(true);
+            }
         }
     }
     let mut quoted = vec![false; original.len()];
@@ -822,7 +865,19 @@ mod tests {
             ),
             (
                 r#"secret=Authorization: Basic "abc""#,
-                r#"secret=[REDACTED] Basic "abc""#,
+                r#"secret=[REDACTED] "[REDACTED]""#,
+            ),
+            (
+                r#"secret=Authorization: Basic 'abc'"#,
+                r#"secret=[REDACTED] '[REDACTED]'"#,
+            ),
+            (
+                r#"secret=Authorization:Basic "abc""#,
+                r#"secret=[REDACTED] "[REDACTED]""#,
+            ),
+            (
+                r#"secret=Authorization:Basic 'abc'"#,
+                r#"secret=[REDACTED] '[REDACTED]'"#,
             ),
             (
                 r#"{\"url\":\"u?token=abc\", \"password\": \"two words\"}"#,

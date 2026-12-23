@@ -227,20 +227,42 @@ pub fn set_openrouter_management_api_key(
         return Err("Management API key must not be empty".to_string());
     }
     validate_single_line_secret(trimmed, "Management API key", MAX_API_KEY_LEN)?;
-    Settings::update(|settings| {
+    let before = Settings::load()
+        .management_api_token(ProviderId::OpenRouter)
+        .map(str::to_owned);
+    let settings = Settings::update(|settings| {
         settings.set_management_api_token(ProviderId::OpenRouter, Some(trimmed.to_string()))
     })
     .map_err(|error| error.to_string())?;
-    super::provider_refresh::credentials_changed(&app, ProviderId::OpenRouter);
+    if management_token_changed(
+        before.as_deref(),
+        settings.management_api_token(ProviderId::OpenRouter),
+    ) {
+        super::provider_refresh::credentials_changed(&app, ProviderId::OpenRouter);
+    }
     Ok(())
 }
 
 #[tauri::command]
 pub fn remove_openrouter_management_api_key(app: tauri::AppHandle) -> Result<(), String> {
-    Settings::update(|settings| settings.set_management_api_token(ProviderId::OpenRouter, None))
-        .map_err(|error| error.to_string())?;
-    super::provider_refresh::credentials_changed(&app, ProviderId::OpenRouter);
+    let before = Settings::load()
+        .management_api_token(ProviderId::OpenRouter)
+        .map(str::to_owned);
+    let settings = Settings::update(|settings| {
+        settings.set_management_api_token(ProviderId::OpenRouter, None)
+    })
+    .map_err(|error| error.to_string())?;
+    if management_token_changed(
+        before.as_deref(),
+        settings.management_api_token(ProviderId::OpenRouter),
+    ) {
+        super::provider_refresh::credentials_changed(&app, ProviderId::OpenRouter);
+    }
     Ok(())
+}
+
+fn management_token_changed(before: Option<&str>, after: Option<&str>) -> bool {
+    before != after
 }
 
 // ── Vercel personal budget access token ──────────────────────────────
@@ -259,19 +281,36 @@ pub fn set_vercel_access_token(access_token: String, app: tauri::AppHandle) -> R
         return Err("Vercel access token must not be empty".to_string());
     }
     validate_single_line_secret(trimmed, "Vercel access token", MAX_API_KEY_LEN)?;
-    Settings::update(|settings| {
+    let before = Settings::load()
+        .management_api_token(ProviderId::Vercel)
+        .map(str::to_owned);
+    let settings = Settings::update(|settings| {
         settings.set_management_api_token(ProviderId::Vercel, Some(trimmed.to_string()))
     })
     .map_err(|error| error.to_string())?;
-    super::provider_refresh::credentials_changed(&app, ProviderId::Vercel);
+    if management_token_changed(
+        before.as_deref(),
+        settings.management_api_token(ProviderId::Vercel),
+    ) {
+        super::provider_refresh::credentials_changed(&app, ProviderId::Vercel);
+    }
     Ok(())
 }
 
 #[tauri::command]
 pub fn remove_vercel_access_token(app: tauri::AppHandle) -> Result<(), String> {
-    Settings::update(|settings| settings.set_management_api_token(ProviderId::Vercel, None))
-        .map_err(|error| error.to_string())?;
-    super::provider_refresh::credentials_changed(&app, ProviderId::Vercel);
+    let before = Settings::load()
+        .management_api_token(ProviderId::Vercel)
+        .map(str::to_owned);
+    let settings =
+        Settings::update(|settings| settings.set_management_api_token(ProviderId::Vercel, None))
+            .map_err(|error| error.to_string())?;
+    if management_token_changed(
+        before.as_deref(),
+        settings.management_api_token(ProviderId::Vercel),
+    ) {
+        super::provider_refresh::credentials_changed(&app, ProviderId::Vercel);
+    }
     Ok(())
 }
 
@@ -601,6 +640,18 @@ mod tests {
                 .map(|option| option.value)
                 .collect();
         assert_eq!(values, ["auto", "manual", "off"]);
+    }
+
+    #[test]
+    fn storing_the_same_management_token_is_a_noop() {
+        assert!(!super::management_token_changed(None, None));
+        assert!(!super::management_token_changed(
+            Some("token"),
+            Some("token")
+        ));
+        assert!(super::management_token_changed(None, Some("token")));
+        assert!(super::management_token_changed(Some("token"), None));
+        assert!(super::management_token_changed(Some("old"), Some("new")));
     }
 
     #[test]

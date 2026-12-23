@@ -1,6 +1,9 @@
+use crate::commands::ProviderUsageSnapshot;
 use crate::state::AppState;
 use codexbar::core::ProviderId;
+use codexbar::providers::providers_with_changed_inputs;
 use codexbar::settings::Settings;
+use tauri::Manager;
 
 use super::PROVIDER_CACHE_STALE_AFTER;
 
@@ -187,61 +190,105 @@ pub(super) fn refresh_result_is_current(
             == epoch
 }
 
-/// Call after a command changes what `id` will fetch with (API key, cookie,
-/// token account, management token, revoke): drops the cached result, the
-/// freshness stamp and pending auto-resume, and supersedes a running fetch of
-/// `id`.
-pub(crate) fn credentials_changed(app: &tauri::AppHandle, id: ProviderId) {
-    use tauri::Manager;
-    let state = app.state::<std::sync::Mutex<AppState>>();
-    if let Ok(mut guard) = state.lock() {
-        invalidate_provider_credentials(&mut guard, id);
+/// Applies credential changes for `changed_ids` under one state lock.
+///
+/// Enabled providers supersede a running fetch, store a pending card, and get
+/// that card emitted while the lock is still held so UI event order matches
+/// state order. Disabled providers only have their credentials forgotten.
+/// Returns whether at least one enabled provider changed; `start_refresh` runs
+/// once after the lock is released in that case.
+pub(crate) fn apply_changed_providers<F, G>(
+    state: &std::sync::Mutex<AppState>,
+    changed_ids: &[ProviderId],
+    enabled_ids: &[ProviderId],
+    mut emit_pending: F,
+    mut start_refresh: G,
+) -> bool
+where
+    F: FnMut(&ProviderUsageSnapshot),
+    G: FnMut(),
+{
+    let Ok(mut guard) = state.lock() else {
+        return false;
+    };
+    let mut enabled_changed = false;
+    for &id in changed_ids {
+        if enabled_ids.contains(&id) {
+            enabled_changed = true;
+            let pending = super::invalidate_account_usage(&mut guard, id);
+            emit_pending(&pending);
+        } else {
+            invalidate_provider_credentials(&mut guard, id);
+        }
     }
-    // All three lock the state themselves, so they run after the guard is gone.
-    crate::commands::cli_usage_cache::publish(&state, Settings::load().share_usage_with_cli);
-    crate::tray_bridge::refresh_tray_presentation(app);
-    crate::events::emit_settings_changed(app);
+    drop(guard);
+    if enabled_changed {
+        start_refresh();
+    }
+    enabled_changed
 }
 
-/// Providers whose fetch reads a setting that differs between the two.
-pub(crate) fn providers_with_changed_inputs(
-    before: &Settings,
-    after: &Settings,
-) -> Vec<ProviderId> {
-    fn inputs(settings: &Settings, id: ProviderId) -> ([&str; 7], [bool; 3]) {
-        (
-            [
-                settings.usage_source(id),
-                settings.cookie_source(id),
-                settings.api_region(id),
-                settings.workspace_id(id),
-                settings.gateway_url(id),
-                settings.organization_id(id),
-                if id == ProviderId::JetBrains {
-                    settings.jetbrains_ide_base_path()
-                } else {
-                    ""
-                },
-            ],
-            [
-                id == ProviderId::Claude && settings.claude_allow_reading_claude_code_credentials,
-                id == ProviderId::Claude && settings.claude_desktop_cookies_enabled(),
-                id == ProviderId::Codex && settings.codex_external_oauth_sources_allowed,
-            ],
-        )
+fn start_provider_refresh(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = crate::commands::do_refresh_providers(&app).await;
+    });
+}
+
+fn clear_and_notify_changed_inputs(
+    app: &tauri::AppHandle,
+    changed: &[ProviderId],
+    settings: &Settings,
+) -> bool {
+    if changed.is_empty() {
+        return false;
     }
-    ProviderId::all()
-        .iter()
-        .copied()
-        .filter(|id| inputs(before, *id) != inputs(after, *id))
-        .collect()
+    let enabled_ids = settings.get_enabled_provider_ids();
+    let state = app.state::<std::sync::Mutex<AppState>>();
+    let mut enabled_changed = false;
+    apply_changed_providers(
+        &state,
+        changed,
+        &enabled_ids,
+        |pending| crate::events::emit_provider_updated(app, pending),
+        || enabled_changed = true,
+    );
+    // All three lock the state themselves, so they run after the guard is gone.
+    crate::commands::cli_usage_cache::publish(&state);
+    crate::tray_bridge::refresh_tray_presentation(app);
+    crate::events::emit_settings_changed(app);
+    enabled_changed
+}
+
+/// Call after a command changes what `id` will fetch with (API key, cookie,
+/// token account, management token, revoke): drops the cached result, the
+/// freshness stamp and pending auto-resume, supersedes a running fetch of
+/// `id`, and starts one refresh when `id` is enabled.
+pub(crate) fn credentials_changed(app: &tauri::AppHandle, id: ProviderId) {
+    let settings = Settings::load();
+    if clear_and_notify_changed_inputs(app, &[id], &settings) {
+        start_provider_refresh(app);
+    }
 }
 
 /// Call after a settings save, once the settings write lock is released.
 pub(crate) fn inputs_changed(app: &tauri::AppHandle, before: &Settings, after: &Settings) {
-    for id in providers_with_changed_inputs(before, after) {
-        credentials_changed(app, id);
+    let changed = providers_with_changed_inputs(before, after);
+    if clear_and_notify_changed_inputs(app, &changed, after) {
+        start_provider_refresh(app);
     }
+}
+
+/// Clears the providers whose fetch inputs changed and emits their pending
+/// cards, without starting a refresh. Returns whether an enabled provider
+/// changed so the caller can start one refresh for the whole update.
+pub(crate) fn clear_changed_inputs(
+    app: &tauri::AppHandle,
+    before: &Settings,
+    after: &Settings,
+) -> bool {
+    let changed = providers_with_changed_inputs(before, after);
+    clear_and_notify_changed_inputs(app, &changed, after)
 }
 
 pub(super) fn complete_provider_refresh(
@@ -558,64 +605,159 @@ mod tests {
         );
     }
 
+    fn snapshot_for(id: ProviderId) -> crate::commands::ProviderUsageSnapshot {
+        let mut snapshot = crate::proof_harness::parse_seed_usage_snapshot(
+            r#"{"providerId":"codex","primary":{"usedPercent":25.0}}"#,
+        )
+        .unwrap();
+        snapshot.provider_id = id.cli_name().to_string();
+        snapshot
+    }
+
     #[test]
-    fn changed_settings_inputs_map_to_the_providers_that_read_them() {
-        let before = Settings::default();
-        assert!(providers_with_changed_inputs(&before, &before).is_empty());
+    fn an_enabled_provider_change_replaces_its_card_and_starts_one_refresh() {
+        let mut state = AppState::new();
+        state.provider_cache.push(snapshot_for(ProviderId::Codex));
+        state.provider_refresh_generation = 7;
+        state.is_refreshing = true;
+        let old_generation = 7;
+        let old_epoch = state
+            .provider_credential_epochs
+            .get(&ProviderId::Codex)
+            .copied()
+            .unwrap_or(0);
+        let state = std::sync::Mutex::new(state);
+        let emitted = std::cell::RefCell::new(Vec::new());
+        let starts = std::cell::Cell::new(0);
 
-        type Change = fn(&mut Settings);
-        let cases: Vec<(&str, ProviderId, Change)> = vec![
-            ("usage_source", ProviderId::Claude, |s| {
-                s.set_usage_source(ProviderId::Claude, "cli")
-            }),
-            ("cookie_source", ProviderId::Codex, |s| {
-                s.set_cookie_source(ProviderId::Codex, "off")
-            }),
-            ("api_region", ProviderId::Zai, |s| {
-                s.set_api_region(ProviderId::Zai, "test-region")
-            }),
-            ("workspace_id", ProviderId::Devin, |s| {
-                s.set_workspace_id(ProviderId::Devin, "w")
-            }),
-            ("gateway_url", ProviderId::Bifrost, |s| {
-                s.set_gateway_url(ProviderId::Bifrost, "http://127.0.0.1:1")
-            }),
-            ("organization_id", ProviderId::OpenAIApi, |s| {
-                s.set_organization_id(ProviderId::OpenAIApi, "org-test")
-            }),
-            ("jetbrains_ide_base_path", ProviderId::JetBrains, |s| {
-                s.set_jetbrains_ide_base_path("C:/ide")
-            }),
-            (
-                "claude_allow_reading_claude_code_credentials",
-                ProviderId::Claude,
-                |s| {
-                    s.claude_allow_reading_claude_code_credentials =
-                        !s.claude_allow_reading_claude_code_credentials;
-                },
-            ),
-            ("claude_desktop_cookies_enabled", ProviderId::Claude, |s| {
-                s.set_claude_desktop_cookies_enabled(true)
-            }),
-            (
-                "codex_external_oauth_sources_allowed",
-                ProviderId::Codex,
-                |s| {
-                    s.codex_external_oauth_sources_allowed =
-                        !s.codex_external_oauth_sources_allowed;
-                },
-            ),
-        ];
+        let changed = apply_changed_providers(
+            &state,
+            &[ProviderId::Codex],
+            &[ProviderId::Codex],
+            |pending| emitted.borrow_mut().push(pending.clone()),
+            || starts.set(starts.get() + 1),
+        );
 
-        for (name, expected, change) in cases {
-            let mut after = before.clone();
-            change(&mut after);
-            assert_eq!(
-                providers_with_changed_inputs(&before, &after),
-                vec![expected],
-                "change {name} should invalidate only {expected:?}"
-            );
-        }
+        assert!(changed);
+        assert_eq!(starts.get(), 1);
+        assert_eq!(emitted.borrow().len(), 1);
+        let pending = emitted.borrow()[0].clone();
+        assert_eq!(pending.provider_id, ProviderId::Codex.cli_name());
+        assert!(pending.error.is_some());
+        let state = state.into_inner().unwrap();
+        assert_eq!(state.provider_cache.len(), 1);
+        assert_eq!(state.provider_cache[0].provider_id, pending.provider_id);
+        assert_eq!(state.provider_cache[0].error, pending.error);
+        assert!(!state.is_refreshing);
+        assert!(!refresh_result_is_current(
+            &state,
+            ProviderId::Codex,
+            old_generation,
+            old_epoch
+        ));
+    }
+
+    #[test]
+    fn three_enabled_provider_changes_share_one_refresh_start() {
+        let state = std::sync::Mutex::new(AppState::new());
+        let emitted = std::cell::RefCell::new(Vec::new());
+        let starts = std::cell::Cell::new(0);
+        let ids = [ProviderId::Codex, ProviderId::Claude, ProviderId::Cursor];
+
+        let changed = apply_changed_providers(
+            &state,
+            &ids,
+            &ids,
+            |pending| emitted.borrow_mut().push(pending.clone()),
+            || starts.set(starts.get() + 1),
+        );
+
+        assert!(changed);
+        assert_eq!(starts.get(), 1);
+        assert_eq!(emitted.borrow().len(), 3);
+        let state = state.into_inner().unwrap();
+        assert_eq!(state.provider_cache.len(), 3);
+        assert!(
+            state
+                .provider_cache
+                .iter()
+                .all(|snapshot| snapshot.error.is_some())
+        );
+    }
+
+    #[test]
+    fn a_disabled_provider_change_clears_it_without_starting_a_refresh() {
+        let mut state = AppState::new();
+        state.provider_cache.push(snapshot_for(ProviderId::Codex));
+        state.provider_cache.push(snapshot_for(ProviderId::Claude));
+        state.provider_refresh_generation = 9;
+        state.is_refreshing = true;
+        let state = std::sync::Mutex::new(state);
+        let emitted = std::cell::Cell::new(0);
+        let starts = std::cell::Cell::new(0);
+
+        let changed = apply_changed_providers(
+            &state,
+            &[ProviderId::Claude],
+            &[ProviderId::Codex],
+            |_| emitted.set(emitted.get() + 1),
+            || starts.set(starts.get() + 1),
+        );
+
+        assert!(!changed);
+        assert_eq!(emitted.get(), 0);
+        assert_eq!(starts.get(), 0);
+        let state = state.into_inner().unwrap();
+        assert_eq!(state.provider_cache.len(), 1);
+        assert_eq!(
+            state.provider_cache[0].provider_id,
+            ProviderId::Codex.cli_name()
+        );
+        assert_eq!(state.provider_refresh_generation, 9);
+        assert!(state.is_refreshing);
+        assert!(refresh_result_is_current(&state, ProviderId::Codex, 9, 0));
+    }
+
+    #[test]
+    fn no_changed_providers_touch_nothing_and_run_no_callbacks() {
+        let state = std::sync::Mutex::new(AppState::new());
+        let emitted = std::cell::Cell::new(0);
+        let starts = std::cell::Cell::new(0);
+
+        let changed = apply_changed_providers(
+            &state,
+            &[],
+            &[ProviderId::Codex],
+            |_| emitted.set(emitted.get() + 1),
+            || starts.set(starts.get() + 1),
+        );
+
+        assert!(!changed);
+        assert_eq!(emitted.get(), 0);
+        assert_eq!(starts.get(), 0);
+        let state = state.into_inner().unwrap();
+        assert_eq!(state.provider_refresh_generation, 0);
+        assert!(state.provider_cache.is_empty());
+        assert!(!state.is_refreshing);
+        assert!(state.provider_credential_epochs.is_empty());
+    }
+
+    #[test]
+    fn pending_cards_are_emitted_while_the_state_lock_is_held() {
+        let state = std::sync::Mutex::new(AppState::new());
+        let locked_inside_emit = std::cell::Cell::new(false);
+        let unlocked_before_start = std::cell::Cell::new(false);
+
+        let _ = apply_changed_providers(
+            &state,
+            &[ProviderId::Codex],
+            &[ProviderId::Codex],
+            |_pending| locked_inside_emit.set(state.try_lock().is_err()),
+            || unlocked_before_start.set(state.try_lock().is_ok()),
+        );
+
+        assert!(locked_inside_emit.get());
+        assert!(unlocked_before_start.get());
     }
 
     #[test]
@@ -623,17 +765,17 @@ mod tests {
         let rows: [(&str, &str, &str); 16] = [
             (
                 include_str!("provider_refresh.rs"),
-                "credentials_changed",
+                "clear_and_notify_changed_inputs",
                 "cli_usage_cache::publish(",
             ),
             (
                 include_str!("provider_refresh.rs"),
-                "credentials_changed",
+                "clear_and_notify_changed_inputs",
                 "refresh_tray_presentation(",
             ),
             (
                 include_str!("provider_refresh.rs"),
-                "credentials_changed",
+                "clear_and_notify_changed_inputs",
                 "emit_settings_changed(",
             ),
             (
@@ -674,7 +816,7 @@ mod tests {
             (
                 include_str!("settings.rs"),
                 "update_settings",
-                "inputs_changed(",
+                "clear_changed_inputs(",
             ),
             (
                 include_str!("claude_accounts.rs"),

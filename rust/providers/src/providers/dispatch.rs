@@ -53,6 +53,7 @@ use crate::providers::{
     VertexAIProvider, WarpProvider, WayfinderProvider, WindsurfProvider, XKiroProvider,
     XaiProvider, XapiProvider, ZaiProvider, ZedProvider, ZenMuxProvider, ZoomMateProvider,
 };
+use crate::settings::Settings;
 
 /// Instantiate the concrete [`Provider`] implementation for a given [`ProviderId`].
 ///
@@ -311,6 +312,32 @@ pub fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn CostCliExte
         | ProviderId::OpenDesign
         | ProviderId::GoogleDeveloper => None,
     }
+}
+
+/// Providers whose fetch reads a setting that differs between the two.
+///
+/// Compares the common per-provider settings plus each provider's
+/// [`Provider::extra_fetch_inputs`]. Values are only compared, never logged.
+pub fn providers_with_changed_inputs(before: &Settings, after: &Settings) -> Vec<ProviderId> {
+    fn common(settings: &Settings, id: ProviderId) -> [&str; 6] {
+        [
+            settings.usage_source(id),
+            settings.cookie_source(id),
+            settings.api_region(id),
+            settings.workspace_id(id),
+            settings.gateway_url(id),
+            settings.organization_id(id),
+        ]
+    }
+    ProviderId::all()
+        .iter()
+        .copied()
+        .filter(|&id| {
+            let provider = instantiate(id);
+            common(before, id) != common(after, id)
+                || provider.extra_fetch_inputs(before) != provider.extra_fetch_inputs(after)
+        })
+        .collect()
 }
 
 /// Every registered `codexbar cost` extension, in [`ProviderId::all`] order.
