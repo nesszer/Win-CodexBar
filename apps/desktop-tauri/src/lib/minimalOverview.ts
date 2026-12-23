@@ -87,7 +87,9 @@ function minimalOverviewRow(
   const resetsAt = window?.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
   // A passed reset means the reading is from the previous window.
   const isStale = resetsAt <= now;
-  const error = provider.quotaRefreshFailed ? null : provider.error;
+  // The backend clears the error while it keeps the last reading through a brief
+  // failure, so an error here is one to show even if a reading came with it.
+  const { error } = provider;
   const failed = error !== null;
   const reading =
     failed || isStale || window?.isInformational || window?.isPlaceholder ? null : window;

@@ -182,6 +182,20 @@ describe("minimalOverviewRows", () => {
     expect(rows([retained])[0]).toMatchObject({ value: "80%", proximity: "within24h" });
   });
 
+  it("shows an error that comes with a retained reading", () => {
+    const surfaced = entry("claude", {
+      displayName: "Claude",
+      secondary: weekly(20, 24),
+      quotaRefreshFailed: true,
+      error: "Blocked by Cloudflare",
+    });
+    expect(rows([surfaced])[0]).toMatchObject({
+      value: "—",
+      proximity: "unknown",
+      description: "Claude, Blocked by Cloudflare",
+    });
+  });
+
   it("shows no reading for an account without the chosen metric", () => {
     const row = entry("claude", { secondary: weekly(20, 24) }, "work");
     expect(rows([row], { providerMetrics: { claude: "model" } })[0]).toMatchObject({
