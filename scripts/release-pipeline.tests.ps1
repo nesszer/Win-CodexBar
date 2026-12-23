@@ -200,6 +200,7 @@ Assert-True ($unsignedWorkflowText -match '(?m)^on:\r?\n  workflow_dispatch:' -a
 Assert-True ($unsignedWorkflowText -match '(?m)^permissions:\r?\n  contents: read\r?\n' -and $unsignedWorkflowText -notmatch ':\s*write\b|write-all') 'unsigned build has no write permission'
 Assert-True ($unsignedWorkflowText -notmatch 'gh release|git push|publish-github-release|SIGNPATH') 'unsigned build cannot publish or sign'
 Assert-True ($unsignedWorkflowText -match [regex]::Escape('git merge-base --is-ancestor $sha origin/main')) 'unsigned build accepts only commits on main'
+Assert-True ($unsignedWorkflowText -match [regex]::Escape('git grep --quiet --fixed-strings $read[0] $sha -- $read[1]')) 'unsigned build with error reporting needs a commit that reads the Sentry values'
 Assert-True ($unsignedWorkflowText -match '(?s)actions/setup-node@v4\s+with:\s+node-version: 24\.22\.1') 'unsigned build pins Node 24 over the runner default'
 
 $circleConfigText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\.circleci\config.yml')

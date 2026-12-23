@@ -92,8 +92,9 @@ through this manual path instead:
    assets, their manifest and the logs are kept for 14 days as the artifact
    `codexbar-unsigned-vX.Y.Z`. Download it with `gh run download <run-id>`,
    recompute each hash and compare it with its sidecar. For a trial build, add
-   `-f error_reporting=false`: it leaves Sentry out, and its artifact name ends
-   in `-trial`. Never release a trial build.
+   `-f error_reporting=false`: it leaves Sentry out, its artifact name ends in
+   `-trial`, and it may use the last release's tag, since `main` keeps that
+   version until the next bump. Never release a trial build.
 
    The local release builder makes the same files without error reporting,
    unless the Sentry variables are set. It needs

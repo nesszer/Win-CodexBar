@@ -46,6 +46,7 @@ jobs:
         env:
           BUILD_TAG: ${{ inputs.tag }}
           BUILD_SHA: ${{ inputs.sha }}
+          ERROR_REPORTING: ${{ inputs.error_reporting }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:BUILD_TAG
@@ -56,10 +57,24 @@ jobs:
           if (-not ($sha -match '\A[0-9a-f]{40}\z')) { throw "A full 40-character commit SHA is required; received '$sha'." }
           git merge-base --is-ancestor $sha origin/main
           if ($LASTEXITCODE -ne 0) { throw "Commit $sha is not on main." }
+          if ($env:ERROR_REPORTING -eq 'true') {
+            # An older commit ignores the Sentry values but would still get the release artifact name.
+            foreach ($read in @(
+              @('SENTRY_AUTH_TOKEN', 'scripts/windows-release-build.ps1'),
+              @('SENTRY_AUTH_TOKEN', 'apps/desktop-tauri/vite.config.ts'),
+              @('VITE_SENTRY_DSN', 'apps/desktop-tauri/src'),
+              @('CODEXBAR_SENTRY_DSN', 'apps/desktop-tauri/src-tauri/src'),
+              @('CODEXBAR_SENTRY_DSN', 'apps/desktop-gpui/src')
+            )) {
+              git grep --quiet --fixed-strings $read[0] $sha -- $read[1]
+              if ($LASTEXITCODE -ne 0) { throw "Commit $sha does not read $($read[0]) in $($read[1]); it cannot build with error reporting." }
+            }
+          }
           git show-ref --verify --quiet "refs/tags/$tag"
           if ($LASTEXITCODE -eq 0) {
             $tagSha = (& git rev-parse --verify "$tag^{commit}").Trim().ToLowerInvariant()
-            if ($tagSha -ne $sha) { throw "Tag '$tag' already exists on $tagSha, not on $sha." }
+            # A trial may reuse the last release's tag, because main keeps that version until the next bump.
+            if ($tagSha -ne $sha -and $env:ERROR_REPORTING -eq 'true') { throw "Tag '$tag' already exists on $tagSha, not on $sha." }
           } else {
             # Local to this runner: the preflight needs a tag to compare, and nothing is pushed.
             git tag $tag $sha
@@ -79,7 +94,7 @@ jobs:
           RELEASE_SHA: ${{ steps.release.outputs.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
-          # The switch is needed because a manual run starts from a branch; the step above already tied the tag to the SHA.
+          # The switch is needed because a manual run starts from a branch; the step above checked the tag against the SHA.
           & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/release-preflight.ps1 -Tag $env:RELEASE_TAG -Sha $env:RELEASE_SHA -RepoRoot . -AllowTagSourceMismatch
           if ($LASTEXITCODE -ne 0) { throw "release-preflight failed: $LASTEXITCODE" }
 
@@ -135,4 +150,13 @@ jobs:
           name: codexbar-unsigned-${{ steps.release.outputs.tag }}${{ !inputs.error_reporting && '-trial' || '' }}
           path: release-output
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Retain logs of a failed build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codexbar-unsigned-failed-logs
+          path: release-output/*.log
+          if-no-files-found: ignore
           retention-days: 14
