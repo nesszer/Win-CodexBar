@@ -56,7 +56,7 @@ pub fn reorder_providers(
 ) -> Result<Vec<ProviderSummary>, String> {
     // Hold the settings write lock so this load -> save can't overwrite a
     // change (such as turning error reporting off) saved in between.
-    let write_guard = super::settings::lock_settings_writes();
+    let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     settings.provider_order = codexbar::settings::normalize_provider_order(&ids);
     settings.save().map_err(|e| e.to_string())?;
@@ -74,7 +74,7 @@ fn save_visible_provider_order(
     app: &tauri::AppHandle,
     visible: Vec<String>,
 ) -> Result<Vec<ProviderSummary>, String> {
-    let write_guard = super::settings::lock_settings_writes();
+    let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     let full = settings.provider_display_order_names();
     settings.provider_order = codexbar::settings::merge_visible_provider_order(&full, &visible)
@@ -139,9 +139,9 @@ pub fn set_provider_usage_source(provider_id: String, source: String) -> Result<
         SourceMode::OAuth => "oauth",
         SourceMode::Web => "web",
     };
-    let mut settings = Settings::load();
-    settings.set_usage_source(id, value);
-    settings.save().map_err(|e| e.to_string())
+    Settings::update(|settings| settings.set_usage_source(id, value))
+        .map_err(|e| e.to_string())
+        .map(|_| ())
 }
 
 fn auto_resume_provider(provider_id: &str) -> Result<ProviderId, String> {
@@ -170,9 +170,8 @@ pub fn set_provider_auto_resume_after_quota_reset(
                 .to_string(),
         );
     }
-    let mut settings = Settings::load();
-    settings.set_auto_resume_after_quota_reset(id, enabled);
-    settings.save().map_err(|e| e.to_string())?;
+    Settings::update(|settings| settings.set_auto_resume_after_quota_reset(id, enabled))
+        .map_err(|e| e.to_string())?;
     if !enabled {
         crate::auto_resume::clear(&app, id);
     }
@@ -194,9 +193,8 @@ pub fn set_provider_optional_details(
             "Provider '{provider_id}' has no optional detail breakdown"
         ));
     }
-    let mut settings = Settings::load();
-    settings.set_optional_details_enabled(id, enabled);
-    settings.save().map_err(|e| e.to_string())?;
+    Settings::update(|settings| settings.set_optional_details_enabled(id, enabled))
+        .map_err(|e| e.to_string())?;
     crate::events::emit_settings_changed(&app);
     Ok(())
 }
@@ -220,18 +218,18 @@ pub fn set_openrouter_management_api_key(
         return Err("Management API key must not be empty".to_string());
     }
     validate_single_line_secret(trimmed, "Management API key", MAX_API_KEY_LEN)?;
-    let mut settings = Settings::load();
-    settings.set_management_api_token(ProviderId::OpenRouter, Some(trimmed.to_string()));
-    settings.save().map_err(|error| error.to_string())?;
+    Settings::update(|settings| {
+        settings.set_management_api_token(ProviderId::OpenRouter, Some(trimmed.to_string()))
+    })
+    .map_err(|error| error.to_string())?;
     super::provider_refresh::credentials_changed(&app, ProviderId::OpenRouter);
     Ok(())
 }
 
 #[tauri::command]
 pub fn remove_openrouter_management_api_key(app: tauri::AppHandle) -> Result<(), String> {
-    let mut settings = Settings::load();
-    settings.set_management_api_token(ProviderId::OpenRouter, None);
-    settings.save().map_err(|error| error.to_string())?;
+    Settings::update(|settings| settings.set_management_api_token(ProviderId::OpenRouter, None))
+        .map_err(|error| error.to_string())?;
     super::provider_refresh::credentials_changed(&app, ProviderId::OpenRouter);
     Ok(())
 }
@@ -252,18 +250,18 @@ pub fn set_vercel_access_token(access_token: String, app: tauri::AppHandle) -> R
         return Err("Vercel access token must not be empty".to_string());
     }
     validate_single_line_secret(trimmed, "Vercel access token", MAX_API_KEY_LEN)?;
-    let mut settings = Settings::load();
-    settings.set_management_api_token(ProviderId::Vercel, Some(trimmed.to_string()));
-    settings.save().map_err(|error| error.to_string())?;
+    Settings::update(|settings| {
+        settings.set_management_api_token(ProviderId::Vercel, Some(trimmed.to_string()))
+    })
+    .map_err(|error| error.to_string())?;
     super::provider_refresh::credentials_changed(&app, ProviderId::Vercel);
     Ok(())
 }
 
 #[tauri::command]
 pub fn remove_vercel_access_token(app: tauri::AppHandle) -> Result<(), String> {
-    let mut settings = Settings::load();
-    settings.set_management_api_token(ProviderId::Vercel, None);
-    settings.save().map_err(|error| error.to_string())?;
+    Settings::update(|settings| settings.set_management_api_token(ProviderId::Vercel, None))
+        .map_err(|error| error.to_string())?;
     super::provider_refresh::credentials_changed(&app, ProviderId::Vercel);
     Ok(())
 }
@@ -381,6 +379,7 @@ pub fn set_provider_cookie_source(provider_id: String, source: String) -> Result
             "Invalid cookie source '{source}' for provider '{provider_id}'"
         ));
     }
+    let _write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     provider_cookie_source_set(&mut settings, &provider_id, source.to_string())?;
     settings.save().map_err(|e| e.to_string())
@@ -453,6 +452,7 @@ pub fn set_provider_region(provider_id: String, region: String) -> Result<(), St
             "Invalid region '{region}' for provider '{provider_id}'"
         ));
     }
+    let _write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     provider_region_set(&mut settings, &provider_id, region.to_string())?;
     settings.save().map_err(|e| e.to_string())
@@ -487,6 +487,7 @@ pub fn set_provider_workspace_id(provider_id: String, workspace_id: String) -> R
         format!("Provider '{provider_id}' does not expose a workspace/project id")
     })?;
     let workspace_id = codexbar::settings::validate_provider_workspace_value(id, &workspace_id)?;
+    let _write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     prevent_litellm_key_retargeting(id, settings.workspace_id(id), &workspace_id)?;
     settings.set_workspace_id(id, workspace_id);
@@ -732,9 +733,9 @@ pub fn set_provider_gateway_url(provider_id: String, gateway_url: String) -> Res
         _ => unreachable!("gateway_provider only returns gateway providers"),
     }
 
-    let mut settings = Settings::load();
-    settings.set_gateway_url(id, gateway_url.to_string());
-    settings.save().map_err(|error| error.to_string())
+    Settings::update(|settings| settings.set_gateway_url(id, gateway_url.to_string()))
+        .map_err(|error| error.to_string())
+        .map(|_| ())
 }
 
 // ── Phase 6c — cookie source & region option catalogs ────────────────

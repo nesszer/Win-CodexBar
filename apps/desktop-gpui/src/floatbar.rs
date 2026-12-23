@@ -916,12 +916,11 @@ pub fn close(cx: &mut App) {
 
 /// Tray menu "Float bar": flip float_bar_enabled, save it, show or hide.
 pub fn toggle(cx: &mut App) {
-    let mut settings = Settings::load();
-    settings.float_bar_enabled = !is_open(cx);
-    if let Err(e) = settings.save() {
+    let enable = !is_open(cx);
+    if let Err(e) = Settings::update(|settings| settings.float_bar_enabled = enable) {
         eprintln!("floatbar: save settings: {e:#}");
     }
-    if settings.float_bar_enabled {
+    if enable {
         open(cx);
     } else {
         close(cx);

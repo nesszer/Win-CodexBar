@@ -646,10 +646,13 @@ impl SettingsView {
         save: fn(&Settings) -> gpui::Result<()>,
         change: impl FnOnce(&mut Settings),
     ) {
+        let write_guard = Settings::lock_writes();
         let mut s = Settings::load();
         let before = s.clone();
         change(&mut s);
-        match save(&s) {
+        let saved = save(&s);
+        drop(write_guard);
+        match saved {
             Ok(()) => self.save_error = None,
             Err(e) => {
                 // TODO: switch to tracing::warn once desktop-gpui depends on tracing.
@@ -2263,13 +2266,14 @@ impl SettingsView {
             };
             // Validate the whole file before saving anything.
             let result = PreferencesDocument::read_file(&path)
-                .and_then(|doc| {
-                    let mut s = Settings::load();
-                    doc.apply_to(&mut s)?;
-                    Ok(s)
-                })
                 .map_err(|e| e.to_string())
-                .and_then(|s| s.save().map(|_| s).map_err(|e| e.to_string()));
+                .and_then(|doc| {
+                    let _write_guard = Settings::lock_writes();
+                    let mut s = Settings::load();
+                    doc.apply_to(&mut s).map_err(|e| e.to_string())?;
+                    s.save().map_err(|e| e.to_string())?;
+                    Ok(s)
+                });
             this.update(cx, |this, cx| {
                 this.transfer = Some(result.map(|s| {
                     this.settings = s;

@@ -1,8 +1,32 @@
 //! Loading, migrating and saving `settings.json`.
 
 use super::*;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Serializes every settings load -> change -> save in this process. Two that
+/// overlap would both load the same file, and the later save would drop the
+/// earlier change.
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 impl Settings {
+    /// Hold this around a load -> change -> save that [`Self::update`] doesn't
+    /// fit. It isn't reentrant: drop it before follow-up work that may save again.
+    /// Don't wait for the main thread while holding it: tray toggles take it there.
+    /// Other processes (the CLI) don't see it.
+    pub fn lock_writes() -> MutexGuard<'static, ()> {
+        WRITE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Load, change and save under the write lock. Returns the saved settings.
+    /// `change` must not save settings itself.
+    pub fn update(change: impl FnOnce(&mut Self)) -> anyhow::Result<Self> {
+        let _write_guard = Self::lock_writes();
+        let mut settings = Self::load();
+        change(&mut settings);
+        settings.save()?;
+        Ok(settings)
+    }
+
     /// Get the settings file path (`CODEXBAR_CONFIG` when the CLI applied it).
     pub fn settings_path() -> Option<PathBuf> {
         config_path::settings_file_for(settings_file_override(), crate::logging::config_root())
