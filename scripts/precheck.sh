@@ -77,15 +77,26 @@ scope_for_files() {
   printf '%s\n' "${steps[@]}"
 }
 
+# Process ids and temp folder of the run_side_by_side call in this shell.
+SIDE_PIDS=()
+SIDE_DIR=""
+SIDE_STOP=0
+
 # Runs the named functions at the same time, each in its own process group with
 # its output held back, then prints the outputs in the order given. Leaves exit
-# codes in SIDE_STATUS and seconds in SIDE_SECONDS. A stop signal ends them all.
+# codes in SIDE_STATUS and seconds in SIDE_SECONDS. A stop signal or an early
+# exit ends them all.
 run_side_by_side() {
-  local dir fn i
-  local -a pids=()
+  local fn i
   SIDE_STATUS=()
   SIDE_SECONDS=()
-  dir="$(mktemp -d "${TMPDIR:-/tmp}/precheck.XXXXXX")"
+  SIDE_PIDS=()
+  SIDE_DIR=""
+  SIDE_STOP=0
+  # A signal during the launch is only noted, so no started check can be missed.
+  trap 'SIDE_STOP=1' INT TERM HUP
+  trap end_side_by_side EXIT
+  SIDE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/precheck.XXXXXX")"
   set -m
   for fn in "$@"; do
     (
@@ -93,37 +104,52 @@ run_side_by_side() {
       start="${EPOCHREALTIME:-$(date +%s)}"
       ("$fn")
       status=$?
-      awk -v s="$start" -v e="${EPOCHREALTIME:-$(date +%s)}" 'BEGIN { printf "%.1f", e - s }' >"$dir/$fn.seconds"
+      awk -v s="$start" -v e="${EPOCHREALTIME:-$(date +%s)}" 'BEGIN { printf "%.1f", e - s }' >"$SIDE_DIR/$fn.seconds"
       exit "$status"
-    ) >"$dir/$fn.log" 2>&1 </dev/null &
-    pids+=("$!")
+    ) >"$SIDE_DIR/$fn.log" 2>&1 </dev/null &
+    SIDE_PIDS+=("$!")
   done
   set +m
-  # shellcheck disable=SC2064 # the pids and folder of this call, not of a later one
-  trap "stop_side_by_side '$dir' ${pids[*]}" INT TERM HUP
+  trap stop_side_by_side INT TERM HUP
+  if [ "$SIDE_STOP" -ne 0 ]; then stop_side_by_side; fi
   i=0
   for fn in "$@"; do
     local status=0
-    wait "${pids[$i]}" || status=$?
+    wait "${SIDE_PIDS[$i]}" || status=$?
     if [ "${FUNCNAME[1]}" = "main" ]; then # not for the parts inside one step
       printf '\n==> %s\n' "${fn#step_}"
     fi
-    cat "$dir/$fn.log"
+    cat "$SIDE_DIR/$fn.log"
     SIDE_STATUS+=("$status")
-    SIDE_SECONDS+=("$(cat "$dir/$fn.seconds" 2>/dev/null || echo 0)")
+    SIDE_SECONDS+=("$(cat "$SIDE_DIR/$fn.seconds" 2>/dev/null || echo 0)")
     i=$((i + 1))
   done
-  trap - INT TERM HUP
-  rm -rf "$dir"
+  trap - EXIT INT TERM HUP
+  rm -rf "$SIDE_DIR"
+}
+
+# Ends the recorded check groups and removes the temp folder.
+end_side_by_side() {
+  local pid tries
+  trap '' INT TERM HUP
+  set +m
+  for pid in ${SIDE_PIDS[@]+"${SIDE_PIDS[@]}"}; do kill -TERM -- "-$pid" 2>/dev/null || true; done
+  # A check signalled while it was still starting can miss that TERM, so send it
+  # again while the group lives, for at most 5 s per group.
+  for pid in ${SIDE_PIDS[@]+"${SIDE_PIDS[@]}"}; do
+    tries=0
+    while [ "$tries" -lt 50 ] && kill -TERM -- "-$pid" 2>/dev/null; do
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+  done
+  wait
+  if [ -n "$SIDE_DIR" ]; then rm -rf "$SIDE_DIR"; fi
 }
 
 stop_side_by_side() {
-  local dir="$1" pid
-  shift
-  trap - INT TERM HUP
-  for pid in "$@"; do kill -TERM -- "-$pid" 2>/dev/null || true; done
-  wait
-  rm -rf "$dir"
+  trap - EXIT
+  end_side_by_side
   exit 130
 }
 
