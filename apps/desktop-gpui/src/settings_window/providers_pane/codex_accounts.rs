@@ -376,7 +376,7 @@ fn codex_button(
     } else {
         base.hover(|s| s.bg(white(0.10)))
     };
-    el.on_click(cx.listener(move |_this, _ev, _window, cx| codex_action(act.clone(), cx)))
+    el.on_press(cx.listener(move |_this, _ev, _window, cx| codex_action(act.clone(), cx)))
         .into_any_element()
 }
 

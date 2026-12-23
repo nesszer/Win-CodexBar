@@ -181,7 +181,7 @@ impl SettingsView {
         };
         let mut check = Self::button("about-check", check_label, false);
         if !busy {
-            check = check.on_click(cx.listener(|this, _, _, cx| this.about_check(cx)));
+            check = check.on_press(cx.listener(|this, _, _, cx| this.about_check(cx)));
         }
 
         let mut update_rows: Vec<AnyElement> = vec![
@@ -238,7 +238,7 @@ impl SettingsView {
                 let action = match info {
                     Some(info) if info.supports_auto_download() => Some(
                         Self::button("about-download", self.t(K::BannerDownloadButton), true)
-                            .on_click(cx.listener(|this, _, _, cx| this.about_download(cx)))
+                            .on_press(cx.listener(|this, _, _, cx| this.about_download(cx)))
                             .into_any_element(),
                     ),
                     Some(info) => Some(self.open_release_button(info.release_url.clone(), cx)),
@@ -263,7 +263,7 @@ impl SettingsView {
                 let action = match info {
                     Some(info) if info.supports_auto_apply() => Some(
                         Self::button("about-install", self.t(K::BannerInstallRestart), true)
-                            .on_click(cx.listener(|this, _, _, cx| this.about_install(cx)))
+                            .on_press(cx.listener(|this, _, _, cx| this.about_install(cx)))
                             .into_any_element(),
                     ),
                     Some(info) => Some(self.open_release_button(info.release_url.clone(), cx)),
@@ -311,7 +311,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .justify_between()
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.about.ack_open = true;
                     cx.notify();
                 }))
@@ -344,7 +344,7 @@ impl SettingsView {
                     .role(Role::Link)
                     .aria_label(self.t(K::AppName))
                     .text_color(rgb(crate::theme::current().accent))
-                    .on_click(cx.listener(|_, _, _, cx| cx.open_url(ORIGINAL_URL)))
+                    .on_press(cx.listener(|_, _, _, cx| cx.open_url(ORIGINAL_URL)))
                     .child(self.t(K::AppName)),
             )
             .child(self.t(K::AboutCopyrightAfter));
@@ -368,7 +368,7 @@ impl SettingsView {
             format!("‹ {}", self.t(K::TabAbout)).into(),
             false,
         )
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_press(cx.listener(|this, _, _, cx| {
             this.about.ack_open = false;
             cx.notify();
         }));
@@ -415,7 +415,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .justify_between()
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_press(cx.listener(move |this, _, _, cx| {
                 if !this.about.ack_expanded.remove(&index) {
                     this.about.ack_expanded.insert(index);
                 }
@@ -498,7 +498,7 @@ impl SettingsView {
             .text_size(px(12.0))
             .text_color(rgb(crate::theme::current().accent))
             .child(label)
-            .on_click(cx.listener(move |_, _, _, cx| {
+            .on_press(cx.listener(move |_, _, _, cx| {
                 cx.open_url(&url);
                 cx.notify();
             }))
@@ -507,7 +507,7 @@ impl SettingsView {
 
     fn open_release_button(&self, url: String, cx: &mut Context<Self>) -> AnyElement {
         Self::button("about-release", self.t(K::BannerViewRelease), false)
-            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+            .on_press(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
             .into_any_element()
     }
 
@@ -526,7 +526,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .justify_between()
-            .on_click(cx.listener(move |_, _, _, cx| {
+            .on_press(cx.listener(move |_, _, _, cx| {
                 cx.open_url(url);
                 cx.notify();
             }))
@@ -647,7 +647,7 @@ impl SettingsView {
             .children(action)
             .child(
                 Self::button("about-update-dismiss", self.t(K::BannerDismiss), false)
-                    .on_click(cx.listener(|this, _, _, cx| this.about_dismiss_update(cx))),
+                    .on_press(cx.listener(|this, _, _, cx| this.about_dismiss_update(cx))),
             )
             .into_any_element()
     }

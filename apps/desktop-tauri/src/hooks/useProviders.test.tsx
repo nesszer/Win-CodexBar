@@ -280,6 +280,43 @@ describe("useProviders", () => {
     expect(tauriMocks.refreshProviders).toHaveBeenCalledTimes(1);
   });
 
+  it("allows another manual refresh after one resolves without events", async () => {
+    const { result } = renderHook(() => useProviders({ refreshOnMount: false }));
+    await waitFor(() => expect(result.current.hasLoadedCache).toBe(true));
+
+    // A skipped or superseded refresh resolves without refresh-complete.
+    await act(async () => {
+      result.current.refresh();
+    });
+    await act(async () => {
+      result.current.refresh();
+    });
+
+    expect(tauriMocks.refreshProviders).toHaveBeenCalledTimes(2);
+  });
+
+  it("ends the busy state when the last provider is disabled mid-refresh", async () => {
+    tauriMocks.getCachedProviders.mockResolvedValueOnce([provider("codex")]);
+    const { result } = renderHook(() => useProviders({ refreshOnMount: false }));
+    await waitFor(() => expect(result.current.providers).toHaveLength(1));
+
+    act(() => emitProviderEvent("refresh-started", { providerIds: ["codex"] }));
+    expect(result.current.isRefreshing).toBe(true);
+
+    // Disabling codex prunes it from the cache; the superseded batch sends no
+    // refresh-complete, and the follow-up with no providers sends 0/0.
+    tauriMocks.getCachedProviders.mockResolvedValueOnce([]);
+    await act(async () => {
+      emitProviderEvent("settings-changed", undefined);
+    });
+    act(() =>
+      emitProviderEvent("refresh-complete", { providerCount: 0, errorCount: 0 }),
+    );
+
+    expect(result.current.isRefreshing).toBe(false);
+    expect(result.current.providers).toEqual([]);
+  });
+
   it("reports cached data when cached providers are loaded", async () => {
     tauriMocks.getCachedProviders.mockResolvedValue([
       {

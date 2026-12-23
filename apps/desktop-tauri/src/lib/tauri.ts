@@ -142,10 +142,14 @@ export function getHttpServerState(): Promise<HttpServerSnapshot> {
   return invoke<HttpServerSnapshotWire>(COMMANDS.get_http_server_state).then(toHttpServerSnapshot);
 }
 
-export function applyHttpServerConfig(config: HttpServerConfig): Promise<HttpServerSnapshot> {
-  return invoke<HttpServerSnapshotWire>(COMMANDS.apply_http_server_config, { config }).then(
-    toHttpServerSnapshot,
-  );
+export function applyHttpServerConfig(
+  config: HttpServerConfig,
+  overwrite: boolean,
+): Promise<HttpServerSnapshot> {
+  return invoke<HttpServerSnapshotWire>(COMMANDS.apply_http_server_config, {
+    config,
+    overwrite,
+  }).then(toHttpServerSnapshot);
 }
 
 export function getHooksConfig(): Promise<HooksConfigSnapshot> {

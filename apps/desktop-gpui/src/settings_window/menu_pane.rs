@@ -126,7 +126,7 @@ impl SettingsView {
             |this, v, cx| this.update(cx, |st| st.weekly_progress_work_days = parse_work_days(v)),
             cx,
         );
-        let tick = disabled_if(
+        let tick = disabled_if(s.weekly_progress_work_days.is_none(), || {
             self.select(
                 "menu-workday-tick",
                 vec![
@@ -150,9 +150,8 @@ impl SettingsView {
                     }
                 },
                 cx,
-            ),
-            s.weekly_progress_work_days.is_none(),
-        );
+            )
+        });
         let resets = self.select(
             "menu-reset-times",
             vec![
@@ -184,19 +183,25 @@ impl SettingsView {
             cx,
         );
         let placed = s.tray_panel_movable && crate::flyout_placement::stored().is_some();
-        let reset_button = disabled_if(
+        let reset_button = disabled_if(!placed, || {
             SettingsView::button_in(
                 pal,
                 "menu-reset-panel",
                 t(K::TrayPanelResetPositionButton),
                 false,
             )
-            .on_click(cx.listener(|_this, _, _window, cx| {
+            .on_press(cx.listener(|_this, _, _window, cx| {
                 crate::reset_flyout_position(cx);
                 cx.notify();
             }))
-            .into_any_element(),
-            !placed,
+            .into_any_element()
+        });
+        let keep_height = self.toggle(
+            "menu-panel-keep-height",
+            t(K::TrayPanelKeepHeightLabel),
+            s.tray_panel_keep_height,
+            |this, v, cx| this.update(cx, |st| st.tray_panel_keep_height = v),
+            cx,
         );
         let exhausted = self.toggle(
             "menu-reset-exhausted",
@@ -258,16 +263,15 @@ impl SettingsView {
             |this, v, cx| this.update(cx, |st| st.agent_sessions_enabled = v),
             cx,
         );
-        let local_only = disabled_if(
+        let local_only = disabled_if(local_off, || {
             self.toggle(
                 "menu-local-only",
                 t(K::AgentSessionsLocalOnlyLabel),
                 s.agent_sessions_local_only,
                 |this, v, cx| this.update(cx, |st| st.agent_sessions_local_only = v),
                 cx,
-            ),
-            local_off,
-        );
+            )
+        });
         let ssh = ssh_hosts_input(pal, self, ssh_off, cx);
 
         // Cost
@@ -340,7 +344,7 @@ impl SettingsView {
             |this, v, cx| this.update(cx, |st| st.float_bar_enabled = v),
             cx,
         );
-        let orientation = disabled_if(
+        let orientation = disabled_if(float_off, || {
             self.select(
                 "menu-float-orientation",
                 vec![
@@ -353,10 +357,9 @@ impl SettingsView {
                 &s.float_bar_orientation,
                 |this, v, cx| this.update(cx, |st| st.float_bar_orientation = v.to_string()),
                 cx,
-            ),
-            float_off,
-        );
-        let style = disabled_if(
+            )
+        });
+        let style = disabled_if(float_off, || {
             self.select(
                 "menu-float-style",
                 vec![
@@ -366,71 +369,64 @@ impl SettingsView {
                 &s.float_bar_style,
                 |this, v, cx| this.update(cx, |st| st.float_bar_style = v.to_string()),
                 cx,
-            ),
-            float_off,
-        );
+            )
+        });
         let opacity = self.slider(SliderKind::FloatOpacity, float_off, cx);
         let size = self.slider(SliderKind::FloatSize, float_off, cx);
-        let show_cost = disabled_if(
+        let show_cost = disabled_if(float_off, || {
             self.toggle(
                 "menu-float-cost",
                 t(K::FloatBarShowCost),
                 s.float_bar_show_cost,
                 |this, v, cx| this.update(cx, |st| st.float_bar_show_cost = v),
                 cx,
-            ),
-            float_off,
-        );
-        let show_reset = disabled_if(
+            )
+        });
+        let show_reset = disabled_if(float_off, || {
             self.toggle(
                 "menu-float-reset-inline",
                 t(K::FloatBarShowResetInline),
                 s.float_bar_show_reset_inline,
                 |this, v, cx| this.update(cx, |st| st.float_bar_show_reset_inline = v),
                 cx,
-            ),
-            float_off,
-        );
-        let show_weekly = disabled_if(
+            )
+        });
+        let show_weekly = disabled_if(float_off, || {
             self.toggle(
                 "menu-float-weekly",
                 t(K::FloatBarShowWeekly),
                 s.float_bar_show_weekly,
                 |this, v, cx| this.update(cx, |st| st.float_bar_show_weekly = v),
                 cx,
-            ),
-            float_off,
-        );
-        let provider_order = disabled_if(
+            )
+        });
+        let provider_order = disabled_if(float_off, || {
             self.toggle(
                 "menu-float-provider-order",
                 t(K::FloatBarUseProviderOrder),
                 s.float_bar_use_provider_order,
                 |this, v, cx| this.update(cx, |st| st.float_bar_use_provider_order = v),
                 cx,
-            ),
-            float_off,
-        );
-        let invert = disabled_if(
+            )
+        });
+        let invert = disabled_if(float_off, || {
             self.toggle(
                 "menu-float-invert",
                 t(K::FloatBarInvertColors),
                 s.float_bar_dark_text,
                 |this, v, cx| this.update(cx, |st| st.float_bar_dark_text = v),
                 cx,
-            ),
-            float_off,
-        );
-        let click_through = disabled_if(
+            )
+        });
+        let click_through = disabled_if(float_off, || {
             self.toggle(
                 "menu-float-click-through",
                 t(K::FloatBarClickThrough),
                 s.float_bar_click_through,
                 |this, v, cx| this.update(cx, |st| st.float_bar_click_through = v),
                 cx,
-            ),
-            float_off,
-        );
+            )
+        });
 
         let groups = vec![
             Self::group_in(
@@ -473,6 +469,12 @@ impl SettingsView {
                         movable,
                     ),
                     reset_button,
+                    Self::field_in(
+                        pal,
+                        t(K::TrayPanelKeepHeightLabel),
+                        Some(t(K::TrayPanelKeepHeightHelper)),
+                        keep_height,
+                    ),
                     Self::field_in(
                         pal,
                         t(K::ShowResetWhenExhausted),
@@ -766,7 +768,7 @@ impl SettingsView {
             .gap(px(10.))
             .child(track)
             .child(label);
-        disabled_if(row.into_any_element(), disabled)
+        disabled_if(disabled, || row.into_any_element())
     }
 
     /// Custom day count input for the history window, shown under the period select.
@@ -802,7 +804,7 @@ impl SettingsView {
             .bg(rgb(pal.menu_bg))
             .border_1()
             .border_color(rgb(border))
-            .on_click(cx.listener(|this, _, window, cx| {
+            .on_press(cx.listener(|this, _, window, cx| {
                 window.focus(&this.menu.custom_focus, cx);
                 cx.notify();
             }))
@@ -985,6 +987,7 @@ fn ssh_hosts_input(
         (text, pal.text)
     };
     let border = if editing { pal.accent } else { pal.menu_bg };
+    let _covered = cover_if(disabled);
     let input = div()
         .id("menu-ssh-hosts")
         .role(Role::TextInput)
@@ -1001,7 +1004,7 @@ fn ssh_hosts_input(
         .border_color(rgb(border))
         .text_color(rgb(color))
         .child(SharedString::from(shown))
-        .on_click(cx.listener(|this, _, window, cx| {
+        .on_press(cx.listener(|this, _, window, cx| {
             if this.menu.ssh_draft.is_none() {
                 this.menu.ssh_draft = Some(this.settings.agent_session_ssh_hosts.join(", "));
             }
@@ -1038,27 +1041,13 @@ fn ssh_hosts_input(
             cx.stop_propagation();
             cx.notify();
         }));
-    disabled_if(input.into_any_element(), disabled)
+    disabled_if(disabled, || input.into_any_element())
 }
 
 /// Appends text to the SSH draft, starting from the saved hosts if not yet editing.
 fn push_draft(this: &mut SettingsView, text: &str) {
     let base = this.settings.agent_session_ssh_hosts.join(", ");
     this.menu.ssh_draft.get_or_insert(base).push_str(text);
-}
-
-/// Local copy of the notifications pane helper: dims and blocks a control.
-fn disabled_if(control: AnyElement, disabled: bool) -> AnyElement {
-    if !disabled {
-        return control;
-    }
-    div()
-        .relative()
-        .flex_none()
-        .opacity(0.45)
-        .child(control)
-        .child(div().absolute().top_0().left_0().size_full().occlude())
-        .into_any_element()
 }
 
 /// Splits the SSH host text on commas and newlines; trims and drops empties.

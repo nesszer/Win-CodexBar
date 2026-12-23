@@ -140,7 +140,7 @@ impl SettingsView {
                             .role(Role::Button)
                             .aria_label(self.t(K::OpenAiLimitRemove))
                             .child(self.t(K::OpenAiLimitRemove))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_press(cx.listener(move |this, _, _, cx| {
                                 this.remove_openai_limit(&gone, cx);
                             })),
                     ),
@@ -181,7 +181,7 @@ impl SettingsView {
                 .child(div().flex_1().child(draft_requests.into_any_element())),
         );
         let save = Self::button("openai-limits-save", self.t(K::OpenAiLimitSave), true)
-            .on_click(cx.listener(|this, _, _, cx| this.save_openai_limits(cx)));
+            .on_press(cx.listener(|this, _, _, cx| this.save_openai_limits(cx)));
         let mut footer = div()
             .flex()
             .flex_row()
@@ -594,7 +594,7 @@ impl SettingsView {
                                 .role(Role::Button)
                                 .aria_label(self.t(K::AntigravityProfileHomesRemove))
                                 .child(self.t(K::AntigravityProfileHomesRemove))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .on_press(cx.listener(move |this, _, _, cx| {
                                     let gone = remove.clone();
                                     this.update(cx, |st| {
                                         st.antigravity_additional_profile_homes
@@ -614,7 +614,7 @@ impl SettingsView {
                 self.t(K::AntigravityProfileHomesAdd),
                 false,
             )
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_press(cx.listener(|this, _, _, cx| {
                 this.prov_error_set(ANTIGRAVITY_HOMES_ERROR, None);
                 let rx = cx.prompt_for_paths(PathPromptOptions {
                     files: false,
@@ -1132,7 +1132,7 @@ impl SettingsView {
             (st.busy, st.scoped, st.result.clone())
         };
         let load = Self::button("openai-org-load", self.t(K::OpenAiOrgLimitsLoad), !busy)
-            .on_click(cx.listener(|this, _, _, cx| this.load_openai_org_limits(cx)));
+            .on_press(cx.listener(|this, _, _, cx| this.load_openai_org_limits(cx)));
         let mut block = div()
             .flex()
             .flex_col()
@@ -1220,7 +1220,7 @@ impl SettingsView {
                 Self::button(id, self.t(label), minutes == window)
                     .role(Role::RadioButton)
                     .aria_selected(minutes == window)
-                    .on_click(
+                    .on_press(
                         cx.listener(move |this, _, _, cx| this.set_openai_live_window(minutes, cx)),
                     )
                     .into_any_element(),
@@ -1233,7 +1233,7 @@ impl SettingsView {
             K::OpenAiLiveUsageLoad
         };
         let load = Self::button("openai-live-load", self.t(load_label), true)
-            .on_click(cx.listener(|this, _, _, cx| this.load_openai_live_usage(cx)));
+            .on_press(cx.listener(|this, _, _, cx| this.load_openai_live_usage(cx)));
         let mut footer = div()
             .flex()
             .flex_row()

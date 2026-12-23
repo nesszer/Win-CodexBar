@@ -307,7 +307,7 @@ fn tok_button(
     } else {
         base.hover(|s| s.bg(white(0.10)))
     };
-    el.on_click(cx.listener(move |this, _ev, window, cx| this.tok_run(pid, act, Some(window), cx)))
+    el.on_press(cx.listener(move |this, _ev, window, cx| this.tok_run(pid, act, Some(window), cx)))
         .into_any_element()
 }
 
@@ -851,7 +851,7 @@ impl SettingsView {
                                 ))
                                 .child(
                                     Self::button("tok-gh-copy", self.t(K::CopilotCopyCode), false)
-                                        .on_click(move |_, _, cx| {
+                                        .on_press(move |_, _, cx| {
                                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                                 copy_code.clone(),
                                             ))

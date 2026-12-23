@@ -948,6 +948,24 @@
       ]
     },
     {
+      "name": "settings-advanced-http-server-file-breaks",
+      "query": "window=settings&tab=advanced&fixture=http-server-file-breaks&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["HTTP server", "Stopped"] },
+        { "expectNoText": "Replace the unreadable settings file" },
+        { "click": { "selector": "button", "label": "Apply" } },
+        { "expectCall": { "cmd": "apply_http_server_config", "args": { "overwrite": false } } },
+        { "expectText": "Replace the unreadable settings file" },
+        { "screenshot": "settings-advanced-http-server-file-breaks" },
+        { "click": { "selector": "input", "label": "Replace the unreadable settings file" } },
+        { "click": { "selector": "button", "label": "Apply" } },
+        { "expectCall": { "cmd": "apply_http_server_config", "args": { "overwrite": true } } },
+        { "expectNoText": "Replace the unreadable settings file" },
+        { "screenshot": "settings-advanced-http-server-file-replaced" }
+      ]
+    },
+    {
       "name": "settings-advanced-share-usage-with-cli",
       "query": "window=settings&tab=advanced&theme=dark",
       "size": [880, 620],

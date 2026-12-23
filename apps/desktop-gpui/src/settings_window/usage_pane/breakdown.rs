@@ -268,7 +268,7 @@ impl SettingsView {
                             SharedString::from(format!("spend-rank-all-{currency}")),
                             self.show_all_label(all, rows.len()),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_press(cx.listener(move |this, _, _, cx| {
                             flip(&mut this.spend.breakdown.ranking_all, &key);
                             cx.notify();
                         })),
@@ -369,7 +369,7 @@ impl SettingsView {
                         SharedString::from(format!("spend-models-all-{provider}")),
                         self.show_all_label(all, models.len()),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         flip(&mut this.spend.breakdown.provider_models_all, &key);
                         cx.notify();
                     })),
@@ -519,7 +519,7 @@ impl SettingsView {
                         } else {
                             "▸"
                         }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_press(cx.listener(move |this, _, _, cx| {
                             flip(&mut this.spend.breakdown.expanded_projects, &toggle_id);
                             cx.notify();
                         })),
@@ -541,7 +541,7 @@ impl SettingsView {
                         SharedString::from(format!("spend-{list_id}-all")),
                         self.show_all_label(all, rows.len()),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         flip(&mut this.spend.breakdown.projects_all, list_id);
                         cx.notify();
                     })),
@@ -611,7 +611,7 @@ impl SettingsView {
                         SharedString::from(format!("spend-conv-all-{project}")),
                         self.show_all_label(all, capped.len()),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         flip(&mut this.spend.breakdown.conversations_all, &key);
                         cx.notify();
                     })),
@@ -662,7 +662,7 @@ impl SettingsView {
                         if open { "▾" } else { "▸" },
                         t(K::UsageSpendPerformanceDetails)
                     )))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         flip(&mut this.spend.breakdown.perf_open, &key);
                         cx.notify();
                     })),

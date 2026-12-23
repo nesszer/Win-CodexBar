@@ -107,6 +107,63 @@ fn api_key_regex() -> &'static Regex {
     })
 }
 
+/// The key and opening quote of a JSON secret pair escaped inside another
+/// string (`{\"token\":\"abc\"}`), as when a provider error quotes a response
+/// body. Group 1 is the backslash run before the value's opening quote.
+fn escaped_json_secret_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)\\+"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\\+"\s*:\s*(\\+)""#,
+        )
+        .expect("Invalid escaped JSON secret regex")
+    })
+}
+
+/// Length of an escaped JSON value whose opening quote has `depth`
+/// backslashes. A quote inside the value has a longer backslash run; a shorter
+/// one ends the string around the JSON. A value without a closing quote ends
+/// with its line.
+fn escaped_value_len(text: &str, depth: usize) -> usize {
+    const MARKER: &[u8] = b"[REDACTED]";
+    let mut backslashes = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b'\\' => backslashes += 1,
+            b'\r' | b'\n' => return index,
+            // A header rule ate the backslashes of a quote inside the value. A
+            // marker that is the whole value was closed by the outer string.
+            b'"' if backslashes == 0
+                && index > MARKER.len()
+                && text.as_bytes()[..index].ends_with(MARKER) => {}
+            b'"' if backslashes < depth => return index - backslashes,
+            b'"' if backslashes % (2 * (depth + 1)) == depth => return index - depth,
+            _ => backslashes = 0,
+        }
+    }
+    text.len()
+}
+
+/// Redacts escaped JSON secrets and keeps their quotes.
+fn redact_escaped_json(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(captures) = escaped_json_secret_regex().captures(rest) {
+        let (Some(pair), Some(quote)) = (captures.get(0), captures.get(1)) else {
+            break;
+        };
+        let (before, value) = rest.split_at(pair.end());
+        let (secret, after) = value.split_at(escaped_value_len(value, quote.as_str().len()));
+        out.push_str(before);
+        if !secret.is_empty() {
+            out.push_str("[REDACTED]");
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Redacts local secrets before they enter logs or frontend-visible errors.
 pub struct SecretRedactor;
 
@@ -114,7 +171,13 @@ pub struct SecretRedactor;
 const MAX_REDACT_PASSES: usize = 4;
 
 impl SecretRedactor {
+    /// Escaped JSON goes last and only replaces text the other rules have
+    /// finished with, so it can't hide a key they need to find a secret.
     pub fn redact(text: &str) -> String {
+        redact_escaped_json(&Self::redact_rules(text))
+    }
+
+    fn redact_rules(text: &str) -> String {
         let mut redacted = Self::redact_once(text);
         if redacted == text {
             return redacted;
@@ -428,6 +491,65 @@ mod tests {
         }
     }
 
+    /// Bug #1300: a JSON secret escaped inside another string.
+    #[test]
+    fn redacts_escaped_json_values() {
+        for (input, expected) in [
+            (
+                r#"{\"access_token\":\"eyJ123\"}"#,
+                r#"{\"access_token\":\"[REDACTED]\"}"#,
+            ),
+            (
+                r#"error: "{\"error\":{\"password\": \"hunter2\",\"code\":1}}""#,
+                r#"error: "{\"error\":{\"password\": \"[REDACTED]\",\"code\":1}}""#,
+            ),
+            (
+                r#"{\\\"token\\\":\\\"abc\\\"}"#,
+                r#"{\\\"token\\\":\\\"[REDACTED]\\\"}"#,
+            ),
+            (
+                r#"{\"code\":\"rate_limited\"}"#,
+                r#"{\"code\":\"rate_limited\"}"#,
+            ),
+            (
+                r#"{\"password\":\"ab\\\"cdSECRET\",\"code\":1}"#,
+                r#"{\"password\":\"[REDACTED]\",\"code\":1}"#,
+            ),
+            (
+                "{\\\"token\\\":\\\"Bearer abc\\\"}\nHTTP 401",
+                "{\\\"token\\\":\\\"[REDACTED]\nHTTP 401",
+            ),
+            (
+                "{\\\"token\\\":\\\"abc\nHTTP 500 from server",
+                "{\\\"token\\\":\\\"[REDACTED]\nHTTP 500 from server",
+            ),
+            (
+                r#"body: "{\"token\":\"abc" status 500"#,
+                r#"body: "{\"token\":\"[REDACTED]" status 500"#,
+            ),
+            (
+                r#"{\"token\":\"cut off password="SECRET" status 500"#,
+                r#"{\"token\":\"[REDACTED]"#,
+            ),
+            (
+                r#"{\"token\":\"x-api-key: abc\\\"TAIL\",\"code\":1}"#,
+                r#"{\"token\":\"[REDACTED]\",\"code\":1}"#,
+            ),
+            (
+                r#"{\"password\":\"Authorization: Basic abc\\\"TAIL\"}"#,
+                r#"{\"password\":\"[REDACTED]\"}"#,
+            ),
+            (
+                r#"client_secret: "{\"token\":\"Bearer abc" failed, token=SECRET""#,
+                "client_secret: [REDACTED]",
+            ),
+        ] {
+            let once = SecretRedactor::redact(input);
+            assert_eq!(once, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&once), once, "{input}");
+        }
+    }
+
     /// Bug #1285 review: API-key headers with a quoted value, plain or as a
     /// JSON header map.
     #[test]
@@ -458,7 +580,7 @@ mod properties {
 
     /// One secret-bearing template per `SecretRedactor::redact` rule, in the
     /// order the rules run. `{s}` is replaced by the generated secret.
-    const SECRET_FORMS: [&str; 14] = [
+    const SECRET_FORMS: [&str; 15] = [
         "Bearer {s}",
         "Cookie: session={s}",
         "https://api.example.com/cb?token={s}&x=1",
@@ -473,6 +595,7 @@ mod properties {
         "password = \"two {s}\"",
         "secret='a {s}'",
         "password=]{s}",
+        "{\\\"access_token\\\":\\\"{s}\\\"}",
     ];
 
     /// Tokens the redactor's rules key on, including an existing marker, so

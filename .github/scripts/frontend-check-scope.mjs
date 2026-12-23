@@ -11,10 +11,12 @@ import { pathToFileURL } from "node:url";
 
 // Files outside apps/desktop-tauri that the frontend slice reads: Cargo manifests and
 // NOTICE (notices:check runs cargo metadata), locale files (vite and tests), the
-// provider spec and bridge fixtures (tests), and the check's own scripts.
+// provider spec and bridge fixtures (tests), the Bun pin (.bun-version, installed
+// before the lint step), and the check's own scripts.
 // frontend-check-scope.test.mjs fails when a frontend source reads a rust/ or
 // src-tauri/ path that this list doesn't cover.
 export const FRONTEND_READS = [
+  ".bun-version",
   "Cargo.lock",
   "Cargo.toml",
   "NOTICE",

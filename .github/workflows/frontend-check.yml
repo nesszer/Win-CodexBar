@@ -40,6 +40,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - name: Toolchain contract
+        run: |
+          node scripts/check-toolchain-contract.mjs
+          node --test scripts/check-toolchain-contract.test.mjs
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
@@ -97,6 +101,11 @@ jobs:
           node-version: 24.22.1
           cache: pnpm
           cache-dependency-path: apps/desktop-tauri/pnpm-lock.yaml
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
 
       - name: Run local-check ci-frontend slice
         shell: pwsh

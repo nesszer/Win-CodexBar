@@ -53,12 +53,12 @@ The hosted Windows check runs this command from the repo root:
 .\scripts\local-check.ps1 -Slice ci
 ```
 
-It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 4 and 14,
-`-Slice ci-frontend` runs steps 5 to 13, `-Slice ci-tests-a` runs steps 15
-and 16 on `codexbar-provider-kit`, `codexbar-providers` and the
+It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 4 and 16,
+`-Slice ci-frontend` runs steps 5 to 15, `-Slice ci-tests-a` runs steps 17
+and 18 on `codexbar-provider-kit`, `codexbar-providers` and the
 `codexbar-providers-<group>` crates under `rust/provider-groups/` and
 `codexbar-desktop-gpui`, and
-`-Slice ci-tests-b` runs steps 15 to 17 on the other three crates (see
+`-Slice ci-tests-b` runs steps 17 to 19 on the other three crates (see
 `.github/CI.md`). On CircleCI the three Rust slices run on
 three parallel nodes (`ci-rust-checks`, `ci-tests-a` and `ci-tests-b` on nodes 0,
 1 and 2) and report one `ci/circleci: pr-check` status. `ci-frontend` runs on a
@@ -72,15 +72,17 @@ Blacksmith Linux runner and reports "Frontend check".
 6. `node --test .github/scripts/frontend-check-scope.test.mjs`
 7. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
 8. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
-9. `pnpm --dir apps/desktop-tauri run lint` (oxlint)
-10. `pnpm --dir apps/desktop-tauri run check:anti-slop`
-11. `pnpm --dir apps/desktop-tauri run test:anti-slop`
-12. `pnpm --dir apps/desktop-tauri run build`
-13. `pnpm --dir apps/desktop-tauri test`
-14. `cargo clippy --workspace --all-targets -- -D warnings`
-15. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report; the test slices pass their own `-p` list instead of `--workspace`)
-16. `cargo test --workspace` (likewise per slice)
-17. Generated bridge types match the committed files and have no orphans
+9. `pnpm --dir apps/desktop-tauri run lint` (`bun lint`)
+10. `node scripts/check-toolchain-contract.mjs`
+11. `node --test scripts/check-toolchain-contract.test.mjs`
+12. `pnpm --dir apps/desktop-tauri run check:anti-slop`
+13. `pnpm --dir apps/desktop-tauri run test:anti-slop`
+14. `pnpm --dir apps/desktop-tauri run build`
+15. `pnpm --dir apps/desktop-tauri test`
+16. `cargo clippy --workspace --all-targets -- -D warnings`
+17. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report; the test slices pass their own `-p` list instead of `--workspace`)
+18. `cargo test --workspace` (likewise per slice)
+19. Generated bridge types match the committed files and have no orphans
 
 The fast checks run first, so a format or frontend mistake fails in about a
 minute. Clippy and the test build run after them; clippy compiles the whole

@@ -57,6 +57,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/desktop-tauri/pnpm-lock.yaml
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
       # Same canonical slice as CircleCI. The backup intentionally does not run
       # installer/release packaging, keeping manual diagnostic runs bounded.
       - name: Run local-check ci slice

@@ -290,7 +290,7 @@ impl SettingsView {
                     .child(SharedString::from(entry.saved_at));
                 let rk = save_key.clone();
                 let remove = Self::button("cookie-remove", self.t(K::BrowserCookieRemove), false)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         let mut cookies = ManualCookies::load();
                         cookies.remove(cli);
                         match cookies.save() {
@@ -359,7 +359,7 @@ impl SettingsView {
                 self.t(K::BrowserCookieImportFromBrowser),
                 ready,
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.cookie_import(id, cx)));
+            .on_press(cx.listener(move |this, _, _, cx| this.cookie_import(id, cx)));
             import = import.child(
                 div()
                     .flex()
@@ -427,7 +427,7 @@ impl SettingsView {
         let mut paste = div().flex().flex_col().gap(px(6.0)).child(input).child(
             div().flex().flex_row().items_center().gap(px(8.0)).child(
                 Self::button("cookie-save", self.t(K::BrowserCookieSave), has_value)
-                    .on_click(cx.listener(move |this, _, _, cx| s2(this, cx))),
+                    .on_press(cx.listener(move |this, _, _, cx| s2(this, cx))),
             ),
         );
         if let Some(e) = self.prov_error(&save_key) {

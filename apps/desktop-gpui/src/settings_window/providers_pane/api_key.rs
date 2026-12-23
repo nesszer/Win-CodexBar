@@ -133,7 +133,7 @@ impl SettingsView {
             buttons.push(if busy {
                 add.opacity(0.5).into_any_element()
             } else {
-                add.on_click(cx.listener(move |this, _, _, cx| {
+                add.on_press(cx.listener(move |this, _, _, cx| {
                     this.providers.editing.insert(fk.clone());
                     cx.notify();
                 }))
@@ -146,7 +146,7 @@ impl SettingsView {
                 remove.opacity(0.5).into_any_element()
             } else {
                 remove
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                    .on_press(cx.listener(move |_, _, _, cx| {
                         api_key_write(
                             cx,
                             id,
@@ -163,7 +163,7 @@ impl SettingsView {
             let label = format_locale(lang, K::OpenProviderDashboard, &[info.name]);
             buttons.push(
                 Self::button("api-key-dashboard", label.into(), false)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+                    .on_press(cx.listener(move |_, _, _, cx| cx.open_url(url)))
                     .into_any_element(),
             );
         }
@@ -232,7 +232,7 @@ impl SettingsView {
             let save_button = Self::button("api-key-save", self.t(K::Save), has_key);
             let save_button = if has_key && !busy {
                 save_button
-                    .on_click(cx.listener(move |this, _, _, cx| s3(this, cx)))
+                    .on_press(cx.listener(move |this, _, _, cx| s3(this, cx)))
                     .into_any_element()
             } else {
                 save_button.opacity(0.5).into_any_element()
@@ -242,7 +242,7 @@ impl SettingsView {
                 cancel.opacity(0.5).into_any_element()
             } else {
                 cancel
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         this.prov_field_clear(&kb, cx);
                         this.prov_field_clear(&lb, cx);
                         this.providers.editing.remove(&fk);

@@ -362,7 +362,7 @@ impl SettingsView {
                     false,
                 );
                 let clear = if proxy_on {
-                    clear.on_click(
+                    clear.on_press(
                         cx.listener(|this, _, _, cx| this.advanced_clear_proxy_password(cx)),
                     )
                 } else {
@@ -419,7 +419,7 @@ impl SettingsView {
             self.t(K::DiagnosticsCopyButton),
             false,
         )
-        .on_click(cx.listener(|this, _, _, cx| this.advanced_copy_diagnostics(cx)));
+        .on_press(cx.listener(|this, _, _, cx| this.advanced_copy_diagnostics(cx)));
         let diagnostics = Self::group(
             Some(self.t(K::DiagnosticsSectionHeading)),
             vec![div().py(px(6.0)).child(copy).into_any_element()],

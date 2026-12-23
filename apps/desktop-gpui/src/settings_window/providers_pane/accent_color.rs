@@ -101,7 +101,7 @@ impl SettingsView {
         if self.settings.accent_color(id).is_some() {
             let reset_key = key.clone();
             let reset = Self::button("accent-reset", self.t(K::ProviderAccentColorReset), false)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.update(cx, |s| s.set_accent_color(id, None::<String>));
                     this.prov_field_clear(&reset_key, cx);
                     this.prov_error_set(&reset_key, None);
@@ -161,12 +161,12 @@ impl SettingsView {
 
         let s2 = save.clone();
         let save_button = Self::button("accent-save", self.t(K::Save), true)
-            .on_click(cx.listener(move |this, _, _, cx| s2(this, cx)));
+            .on_press(cx.listener(move |this, _, _, cx| s2(this, cx)));
 
         let picker_key = key.clone();
         let s4 = save.clone();
         let picker_button = Self::button("accent-picker", self.t(K::AccentColorPick), false)
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_press(cx.listener(move |this, _, window, cx| {
                 let current = this.settings.effective_accent_color(id);
                 let Some(hex) = pick_color_native(window, &current) else {
                     return;

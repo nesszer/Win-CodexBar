@@ -22,6 +22,7 @@ mod agent_sessions_view;
 mod auto_resume;
 mod claude_reconcile;
 mod currency_rates;
+mod error_report_prompt;
 mod floatbar;
 mod flyout_placement;
 mod hotkey;
@@ -31,6 +32,7 @@ mod model;
 mod notify;
 #[cfg(windows)]
 mod powertoys;
+mod press;
 mod provider_icons;
 mod settings_window;
 mod single_instance;
@@ -62,6 +64,7 @@ use gpui::{
 };
 use gpui_platform::application;
 use model::{Display, Provider, Row, RowKind, Spend};
+use press::Press;
 
 actions!(
     codexbar,
@@ -506,6 +509,10 @@ struct Look {
     /// "Show all accounts in Overview".
     all_accounts: bool,
     hide_personal_info: bool,
+    /// The one-time error report question is still open.
+    ask_error_reports: bool,
+    /// Settings > Menu > "Keep panel height when switching tabs".
+    keep_height: bool,
 }
 
 impl Look {
@@ -517,7 +524,17 @@ impl Look {
             overview: true,
             all_accounts: settings.merged_overview_all_accounts,
             hide_personal_info: settings.hide_personal_info,
+            ask_error_reports: error_report_prompt::should_ask(&settings),
+            keep_height: settings.tray_panel_keep_height,
             theme: settings.theme,
+        }
+    }
+
+    fn prompt_height(&self, cx: &App) -> f32 {
+        if self.ask_error_reports {
+            error_report_prompt::height(cx)
+        } else {
+            0.0
         }
     }
 
@@ -688,6 +705,9 @@ pub(crate) struct Panel {
     grows_up: bool,
     /// Where the last height refit moved the panel, so that move is not saved as a user drag.
     reanchored_to: Option<(f32, f32)>,
+    /// The height last fitted. With "keep panel height" on the flyout never goes below it;
+    /// each opening builds a new panel, so it starts over.
+    held_height: f32,
 }
 
 impl Panel {
@@ -730,7 +750,13 @@ impl Panel {
             self.selected,
             &self.look,
             cx.try_global::<UpdateNotice>().is_some(),
-        ) + self.sessions_height(cx);
+        ) + self.sessions_height(cx)
+            + self.look.prompt_height(cx);
+        let content = if self.look.keep_height {
+            content.max(self.held_height)
+        } else {
+            content
+        };
         let centre = (
             f32::from(old.origin.x) + f32::from(old.size.width) / 2.0,
             f32::from(old.origin.y) + f32::from(old.size.height) / 2.0,
@@ -738,6 +764,7 @@ impl Panel {
         let h = work_area(Some(centre), cx).map_or(content, |b| {
             capped_height(content, f32::from(b.size.height))
         });
+        self.held_height = h;
         window.resize(size(px(PANEL_W), px(h)));
         let old_y = f32::from(old.origin.y);
         let y = flyout_placement::reanchored_y(old_y, f32::from(old.size.height), h, self.grows_up);
@@ -807,7 +834,7 @@ impl Panel {
                     .text_color(rgb(pal.ink))
                     .child("⊞"),
             )
-            .on_click(cx.listener(|this, _, window, cx| this.select(None, window, cx)));
+            .on_press(cx.listener(|this, _, window, cx| this.select(None, window, cx)));
         let mut row = div()
             .h(px(GRID_H))
             .px(px(16.0))
@@ -854,7 +881,7 @@ impl Panel {
                         ),
                 );
             }
-            row = row.child(button.on_click(
+            row = row.child(button.on_press(
                 cx.listener(move |this, _, window, cx| this.select(Some(i), window, cx)),
             ));
         }
@@ -1131,7 +1158,7 @@ impl Panel {
                             .opacity(0.75)
                             .hover(|s| s.opacity(1.0).bg(pal.tint(0.08)))
                             .child(svg().path(icon).size(px(10.0)).text_color(rgb(pal.text_2)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_press(cx.listener(move |this, _, _, cx| {
                                 this.copy_error(n, error.clone(), cx)
                             })),
                     )
@@ -1263,7 +1290,7 @@ impl Panel {
             .child(
                 Self::footer_row(pal, "refresh", "Refresh".into(), None, Some("Ctrl+R"), 24.0)
                     .mt(px(5.0))
-                    .on_click(|_, _, cx| refresh_all(cx)),
+                    .on_press(|_, _, cx| refresh_all(cx)),
             )
             .child(
                 Self::footer_row(
@@ -1274,7 +1301,7 @@ impl Panel {
                     Some("Ctrl+,"),
                     22.0,
                 )
-                .on_click(|_, _, cx| settings_window::open(settings_window::Pane::General, cx)),
+                .on_press(|_, _, cx| settings_window::open(settings_window::Pane::General, cx)),
             );
         if let Some(version) = cx.try_global::<UpdateNotice>().map(|n| n.0.clone()) {
             let prefix = get_text(current_language(), LocaleKey::BannerUpdateAvailablePrefix);
@@ -1287,7 +1314,7 @@ impl Panel {
                     None,
                     UPDATE_ROW_H,
                 )
-                .on_click(|_, _, cx| {
+                .on_press(|_, _, cx| {
                     settings_window::open(settings_window::Pane::from_id("about"), cx)
                 }),
             );
@@ -1302,7 +1329,7 @@ impl Panel {
                     None,
                     22.0,
                 )
-                .on_click(|_, _, cx| settings_window::open(settings_window::Pane::About, cx)),
+                .on_press(|_, _, cx| settings_window::open(settings_window::Pane::About, cx)),
             )
             .child(
                 Self::footer_row(
@@ -1313,7 +1340,7 @@ impl Panel {
                     Some("Ctrl+Q"),
                     22.0,
                 )
-                .on_click(|_, _, cx| quit(cx)),
+                .on_press(|_, _, cx| quit(cx)),
             )
     }
 }
@@ -1340,6 +1367,10 @@ impl Render for Panel {
             .filter(|_| self.selected.is_none())
             .map(|s| Self::spend_section(pal, s));
         let strip = self.movable.then(|| self.move_strip(pal, cx));
+        let prompt = self
+            .look
+            .ask_error_reports
+            .then(|| error_report_prompt::card(pal, cx));
         div()
             .id("panel")
             .focus_nav()
@@ -1359,6 +1390,7 @@ impl Render for Panel {
             .flex()
             .flex_col()
             .children(strip)
+            .children(prompt)
             .children(self.sessions.clone())
             .child(self.grid(cx))
             .child(
@@ -1647,7 +1679,8 @@ fn flyout_parts(cx: &mut App, settings: &codexbar::settings::Settings) -> Flyout
         None,
         &look,
         cx.try_global::<UpdateNotice>().is_some(),
-    ) + sessions_h;
+    ) + sessions_h
+        + look.prompt_height(cx);
     FlyoutParts {
         providers,
         accounts,
@@ -1684,7 +1717,7 @@ pub(crate) fn build_panel(
         look,
         sessions,
         movable,
-        ..
+        content_height,
     } = parts;
     let focus = cx.focus_handle();
     window.focus(&focus, cx);
@@ -1740,6 +1773,7 @@ pub(crate) fn build_panel(
         _bounds: bounds_sub,
         grows_up,
         reanchored_to: None,
+        held_height: content_height,
         sessions,
     }
 }
@@ -1750,12 +1784,13 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     if !seed_mode() && settings.refresh_all_providers_on_menu_open {
         refresh_providers_if_stale(&settings.get_enabled_provider_ids(), cx);
     }
-    let parts = flyout_parts(cx, &settings);
+    let mut parts = flyout_parts(cx, &settings);
     let content = parts.content_height;
     let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
     let height = work_area(anchor_point, cx).map_or(content, |b| {
         capped_height(content, f32::from(b.size.height))
     });
+    parts.content_height = height;
     let grows_up = tray_grows_up(anchor.as_ref(), cx);
     let bounds = Bounds::new(
         flyout_origin(anchor, height, &settings, cx),
