@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for scripts/precheck.sh scope_for_files: feed fixed file lists, assert
-# the selected step keys. Run: bash scripts/precheck.tests.sh
+# Tests for scripts/precheck.sh: scope_for_files on fixed file lists, and the
+# cleanup of run_side_by_side. Run: bash scripts/precheck.tests.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export PRECHECK_SOURCE_ONLY=1
@@ -40,6 +40,57 @@ check_scope "NOTICE runs fmt, notices and frontend" $'fmt\nnotices\nfrontend' "N
 check_scope "mixed docs and lockfile union the steps" $'fmt\nnotices\nfrontend' "docs/X.md" "Cargo.lock"
 check_scope ".github script runs fmt, frontend and interaction" $'fmt\nfrontend\ninteraction' ".github/scripts/interaction-guard.mjs"
 check_scope "empty diff fails open to frontend" $'fmt\nfrontend'
+
+# Cleanup in run_side_by_side, with fake steps only. A fake step that is left
+# running writes a marker file after 1 s.
+CLEAN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/precheck-tests.XXXXXX")"
+cat >"$CLEAN_TMP/driver.sh" <<'EOF'
+export PRECHECK_SOURCE_ONLY=1
+source scripts/precheck.sh
+step_quick() { echo quick; }
+step_late() { sleep 0.3; }
+step_slow() { sleep 1; touch "$CASE/marks/slow"; }
+step_slow2() { sleep 1; touch "$CASE/marks/slow2"; }
+step_stop() { kill -TERM $$; sleep 1; touch "$CASE/marks/stop"; }
+step_nested_stop() { run_side_by_side step_stop step_slow step_slow2; }
+step_nested_slow() { run_side_by_side step_slow step_slow2; }
+step_nested_closed() { set -e; run_side_by_side step_quick step_slow >&-; }
+case "$1" in
+    signal) run_side_by_side step_stop step_slow step_slow2 ;;
+    nested-signal) run_side_by_side step_nested_stop step_slow ;;
+    closed) run_side_by_side step_quick step_slow step_nested_slow >&- ;;
+    nested-closed) run_side_by_side step_nested_closed; [ "${SIDE_STATUS[0]}" -ne 0 ] ;;
+    pipe) run_side_by_side step_late step_slow ;;
+    normal) run_side_by_side step_quick; trap -p EXIT INT TERM HUP >"$CASE/traps" ;;
+esac
+EOF
+
+CLEAN_CASES="signal:130 nested-signal:130 closed:1 pipe:141 nested-closed:0 normal:0"
+for spec in $CLEAN_CASES; do
+    dir="$CLEAN_TMP/${spec%:*}"
+    mkdir -p "$dir/marks" "$dir/tmp"
+    if [ "${spec%:*}" = pipe ]; then # the reader leaves at once: a real closed pipe
+        CASE="$dir" TMPDIR="$dir/tmp" "$BASH" "$CLEAN_TMP/driver.sh" pipe 2>&1 | true
+        echo "${PIPESTATUS[0]}" >"$dir/rc"
+    else
+        CASE="$dir" TMPDIR="$dir/tmp" "$BASH" "$CLEAN_TMP/driver.sh" "${spec%:*}" >/dev/null 2>&1
+        echo "$?" >"$dir/rc"
+    fi
+done
+sleep 2 # longer than any fake step, so a survivor has written its marker
+for spec in $CLEAN_CASES; do
+    dir="$CLEAN_TMP/${spec%:*}"
+    rc="$(cat "$dir/rc")"
+    left="$(ls -A "$dir/marks" "$dir/tmp" | grep -vE ':$|^$' | tr '\n' ' ')"
+    if [ "$rc" = "${spec#*:}" ] && [ -z "$left" ] && [ ! -s "$dir/traps" ]; then
+        printf 'ok   - cleanup: %s\n' "${spec%:*}"
+    else
+        printf 'FAIL - cleanup: %s (exit %s, want %s; left: %s; traps: %s)\n' \
+            "${spec%:*}" "$rc" "${spec#*:}" "$left" "$(cat "$dir/traps" 2>/dev/null)"
+        FAILS=$((FAILS + 1))
+    fi
+done
+rm -rf "$CLEAN_TMP"
 
 if [ "$FAILS" -eq 0 ]; then
     echo "precheck scope tests: all passed"
