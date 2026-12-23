@@ -125,11 +125,17 @@ fn escaped_json_secret_regex() -> &'static Regex {
 /// one ends the string around the JSON. A value without a closing quote ends
 /// with its line.
 fn escaped_value_len(text: &str, depth: usize) -> usize {
+    const MARKER: &[u8] = b"[REDACTED]";
     let mut backslashes = 0;
     for (index, byte) in text.bytes().enumerate() {
         match byte {
             b'\\' => backslashes += 1,
             b'\r' | b'\n' => return index,
+            // A header rule ate the backslashes of a quote inside the value. A
+            // marker that is the whole value was closed by the outer string.
+            b'"' if backslashes == 0
+                && index > MARKER.len()
+                && text.as_bytes()[..index].ends_with(MARKER) => {}
             b'"' if backslashes < depth => return index - backslashes,
             b'"' if backslashes % (2 * (depth + 1)) == depth => return index - depth,
             _ => backslashes = 0,
@@ -524,6 +530,14 @@ mod tests {
             (
                 r#"{\"token\":\"cut off password="SECRET" status 500"#,
                 r#"{\"token\":\"[REDACTED]"#,
+            ),
+            (
+                r#"{\"token\":\"x-api-key: abc\\\"TAIL\",\"code\":1}"#,
+                r#"{\"token\":\"[REDACTED]\",\"code\":1}"#,
+            ),
+            (
+                r#"{\"password\":\"Authorization: Basic abc\\\"TAIL\"}"#,
+                r#"{\"password\":\"[REDACTED]\"}"#,
             ),
             (
                 r#"client_secret: "{\"token\":\"Bearer abc" failed, token=SECRET""#,
