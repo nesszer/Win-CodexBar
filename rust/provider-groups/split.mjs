@@ -213,6 +213,40 @@ function moduleSegments(file, providersRoot) {
 }
 
 /**
+ * End index of the Rust comment starting at `i`, or `i` when none starts
+ * there. Block comments nest; a line comment ends before its newline.
+ */
+function commentEnd(text, i) {
+  if (text.startsWith("//", i)) {
+    const at = text.indexOf("\n", i);
+    return at < 0 ? text.length : at;
+  }
+  if (!text.startsWith("/*", i)) return i;
+  let depth = 0;
+  for (let j = i; j < text.length; j++) {
+    const two = text.slice(j, j + 2);
+    if (two === "/*") depth++;
+    else if (two === "*/") depth--;
+    else continue;
+    j++;
+    if (depth === 0) return j + 1;
+  }
+  return text.length;
+}
+
+/** Replace comments with spaces, keeping every other character's index. */
+function blankComments(text) {
+  let out = "";
+  for (let i = 0; i < text.length; ) {
+    const end = commentEnd(text, i);
+    if (end > i) out += " ".repeat(end - i);
+    else out += text[i];
+    i = Math.max(end, i + 1);
+  }
+  return out;
+}
+
+/**
  * Yield `{prefix, body}` for every `re` match ending at an opening brace.
  * `re` must consume through the `{`; the body runs to the brace that
  * balances it, so nested imports like `{a::{X, Y}, b}` stay whole.
@@ -223,12 +257,9 @@ function* braceBodies(text, re) {
     let depth = 0;
     let body = "";
     for (let i = open; i < text.length; i++) {
-      const two = text.slice(i, i + 2);
-      if (two === "//" || two === "/*") {
-        const close = two === "//" ? "\n" : "*/";
-        const at = text.indexOf(close, i + 2);
-        if (at < 0) break;
-        i = at + close.length - 1;
+      const end = commentEnd(text, i);
+      if (end > i) {
+        i = end - 1;
         body += " ";
         continue;
       }
@@ -982,14 +1013,16 @@ function addGroupReexports(lines, groups) {
     return `pub use ${lib}::providers::{${members}};`;
   });
   // Match whole group re-export statements (cargo fmt may wrap them over
-  // several lines) and compare their member sets to the wanted ones.
+  // several lines) and compare their member sets to the wanted ones. Comments
+  // are blanked first, so one inside or after a statement does not hide it.
   const stmtRe = new RegExp(
     `^[ \\t]*pub use (${gnames.map(libOf).map(escapeRe).join("|")})::providers::([^;]*);[ \\t]*\\r?(?:\\n|$)`,
     "gm",
   );
   const text = lines.join("\n");
   const found = new Map();
-  for (const m of text.matchAll(stmtRe)) {
+  const stmts = [...blankComments(text).matchAll(stmtRe)];
+  for (const m of stmts) {
     const lib = m[1];
     if (!found.has(lib)) found.set(lib, new Set());
     for (const n of m[2].split(/[{},\s]+/).filter(Boolean)) found.get(lib).add(n);
@@ -1001,7 +1034,13 @@ function addGroupReexports(lines, groups) {
   });
   if (same) return lines;
 
-  const out = text.replace(stmtRe, "").split("\n");
+  let rest = "";
+  let from = 0;
+  for (const m of stmts) {
+    rest += text.slice(from, m.index);
+    from = m.index + m[0].length;
+  }
+  const out = (rest + text.slice(from)).split("\n");
   const anchor = out.findIndex((l) => l.includes("Re-export provider implementations"));
   const insertAt = anchor >= 0 ? anchor + 1 : out.length;
   // Skip a blank line right after the comment so re-exports sit tight.
@@ -1395,10 +1434,19 @@ export function apply(root, { dryRun = false } = {}) {
   // Refuse untracked sources and bad anchors in preflight so a failure cannot
   // leave the tree half-moved.
   for (const mv of plan.moves) {
-    if (git(["ls-files", "--", mv.src]).length === 0) {
+    // git mv carries untracked files in a directory along but never stages
+    // them, so a commit would miss them.
+    const untracked = git(["ls-files", "--others", "--exclude-standard", "--", mv.src])
+      .toString()
+      .split("\n")
+      .filter(Boolean);
+    if (untracked.length === 0 && git(["ls-files", "--", mv.src]).length === 0) {
+      untracked.push(mv.src);
+    }
+    for (const p of untracked) {
       plan.errors.push({
-        path: mv.src,
-        content: `'${mv.src}' is not tracked by git; git add it first`,
+        path: p,
+        content: `'${p}' is not tracked by git; git add it first`,
       });
     }
   }

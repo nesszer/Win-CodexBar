@@ -772,8 +772,8 @@ test("links are recorded for braced imports with comments", () => {
   fs.writeFileSync(
     path.join(dir, "mod.rs"),
     `pub struct PathlinkProvider;\n` +
-      `use crate::providers::{\n    // leading } note\n    linkeda::Usage,\n    /* c { */ solo,\n};\n` +
-      `use super::{ /* c */ linkedb::Thing, s1 };\n` +
+      `use crate::providers::{\n    // leading } note\n    linkeda::Usage,\n    /* c { /* nested */ } */ solo,\n};\n` +
+      `use super::{ linkedb::Thing /* { /* nested */ } */, s1 };\n` +
       PAD(100, "pathlink"),
   );
   const { links } = scanTree(root);
@@ -960,6 +960,20 @@ test("apply refuses a member that git does not track", () => {
   assert.deepEqual(snapshot(root), before);
 });
 
+test("apply refuses a member directory holding an untracked file", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  fs.writeFileSync(
+    path.join(root, "rust/providers/src/providers/s1/extra.rs"),
+    "pub fn extra() {}\n",
+  );
+  const before = snapshot(root);
+  const r = run(root, "apply");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /s1\/extra\.rs' is not tracked/);
+  assert.deepEqual(snapshot(root), before);
+});
+
 test("apply preflights the root Cargo.toml member anchor", () => {
   const root = makeRepo();
   const rootToml = path.join(root, "Cargo.toml");
@@ -1075,8 +1089,8 @@ test("apply is a no-op after cargo fmt formats the group re-exports", () => {
       (_, head, body) => {
         const ms = body.split(", ").reverse();
         return ms.length === 1
-          ? `${head}${ms[0]};`
-          : `${head}{\n    ${ms.join(", ")},\n};`;
+          ? `${head}${ms[0]}; // note; kept`
+          : `${head}{\n    // why; {these}\n    ${ms.join(", ")},\n}; /* a /* b */ c */`;
       },
     ),
   );
