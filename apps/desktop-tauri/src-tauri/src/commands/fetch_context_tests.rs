@@ -635,7 +635,7 @@ fn fetch_context_resolves_each_case() {
                 cookie_source: Some("manual"),
                 usage_source: Some("auto"),
                 manual_cookie: Some("sessionKey=manual-session"),
-                accounts: &[("Claude OAuth", "[REDACTED_SECRET]")],
+                accounts: &[("Claude OAuth", "sk-ant-oat01-abc123")],
                 ..Default::default()
             },
             Expect {
