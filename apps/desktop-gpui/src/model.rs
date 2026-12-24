@@ -513,6 +513,24 @@ pub fn set_live_details(entries: Vec<(String, LiveDetail)>) {
     }
 }
 
+/// Sets one provider's live detail as its fetch settles, before the round ends.
+pub fn set_live_detail(id: &str, detail: LiveDetail) {
+    if let Ok(mut map) = live_details().write() {
+        map.insert(id.to_string(), detail);
+    }
+}
+
+/// Sets or clears one provider's stale marker as its fetch settles, before the round ends.
+pub fn set_stale_provider(id: &str, stale: bool) {
+    if let Ok(mut set) = stale_providers().write() {
+        if stale {
+            set.insert(id.to_string());
+        } else {
+            set.remove(id);
+        }
+    }
+}
+
 /// Drops one provider's live detail after its credentials changed.
 pub fn remove_live_detail(id: &str) {
     if let Ok(mut map) = live_details().write() {

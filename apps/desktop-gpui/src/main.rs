@@ -55,6 +55,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use codexbar::core::{ProviderId, RefreshInteraction};
 use codexbar::locale::{LocaleKey, current_language, get_text};
+use futures::StreamExt;
 use gpui::{
     App, AssetSource, Bounds, BoxShadow, ClipboardItem, Context, Div, Entity, FocusHandle,
     FontWeight, Global, Hsla, InteractiveElement, KeyBinding, MouseButton, MouseDownEvent,
@@ -485,16 +486,38 @@ fn refresh_with(interaction: RefreshInteraction, cx: &mut App) {
     }
 }
 
+/// How often a settled provider can reach the store mid-round; batches in between are coalesced.
+const PARTIAL_INTERVAL: Duration = Duration::from_millis(100);
+
 fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: &mut App) {
     let round = store.read(cx).round;
     let epochs = live::credential_epochs();
     let epochs_for_fetch = epochs.clone();
+    let (settled_tx, mut settled_rx) =
+        futures::channel::mpsc::unbounded::<(Provider, model::LiveDetail, bool)>();
     let task = cx.background_executor().spawn(async move {
         let settings = codexbar::settings::Settings::load();
         let ids = settings.get_enabled_provider_ids();
-        let fetched = live::fetch_all(&epochs_for_fetch, interaction);
+        let fetched = live::fetch_all(&epochs_for_fetch, interaction, |provider, detail, stale| {
+            let _ = settled_tx.unbounded_send((provider.clone(), detail.clone(), stale));
+        });
         (ids, fetched)
     });
+    let listener_store = store.clone();
+    let listener_epochs = epochs.clone();
+    cx.spawn(async move |cx| {
+        while let Some(first) = settled_rx.next().await {
+            let mut batch = vec![first];
+            while let Ok(next) = settled_rx.try_recv() {
+                batch.push(next);
+            }
+            cx.update(|cx| {
+                apply_settled_batch(&listener_store, round, &listener_epochs, batch, cx)
+            });
+            cx.background_executor().timer(PARTIAL_INTERVAL).await;
+        }
+    })
+    .detach();
     cx.spawn(async move |cx| {
         let (ids, fetched) = task.await;
         let (rows_for_bg, edits) = cx.update(|cx| {
@@ -513,6 +536,36 @@ fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: 
     })
     .detach();
     status_poller::spawn_poll(cx, false);
+}
+
+/// Puts the providers that settled so far in the store while the round still runs.
+/// Batches from a round that is no longer running are dropped; publish_round has the last word.
+fn apply_settled_batch(
+    store: &Entity<Store>,
+    round: u64,
+    epochs: &HashMap<ProviderId, u64>,
+    batch: Vec<(Provider, model::LiveDetail, bool)>,
+    cx: &mut App,
+) {
+    let enabled = codexbar::settings::Settings::load().get_enabled_provider_ids();
+    store.update(cx, |s, cx| {
+        if !s.refreshing || s.round != round {
+            return;
+        }
+        for (provider, detail, stale) in batch {
+            let Some(id) = ProviderId::from_cli_name(&provider.id) else {
+                continue;
+            };
+            if live::superseded(id, epochs) || !enabled.contains(&id) {
+                continue;
+            }
+            model::set_live_detail(&provider.id, detail);
+            model::set_stale_provider(&provider.id, stale);
+            replace_with_pending(&mut s.providers, provider, &enabled);
+        }
+        cx.notify();
+    });
+    tray::sync(cx);
 }
 
 /// Stores account sources from `round`, unless a newer round has started since.
@@ -2453,8 +2506,11 @@ fn main() {
                             if auto_resume::watcher_interval(&codexbar::settings::Settings::load())
                                 .is_some()
                             {
-                                let fetched =
-                                    live::fetch_all(&epochs, RefreshInteraction::Background);
+                                let fetched = live::fetch_all(
+                                    &epochs,
+                                    RefreshInteraction::Background,
+                                    |_, _, _| {},
+                                );
                                 let rows: Vec<Provider> = fetched
                                     .rows
                                     .into_iter()

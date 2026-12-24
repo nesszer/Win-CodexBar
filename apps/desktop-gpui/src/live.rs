@@ -37,6 +37,8 @@ use codexbar::providers::{
     account_lists_for, build_fetch_context, instantiate_provider, records_quota_burndown,
 };
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
+use futures::future::BoxFuture;
+use futures::stream::{FuturesUnordered, StreamExt};
 
 use crate::model::{self, Lane, Pace, Provider, RateWindow};
 
@@ -425,9 +427,112 @@ pub struct FetchRound {
     pub stale: HashSet<String>,
 }
 
+/// Outcome of one provider fetch: the result, and the failure policy when it failed.
+pub(crate) type FetchOutcome = (
+    Result<ProviderFetchResult, (String, ProviderStateKind)>,
+    Option<(LastGoodFailurePolicy, FailureOwnership)>,
+);
+
+/// One enabled provider's fetch, run on the round's runtime by `settle_round`.
+pub(crate) struct ProviderFetch {
+    pub id: ProviderId,
+    pub account_id: Option<String>,
+    pub outcome: BoxFuture<'static, FetchOutcome>,
+}
+
+/// Runs the fetches on `rt`. Each provider settles as soon as its fetch ends, and
+/// `on_settled` sees it then, in completion order. The returned round keeps settings order.
+pub(crate) fn settle_round(
+    rt: &tokio::runtime::Runtime,
+    fetches: Vec<ProviderFetch>,
+    epochs: &HashMap<ProviderId, u64>,
+    work_days: Option<u8>,
+    now: DateTime<Utc>,
+    mut on_settled: impl FnMut(&Provider, &model::LiveDetail, bool),
+) -> FetchRound {
+    let handles: Vec<_> = fetches
+        .into_iter()
+        .enumerate()
+        .map(|(index, fetch)| (index, fetch.id, fetch.account_id, rt.spawn(fetch.outcome)))
+        .collect();
+    let mut settled = rt.block_on(async {
+        let mut pending: FuturesUnordered<_> =
+            handles
+                .into_iter()
+                .map(|(index, id, account_id, handle)| async move {
+                    (index, id, account_id, handle.await)
+                })
+                .collect();
+        let mut settled = Vec::with_capacity(pending.len());
+        while let Some((index, id, account_id, joined)) = pending.next().await {
+            let (fresh, failure) =
+                joined.unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None));
+            let started_epoch = epochs.get(&id).copied().unwrap_or(0);
+            let Some((mut p, detail, is_stale)) = settle(
+                id,
+                fresh,
+                failure,
+                account_id.as_deref(),
+                work_days,
+                now,
+                started_epoch,
+            ) else {
+                continue;
+            };
+            p.token_account_id = account_id;
+            p.retained = is_stale;
+            on_settled(&p, &detail, is_stale);
+            settled.push((index, id, p, detail, is_stale));
+        }
+        settled
+    });
+    settled.sort_by_key(|(index, ..)| *index);
+    let mut round = FetchRound::default();
+    for (_, id, p, detail, is_stale) in settled {
+        let name = id.cli_name().to_string();
+        if is_stale {
+            round.stale.insert(name.clone());
+        }
+        round.details.push((name, detail));
+        round.rows.push(p);
+    }
+    round
+}
+
+/// Runs one provider's fetch under the round's permits and timeout.
+async fn fetch_one(
+    id: ProviderId,
+    ctx: FetchContext,
+    permits: std::sync::Arc<tokio::sync::Semaphore>,
+    interaction: RefreshInteraction,
+) -> FetchOutcome {
+    let _permit = permits.acquire_owned().await;
+    let provider = instantiate_provider(id);
+    let fetch = scope_refresh_interaction(
+        interaction,
+        codexbar::browser::choice::scoped_for(id, provider.fetch_usage(&ctx)),
+    );
+    let outcome = tokio::time::timeout(fetch_timeout(id, &ctx), fetch)
+        .await
+        .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
+    match outcome {
+        Ok(result) => (Ok(result), None),
+        Err(e) => {
+            let policy = provider.last_good_failure_policy_for_error(&e);
+            let ownership = e.failure_ownership();
+            let message = codexbar::logging::safe_error_message(&e);
+            (Err((message, e.state_kind())), Some((policy, ownership)))
+        }
+    }
+}
+
 /// Fetch every enabled provider once. Blocking: run it off the UI thread.
 /// Each provider's fetch sees `interaction` as the current one.
-pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteraction) -> FetchRound {
+pub fn fetch_all(
+    epochs: &HashMap<ProviderId, u64>,
+    interaction: RefreshInteraction,
+    on_settled: impl FnMut(&Provider, &model::LiveDetail, bool),
+) -> FetchRound {
     let lane_round = model::next_codex_lane_round();
     let settings = Settings::load();
     let ids = settings.get_enabled_provider_ids();
@@ -454,66 +559,22 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
         })
         .collect();
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT));
-    let tasks: Vec<_> = ids
+    let fetches: Vec<ProviderFetch> = ids
         .iter()
-        .map(|&id| {
+        .enumerate()
+        .map(|(idx, &id)| {
             let account = settings.selected_token_account(id, accounts.get(&id));
             let mut ctx = build_fetch_context(id, &settings, &cookies, &keys, account);
             codexbar::providers::admit_key_lane(id, &settings, !accounts_unreadable, &mut ctx);
-            let permits = permits.clone();
-            rt.spawn(async move {
-                let _permit = permits.acquire_owned().await;
-                let provider = instantiate_provider(id);
-                let fetch = scope_refresh_interaction(
-                    interaction,
-                    codexbar::browser::choice::scoped_for(id, provider.fetch_usage(&ctx)),
-                );
-                let outcome = tokio::time::timeout(fetch_timeout(id, &ctx), fetch)
-                    .await
-                    .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
-                match outcome {
-                    Ok(result) => (Ok(result), None),
-                    Err(e) => {
-                        let policy = provider.last_good_failure_policy_for_error(&e);
-                        let ownership = e.failure_ownership();
-                        let message = codexbar::logging::safe_error_message(&e);
-                        (Err((message, e.state_kind())), Some((policy, ownership)))
-                    }
-                }
-            })
+            ProviderFetch {
+                id,
+                account_id: account_ids[idx].clone(),
+                outcome: Box::pin(fetch_one(id, ctx, permits.clone(), interaction)),
+            }
         })
         .collect();
     let now = Utc::now();
-    let mut details = Vec::with_capacity(tasks.len());
-    let mut stale: HashSet<String> = HashSet::new();
-    let out = rt.block_on(async {
-        let mut out = Vec::with_capacity(tasks.len());
-        for (idx, (task, &id)) in tasks.into_iter().zip(&ids).enumerate() {
-            let (fresh, failure) = task
-                .await
-                .unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None));
-            let started_epoch = epochs.get(&id).copied().unwrap_or(0);
-            let Some((mut p, detail, is_stale)) = settle(
-                id,
-                fresh,
-                failure,
-                account_ids[idx].as_deref(),
-                work_days,
-                now,
-                started_epoch,
-            ) else {
-                continue;
-            };
-            p.token_account_id = account_ids[idx].clone();
-            p.retained = is_stale;
-            details.push((id.cli_name().to_string(), detail));
-            if is_stale {
-                stale.insert(id.cli_name().to_string());
-            }
-            out.push(p);
-        }
-        out
-    });
+    let round = settle_round(&rt, fetches, epochs, work_days, now, on_settled);
     // Codex lanes run after the provider fetch, as Tauri does. A failed account
     // load keeps the registry as it was.
     let lane_owner = ids
@@ -532,11 +593,7 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
     // Drop cached snapshots for providers that are no longer enabled.
     let enabled: HashSet<String> = ids.iter().map(|id| id.cli_name().to_string()).collect();
     last_good().entries.retain(|name, _| enabled.contains(name));
-    FetchRound {
-        rows: out,
-        details,
-        stale,
-    }
+    round
 }
 
 /// Loads and reconciles the stored Codex account list, as the Tauri shell does.
