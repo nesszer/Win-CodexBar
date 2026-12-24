@@ -90,7 +90,7 @@ pub struct HooksWatchArgs {
     #[arg(long = "web-timeout", default_value_t = 60)]
     pub web_timeout: u64,
 
-    /// Data source: auto, web, cli, oauth
+    /// Data source: auto, web, cli, oauth (auto follows a saved Mistral usage source)
     #[arg(long, default_value = "auto", value_parser = ["auto", "web", "cli", "oauth"])]
     pub source: String,
 }
@@ -315,7 +315,7 @@ async fn hooks_watch_observation(
     let api_key = ApiKeys::load()
         .get(provider_id.cli_name())
         .map(|s| s.to_string());
-    let ctx = hooks_fetch_context(
+    let mut ctx = hooks_fetch_context(
         provider_id,
         settings,
         api_key,
@@ -324,6 +324,7 @@ async fn hooks_watch_observation(
         verbose,
         ManualCookies::load,
     );
+    super::usage::scope_key_lane(provider_id, settings, &mut ctx);
 
     let provider = instantiate_provider(provider_id);
     match crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await {

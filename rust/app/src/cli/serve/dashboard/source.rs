@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -16,13 +17,14 @@ use futures::StreamExt;
 use tokio::time::Instant;
 
 use crate::cli::fetch_context::populate_api_region_from_settings;
+use crate::cli::usage::scope_key_lane;
 use crate::core::{
     CostScanOptions, FetchContext, ProviderAccountData, ProviderFetchResult, ProviderId,
     TokenAccount, TokenAccountSupport,
 };
 use crate::cost_scanner::{self, CostScanner};
 use crate::providers::{
-    build_fetch_context, instantiate_provider, token_account_session_is_passive,
+    admit_key_lane, build_fetch_context, instantiate_provider, token_account_session_is_passive,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::spend_contract::build_local_spend_contract_from_summary;
@@ -123,6 +125,7 @@ impl SnapshotProducer {
             HashMap::new()
         };
         let mut provider_accounts: HashMap<String, ClaudeAccountsInput> = HashMap::new();
+        let shared_settings = Arc::new(settings.clone());
 
         // Every provider, and every expanded provider's account list, runs
         // concurrently under the same build deadline; order is restored by index.
@@ -163,12 +166,12 @@ impl SnapshotProducer {
                         None => None,
                     };
                     let fetch_timeout = self.fetch_timeout;
-                    let ctx = settings_ctx.unwrap_or_else(|| {
-                        let mut ctx = FetchContext::default();
-                        populate_api_region_from_settings(provider_id, &settings, &mut ctx);
-                        ctx
-                    });
+                    let settings = Arc::clone(&shared_settings);
                     set.spawn(async move {
+                        let ctx = match settings_ctx {
+                            Some(ctx) => ctx,
+                            None => ordinary_context_off_runtime(provider_id, settings).await,
+                        };
                         (
                             index,
                             fetch_provider_envelope(provider_id, ctx, fetch_timeout).await,
@@ -252,6 +255,30 @@ impl SnapshotProducer {
             sidecar: Some(metrics),
         })
     }
+}
+
+/// The context of a provider row without an account plan. A provider with a key
+/// lane gets the account, cookie and source rules of `codexbar usage`.
+fn ordinary_context(provider_id: ProviderId, settings: &Settings) -> FetchContext {
+    let mut ctx = FetchContext::default();
+    populate_api_region_from_settings(provider_id, settings, &mut ctx);
+    scope_key_lane(provider_id, settings, &mut ctx);
+    ctx
+}
+
+/// Runs [`ordinary_context`] on a blocking thread, since it can read the
+/// account store and the saved cookies from disk. A panicked task yields the
+/// default context, which never uses a key lane.
+async fn ordinary_context_off_runtime(
+    provider_id: ProviderId,
+    settings: Arc<Settings>,
+) -> FetchContext {
+    tokio::task::spawn_blocking(move || ordinary_context(provider_id, &settings))
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(provider = provider_id.cli_name(), %error, "fetch context task failed");
+            FetchContext::default()
+        })
 }
 
 /// Identity for one snapshot build: an explicit `--identity` wins; expanded
@@ -789,8 +816,14 @@ fn account_plan(
         minimum_delay: TokenAccountSupport::for_provider(provider_id)
             .and_then(|support| support.minimum_delay_between_account_refreshes),
         passive,
-        provider_ctx: (passive || active_id.is_none())
-            .then(|| build_fetch_context(provider_id, settings, cookies, api_keys, None)),
+        provider_ctx: (passive || active_id.is_none()).then(|| {
+            let mut ctx = build_fetch_context(provider_id, settings, cookies, api_keys, None);
+            // A passive plan can still name an active account.
+            if active_id.is_none() {
+                admit_key_lane(provider_id, settings, true, &mut ctx);
+            }
+            ctx
+        }),
     }
 }
 
@@ -1575,6 +1608,50 @@ mod usage_account_tests {
             .save_provider(ProviderId::Claude, &data)
             .expect("save accounts");
         (dir, store)
+    }
+
+    #[test]
+    fn an_ordinary_mistral_row_follows_the_saved_source_and_cookies_off() {
+        use crate::core::SourceMode;
+        let id = ProviderId::Mistral;
+        for (source, cookies, mode, missing) in [
+            ("auto", "off", SourceMode::Auto, true),
+            ("oauth", "auto", SourceMode::OAuth, false),
+            ("web", "auto", SourceMode::Web, false),
+        ] {
+            let mut settings = Settings::default();
+            settings.set_usage_source(id, source);
+            settings.set_cookie_source(id, cookies);
+            let ctx = ordinary_context(id, &settings);
+            assert_eq!(ctx.source_mode, mode, "{source}");
+            assert_eq!(ctx.manual_cookie_missing, missing, "{source}");
+            assert!(ctx.key_lane_allowed, "{source}");
+        }
+    }
+
+    /// Only a provider row with no active account may use the key; a row that
+    /// names an account never does.
+    #[test]
+    fn a_mistral_account_row_never_opens_the_key_lane() {
+        let id = ProviderId::Mistral;
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("Work", "ory_session_synthetic=abc"));
+        let mut settings = Settings::default();
+        for (cookie_source, active) in [("auto", false), ("manual", true)] {
+            settings.set_cookie_source(id, cookie_source);
+            let plan = account_plan(
+                id,
+                &data,
+                &settings,
+                &ManualCookies::default(),
+                &ApiKeys::default(),
+            );
+            assert!(!plan.rows[0].1.key_lane_allowed, "{cookie_source}");
+            assert_eq!(plan.provider_ctx.is_none(), active, "{cookie_source}");
+            if let Some(ctx) = &plan.provider_ctx {
+                assert!(ctx.key_lane_allowed);
+            }
+        }
     }
 
     /// An explicit Automatic cookie source leaves saved cookie accounts

@@ -233,6 +233,30 @@ const POLICIES: Readonly<Record<string, UsageSourcePolicy>> = {
     ],
     hideCookieSourceValues: ["oauth"],
   },
+  mistral: {
+    options: [
+      {
+        value: "auto",
+        label: "Auto",
+        description: "Uses the Mistral Admin session first because it includes spend; if it fails, the Mistral API key. A selected cookie account never uses the key.",
+        descriptionKey: "UsageSourceMistralAutoDesc",
+      },
+      {
+        value: "oauth",
+        label: "API",
+        description: "Uses the configured Mistral API key only, for allowances without spend; browser cookies are never read.",
+        descriptionKey: "UsageSourceMistralApiDesc",
+      },
+      {
+        value: "web",
+        label: "Browser cookies",
+        labelKey: "ProviderMiMoBrowserCookies",
+        description: "Uses the admin.mistral.ai browser session or manual cookie header only.",
+        descriptionKey: "UsageSourceMistralWebDesc",
+      },
+    ],
+    hideCookieSourceValues: ["oauth"],
+  },
 };
 
 export function usageSourcePolicy(providerId: string): UsageSourcePolicy | null {

@@ -16,11 +16,7 @@ impl Settings {
     /// True when `account` is a saved cookie account that an explicitly
     /// selected Automatic cookie source leaves inactive.
     pub fn token_account_is_inactive(&self, id: ProviderId, account: &TokenAccount) -> bool {
-        let explicit_cookie_source = self
-            .provider_configs
-            .get(&id)
-            .and_then(|config| config.cookie_source.as_deref());
-        if explicit_cookie_source != Some("auto") {
+        if !self.cookie_source_is_explicitly_automatic(id) {
             return false;
         }
         let Some(support) = TokenAccountSupport::for_provider(id) else {
@@ -41,6 +37,14 @@ impl Settings {
             return false;
         }
         true
+    }
+
+    /// True when Automatic was selected for `id`, not just its default.
+    pub fn cookie_source_is_explicitly_automatic(&self, id: ProviderId) -> bool {
+        self.provider_configs
+            .get(&id)
+            .and_then(|config| config.cookie_source.as_deref())
+            == Some("auto")
     }
 
     /// The provider's active token account, unless Automatic leaves it inactive.

@@ -11,7 +11,9 @@ use crate::core::{
     ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride, TokenAccountStore,
     TokenAccountSupport,
 };
-use crate::providers::instantiate_provider;
+use crate::providers::{
+    close_unknown_account_lanes, instantiate_provider, unreadable_accounts_fail_closed,
+};
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
 
@@ -164,7 +166,7 @@ pub async fn fetch_provider_result(
         .fetch_status
         .then(|| fetch_provider_status(provider_id));
     let settings = Settings::load();
-    let accounts = load_cli_accounts(provider_id, command.account.as_deref())?;
+    let accounts = load_cli_accounts(provider_id, &settings, command.account.as_deref())?;
     let ctx = usage_fetch_context(
         provider_id,
         command,
@@ -200,6 +202,7 @@ pub(super) fn usage_fetch_context(
     saved_cookies: impl FnOnce() -> ManualCookies,
 ) -> anyhow::Result<crate::core::FetchContext> {
     let mut ctx = command.ctx.clone();
+    apply_saved_source(provider_id, settings, &mut ctx);
     let account_ref = command.account.as_deref();
     let account_projected =
         project_cli_account(provider_id, settings, accounts, account_ref, &mut ctx)?;
@@ -233,8 +236,13 @@ pub(super) fn usage_fetch_context(
         account_projected || account_supplied_key,
         &mut ctx,
     );
+    // An unreadable account store already failed the command.
+    ctx.key_lane_allowed = true;
     Ok(ctx)
 }
+
+/// One read of a provider's token accounts, or why it failed.
+pub(crate) type LoadedAccounts = anyhow::Result<Option<crate::core::ProviderAccountData>>;
 
 /// The token account and stored API key a plain fetch of one provider runs
 /// with, as `codexbar usage` applies them. `serve` `/usage` calls this too, so a
@@ -243,9 +251,12 @@ pub(super) fn usage_fetch_context(
 pub(crate) fn apply_stored_credentials(
     provider_id: ProviderId,
     settings: &Settings,
+    accounts: &LoadedAccounts,
     ctx: &mut crate::core::FetchContext,
 ) -> anyhow::Result<()> {
-    let accounts = load_cli_accounts(provider_id, None)?;
+    let accounts = accounts
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
     apply_credentials(
         provider_id,
         settings,
@@ -257,6 +268,60 @@ pub(crate) fn apply_stored_credentials(
         },
         ctx,
     )
+}
+
+/// A request without its own source follows the saved usage source, for a
+/// provider that keeps its key lane with cookies off: a saved API source reads
+/// no browser and a saved Web source sends no key.
+fn apply_saved_source(
+    provider_id: ProviderId,
+    settings: &Settings,
+    ctx: &mut crate::core::FetchContext,
+) {
+    let provider = instantiate_provider(provider_id);
+    if ctx.source_mode == crate::core::SourceMode::Auto
+        && provider.cookies_off_keeps_key_lane()
+        && let Some(saved) = crate::core::SourceMode::parse(settings.usage_source(provider_id))
+        && provider.available_sources().contains(&saved)
+    {
+        ctx.source_mode = saved;
+    }
+}
+
+/// Give `serve`, `guard`, `hooks` and `diagnose` the source, account, key and
+/// cookie rules of `codexbar usage` for a provider that keeps its key lane with
+/// cookies off: a selected account is the only one read, and Off reads no
+/// browser. Other providers are left as the caller built them.
+pub(crate) fn scope_key_lane(
+    provider_id: ProviderId,
+    settings: &Settings,
+    ctx: &mut crate::core::FetchContext,
+) {
+    if instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
+        let accounts = load_cli_accounts(provider_id, settings, None);
+        scope_key_lane_to(provider_id, settings, &accounts, ctx);
+    }
+}
+
+/// [`scope_key_lane`] with accounts the caller already read, so the account
+/// it names elsewhere is the one fetched.
+pub(crate) fn scope_key_lane_to(
+    provider_id: ProviderId,
+    settings: &Settings,
+    accounts: &LoadedAccounts,
+    ctx: &mut crate::core::FetchContext,
+) {
+    if !instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
+        return;
+    }
+    apply_saved_source(provider_id, settings, ctx);
+    if let Err(error) = apply_stored_credentials(provider_id, settings, accounts, ctx) {
+        tracing::warn!(provider = provider_id.cli_name(), %error, "selected account unavailable");
+        close_unknown_account_lanes(ctx);
+        return;
+    }
+    populate_saved_cookie(provider_id, settings, ManualCookies::load, ctx);
+    ctx.key_lane_allowed = true;
 }
 
 pub(super) fn apply_credentials(
@@ -274,18 +339,39 @@ pub(super) fn apply_credentials(
     Ok(())
 }
 
-/// The provider's token accounts, when it supports them. An unreadable store
-/// fails a fetch that names an account and is skipped otherwise.
-fn load_cli_accounts(
+/// The provider's token accounts, when it supports them.
+pub(crate) fn load_cli_accounts(
     provider_id: ProviderId,
+    settings: &Settings,
     account_ref: Option<&str>,
-) -> anyhow::Result<Option<crate::core::ProviderAccountData>> {
+) -> LoadedAccounts {
     if !TokenAccountSupport::is_supported(provider_id) {
         return Ok(None);
     }
-    match TokenAccountStore::new().load_provider(provider_id) {
+    accounts_or_error(
+        provider_id,
+        settings,
+        account_ref,
+        TokenAccountStore::new().load_provider(provider_id),
+    )
+}
+
+/// An unreadable store fails a fetch that names an account, and one whose
+/// provider could answer with a key in place of the account selected there. It
+/// is skipped otherwise.
+pub(super) fn accounts_or_error(
+    provider_id: ProviderId,
+    settings: &Settings,
+    account_ref: Option<&str>,
+    loaded: Result<crate::core::ProviderAccountData, crate::core::TokenAccountError>,
+) -> LoadedAccounts {
+    match loaded {
         Ok(data) => Ok(Some(data)),
-        Err(error) if account_ref.is_some() => Err(error.into()),
+        Err(error)
+            if account_ref.is_some() || unreadable_accounts_fail_closed(provider_id, settings) =>
+        {
+            Err(error.into())
+        }
         Err(_) => Ok(None),
     }
 }
@@ -322,7 +408,11 @@ fn project_cli_account(
     {
         return Ok(false);
     }
-    if flagged && settings.cookie_source(provider) == "off" {
+    // With cookies off the account's session is not sent. A provider with a key
+    // lane still learns that an account is selected, so it never answers with a
+    // key that may belong to another one.
+    let cookies_off = flagged && settings.cookie_source(provider) == "off";
+    if cookies_off && !instantiate_provider(provider).cookies_off_keeps_key_lane() {
         return Ok(false);
     }
     let Some(data) = accounts else {
@@ -350,6 +440,10 @@ fn project_cli_account(
     }
     .clone();
     project_token_account(provider, &account, ctx);
+    if cookies_off {
+        ctx.manual_cookie_header = None;
+        ctx.manual_cookie_missing = true;
+    }
     if flagged && instantiate_provider(provider).accepts_manual_user_agent() {
         ctx.manual_user_agent = Some(settings.manual_user_agent(provider))
             .filter(|agent| !agent.is_empty())

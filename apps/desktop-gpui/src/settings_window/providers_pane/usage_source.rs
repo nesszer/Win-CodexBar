@@ -299,6 +299,22 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             ],
             &["oauth"],
         ),
+        "mistral" => (
+            vec![
+                opt(
+                    "auto",
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceMistralAutoDesc),
+                ),
+                opt("oauth", Key(K::Api), Key(K::UsageSourceMistralApiDesc)),
+                opt(
+                    "web",
+                    Key(K::ProviderMiMoBrowserCookies),
+                    Key(K::UsageSourceMistralWebDesc),
+                ),
+            ],
+            &["oauth"],
+        ),
         _ => return None,
     };
     Some(UsagePolicy {

@@ -893,6 +893,15 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             api_key_help: Some("API key from the Sakana console. Or set CODEXBAR_SAKANA_API_KEY."),
             dashboard_url: Some("https://console.sakana.ai/api-keys"),
         },
+        ProviderConfigInfo {
+            id: ProviderId::Mistral,
+            name: "Mistral",
+            api_key_env_var: Some("MISTRAL_API_KEY"),
+            api_key_help: Some(
+                "API key from the Mistral console, used for allowances. Or set MISTRAL_API_KEY.",
+            ),
+            dashboard_url: Some("https://console.mistral.ai/api-keys"),
+        },
     ]
 }
 
