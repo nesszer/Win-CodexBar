@@ -825,6 +825,7 @@ fn a_credential_change_clears_that_providers_account_cards() {
         unavailable: "No usage data".into(),
         primary: "Primary".into(),
         secondary: "Secondary".into(),
+        current: "Current login".into(),
     };
     for (id, name) in [(ProviderId::Codex, "codex"), (ProviderId::Claude, "claude")] {
         let cx = super::test_cx();
