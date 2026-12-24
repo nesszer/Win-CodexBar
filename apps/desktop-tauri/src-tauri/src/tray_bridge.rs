@@ -415,34 +415,30 @@ fn install_tray_menu(app: &AppHandle, menu: Menu<tauri::Wry>) {
 /// it on the calling thread. From a refresh thread that can lose a count and
 /// free the tray while it is in use, the likely cause of the crash in #1411.
 fn with_tray(app: &AppHandle, task: impl FnOnce(&AppHandle, &TrayIcon) + Send + 'static) {
-    let handle = app.clone();
-    let posted = app.run_on_main_thread(move || {
-        if let Some(tray) = handle.tray_by_id("codexbar-main") {
-            task(&handle, &tray);
+    on_main_thread(app, move |app| {
+        if let Some(tray) = app.tray_by_id("codexbar-main") {
+            task(app, &tray);
         }
     });
-    if let Err(error) = posted {
+}
+
+/// Run a tray paint on the main thread, inline when already there.
+///
+/// A paint must read the provider cache inside `task`. Paints then run one at a
+/// time, so an older copy of the cache never covers a newer one, such as the
+/// pending card a credential change just painted.
+fn on_main_thread(app: &AppHandle, task: impl FnOnce(&AppHandle) + Send + 'static) {
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || task(&handle)) {
         tracing::warn!("Failed to schedule the tray update: {error}");
     }
 }
 
 /// Rebuild the native tray menu from current provider + settings state.
 pub(crate) fn rebuild_tray_menu(app: &AppHandle) {
-    let catalog = crate::commands::get_provider_catalog();
-    let settings = Settings::load();
-    let rates_cache = app
-        .try_state::<crate::commands::CurrencyRateCache>()
-        .map(|state| state.inner());
-    let status_labels = if let Some(st) = app.try_state::<Mutex<AppState>>() {
-        let guard = st.lock().unwrap();
-        TrayPresentationPlan::resolve(&settings, &guard.provider_cache, rates_cache)
-            .status_labels(settings.ui_language)
-    } else {
-        vec![]
-    };
-    if let Ok(menu) = build_native_tray_menu(app, &catalog, &status_labels) {
-        install_tray_menu(app, menu);
-    }
+    on_main_thread(app, |app| {
+        update_tray_status_items(app, &cached_snapshots(app));
+    });
 }
 
 /// Rebuild the tray menu with current provider status labels after a refresh cycle.
@@ -462,48 +458,23 @@ fn update_tray_status_items(app: &AppHandle, snapshots: &[crate::commands::Provi
 
 /// Refresh every native tray surface that depends on settings and cached provider data.
 pub(crate) fn refresh_tray_presentation(app: &AppHandle) {
-    paint_until_credentials_settle(
-        || {
-            app.try_state::<Mutex<AppState>>()
-                .map(|state| {
-                    let guard = state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    (
-                        guard.provider_cache.clone(),
-                        guard.provider_credential_epochs.clone(),
-                    )
-                })
-                .unwrap_or_default()
-        },
-        |snapshots| {
-            update_tray_status_items(app, snapshots);
-            update_tray_icon_and_tooltip(app, snapshots);
-        },
-    );
+    on_main_thread(app, |app| {
+        let snapshots = cached_snapshots(app);
+        update_tray_status_items(app, &snapshots);
+        update_tray_icon_and_tooltip(app, &snapshots);
+    });
 }
 
-type CredentialEpochs = std::collections::HashMap<codexbar::core::ProviderId, u64>;
-
-/// Paint a copy of the provider cache, and paint again when a credential change
-/// landed meanwhile. The copy is painted without the state lock, so that change
-/// may already have painted its pending card, which this older copy then covers.
-fn paint_until_credentials_settle(
-    read: impl Fn() -> (
-        Vec<crate::commands::ProviderUsageSnapshot>,
-        CredentialEpochs,
-    ),
-    mut paint: impl FnMut(&[crate::commands::ProviderUsageSnapshot]),
-) {
-    let (mut snapshots, mut epochs) = read();
-    loop {
-        paint(&snapshots);
-        let (current, current_epochs) = read();
-        if current_epochs == epochs {
-            return;
-        }
-        (snapshots, epochs) = (current, current_epochs);
-    }
+fn cached_snapshots(app: &AppHandle) -> Vec<crate::commands::ProviderUsageSnapshot> {
+    app.try_state::<Mutex<AppState>>()
+        .map(|state| {
+            state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .provider_cache
+                .clone()
+        })
+        .unwrap_or_default()
 }
 
 /// Update the tray icon pixels and tooltip text to reflect current provider usage.
@@ -727,34 +698,21 @@ mod tests {
     use crate::tray_presentation::tests::{fake_snapshot, fake_snapshot_with};
     use codexbar::settings::Language;
 
+    /// Reading the cache before the hop to the main thread would let an older
+    /// paint cover the pending card of a credential change.
     #[test]
-    fn a_credential_change_during_a_tray_paint_paints_the_new_cache_last() {
-        let state = Mutex::new(AppState::new());
-        let codex = codexbar::core::ProviderId::Codex;
-        let set = |used: f64, epoch: u64| {
-            let mut guard = state.lock().unwrap();
-            guard.provider_cache =
-                vec![fake_snapshot_with("codex", "Codex", used, None, None, None)];
-            guard.provider_credential_epochs.insert(codex, epoch);
-        };
-        set(80.0, 0);
-        let mut painted = Vec::new();
-        paint_until_credentials_settle(
-            || {
-                let guard = state.lock().unwrap();
-                (
-                    guard.provider_cache.clone(),
-                    guard.provider_credential_epochs.clone(),
-                )
-            },
-            |snapshots| {
-                painted.push(snapshots[0].primary.used_percent);
-                if painted.len() == 1 {
-                    set(0.0, 1);
-                }
-            },
-        );
-        assert_eq!(painted, [80.0, 0.0]);
+    fn every_tray_paint_reads_the_cache_on_the_main_thread() {
+        let source = include_str!("tray_bridge.rs");
+        for name in ["rebuild_tray_menu", "refresh_tray_presentation"] {
+            let start = source
+                .find(&format!("pub(crate) fn {name}("))
+                .unwrap_or_else(|| panic!("{name} not found"));
+            let body = &source[start..];
+            let body = &body[..body.find("\n}").expect("body end")];
+            let hop = body.find("on_main_thread(").expect("main thread hop");
+            let read = body.find("cached_snapshots(").expect("cache read");
+            assert!(hop < read, "{name}");
+        }
     }
 
     #[test]
