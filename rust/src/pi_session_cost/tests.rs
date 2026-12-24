@@ -910,7 +910,7 @@ fn non_unicode_os(label: &str) -> OsString {
         use std::os::windows::ffi::OsStringExt;
         let mut wide: Vec<u16> = label.encode_utf16().collect();
         wide.push(0xD800);
-        return OsString::from_wide(&wide);
+        OsString::from_wide(&wide)
     }
     #[cfg(not(windows))]
     {
@@ -929,7 +929,7 @@ fn non_unicode_child(parent: &Path, name: &str) -> PathBuf {
         wide.push(u16::from(b'\\'));
         wide.extend(name.encode_utf16());
         wide.push(0xD800);
-        return PathBuf::from(OsString::from_wide(&wide));
+        PathBuf::from(OsString::from_wide(&wide))
     }
     #[cfg(not(windows))]
     {
@@ -950,7 +950,7 @@ fn non_unicode_omp_profile_does_not_scan_every_profile() {
         std::fs::create_dir_all(home.path().join("config").join("profiles").join(name)).unwrap();
     }
     let config = (OsString::from("PI_CONFIG_DIR"), OsString::from("config"));
-    let open = pi_compatible_session_roots_from_os(home.path(), &cwd, &[config.clone()]);
+    let open = pi_compatible_session_roots_from_os(home.path(), &cwd, std::slice::from_ref(&config));
     assert!(
         open.iter().any(|root| path_has_component(root, "work")),
         "an absent selector still reads profile roots: {open:?}"
