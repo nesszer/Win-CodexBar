@@ -618,7 +618,10 @@ fn linked_subagent_work_already_folded_into_a_parent_is_counted_once() {
         summarize_root(home.path(), 30, now).coverage,
         LocalHistoryCoverage::Complete
     );
-    write_usage(&parent, &[(later, 100, "grok-4.7")], later);
+    // Same size as the rewrite above, so only a newer modified time shows the
+    // change on Windows, where the file keeps its creation time.
+    let rewritten = later + chrono::Duration::seconds(1);
+    write_usage(&parent, &[(later, 100, "grok-4.7")], rewritten);
     assert_eq!(summarize_root(home.path(), 30, now).total_tokens, 120);
 
     fs::remove_file(parent.join("usage.json")).unwrap();

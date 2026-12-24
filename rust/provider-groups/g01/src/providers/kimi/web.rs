@@ -5,10 +5,10 @@
 //! disabled when the Kimi cookie source is `off`. The shared token chain is
 //! manual cookie header → Kimi Desktop session → browser cookie import →
 //! Chromium local-storage `access_token` (upstream `KimiWebEnrichmentTokenResolver`
-//! and #3923). The web fetch accepts an explicit manual header or environment
-//! token whatever the cookie source (upstream), while the Code-API/CLI monthly
-//! enrichment resolves no credentials at all when the source is `off`, so an
-//! API-key account cannot borrow another account's web session. A Desktop
+//! and #3923). Environment tokens are never used when the source is `off`. The
+//! web fetch still accepts a manual header passed to it, while the Code-API/CLI
+//! monthly enrichment resolves no credentials at all when the source is `off`,
+//! so an API-key account cannot borrow another account's web session. A Desktop
 //! session keeps its provenance as a [`KimiWebCredential`] and is revalidated
 //! before each request (upstream #4416); a changed session stops the chain
 //! instead of falling back to another credential.
@@ -111,9 +111,11 @@ fn token_override(raw: &str) -> Option<String> {
 /// The explicit Kimi cookie header for this fetch, in upstream order: the
 /// manual header, then `KIMI_MANUAL_COOKIE`, then `KIMI_AUTH_TOKEN` (or
 /// `kimi_auth_token`) wrapped as `kimi-auth=<token>`. Blank values are skipped.
+/// Cookie source `off` never reads the environment (upstream's web fetch does).
 /// Values are never logged.
 fn explicit_header(
     manual_header: Option<&str>,
+    cookie_source: &str,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
     if let Some(manual) = manual_header.and_then(cleaned_owned) {
@@ -121,6 +123,9 @@ fn explicit_header(
             Some(token) => format!("kimi-auth={token}"),
             None => manual,
         });
+    }
+    if cookie_source.eq_ignore_ascii_case("off") {
+        return None;
     }
     ["KIMI_MANUAL_COOKIE", "KIMI_AUTH_TOKEN", "kimi_auth_token"]
         .into_iter()
@@ -138,8 +143,8 @@ fn explicit_header(
 /// 3. Browser cookie import (automatic source only).
 /// 4. Chromium local-storage `access_token` for the region (automatic source only).
 ///
-/// The web fetch itself (`fetch_web_session`) accepts the manual header and
-/// environment token whatever the cookie source, as upstream does.
+/// The web fetch itself (`fetch_web_session`) accepts a manual header whatever
+/// the cookie source, but no environment token when it is `off`.
 pub(super) fn web_auth_credentials(
     manual_header: Option<&str>,
     region: KimiRegion,
@@ -158,7 +163,7 @@ fn web_auth_credentials_for_source(
     if cookie_source.eq_ignore_ascii_case("off") {
         return Vec::new();
     }
-    let header = explicit_header(manual_header, lookup);
+    let header = explicit_header(manual_header, cookie_source, lookup);
     resolve_web_tokens(&WebTokenInput {
         manual_header: header.as_deref(),
         cookie_source,
@@ -291,7 +296,7 @@ pub(super) async fn fetch_web_session(
     region: KimiRegion,
 ) -> Result<ProviderFetchResult, WebFetchFailure> {
     let source = cookie_source();
-    let header = explicit_header(cookie_header, |key| std::env::var(key).ok());
+    let header = explicit_header(cookie_header, &source, |key| std::env::var(key).ok());
     let input = WebTokenInput {
         manual_header: header.as_deref(),
         cookie_source: &source,
@@ -1209,16 +1214,16 @@ mod tests {
             move |key: &str| (key == "KIMI_AUTH_TOKEN").then(|| value.to_string())
         };
         assert_eq!(
-            explicit_header(None, env_token("kimi-auth: eyJ.a.b")).as_deref(),
+            explicit_header(None, "auto", env_token("kimi-auth: eyJ.a.b")).as_deref(),
             Some("kimi-auth=eyJ.a.b")
         );
-        assert_eq!(explicit_header(None, env_token("not-a-jwt")), None);
+        assert_eq!(explicit_header(None, "auto", env_token("not-a-jwt")), None);
         assert_eq!(
-            explicit_header(Some("eyJ.m.t"), |_: &str| None::<String>).as_deref(),
+            explicit_header(Some("eyJ.m.t"), "auto", |_: &str| None::<String>).as_deref(),
             Some("kimi-auth=eyJ.m.t")
         );
         assert_eq!(
-            explicit_header(Some("a=b"), |_: &str| None::<String>).as_deref(),
+            explicit_header(Some("a=b"), "auto", |_: &str| None::<String>).as_deref(),
             Some("a=b")
         );
     }
@@ -1227,6 +1232,7 @@ mod tests {
     fn token_variable_takes_quoted_value_and_lowercase_name() {
         let header = explicit_header(
             None,
+            "auto",
             env_lookup(&[("kimi_auth_token", "\"eyJ.fixture.token\"")]),
         );
         assert_eq!(header.as_deref(), Some("kimi-auth=eyJ.fixture.token"));
@@ -1236,6 +1242,7 @@ mod tests {
     fn manual_cookie_env_beats_token_env() {
         let header = explicit_header(
             None,
+            "auto",
             env_lookup(&[
                 ("KIMI_MANUAL_COOKIE", "kimi-auth=env-cookie"),
                 ("KIMI_AUTH_TOKEN", "eyJ.env.token"),
@@ -1248,6 +1255,7 @@ mod tests {
     fn manual_setting_beats_env() {
         let header = explicit_header(
             Some("kimi-auth=manual-setting"),
+            "auto",
             env_lookup(&[
                 ("KIMI_MANUAL_COOKIE", "kimi-auth=env-cookie"),
                 ("KIMI_AUTH_TOKEN", "eyJ.env.token"),
@@ -1258,10 +1266,15 @@ mod tests {
 
     #[test]
     fn manual_cookie_env_accepts_bare_jwt_and_prefix_form() {
-        let bare = explicit_header(None, env_lookup(&[("KIMI_MANUAL_COOKIE", "eyJ.a.b")]));
+        let bare = explicit_header(
+            None,
+            "auto",
+            env_lookup(&[("KIMI_MANUAL_COOKIE", "eyJ.a.b")]),
+        );
         assert_eq!(bare.as_deref(), Some("kimi-auth=eyJ.a.b"));
         let prefixed = explicit_header(
             None,
+            "auto",
             env_lookup(&[("KIMI_MANUAL_COOKIE", "kimi-auth: eyJ.a.b")]),
         );
         assert_eq!(prefixed.as_deref(), Some("kimi-auth=eyJ.a.b"));
@@ -1271,6 +1284,7 @@ mod tests {
     fn unusable_manual_cookie_env_does_not_shadow_token_env() {
         let header = explicit_header(
             None,
+            "auto",
             env_lookup(&[
                 ("KIMI_MANUAL_COOKIE", "junk"),
                 ("KIMI_AUTH_TOKEN", "eyJ.c.d"),
@@ -1281,7 +1295,11 @@ mod tests {
 
     #[tokio::test]
     async fn env_token_is_the_only_fetch_even_when_rejected() {
-        let header = explicit_header(None, env_lookup(&[("KIMI_AUTH_TOKEN", "eyJ.env.token")]));
+        let header = explicit_header(
+            None,
+            "auto",
+            env_lookup(&[("KIMI_AUTH_TOKEN", "eyJ.env.token")]),
+        );
         let (result, sent) = run_chain(
             input(header.as_deref(), "auto", static_desktop, static_browser),
             reject_all,
@@ -1291,6 +1309,27 @@ mod tests {
         assert!(failure.had_token);
         assert!(matches!(failure.error, ProviderError::AuthRequired));
         assert_eq!(sent, ["eyJ.env.token"]);
+    }
+
+    #[tokio::test]
+    async fn web_fetch_sends_no_env_token_when_cookie_source_is_off() {
+        for source in ["off", "OFF"] {
+            let header = explicit_header(None, source, |_| -> Option<String> {
+                panic!("cookie source off must not read the environment")
+            });
+            let (result, sent) = run_chain(
+                input(header.as_deref(), source, static_desktop, static_browser),
+                accept_all,
+            )
+            .await;
+            let failure = result.expect_err("no token to send");
+            assert!(!failure.had_token);
+            assert!(sent.is_empty());
+        }
+        let manual = explicit_header(Some("kimi-auth=manual-cookie"), "off", |_: &str| {
+            None::<String>
+        });
+        assert_eq!(manual.as_deref(), Some("kimi-auth=manual-cookie"));
     }
 
     #[test]
