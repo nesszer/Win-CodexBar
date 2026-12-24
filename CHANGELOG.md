@@ -120,7 +120,7 @@ Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a GPUI preview of 
 - Antigravity: Claude usage is priced at every effort level. (upstream #5850, #5860, #1463)
 - DeepSeek: the same session found in several Chrome profiles counts as one, so there is no need to choose a profile. (upstream #5863, #5864, #1463)
 - Kiro: plans with credit pooling show the credits used instead of an error. (upstream #5865, #1463)
-- WorkBuddy: an expired-session error names the setting and the account to fix. (upstream #5868, #1463)
+- WorkBuddy: when a pasted Cookie header or saved session expires, the error says where to replace it. (upstream #5868, #1463)
 - CLI: the served dashboard refreshes when a tab that is overdue is shown again. (upstream #5868, #1463)
 
 ### Changed
