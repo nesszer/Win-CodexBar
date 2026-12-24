@@ -248,10 +248,17 @@ impl JsonlScanner {
             // artifact no longer covers the full window — set previous_report so the
             // next refresh can signal catch-up is pending (and spend surfaces can show
             // the last-validated snapshot during the rescan).
-            if (!pruned.is_empty() || !trimmed.is_empty()) && cache.previous_report.is_none() {
-                // The retained report covers every cached day, not one window.
-                cache.codex_previous_report_window_days = None;
-                cache.previous_report = Some(established_report);
+            if !pruned.is_empty() || !trimmed.is_empty() {
+                // Trimmed files are gone from `cache.files`, so any retained
+                // report can no longer be treated as a live promoted subtotal.
+                cache.codex_previous_report_is_promoted = false;
+                if cache.previous_report.is_none() {
+                    // The retained report covers every cached day, not one window.
+                    cache.codex_previous_report_window_days = None;
+                    cache.codex_previous_report_since_key = None;
+                    cache.codex_previous_report_until_key = None;
+                    cache.previous_report = Some(established_report);
+                }
             }
         }
 

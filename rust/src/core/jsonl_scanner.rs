@@ -243,6 +243,20 @@ pub struct CostUsageCache {
     /// Window length (end day minus start day) that `previous_report` was built for; None when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_previous_report_window_days: Option<i64>,
+    /// Inclusive start day (`YYYY-MM-DD`) that `previous_report` was built for; None when unscoped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_previous_report_since_key: Option<String>,
+    /// Inclusive end day (`YYYY-MM-DD`) that `previous_report` was built for; None when unscoped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_previous_report_until_key: Option<String>,
+    /// True when `previous_report` holds a promoted interim subtotal from an
+    /// incomplete pass rather than a last-validated full-scan report.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_previous_report_is_promoted: bool,
+    /// Alternation toggle for one-slot scans (`codex_candidate_limit == 1`) so
+    /// pending historical files progress alongside repeatedly changing live files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_one_slot_prefer_history: bool,
     /// Built-in Codex pricing fingerprint that `previous_report` was priced under.
     /// Missing or different on load drops the stored report; days are re-priced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -319,6 +333,68 @@ pub struct CostUsageCache {
     /// rows on load and in `rebuild_cache_days`. Never persisted.
     #[serde(skip)]
     pub codex_request_splits: CodexRequestSplits,
+}
+
+impl CostUsageCache {
+    /// Clear `previous_report` together with its Codex window and promotion metadata.
+    pub(crate) fn clear_previous_report(&mut self) {
+        self.previous_report = None;
+        self.codex_previous_report_window_days = None;
+        self.codex_previous_report_since_key = None;
+        self.codex_previous_report_until_key = None;
+        self.codex_previous_report_is_promoted = false;
+    }
+
+    /// Store `previous_report` bound to an exact reporting window.
+    pub(crate) fn set_previous_report_for_range(
+        &mut self,
+        report: CachedCostReport,
+        range: &CostUsageDayRange,
+        window_days: i64,
+        promoted: bool,
+    ) {
+        self.previous_report = Some(report);
+        self.codex_previous_report_window_days = Some(window_days);
+        self.codex_previous_report_since_key = Some(range.since_key.clone());
+        self.codex_previous_report_until_key = Some(range.until_key.clone());
+        self.codex_previous_report_is_promoted = promoted;
+    }
+
+    /// True when `previous_report` carries window metadata matching this exact
+    /// reporting window. Legacy caches that recorded only `window_days` match
+    /// by length until refreshed; unscoped reports return false so a
+    /// single-window scan never overwrites them.
+    pub(crate) fn codex_previous_report_matches_window(
+        &self,
+        range: &CostUsageDayRange,
+        window_days: i64,
+    ) -> bool {
+        if self.codex_previous_report_since_key.is_some()
+            || self.codex_previous_report_until_key.is_some()
+        {
+            self.codex_previous_report_since_key.as_deref() == Some(range.since_key.as_str())
+                && self.codex_previous_report_until_key.as_deref() == Some(range.until_key.as_str())
+                && self
+                    .codex_previous_report_window_days
+                    .is_none_or(|days| days == window_days)
+        } else {
+            self.codex_previous_report_window_days == Some(window_days)
+        }
+    }
+
+    /// True when `previous_report` is explicitly scoped to a different
+    /// reporting window (different dates or length). Unscoped reports return
+    /// false so legacy and budget-pruned fallbacks still apply.
+    pub(crate) fn codex_previous_report_is_for_different_window(
+        &self,
+        range: &CostUsageDayRange,
+        window_days: i64,
+    ) -> bool {
+        let has_window_scope = self.codex_previous_report_window_days.is_some()
+            || self.codex_previous_report_since_key.is_some()
+            || self.codex_previous_report_until_key.is_some();
+        has_window_scope && !self.codex_previous_report_matches_window(range, window_days)
+    }
 }
 
 /// Pricing evidence attached to one cached Codex request row.

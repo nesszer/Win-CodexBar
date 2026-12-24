@@ -518,3 +518,372 @@ fn incomplete_scan_keeps_a_report_retained_for_another_window() {
         );
     }
 }
+
+#[test]
+fn one_slot_scan_progresses_pending_history_despite_repeatedly_growing_live_file() {
+    use std::io::Write as _;
+
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let history = write_codex_session_fixture(&sessions, "history.jsonl", 100);
+    let ten_days_ago =
+        std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 24 * 60 * 60);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&history)
+        .unwrap()
+        .set_modified(ten_days_ago)
+        .unwrap();
+    let history_key = history.to_string_lossy().to_string();
+
+    let live = write_codex_session_fixture(&sessions, "live.jsonl", 200);
+    let live_key = live.to_string_lossy().to_string();
+
+    let mut options = CostScanOptions::app_driven();
+    options.codex_candidate_limit = 1;
+    let scanner = CostScanner::new(7)
+        .with_options(options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions]);
+
+    // Pass 1: neither file is pending yet; live takes the single slot and history is queued.
+    let (first, _, first_cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(first.input_tokens, 200);
+    assert_eq!(first_cache.codex_pending_paths, vec![history_key.clone()]);
+
+    // Grow the live file before pass 2 so it becomes dirty again.
+    let ts = Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let extra = format!(
+        r#"{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-5","total_token_usage":{{"input_tokens":350,"cached_input_tokens":0,"output_tokens":10}}}}}}}}
+"#
+    );
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&live)
+        .unwrap()
+        .write_all(extra.as_bytes())
+        .unwrap();
+
+    // Pass 2: pending history must take the single slot rather than starving behind live.
+    let (second, _, second_cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(
+        second.input_tokens, 300,
+        "history (100) + previously cached live (200)"
+    );
+    assert!(
+        !second_cache.codex_pending_paths.contains(&history_key),
+        "pending historical file must make progress when candidate_limit == 1"
+    );
+    assert_eq!(second_cache.codex_pending_paths, vec![live_key]);
+
+    // Pass 3: deferred live file finishes cleanly.
+    let (third, _, third_cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(third.input_tokens, 450);
+    assert!(!third_cache.codex_scan_incomplete);
+    assert!(third_cache.codex_pending_paths.is_empty());
+}
+
+#[test]
+fn one_slot_scan_alternates_to_history_while_live_file_stays_streaming_incomplete() {
+    use std::io::Write as _;
+
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let history = write_codex_session_fixture(&sessions, "history.jsonl", 100);
+    let ten_days_ago =
+        std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 24 * 60 * 60);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&history)
+        .unwrap()
+        .set_modified(ten_days_ago)
+        .unwrap();
+    let history_key = history.to_string_lossy().to_string();
+
+    let live = write_codex_session_fixture(&sessions, "live-streaming.jsonl", 200);
+    let live_key = live.to_string_lossy().to_string();
+    // Unfinished trailing line keeps the live file permanently in codex_pending_paths.
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&live)
+        .unwrap()
+        .write_all(br#"{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg""#)
+        .unwrap();
+
+    let mut options = CostScanOptions::app_driven();
+    options.codex_candidate_limit = 1;
+    let scanner = CostScanner::new(7)
+        .with_options(options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions]);
+
+    let (_, _, first_cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert!(first_cache.codex_pending_paths.contains(&history_key));
+    assert!(first_cache.codex_pending_paths.contains(&live_key));
+    assert!(first_cache.codex_one_slot_prefer_history);
+
+    let (second, _, second_cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(second.input_tokens, 300);
+    assert!(
+        !second_cache.codex_pending_paths.contains(&history_key),
+        "history must finish even while a streaming live file remains pending"
+    );
+    assert_eq!(second_cache.codex_pending_paths, vec![live_key]);
+    assert!(!second_cache.codex_one_slot_prefer_history);
+}
+
+#[test]
+fn equal_token_equal_cost_incomplete_pass_keeps_validated_report_unpromoted() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    write_codex_session_fixture(&sessions, "stable.jsonl", 100);
+    let scanner = app_scanner(7, &cache_root, &sessions);
+    let (first, _, _) = scanner.scan_codex_detailed_with_cache(None);
+    assert!(first.history_coverage_established);
+
+    // An unfinished fragment adds 0 tokens and 0 cost while making pass 2 incomplete.
+    let today = Local::now().date_naive();
+    let dir = partition_dir(&sessions, today);
+    std::fs::write(
+        dir.join("unfinished.jsonl"),
+        br#"{"timestamp":"2026-01-01T00:00:00Z","type":"event_msg""#,
+    )
+    .unwrap();
+
+    let (second, _, second_cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert!(second_cache.codex_scan_incomplete);
+    assert_eq!(second.input_tokens, first.input_tokens);
+    let saved = second_cache
+        .previous_report
+        .as_ref()
+        .expect("validated report retained while incomplete");
+    assert!(
+        !saved.partial,
+        "equal tokens and equal cost must not replace a validated report with a partial promotion"
+    );
+    assert!(!second_cache.codex_previous_report_is_promoted);
+}
+
+#[test]
+fn incomplete_scan_binds_promotion_and_fallback_to_exact_reporting_dates() {
+    let today = crate::cost_reporting_period::cost_bucket_zone().date(Utc::now());
+    let yesterday_end = today - chrono::Duration::days(1);
+    let yesterday_start = yesterday_end - chrono::Duration::days(6);
+    let prior_since = CostUsageDayRange::day_key(yesterday_start);
+    let prior_until = CostUsageDayRange::day_key(yesterday_end);
+
+    for (retained_tokens, label) in [
+        (1_i64, "smaller prior-day"),
+        (50_000_i64, "larger prior-day"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = root.path().join("sessions");
+        let cache_root = root.path().join("cache");
+        let history =
+            write_codex_session_fixture_with_inputs(&sessions, "history.jsonl", &[100_u64; 10]);
+        let ten_days_ago =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 24 * 60 * 60);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&history)
+            .unwrap()
+            .set_modified(ten_days_ago)
+            .unwrap();
+        let line_bytes = i64::try_from(
+            std::fs::read(&history)
+                .unwrap()
+                .split(|byte| *byte == b'\n')
+                .next()
+                .unwrap()
+                .len(),
+        )
+        .expect("fixture line length fits i64")
+            + 1;
+
+        let mut options = CostScanOptions::app_driven();
+        options.codex_max_session_file_bytes = line_bytes;
+        options.codex_max_scan_bytes_per_refresh = line_bytes;
+        let bounded = CostScanner::new(7)
+            .with_options(options)
+            .with_cache_root(&cache_root)
+            .with_sessions_dirs(vec![sessions.clone()]);
+        bounded.scan_codex_detailed_with_cache(None);
+
+        // Same window length (6 days = 7-day rolling window), but for yesterday's dates.
+        let mut preset = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+        preset.previous_report = Some(CachedCostReport {
+            total_cost_usd: retained_tokens as f64 * 1e-5,
+            input_tokens: retained_tokens,
+            cached_tokens: 0,
+            output_tokens: 0,
+            reasoning_tokens: None,
+            sessions_count: 1,
+            updated_at: None,
+            partial: false,
+        });
+        preset.codex_previous_report_window_days = Some(6);
+        preset.codex_previous_report_since_key = Some(prior_since.clone());
+        preset.codex_previous_report_until_key = Some(prior_until.clone());
+        JsonlScanner::save_cache(ProviderId::Codex, &mut preset, Some(&cache_root));
+
+        write_codex_session_fixture(&sessions, "live.jsonl", 200);
+        let mut options = CostScanOptions::app_driven();
+        options.codex_max_session_file_bytes = 4 * line_bytes;
+        options.codex_max_scan_bytes_per_refresh = 4 * line_bytes;
+        let bounded = CostScanner::new(7)
+            .with_options(options)
+            .with_cache_root(&cache_root)
+            .with_sessions_dirs(vec![sessions]);
+        let (summary, _, _) = bounded.scan_codex_detailed_with_cache(None);
+        let saved = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root))
+            .previous_report
+            .expect("prior-period report stays saved");
+
+        assert_eq!(
+            saved.input_tokens, retained_tokens,
+            "{label}: equal-length prior-period report must not be overwritten on disk"
+        );
+        assert!(
+            summary.input_tokens >= 200 && summary.input_tokens < 50_000,
+            "{label}: summary must reflect current window rebuilt subtotal, got {}",
+            summary.input_tokens
+        );
+    }
+}
+
+#[test]
+fn paused_scan_ignores_previous_report_scoped_to_another_window() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let cache_root = root.path().join("cache");
+    let today = crate::cost_reporting_period::cost_bucket_zone().date(Utc::now());
+    let today_key = CostUsageDayRange::day_key(today);
+    let mut cache = CostUsageCache {
+        files: HashMap::from([(
+            "today".to_string(),
+            cached_usage_with_packed(&today_key, "gpt-5.6-sol", vec![1_000, 0, 10]),
+        )]),
+        previous_report: Some(CachedCostReport {
+            total_cost_usd: 999.0,
+            input_tokens: 99_000,
+            cached_tokens: 0,
+            output_tokens: 990,
+            reasoning_tokens: None,
+            sessions_count: 10,
+            updated_at: None,
+            partial: false,
+        }),
+        codex_previous_report_window_days: Some(29),
+        codex_pending_paths: vec![root.path().join("gone.jsonl").to_string_lossy().to_string()],
+        codex_scan_incomplete: true,
+        codex_scan_pause_reason: Some(CodexScanPauseReason::NoProgress),
+        ..Default::default()
+    };
+    rebuild_cache_days(&mut cache);
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+
+    let (summary, stats, _) = CostScanner::new(7)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions])
+        .scan_codex_detailed_with_cache(None);
+    assert_eq!(stats.files_parsed, 0);
+    assert_eq!(
+        summary.input_tokens, 1_000,
+        "paused 7d scan must not return a 30d retained report"
+    );
+}
+
+#[test]
+fn promoted_subtotal_replaces_itself_downward_when_contributing_file_is_retracted() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let cache_root = root.path().join("cache");
+    let history =
+        write_codex_session_fixture_with_inputs(&sessions, "history.jsonl", &[100_u64; 10]);
+    let ten_days_ago =
+        std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 24 * 60 * 60);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&history)
+        .unwrap()
+        .set_modified(ten_days_ago)
+        .unwrap();
+    let history_key = history.to_string_lossy().to_string();
+    let line_bytes = i64::try_from(
+        std::fs::read(&history)
+            .unwrap()
+            .split(|byte| *byte == b'\n')
+            .next()
+            .unwrap()
+            .len(),
+    )
+    .expect("fixture line length fits i64")
+        + 1;
+
+    // Pass 1: queue history under a 1-line budget.
+    let mut options = CostScanOptions::app_driven();
+    options.codex_max_session_file_bytes = line_bytes;
+    options.codex_max_scan_bytes_per_refresh = line_bytes;
+    CostScanner::new(7)
+        .with_options(options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions.clone()])
+        .scan_codex_detailed_with_cache(None);
+
+    // Seed a last-validated report for today's 7-day window.
+    let today = crate::cost_reporting_period::cost_bucket_zone().date(Utc::now());
+    let start = today - chrono::Duration::days(6);
+    let mut preset = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    preset.previous_report = Some(CachedCostReport {
+        total_cost_usd: 0.0,
+        input_tokens: 1,
+        cached_tokens: 0,
+        output_tokens: 0,
+        reasoning_tokens: None,
+        sessions_count: 1,
+        updated_at: None,
+        partial: false,
+    });
+    preset.codex_previous_report_window_days = Some(6);
+    preset.codex_previous_report_since_key = Some(CostUsageDayRange::day_key(start));
+    preset.codex_previous_report_until_key = Some(CostUsageDayRange::day_key(today));
+    JsonlScanner::save_cache(ProviderId::Codex, &mut preset, Some(&cache_root));
+
+    // Pass 2: a large live file advances and promotes the interim subtotal while history stays pending.
+    let active = write_codex_session_fixture(&sessions, "active.jsonl", 500);
+    let mut pass2_options = CostScanOptions::app_driven();
+    pass2_options.codex_max_session_file_bytes = 4 * line_bytes;
+    pass2_options.codex_max_scan_bytes_per_refresh = 4 * line_bytes;
+    let (promoted_summary, _, promoted_cache) = CostScanner::new(7)
+        .with_options(pass2_options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions.clone()])
+        .scan_codex_detailed_with_cache(None);
+    assert!(promoted_cache.codex_pending_paths.contains(&history_key));
+    assert!(promoted_cache.codex_previous_report_is_promoted);
+    assert!(promoted_summary.input_tokens >= 500);
+
+    // Retract the active file completely while history is still pending (1-line budget keeps history incomplete).
+    std::fs::remove_file(&active).unwrap();
+    let mut pass3_options = CostScanOptions::app_driven();
+    pass3_options.codex_max_session_file_bytes = line_bytes;
+    pass3_options.codex_max_scan_bytes_per_refresh = line_bytes;
+    let (retracted_summary, _, retracted_cache) = CostScanner::new(7)
+        .with_options(pass3_options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions])
+        .scan_codex_detailed_with_cache(None);
+    assert!(retracted_cache.codex_pending_paths.contains(&history_key));
+    assert!(
+        retracted_summary.input_tokens < promoted_summary.input_tokens,
+        "retracted summary must drop below promoted subtotal ({} vs {})",
+        retracted_summary.input_tokens,
+        promoted_summary.input_tokens
+    );
+    let saved = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root))
+        .previous_report
+        .expect("promoted report stays saved while incomplete");
+    assert_eq!(
+        saved.input_tokens,
+        i64::try_from(retracted_summary.input_tokens).unwrap(),
+        "saved promoted subtotal must update downward after contributing evidence is retracted"
+    );
+}

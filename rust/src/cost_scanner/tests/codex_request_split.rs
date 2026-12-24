@@ -510,7 +510,11 @@ fn a_previously_complete_file_that_grows_with_an_unfinished_line_keeps_per_reque
         "reloaded hydrated report: expected {TWO_ASTRA_REQUESTS_COST}, got {}",
         reloaded_report.total_cost_usd
     );
-    let _ = second;
+    assert!(
+        (second.total_cost_usd - TWO_ASTRA_REQUESTS_COST).abs() < 1e-9,
+        "returned summary with stale source rows: expected {TWO_ASTRA_REQUESTS_COST}, got {}",
+        second.total_cost_usd
+    );
 }
 
 #[test]
@@ -590,7 +594,83 @@ fn a_rewritten_active_file_with_same_token_sum_does_not_underprice_from_stale_so
         "reloaded hydrated report: expected {expected_long}, got {}",
         reloaded_report.total_cost_usd
     );
-    let _ = second;
+    assert!(
+        (second.total_cost_usd - expected_long).abs() < 1e-9,
+        "returned summary for rewritten long request: expected {expected_long}, got {}",
+        second.total_cost_usd
+    );
+}
+
+#[test]
+fn a_promoted_subtotal_reprices_downward_when_an_active_file_is_rewritten_to_lower_cost() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    let day = base.with_timezone(&Local).date_naive();
+    let dir = partition_dir(&sessions, day);
+    std::fs::create_dir_all(&dir).unwrap();
+    let stamp = |offset: i64| {
+        (base + Duration::seconds(offset))
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string()
+    };
+    let (t0, t1) = (stamp(0), stamp(1));
+    let path = dir.join("rollout-promote-then-reprice-down.jsonl");
+
+    let two_short = format!(
+        r#"{{"timestamp":"{t0}","type":"session_meta","payload":{{"id":"0199a213-81c0-7800-8aa1-000000000904","timestamp":"{t0}","cwd":"/work"}}}}
+{{"timestamp":"{t0}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-6-astra","last_token_usage":{{"input_tokens":150000,"cached_input_tokens":0,"output_tokens":5}},"total_token_usage":{{"input_tokens":150000,"cached_input_tokens":0,"output_tokens":5}}}}}}}}
+{{"timestamp":"{t1}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-6-astra","last_token_usage":{{"input_tokens":150000,"cached_input_tokens":0,"output_tokens":5}},"total_token_usage":{{"input_tokens":300000,"cached_input_tokens":0,"output_tokens":10}}}}}}}}
+"#
+    );
+    let expected_short = 3.0 + 10.0 * 5e-5;
+    let expected_long = 6.0 + 10.0 * 7.5e-5;
+
+    // Scan 1: clean complete scan establishes the short-context report ($3.0005).
+    std::fs::write(&path, &two_short).unwrap();
+    let (first, _, _) = app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert!((first.total_cost_usd - expected_short).abs() < 1e-9);
+
+    // Scan 2: rewrite to a single 300K long request + unfinished tail promotes
+    // the interim subtotal to $6.00075.
+    let one_long_streaming = format!(
+        r#"{{"timestamp":"{t0}","type":"session_meta","payload":{{"id":"0199a213-81c0-7800-8aa1-000000000905","timestamp":"{t0}","cwd":"/work"}}}}
+{{"timestamp":"{t0}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-6-astra","last_token_usage":{{"input_tokens":300000,"cached_input_tokens":0,"output_tokens":10}},"total_token_usage":{{"input_tokens":300000,"cached_input_tokens":0,"output_tokens":10}}}}}}}}
+{UNFINISHED_LINE}"#
+    );
+    std::fs::write(&path, one_long_streaming).unwrap();
+    let (second, _, second_cache) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert!(second_cache.codex_scan_incomplete);
+    assert!(second_cache.codex_previous_report_is_promoted);
+    assert!(
+        (second.total_cost_usd - expected_long).abs() < 1e-9,
+        "promoted summary: expected {expected_long}, got {}",
+        second.total_cost_usd
+    );
+
+    // Scan 3: rewrite back to two 150K short requests + unfinished tail.
+    // The promoted subtotal must follow the lower corrected price instead of
+    // sticking at the earlier $6.00075 interim figure.
+    std::fs::write(&path, format!("{two_short}{UNFINISHED_LINE}")).unwrap();
+    let (third, _, third_cache) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert!(third_cache.codex_scan_incomplete);
+    assert!(third_cache.codex_previous_report_is_promoted);
+    assert!(
+        (third.total_cost_usd - expected_short).abs() < 1e-9,
+        "downward repriced summary: expected {expected_short}, got {}",
+        third.total_cost_usd
+    );
+    let reloaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    let saved_cost = reloaded
+        .previous_report
+        .as_ref()
+        .expect("promoted report stays saved while incomplete")
+        .total_cost_usd;
+    assert!(
+        (saved_cost - expected_short).abs() < 1e-9,
+        "persisted promoted report must update downward: expected {expected_short}, got {saved_cost}"
+    );
 }
 
 #[test]

@@ -150,16 +150,47 @@ pub(super) fn save_codex_cache(
     }
 }
 
+fn codex_cost_epsilon(reference_cost_usd: f64) -> f64 {
+    1e-12_f64.max(reference_cost_usd.abs() * 1e-12)
+}
+
 /// True when an incomplete pass has measured more than the retained report
-/// (#5732): more input and output tokens at a cost no lower.
+/// (#5732): more input and output tokens at a cost no lower, or equal tokens
+/// at a strictly higher cost (such as a rewritten active file crossing into
+/// long-context pricing with the same token total).
 fn codex_subtotal_advances(
     rebuilt: &CostSummary,
     retained: &crate::core::CachedCostReport,
 ) -> bool {
+    let rebuilt_tokens = rebuilt.input_tokens.saturating_add(rebuilt.output_tokens);
     let retained_tokens =
         u64::try_from(retained.input_tokens.saturating_add(retained.output_tokens)).unwrap_or(0);
-    rebuilt.input_tokens.saturating_add(rebuilt.output_tokens) > retained_tokens
-        && rebuilt.total_cost_usd >= retained.total_cost_usd
+    let eps = codex_cost_epsilon(retained.total_cost_usd);
+    (rebuilt_tokens > retained_tokens && rebuilt.total_cost_usd + eps >= retained.total_cost_usd)
+        || (rebuilt_tokens == retained_tokens
+            && rebuilt.total_cost_usd > retained.total_cost_usd + eps)
+}
+
+/// True when `rebuilt` reproduces `retained` within float-summation noise, so
+/// an unchanged promoted subtotal does not rewrite the cache unnecessarily.
+fn codex_subtotal_matches_retained(
+    rebuilt: &CostSummary,
+    retained: &crate::core::CachedCostReport,
+) -> bool {
+    let eps = codex_cost_epsilon(retained.total_cost_usd.max(rebuilt.total_cost_usd));
+    let retained_input = u64::try_from(retained.input_tokens).unwrap_or(0);
+    let retained_cached = u64::try_from(retained.cached_tokens).unwrap_or(0);
+    let retained_output = u64::try_from(retained.output_tokens).unwrap_or(0);
+    let retained_reasoning = retained
+        .reasoning_tokens
+        .and_then(|v| u64::try_from(v).ok());
+    let retained_sessions = u32::try_from(retained.sessions_count).unwrap_or(0);
+    rebuilt.input_tokens == retained_input
+        && rebuilt.cached_tokens == retained_cached
+        && rebuilt.output_tokens == retained_output
+        && rebuilt.reasoning_tokens == retained_reasoning
+        && rebuilt.sessions_count == retained_sessions
+        && (rebuilt.total_cost_usd - retained.total_cost_usd).abs() <= eps
 }
 
 /// Path and presence of the configured trace database (upstream
@@ -422,9 +453,25 @@ pub(super) fn scan_codex_detailed_with_cache(
         HashSet::new()
     };
     // With both groups present, history keeps max(1, limit / 4) admitted slots;
-    // live candidates beyond the rest are deferred.
+    // live candidates beyond the rest are deferred. When only one candidate
+    // slot is available, honor pending-file priority when only history is
+    // already queued and alternate turns across passes so a repeatedly changing
+    // or streaming live file cannot starve pending history.
     let history_reserve = (candidate_limit / 4).max(1);
     let live_quota = candidate_limit.saturating_sub(history_reserve);
+    let one_slot_prefer_history = has_history && candidate_limit == 1 && {
+        let pending_set: HashSet<&str> = pending_paths_before_pass
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let live_has_pending = live_candidates
+            .iter()
+            .any(|candidate| pending_set.contains(candidate.path.to_string_lossy().as_ref()));
+        let history_has_pending = history_candidates
+            .iter()
+            .any(|candidate| pending_set.contains(candidate.path.to_string_lossy().as_ref()));
+        (history_has_pending && !live_has_pending) || cache.codex_one_slot_prefer_history
+    };
     let displaced_live_paths: Vec<PathBuf> =
         if has_history && candidate_limit > 1 && live_candidates.len() > live_quota {
             live_candidates
@@ -435,8 +482,15 @@ pub(super) fn scan_codex_detailed_with_cache(
         } else {
             Vec::new()
         };
-    let mut candidates = live_candidates;
-    candidates.extend(history_candidates);
+    let mut candidates = if one_slot_prefer_history {
+        let mut ordered = history_candidates;
+        ordered.extend(live_candidates);
+        ordered
+    } else {
+        let mut ordered = live_candidates;
+        ordered.extend(history_candidates);
+        ordered
+    };
     if discovery_complete && !is_cancelled(cancel) {
         pending_next.retain(|path| {
             !cached_codex_file_is_complete_for_range(&cache, &cached_lineage, path, scan_range)
@@ -487,7 +541,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         );
         invalidated_unsafe_lineage = !unsafe_cached_paths.is_empty();
         if invalidated_unsafe_lineage {
-            cache.previous_report = None;
+            cache.clear_previous_report();
         }
         invalidate_codex_unsafe_lineage(&mut cache, &unsafe_cached_paths);
         for path in unsafe_cached_paths {
@@ -505,7 +559,7 @@ pub(super) fn scan_codex_detailed_with_cache(
     let mut incomplete_processed = Vec::new();
     for (index, candidate) in work_queue.iter().enumerate() {
         let refresh_remaining = refresh_byte_limit.saturating_sub(bytes_read_this_refresh);
-        let is_live = has_history && live_paths.contains(&candidate.path);
+        let is_live = has_history && candidate_limit > 1 && live_paths.contains(&candidate.path);
         let allowance = if is_live {
             per_file_limit
                 .min(refresh_remaining)
@@ -648,19 +702,21 @@ pub(super) fn scan_codex_detailed_with_cache(
             // measured totals are published as a lower bound (#5458): the
             // saved report is dropped, and unresolved entries stay empty so
             // inherited usage is not counted.
-            cache.previous_report = None;
+            cache.clear_previous_report();
             // The healthy files in this range are now validated. Keep the
             // incomplete flag as the coverage marker while acknowledging
             // the range so unchanged files stay on the cache fast path.
             cache.scan_since_key = Some(scan_range.scan_since_key.clone());
             cache.scan_until_key = Some(scan_range.scan_until_key.clone());
-        } else if cache.previous_report.is_none() && !invalidated_unsafe_lineage {
-            cache.codex_previous_report_window_days = established_report_before_scan
-                .is_some()
-                .then_some(window_days);
-            cache.previous_report = established_report_before_scan;
+        } else if cache.previous_report.is_none()
+            && !invalidated_unsafe_lineage
+            && let Some(report) = established_report_before_scan
+        {
+            cache.set_previous_report_for_range(report, &range, window_days, false);
         }
         if !is_cancelled(cancel) {
+            cache.codex_one_slot_prefer_history =
+                has_history && candidate_limit == 1 && !one_slot_prefer_history;
             cache.codex_scan_pause_reason = if !discovery_complete {
                 Some(CodexScanPauseReason::Error(
                     "Codex session source unavailable".to_string(),
@@ -676,7 +732,8 @@ pub(super) fn scan_codex_detailed_with_cache(
         cache.codex_pending_scan_until_key = None;
         cache.codex_pending_scan_root_paths.clear();
         cache.codex_pending_scan_timezone = None;
-        cache.previous_report = None;
+        cache.clear_previous_report();
+        cache.codex_one_slot_prefer_history = false;
         cache.codex_scan_pause_reason = None;
     }
     save_codex_cache(&mut cache, cache_root, home.as_ref());
@@ -707,9 +764,14 @@ pub(super) fn scan_codex_detailed_with_cache(
             .files
             .keys()
             .any(|path| !codex_cache_path_present(path));
+    let previous_report_matches_window =
+        cache.codex_previous_report_matches_window(&range, window_days);
+    let previous_report_is_for_different_window =
+        cache.codex_previous_report_is_for_different_window(&range, window_days);
     let preserving_previous_report = cache.codex_scan_incomplete
         && cache.previous_report.is_some()
-        && !cancelled_with_missing_cache_rows;
+        && !cancelled_with_missing_cache_rows
+        && !previous_report_is_for_different_window;
     // Rows of vanished files stay cached until an app-driven refresh, so a
     // moved copy could count twice: such a pass must not advance.
     let may_advance = discovery_complete
@@ -721,20 +783,32 @@ pub(super) fn scan_codex_detailed_with_cache(
     let published_current_window = current_window_report.is_some();
     // Upstream #5732: a bounded pass whose measured subtotal has passed the
     // retained report saves the subtotal as the new retained report. It is a
-    // lower bound (`partial`), saved only for the window it was built for, and
-    // taken before any replacement below.
+    // lower bound (`partial`), saved only for the exact window it was built
+    // for, and taken before any replacement below.
     let advances_retained_report = preserving_previous_report
         && may_advance
         && cache
             .previous_report
             .as_ref()
             .is_some_and(|report| codex_subtotal_advances(&rebuilt, report));
-    if advances_retained_report
-        && !published_current_window
-        && cache.codex_previous_report_window_days == Some(window_days)
+    // A promoted interim subtotal (unlike a last-validated full-scan report)
+    // must track changes to its contributing evidence even when rows are
+    // retracted or repriced downward while other pending work keeps the scan
+    // incomplete.
+    let refreshes_promoted_report = preserving_previous_report
+        && may_advance
+        && previous_report_matches_window
+        && cache.codex_previous_report_is_promoted
+        && cache
+            .previous_report
+            .as_ref()
+            .is_some_and(|report| !codex_subtotal_matches_retained(&rebuilt, report));
+    let replaces_retained_report_in_summary = advances_retained_report || refreshes_promoted_report;
+    if previous_report_matches_window
+        && (refreshes_promoted_report || (advances_retained_report && !published_current_window))
     {
         drop(summary_cache);
-        cache.previous_report = Some(crate::core::CachedCostReport {
+        let promoted = crate::core::CachedCostReport {
             total_cost_usd: rebuilt.total_cost_usd,
             input_tokens: i64::try_from(rebuilt.input_tokens).unwrap_or(i64::MAX),
             cached_tokens: i64::try_from(rebuilt.cached_tokens).unwrap_or(i64::MAX),
@@ -745,7 +819,8 @@ pub(super) fn scan_codex_detailed_with_cache(
             sessions_count: i32::try_from(rebuilt.sessions_count).unwrap_or(i32::MAX),
             updated_at: Some(chrono::Utc::now().to_rfc3339()),
             partial: true,
-        });
+        };
+        cache.set_previous_report_for_range(promoted, &range, window_days, true);
         save_codex_cache(&mut cache, cache_root, home.as_ref());
     }
     summary = if let Some(report) = current_window_report {
@@ -755,7 +830,7 @@ pub(super) fn scan_codex_detailed_with_cache(
     } else if let Some(report) = cache
         .previous_report
         .as_ref()
-        .filter(|_| preserving_previous_report && !advances_retained_report)
+        .filter(|_| preserving_previous_report && !replaces_retained_report_in_summary)
     {
         summary_from_cached_report(report, start_date, today)
     } else {

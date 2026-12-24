@@ -172,7 +172,8 @@ pub(crate) fn codex_report_if_priced_currently(
 /// incomplete, so the next pass re-establishes coverage instead of presenting
 /// the rebuilt totals as a complete validated history.
 pub(crate) fn codex_drop_stale_pricing_report(cache: &mut CostUsageCache) {
-    if cache.previous_report.take().is_some() {
+    if cache.previous_report.is_some() {
+        cache.clear_previous_report();
         cache.codex_scan_incomplete = true;
     }
 }
