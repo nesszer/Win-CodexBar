@@ -206,6 +206,12 @@ impl ProviderId {
         self.spec().cookie_domain
     }
 
+    /// How the desktop sign-in window signs in to this provider, or `None` when
+    /// the provider has not opted in.
+    pub fn cookie_sign_in(&self) -> Option<&'static super::CookieSignInSpec> {
+        self.spec().cookie_sign_in
+    }
+
     /// A desktop app cookie store the user can pick as a cookie source for
     /// this provider only. Generic browser scans never include it.
     pub fn app_cookie_store(&self) -> Option<crate::browser::detection::BrowserType> {

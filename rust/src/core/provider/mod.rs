@@ -5,6 +5,7 @@ mod error;
 mod id;
 pub mod pace_dispatch;
 mod setup;
+mod sign_in;
 mod spec;
 mod traits;
 
@@ -12,5 +13,6 @@ pub use context::*;
 pub use error::*;
 pub use id::*;
 pub use setup::*;
+pub use sign_in::*;
 pub use spec::ProviderMetadata;
 pub use traits::*;

@@ -13,15 +13,8 @@ use crate::providers::strip_cookie_prefix;
 
 pub(super) const OLLAMA_COOKIE_DOMAIN: &str = "ollama.com";
 pub(super) const OLLAMA_SESSION_COOKIE_NAME: &str = "__Secure-session";
-pub(super) const OLLAMA_SESSION_COOKIE_NAMES: &[&str] = &[
-    "session",
-    OLLAMA_SESSION_COOKIE_NAME,
-    "ollama_session",
-    "__Host-ollama_session",
-    "wos-session",
-    "__Secure-next-auth.session-token",
-    "next-auth.session-token",
-];
+pub(super) const OLLAMA_SESSION_COOKIE_NAMES: &[&str] =
+    crate::provider_config::cookie_sign_in::OLLAMA_SESSION_COOKIE_NAMES;
 
 pub(super) enum OllamaCookieSource {
     Manual(String),

@@ -3,6 +3,7 @@
 
 use super::ProviderId;
 use super::ProviderId as P;
+use super::sign_in::CookieSignInSpec;
 use crate::locale::LocaleKey as K;
 
 /// Metadata about a provider
@@ -59,6 +60,9 @@ pub(crate) struct ProviderSpec {
     /// Help text per cookie source, as `(source, locale key)`. Sources without
     /// a row show none.
     pub(crate) cookie_source_help: &'static [(&'static str, K)],
+    /// Opt-in to the desktop sign-in window that saves this provider's session
+    /// cookie. `None` leaves browser import and pasting.
+    pub(crate) cookie_sign_in: Option<&'static CookieSignInSpec>,
     /// The provider has its own native local usage scanner whose history coverage the spend Models view can report as partial.
     pub(crate) has_native_cost_history: bool,
     /// This provider's local history repeats sessions that other providers' native scanners also read, so it stays out of the shared spend overview and, when its row is shown, those scanners skip its sessions.
@@ -188,6 +192,12 @@ impl ProviderSpec {
         self.cookie_source_help = help;
         self
     }
+
+    /// Opt this provider into the desktop sign-in window.
+    const fn cookie_sign_in(mut self, sign_in: &'static CookieSignInSpec) -> Self {
+        self.cookie_sign_in = Some(sign_in);
+        self
+    }
 }
 
 const fn spec(
@@ -223,6 +233,7 @@ const fn spec(
         status_page_polled: false,
         cookie_source_values: &[],
         cookie_source_help: &[],
+        cookie_sign_in: None,
         has_native_cost_history: false,
         replays_other_provider_sessions: false,
         usage_decrease_tolerance_percent: 0.0,
@@ -411,6 +422,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Ollama, "ollama", "Ollama", "#888888")
         .labels("Session", "Weekly")
         .cookie("ollama.com")
+        .cookie_sign_in(&crate::provider_config::cookie_sign_in::OLLAMA_COOKIE_SIGN_IN)
         .dashboard("https://ollama.com/settings"),
     spec(P::AzureOpenAI, "azureopenai", "Azure OpenAI", "#0078D4")
         .labels("Deployment", "Status")
@@ -477,6 +489,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Perplexity, "perplexity", "Perplexity", "#20B2AA")
         .labels("Credits", "Bonus credits")
         .cookie("perplexity.ai")
+        .cookie_sign_in(&crate::provider_config::cookie_sign_in::PERPLEXITY_COOKIE_SIGN_IN)
         .credits()
         .dashboard("https://www.perplexity.ai/account/usage")
         .aliases(&["pplx"]),
