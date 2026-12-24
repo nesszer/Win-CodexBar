@@ -309,3 +309,46 @@ fn opt_in_follows_settings_unless_they_are_unreadable() {
     assert!(!cli_opted_in(true, false));
     assert!(cli_opted_in(false, false));
 }
+
+#[test]
+fn a_window_past_its_reset_is_dropped_from_a_hit() {
+    let mut usage = usage_at(now() - Duration::minutes(30));
+    usage.primary.resets_at = Some(Utc.with_ymd_and_hms(2026, 10, 20, 11, 0, 0).unwrap());
+    let cache = CliUsageCache::new(vec![Entry::new(ProviderId::Codex, &usage).unwrap()]);
+    let hit = cache
+        .hit(ProviderId::Codex, now())
+        .expect("the weekly window is still live");
+    assert!(hit.usage.primary.is_informational);
+    assert!(!hit.usage.primary.usage_known);
+    assert_eq!(
+        hit.usage
+            .secondary
+            .as_ref()
+            .map(|window| window.used_percent),
+        Some(10.0)
+    );
+}
+
+#[test]
+fn a_hit_is_none_once_every_window_has_expired() {
+    let mut usage = usage_at(now() - Duration::minutes(30));
+    usage.primary.resets_at = Some(Utc.with_ymd_and_hms(2026, 10, 20, 11, 0, 0).unwrap());
+    usage.secondary = Some(RateWindow::with_details(10.0, Some(5), None, None));
+    let cache = CliUsageCache::new(vec![Entry::new(ProviderId::Codex, &usage).unwrap()]);
+    assert!(cache.hit(ProviderId::Codex, now()).is_none());
+}
+
+#[test]
+fn a_window_without_reset_expires_after_its_length() {
+    // Five-minute window with no reset: live 4 minutes after the fetch, gone at 6.
+    for (age_minutes, live) in [(4, true), (6, false)] {
+        let mut usage = usage_at(now() - Duration::minutes(age_minutes));
+        usage.secondary = Some(RateWindow::with_details(10.0, Some(5), None, None));
+        let cache = CliUsageCache::new(vec![Entry::new(ProviderId::Codex, &usage).unwrap()]);
+        let hit = cache
+            .hit(ProviderId::Codex, now())
+            .expect("the primary window is still live");
+        assert_eq!(hit.usage.primary.used_percent, 42.0);
+        assert_eq!(hit.usage.secondary.is_some(), live, "age {age_minutes} min");
+    }
+}

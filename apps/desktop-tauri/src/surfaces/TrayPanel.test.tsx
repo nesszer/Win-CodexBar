@@ -540,6 +540,38 @@ describe("TrayPanel provider grid", () => {
     expect(screen.queryByRole("button", { name: "UsageSpendShare" })).not.toBeInTheDocument();
   });
 
+  it("floors the Overview spend total with ≥ when a row's period tokens are a lower bound", async () => {
+    tauriMocks.getUsageSpendSummary.mockResolvedValue({
+      contract: {},
+      reportingPeriod: "rolling:30",
+      reportingDay: "2026-09-19",
+      dashboardTimezone: "UTC",
+      rows: [{
+        providerId: "codex",
+        displayName: "Codex",
+        sevenDay: 1,
+        thirtyDay: 2,
+        periodCost: 2,
+        periodTokens: 900,
+        periodTokensLowerBound: true,
+        currency: "USD",
+        source: "local",
+        includedInOverview: true,
+      }],
+    });
+
+    renderTrayPanel([provider("codex", "Codex", 35)]);
+
+    const expectedTotal = `≥${new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 2,
+    }).format(2)}`;
+    expect(await screen.findByText((_, element) =>
+      element?.tagName === "STRONG" && element.textContent === expectedTotal,
+    )).toBeInTheDocument();
+  });
+
   it("hides overview spend when Track costs is off", async () => {
     tauriMocks.getUsageSpendSummary.mockResolvedValue({
       contract: {},
@@ -1119,6 +1151,45 @@ describe("TrayPanel provider grid", () => {
     });
 
     expect(container.querySelectorAll(".menu-metric")).toHaveLength(3);
+  });
+
+  it("shows one line per provider in minimal Overview, soonest reset first", async () => {
+    const ids = ["codex", "claude"];
+    const snapshots = ids.map((id, index) => {
+      const snapshot = providerWithThreeQuotaWindows(id, id);
+      snapshot.secondary = {
+        ...rateWindow(35),
+        windowMinutes: 10_080,
+        resetsAt: new Date(Date.now() + (5 - index * 4) * 86_400_000).toISOString(),
+      };
+      return snapshot;
+    });
+    const { container } = renderTrayPanel(
+      snapshots,
+      { overviewLayout: "minimal", enabledProviders: ids, providerOrder: ids },
+      overviewCatalog(2),
+    );
+
+    await waitFor(() => {
+      expect(container.querySelectorAll(".minimal-overview__row")).toHaveLength(2);
+    });
+    const names = () =>
+      Array.from(container.querySelectorAll(".minimal-overview__name"), (node) => node.textContent);
+    expect(names()).toEqual(["claude", "codex"]);
+    expect(container.querySelector(".provider-grid")).toBeNull();
+    expect(container.querySelector(".menu-stack")).toBeNull();
+    expect(container.querySelector(".menu-surface__footer--inline")).not.toBeNull();
+    expect(container.querySelectorAll(".menu-surface__footer-row")).toHaveLength(2);
+    expect(container.querySelectorAll(".panel-resize-handle")).toHaveLength(2);
+
+    // A line opens the provider's card, and "All providers" leads back.
+    fireEvent.click(container.querySelector(".minimal-overview__row")!);
+    await waitFor(() => {
+      expect(container.querySelector(".card-header__name")?.textContent).toBe("claude");
+    });
+    expect(container.querySelector(".menu-surface__footer--inline")).toBeNull();
+    fireEvent.click(container.querySelector(".provider-grid__item")!);
+    await waitFor(() => expect(names()).toEqual(["claude", "codex"]));
   });
 
   it("shows the first six providers on Overview when none are chosen", async () => {

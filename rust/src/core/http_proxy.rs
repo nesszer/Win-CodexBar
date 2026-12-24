@@ -1,17 +1,49 @@
-//! Global HTTP(S) proxy configuration for provider / app network traffic.
+//! Global HTTP(S)/SOCKS5 proxy configuration for provider / app network traffic.
 //!
 //! Issue #235 — opt-in settings proxy (not CLIProxyAPI, not LLM Proxy provider).
 //! Password may live in local settings.json (same trust boundary as other local secrets).
 
-use reqwest::{ClientBuilder, Proxy, Url};
+use reqwest::{ClientBuilder, NoProxy, Proxy, Url};
+
+/// Destinations that always connect directly, never through a proxy.
+const LOCAL: &str = "localhost,127.0.0.0/8,::1,169.254.0.0/16,fe80::/10,local";
+
+const INVALID: &str =
+    "Invalid proxy. Use http://host:port, https://host:port or socks5://host:port.";
 
 /// Snapshot of proxy-related settings used when building HTTP clients.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct HttpProxySettings {
     pub enabled: bool,
     pub url: String,
     pub username: String,
     pub password: String,
+}
+
+impl std::fmt::Debug for HttpProxySettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let url = if self.url.contains('@') {
+            "<redacted>"
+        } else {
+            self.url.as_str()
+        };
+        let username = if self.username.is_empty() {
+            ""
+        } else {
+            "<redacted>"
+        };
+        let password = if self.password.is_empty() {
+            ""
+        } else {
+            "<redacted>"
+        };
+        f.debug_struct("HttpProxySettings")
+            .field("enabled", &self.enabled)
+            .field("url", &url)
+            .field("username", &username)
+            .field("password", &password)
+            .finish()
+    }
 }
 
 impl HttpProxySettings {
@@ -41,11 +73,53 @@ impl HttpProxySettings {
     }
 }
 
+/// Parse a proxy URL. Every failure returns [`INVALID`] and never echoes the
+/// input (it may contain credentials) or a parser error.
+fn parse_proxy_url(raw: &str) -> Result<Url, String> {
+    let trimmed = raw.trim();
+    let candidate = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let mut parsed = Url::parse(&candidate).map_err(|_| INVALID.to_string())?;
+    let scheme = parsed.scheme().to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" && scheme != "socks5" && scheme != "socks5h" {
+        return Err(INVALID.to_string());
+    }
+    if parsed.host_str().is_none_or(|host| host.is_empty()) {
+        return Err(INVALID.to_string());
+    }
+    if parsed.port() == Some(0) {
+        return Err(INVALID.to_string());
+    }
+    let path = parsed.path();
+    if !path.is_empty() && path != "/" {
+        return Err(INVALID.to_string());
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(INVALID.to_string());
+    }
+    if scheme == "socks5" {
+        parsed
+            .set_scheme("socks5h")
+            .map_err(|_| INVALID.to_string())?;
+    }
+    Ok(parsed)
+}
+
+fn blocked_proxy() -> Proxy {
+    Proxy::all("http://127.0.0.1:0")
+        .expect("blocked proxy URL is valid")
+        .no_proxy(NoProxy::from_string(LOCAL))
+}
+
 /// Resolve a reqwest [`Proxy`] from settings.
 ///
 /// - Disabled → `Ok(None)`, leaving reqwest's Windows/macOS system-proxy path intact.
 /// - Empty or invalid URL when enabled → `Err(...)`.
-/// - Supports `http` and `https` proxy schemes only (MVP).
+/// - Supports `http`, `https`, `socks5` and `socks5h` proxy schemes.
+/// - Local destinations ([`LOCAL`]) always connect directly.
 pub fn resolve_proxy(settings: &HttpProxySettings) -> Result<Option<Proxy>, String> {
     if !settings.enabled {
         return Ok(None);
@@ -55,18 +129,8 @@ pub fn resolve_proxy(settings: &HttpProxySettings) -> Result<Option<Proxy>, Stri
         return Err("Proxy URL is required when the proxy is enabled.".into());
     }
 
-    let parsed = Url::parse(raw).map_err(|e| format!("Invalid proxy URL: {e}"))?;
-    let scheme = parsed.scheme().to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return Err(format!(
-            "Unsupported proxy scheme '{scheme}'. Use http:// or https://."
-        ));
-    }
-    if parsed.host_str().is_none() {
-        return Err("Proxy URL must include a host.".into());
-    }
-
-    let mut proxy = Proxy::all(raw).map_err(|e| format!("Invalid proxy URL: {e}"))?;
+    let parsed = parse_proxy_url(raw)?;
+    let mut proxy = Proxy::all(parsed.as_str()).map_err(|_| INVALID.to_string())?;
 
     // Prefer explicit username/password fields. If the URL already embeds
     // credentials, do not call basic_auth again (would double-apply).
@@ -77,25 +141,151 @@ pub fn resolve_proxy(settings: &HttpProxySettings) -> Result<Option<Proxy>, Stri
         proxy = proxy.basic_auth(user, pass);
     }
 
+    proxy = proxy.no_proxy(NoProxy::from_string(LOCAL));
     Ok(Some(proxy))
 }
 
-/// Apply resolved proxy to a client builder.
+/// The Windows system proxy as `(ProxyServer, ProxyOverride)`, or `None` when
+/// the system proxy is disabled or unset.
+#[cfg(windows)]
+fn windows_system_proxy() -> Option<(String, String)> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let key = hkcu
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+        .ok()?;
+    let enabled = key.get_value::<u32, _>("ProxyEnable").ok()?;
+    if enabled == 0 {
+        return None;
+    }
+    let server = key.get_value::<String, _>("ProxyServer").ok()?;
+    let bypass = key
+        .get_value::<String, _>("ProxyOverride")
+        .unwrap_or_default();
+    Some((server, bypass))
+}
+
+#[cfg(not(windows))]
+fn windows_system_proxy() -> Option<(String, String)> {
+    None
+}
+
+/// Apply the proxy setting to a client builder.
 ///
-/// On misconfiguration, returns the builder unchanged so callers can still
-/// connect direct (caller should log the error).
+/// - Enabled and usable: all non-local requests go through that proxy.
+/// - Enabled but unusable: remote requests are blocked (they never fall back to
+///   a direct connection); local destinations still connect directly.
+/// - Disabled: honor `all_proxy`, `http_proxy` and `https_proxy` (lowercase
+///   first, then uppercase) with `no_proxy`/`NO_PROXY`. Any scheme the env
+///   variables do not cover falls back to the Windows system proxy
+///   (`ProxyServer`/`ProxyOverride`); local destinations stay direct.
 pub fn apply_proxy_to_builder(
     builder: ClientBuilder,
     settings: &HttpProxySettings,
 ) -> ClientBuilder {
+    apply_proxy_with_sources(
+        builder,
+        settings,
+        |name| std::env::var(name).ok(),
+        windows_system_proxy,
+    )
+}
+
+#[cfg(test)]
+fn apply_proxy_with_env(
+    builder: ClientBuilder,
+    settings: &HttpProxySettings,
+    env: impl Fn(&str) -> Option<String>,
+) -> ClientBuilder {
+    apply_proxy_with_sources(builder, settings, env, || None)
+}
+
+fn apply_proxy_with_sources(
+    builder: ClientBuilder,
+    settings: &HttpProxySettings,
+    env: impl Fn(&str) -> Option<String>,
+    system: impl Fn() -> Option<(String, String)>,
+) -> ClientBuilder {
     match resolve_proxy(settings) {
         Ok(Some(proxy)) => builder.proxy(proxy),
-        // Do not call `no_proxy()`: with the reqwest `system-proxy` feature,
-        // an unchanged builder follows Windows/macOS system proxy settings.
-        Ok(None) => builder,
         Err(err) => {
-            tracing::warn!(error = %err, "http proxy config ignored; using direct connection");
-            builder.no_proxy()
+            tracing::warn!(error = %err, "http proxy config unusable; blocking remote requests");
+            builder.proxy(blocked_proxy())
+        }
+        Ok(None) => {
+            let first_non_blank = |names: &[&str]| -> Option<String> {
+                names
+                    .iter()
+                    .find_map(|name| env(name).filter(|value| !value.trim().is_empty()))
+            };
+            let all = first_non_blank(&["all_proxy", "ALL_PROXY"]);
+            let http = if env("REQUEST_METHOD").is_some() {
+                all.clone()
+            } else {
+                first_non_blank(&["http_proxy", "HTTP_PROXY"]).or_else(|| all.clone())
+            };
+            let https = first_non_blank(&["https_proxy", "HTTPS_PROXY"]).or_else(|| all.clone());
+            if http.is_none() && https.is_none() {
+                return builder;
+            }
+            let extra_no_proxy = first_non_blank(&["no_proxy", "NO_PROXY"]);
+            let no_proxy = match &extra_no_proxy {
+                Some(extra) => format!("{LOCAL},{}", extra.trim()),
+                None => LOCAL.to_string(),
+            };
+            let scheme_proxy = |raw: Option<String>, https: bool| -> Option<Proxy> {
+                let raw = raw?;
+                let proxy = match (parse_proxy_url(&raw), https) {
+                    (Ok(url), false) => Proxy::http(url.as_str()),
+                    (Ok(url), true) => Proxy::https(url.as_str()),
+                    (Err(_), false) => Proxy::http("http://127.0.0.1:0"),
+                    (Err(_), true) => Proxy::https("http://127.0.0.1:0"),
+                };
+                match proxy {
+                    Ok(proxy) => Some(proxy.no_proxy(NoProxy::from_string(&no_proxy))),
+                    Err(_) => Some(blocked_proxy()),
+                }
+            };
+            let missing_http = http.is_none();
+            let missing_https = https.is_none();
+            let mut builder = builder;
+            if let Some(proxy) = scheme_proxy(http, false) {
+                builder = builder.proxy(proxy);
+            }
+            if let Some(proxy) = scheme_proxy(https, true) {
+                builder = builder.proxy(proxy);
+            }
+            if (missing_http || missing_https)
+                && let Some((server, bypass)) = system()
+                && let Ok(url) = parse_proxy_url(&server)
+            {
+                let system_no_proxy = match &extra_no_proxy {
+                    Some(extra) => format!("{LOCAL},{}", extra.trim()),
+                    None => {
+                        let converted = bypass
+                            .split(';')
+                            .map(str::trim)
+                            .filter(|part| !part.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(",")
+                            .replace("*.", "");
+                        if converted.is_empty() {
+                            LOCAL.to_string()
+                        } else {
+                            format!("{LOCAL},{converted}")
+                        }
+                    }
+                };
+                if missing_http && let Ok(proxy) = Proxy::http(url.as_str()) {
+                    builder = builder.proxy(proxy.no_proxy(NoProxy::from_string(&system_no_proxy)));
+                }
+                if missing_https && let Ok(proxy) = Proxy::https(url.as_str()) {
+                    builder = builder.proxy(proxy.no_proxy(NoProxy::from_string(&system_no_proxy)));
+                }
+            }
+            builder
         }
     }
 }
@@ -115,9 +305,9 @@ pub fn apply_app_proxy(builder: ClientBuilder) -> ClientBuilder {
 /// tests of crates that enable `test-support` (the app crate's cli tests).
 ///
 /// Tests talk to mock servers on loopback. Reading the developer's saved
-/// settings there would send those calls through their app proxy (`Proxy::all`
-/// has no loopback exception), so a test hangs or fails on one machine and
-/// passes in CI. Tests also skip the system proxy for the same reason.
+/// settings there would send those calls through their app proxy, so a test
+/// hangs or fails on one machine and passes in CI. Tests also skip the system
+/// proxy for the same reason.
 fn app_proxy_settings() -> Option<HttpProxySettings> {
     if cfg!(any(test, feature = "test-support")) {
         None
@@ -126,9 +316,50 @@ fn app_proxy_settings() -> Option<HttpProxySettings> {
     }
 }
 
+/// How the Sentry error reporter should use the proxy setting.
+pub(crate) enum ReporterProxy {
+    Unchanged,
+    Through(String),
+    Blocked,
+}
+
+pub(crate) fn reporter_proxy() -> ReporterProxy {
+    match app_proxy_settings() {
+        Some(settings) => reporter_proxy_for(&settings),
+        None => ReporterProxy::Unchanged,
+    }
+}
+
+pub(crate) fn reporter_proxy_for(settings: &HttpProxySettings) -> ReporterProxy {
+    if !settings.enabled {
+        return ReporterProxy::Unchanged;
+    }
+    match parse_proxy_url(&settings.url) {
+        Ok(mut url) => match url.scheme() {
+            "http" | "https" => {
+                let user = settings.username.trim();
+                if url.username().is_empty()
+                    && !user.is_empty()
+                    && url.set_username(user).is_ok()
+                    && url.set_password(Some(settings.password.as_str())).is_err()
+                {
+                    return ReporterProxy::Blocked;
+                }
+                ReporterProxy::Through(url.to_string())
+            }
+            _ => ReporterProxy::Blocked,
+        },
+        Err(_) => ReporterProxy::Blocked,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     #[test]
     fn unit_tests_never_read_saved_proxy_settings() {
@@ -154,10 +385,19 @@ mod tests {
     }
 
     #[test]
-    fn rejects_socks_scheme() {
+    fn accepts_socks5_and_bare_host_port() {
         let s = HttpProxySettings::from_parts(true, "socks5://127.0.0.1:1080", "", "");
-        let err = resolve_proxy(&s).unwrap_err();
-        assert!(err.contains("Unsupported"), "{err}");
+        assert!(resolve_proxy(&s).unwrap().is_some());
+        let s = HttpProxySettings::from_parts(true, "127.0.0.1:7890", "", "");
+        assert!(resolve_proxy(&s).unwrap().is_some());
+    }
+
+    #[test]
+    fn rejects_unsupported_scheme_and_port_zero() {
+        let s = HttpProxySettings::from_parts(true, "ftp://127.0.0.1:21", "", "");
+        assert_eq!(resolve_proxy(&s).unwrap_err(), INVALID);
+        let s = HttpProxySettings::from_parts(true, "http://127.0.0.1:0", "", "");
+        assert_eq!(resolve_proxy(&s).unwrap_err(), INVALID);
     }
 
     #[test]
@@ -176,5 +416,348 @@ mod tests {
     fn accepts_explicit_basic_auth_fields() {
         let s = HttpProxySettings::from_parts(true, "http://proxy.local:8080", "alice", "secret");
         assert!(resolve_proxy(&s).unwrap().is_some());
+    }
+
+    #[test]
+    fn debug_never_leaks_credentials() {
+        let s = HttpProxySettings::from_parts(
+            true,
+            "http://alice:secret@proxy.local:8080",
+            "bob",
+            "hunter2",
+        );
+        let rendered = format!("{s:?}");
+        assert!(!rendered.contains("alice"));
+        assert!(!rendered.contains("secret"));
+        assert!(!rendered.contains("bob"));
+        assert!(!rendered.contains("hunter2"));
+        assert!(rendered.contains("<redacted>"));
+
+        let plain = HttpProxySettings::from_parts(true, "http://proxy.local:8080", "", "");
+        let rendered = format!("{plain:?}");
+        assert!(rendered.contains("http://proxy.local:8080"));
+    }
+
+    #[test]
+    fn reporter_proxy_for_cases() {
+        let off = HttpProxySettings::from_parts(false, "http://127.0.0.1:7890", "", "");
+        assert!(matches!(reporter_proxy_for(&off), ReporterProxy::Unchanged));
+
+        let http = HttpProxySettings::from_parts(true, "http://127.0.0.1:7890", "", "");
+        match reporter_proxy_for(&http) {
+            ReporterProxy::Through(url) => assert_eq!(url, "http://127.0.0.1:7890/"),
+            _ => panic!("expected Through"),
+        }
+
+        let auth =
+            HttpProxySettings::from_parts(true, "http://proxy.local:8080", "alice", "secret");
+        match reporter_proxy_for(&auth) {
+            ReporterProxy::Through(url) => {
+                assert!(url.contains("alice"), "{url}");
+                assert!(url.contains("secret"), "{url}");
+            }
+            _ => panic!("expected Through"),
+        }
+
+        let socks = HttpProxySettings::from_parts(true, "socks5://127.0.0.1:1080", "", "");
+        assert!(matches!(reporter_proxy_for(&socks), ReporterProxy::Blocked));
+
+        let invalid = HttpProxySettings::from_parts(true, "ftp://127.0.0.1:21", "", "");
+        assert!(matches!(
+            reporter_proxy_for(&invalid),
+            ReporterProxy::Blocked
+        ));
+    }
+
+    async fn spawn_http_origin() -> (std::net::SocketAddr, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let counter = connections.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                counter.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    assert!(stream.read(&mut buf).await.unwrap() > 0);
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        )
+                        .await
+                        .ok();
+                    stream.shutdown().await.ok();
+                });
+            }
+        });
+        (addr, connections)
+    }
+
+    async fn read_http_request(stream: &mut tokio::net::TcpStream) -> String {
+        let mut data = Vec::new();
+        let mut buf = [0u8; 1024];
+        loop {
+            let n = stream.read(&mut buf).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            data.extend_from_slice(&buf[..n]);
+            if data.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&data).into_owned()
+    }
+
+    async fn spawn_http_proxy() -> (
+        std::net::SocketAddr,
+        Arc<AtomicUsize>,
+        Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let counter = connections.clone();
+        let recorded = requests.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                counter.fetch_add(1, Ordering::SeqCst);
+                let recorded = recorded.clone();
+                tokio::spawn(async move {
+                    let request = read_http_request(&mut stream).await;
+                    let first_line = request.lines().next().unwrap_or("").to_string();
+                    recorded.lock().unwrap().push(first_line);
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        )
+                        .await
+                        .ok();
+                    stream.shutdown().await.ok();
+                });
+            }
+        });
+        (addr, connections, requests)
+    }
+
+    async fn spawn_socks5_proxy() -> (
+        std::net::SocketAddr,
+        Arc<std::sync::Mutex<Vec<(String, u16)>>>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let recorded = recorded.clone();
+                tokio::spawn(async move {
+                    let mut greeting = [0u8; 3];
+                    stream.read_exact(&mut greeting).await.unwrap();
+                    assert_eq!(greeting, [5, 1, 0]);
+                    stream.write_all(&[5, 0]).await.unwrap();
+
+                    let mut header = [0u8; 5];
+                    stream.read_exact(&mut header).await.unwrap();
+                    assert_eq!(header[0], 5);
+                    assert_eq!(header[1], 1);
+                    assert_eq!(header[3], 3);
+                    let mut host = vec![0u8; header[4] as usize];
+                    stream.read_exact(&mut host).await.unwrap();
+                    let mut port = [0u8; 2];
+                    stream.read_exact(&mut port).await.unwrap();
+                    let host = String::from_utf8(host).unwrap();
+                    let port = u16::from_be_bytes(port);
+                    recorded.lock().unwrap().push((host, port));
+
+                    stream
+                        .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+                        .await
+                        .unwrap();
+                    let request = read_http_request(&mut stream).await;
+                    assert!(request.starts_with("GET /"), "{request}");
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        )
+                        .await
+                        .ok();
+                    stream.shutdown().await.ok();
+                });
+            }
+        });
+        (addr, seen)
+    }
+
+    #[tokio::test]
+    async fn invalid_setting_blocks_remote_but_allows_local() {
+        let (origin, origin_conns) = spawn_http_origin().await;
+        let settings = HttpProxySettings::from_parts(true, "ftp://127.0.0.1:21", "", "");
+        let builder = reqwest::Client::builder().resolve("remote.test", origin);
+        let client = apply_proxy_with_env(builder, &settings, |_| None)
+            .build()
+            .unwrap();
+
+        let remote = client
+            .get(format!("http://remote.test:{}/", origin.port()))
+            .send()
+            .await;
+        assert!(remote.is_err());
+        assert_eq!(origin_conns.load(Ordering::SeqCst), 0);
+
+        let local = client
+            .get(format!("http://127.0.0.1:{}/", origin.port()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(local.status(), 200);
+        assert_eq_conns(&origin_conns, 1);
+    }
+
+    fn assert_eq_conns(counter: &AtomicUsize, expected: usize) {
+        assert_eq!(counter.load(Ordering::SeqCst), expected);
+    }
+
+    #[tokio::test]
+    async fn http_proxy_setting_routes_remote_and_skips_local() {
+        let (origin, origin_conns) = spawn_http_origin().await;
+        let (proxy, proxy_conns, proxy_requests) = spawn_http_proxy().await;
+        let settings = HttpProxySettings::from_parts(
+            true,
+            format!("http://127.0.0.1:{}", proxy.port()),
+            "",
+            "",
+        );
+        let builder = reqwest::Client::builder().resolve("remote.test", origin);
+        let client = apply_proxy_with_env(builder, &settings, |_| None)
+            .build()
+            .unwrap();
+
+        let remote = client
+            .get(format!("http://remote.test:{}/", origin.port()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(remote.status(), 200);
+        assert_eq!(origin_conns.load(Ordering::SeqCst), 0);
+        let requests = proxy_requests.lock().unwrap().clone();
+        assert_eq!(requests.len(), 1);
+        assert!(
+            requests[0].starts_with(&format!("GET http://remote.test:{}/ ", origin.port())),
+            "{}",
+            requests[0]
+        );
+
+        let local = client
+            .get(format!("http://127.0.0.1:{}/", origin.port()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(local.status(), 200);
+        assert_eq_conns(&origin_conns, 1);
+        assert_eq_conns(&proxy_conns, 1);
+    }
+
+    #[tokio::test]
+    async fn socks5_setting_routes_remote_through_socks() {
+        let (origin, origin_conns) = spawn_http_origin().await;
+        let (socks, seen) = spawn_socks5_proxy().await;
+        let settings = HttpProxySettings::from_parts(
+            true,
+            format!("socks5://127.0.0.1:{}", socks.port()),
+            "",
+            "",
+        );
+        let builder = reqwest::Client::builder().resolve("remote.test", origin);
+        let client = apply_proxy_with_env(builder, &settings, |_| None)
+            .build()
+            .unwrap();
+
+        let remote = client
+            .get(format!("http://remote.test:{}/", origin.port()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(remote.status(), 200);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, "remote.test");
+        assert_eq!(seen[0].1, origin.port());
+        drop(seen);
+        assert_eq_conns(&origin_conns, 0);
+    }
+
+    #[tokio::test]
+    async fn only_http_proxy_env_keeps_system_proxy_for_https() {
+        let (proxy_addr, _proxy_conns, proxy_requests) = spawn_http_proxy().await;
+        let settings = HttpProxySettings::from_parts(false, "", "", "");
+        let builder = reqwest::Client::builder();
+        let client = apply_proxy_with_sources(
+            builder,
+            &settings,
+            |name| (name == "http_proxy").then(|| "http://127.0.0.1:9".to_string()),
+            || Some((proxy_addr.to_string(), String::new())),
+        )
+        .build()
+        .unwrap();
+
+        // The fake proxy records the CONNECT line but opens no TLS tunnel.
+        let result = client.get("https://remote.test:443/").send().await;
+        assert!(result.is_err());
+        let requests = proxy_requests.lock().unwrap().clone();
+        assert!(
+            requests
+                .iter()
+                .any(|line| line.starts_with("CONNECT remote.test:443")),
+            "{requests:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn setting_off_honors_env_http_proxy() {
+        let (origin, origin_conns) = spawn_http_origin().await;
+        let (proxy, proxy_conns, proxy_requests) = spawn_http_proxy().await;
+        let proxy_url = format!("http://127.0.0.1:{}", proxy.port());
+        let settings = HttpProxySettings::from_parts(false, "", "", "");
+        let builder = reqwest::Client::builder().resolve("remote.test", origin);
+        let client = apply_proxy_with_env(builder, &settings, |name| {
+            (name == "http_proxy").then_some(proxy_url.clone())
+        })
+        .build()
+        .unwrap();
+
+        let remote = client
+            .get(format!("http://remote.test:{}/", origin.port()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(remote.status(), 200);
+        assert_eq_conns(&origin_conns, 0);
+        let requests = proxy_requests.lock().unwrap().clone();
+        assert_eq!(requests.len(), 1);
+        assert!(
+            requests[0].starts_with(&format!("GET http://remote.test:{}/ ", origin.port())),
+            "{}",
+            requests[0]
+        );
+
+        let local = client
+            .get(format!("http://127.0.0.1:{}/", origin.port()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(local.status(), 200);
+        assert_eq_conns(&origin_conns, 1);
+        assert_eq_conns(&proxy_conns, 1);
     }
 }

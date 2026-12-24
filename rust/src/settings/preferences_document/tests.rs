@@ -44,6 +44,7 @@ fn customized_settings() -> Settings {
         show_pace: false,
         show_as_used: false,
         reset_time_relative: false,
+        reset_time_show_both: true,
         show_reset_when_exhausted: true,
         hide_personal_info: true,
         menu_bar_shows_highest_usage: true,
@@ -57,7 +58,7 @@ fn customized_settings() -> Settings {
         tray_icon_mode: TrayIconMode::PerProvider,
         switcher_shows_icons: false,
         providers_sorted_alphabetically: true,
-        overview_layout: "detailed".to_string(),
+        overview_layout: "minimal".to_string(),
         menu_bar_display_mode: "minimal".to_string(),
         // Loading normalizes the order to the full canonical list.
         provider_order: crate::settings::normalize_provider_order(&[
@@ -183,6 +184,38 @@ fn round_trips_every_allowlisted_preference() {
     // Non-portable state on the receiving machine is untouched.
     assert!(target.start_at_login);
     assert_eq!(target.global_shortcut, "Ctrl+Alt+K");
+}
+
+#[test]
+fn export_omits_reset_time_show_both_when_false() {
+    let exported = PreferencesDocument::from_settings(&Settings::default()).expect("export");
+    assert!(!exported.to_json().contains("reset_time_show_both"));
+}
+
+#[test]
+fn applying_reset_time_relative_without_show_both_clears_it() {
+    let mut settings = Settings {
+        reset_time_show_both: true,
+        ..Settings::default()
+    };
+    parse(json!({ "reset_time_relative": false }))
+        .expect("valid document")
+        .apply_to(&mut settings)
+        .expect("apply");
+    assert!(!settings.reset_time_show_both);
+}
+
+#[test]
+fn applying_document_without_reset_keys_keeps_show_both() {
+    let mut settings = Settings {
+        reset_time_show_both: true,
+        ..Settings::default()
+    };
+    parse(json!({}))
+        .expect("valid document")
+        .apply_to(&mut settings)
+        .expect("apply");
+    assert!(settings.reset_time_show_both);
 }
 
 #[test]

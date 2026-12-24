@@ -38,6 +38,8 @@ import { isProviderPlaceholder } from "../lib/trayProviders";
 export interface MenuCardDisplayOptions {
   hideEmail: boolean;
   resetTimeRelative: boolean;
+  /** Settings > Menu > Countdown + Clock time; open menu only. */
+  resetTimeShowBoth?: boolean;
   showResetWhenExhausted?: boolean;
   showPace?: boolean;
   showAsUsed?: boolean;
@@ -170,6 +172,7 @@ export default function MenuCard({
   const {
     hideEmail,
     resetTimeRelative,
+    resetTimeShowBoth = false,
     showResetWhenExhausted = false,
     showPace = true,
     showAsUsed = false,
@@ -298,6 +301,7 @@ export default function MenuCard({
   const showCost = presence.showsCost && !!provider.cost;
   const metricDisplay = {
     resetTimeRelative,
+    resetTimeShowBoth,
     showResetWhenExhausted,
     showPace: showPace && provider.paceAuthoritative !== false,
     showAsUsed,
@@ -351,6 +355,7 @@ export default function MenuCard({
           inventory={provider.inventory ?? []}
           hiddenUsageItemIds={provider.hiddenUsageItemIds}
           resetTimeRelative={resetTimeRelative}
+          resetTimeShowBoth={resetTimeShowBoth}
         />
       ),
     });
@@ -381,6 +386,7 @@ export default function MenuCard({
           cost={provider.cost}
           style={costSummaryDisplayStyle}
           resetTimeRelative={resetTimeRelative}
+          resetTimeShowBoth={resetTimeShowBoth}
         />
       ),
     });

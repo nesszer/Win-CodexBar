@@ -116,6 +116,8 @@ pub fn icon(cli: &str) -> (Option<&'static str>, &'static str) {
         "traecn" => (Some("provider-icons/traecn.svg"), "T"),
         "chatbox" => (Some("provider-icons/chatbox.svg"), "C"),
         "tripo" => (Some("provider-icons/tripo.svg"), "T"),
+        "meshy" => (Some("provider-icons/meshy.svg"), "M"),
+        "higgsfield" => (Some("provider-icons/higgsfield.svg"), "H"),
         "siliconflow" => (Some("provider-icons/siliconflow.svg"), "S"),
         "opendesign" => (Some("provider-icons/opendesign.svg"), "O"),
         _ => (None, "?"),
@@ -171,6 +173,9 @@ pub fn load(path: &str) -> Option<&'static [u8]> {
         "provider-icons/fireworks.svg" => include_bytes!("../assets/provider-icons/fireworks.svg"),
         "provider-icons/flora.svg" => include_bytes!("../assets/provider-icons/flora.svg"),
         "provider-icons/futureagi.svg" => include_bytes!("../assets/provider-icons/futureagi.svg"),
+        "provider-icons/higgsfield.svg" => {
+            include_bytes!("../assets/provider-icons/higgsfield.svg")
+        }
         "provider-icons/gemini.svg" => include_bytes!("../assets/provider-icons/gemini.svg"),
         "provider-icons/grok.svg" => include_bytes!("../assets/provider-icons/grok.svg"),
         "provider-icons/groq.svg" => include_bytes!("../assets/provider-icons/groq.svg"),
@@ -189,6 +194,7 @@ pub fn load(path: &str) -> Option<&'static [u8]> {
         "provider-icons/llmproxy.svg" => include_bytes!("../assets/provider-icons/llmproxy.svg"),
         "provider-icons/longcat.svg" => include_bytes!("../assets/provider-icons/longcat.svg"),
         "provider-icons/manus.svg" => include_bytes!("../assets/provider-icons/manus.svg"),
+        "provider-icons/meshy.svg" => include_bytes!("../assets/provider-icons/meshy.svg"),
         "provider-icons/meta.svg" => include_bytes!("../assets/provider-icons/meta.svg"),
         "provider-icons/mimo.svg" => include_bytes!("../assets/provider-icons/mimo.svg"),
         "provider-icons/minimax.svg" => include_bytes!("../assets/provider-icons/minimax.svg"),

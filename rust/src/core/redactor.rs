@@ -4,6 +4,7 @@
 //! useful when streaming or sharing screen.
 
 use regex_lite::Regex;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 /// Placeholder for emails redacted out of logs, where a marker shows that
@@ -107,6 +108,229 @@ fn api_key_regex() -> &'static Regex {
     })
 }
 
+/// The key and opening quote of a JSON secret pair escaped inside another
+/// string (`{\"token\":\"abc\"}`), as when a provider error quotes a response
+/// body. Group 1 is the backslash run before the value's opening quote.
+fn escaped_json_secret_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)\\+"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\\+"\s*:\s*(\\+)""#,
+        )
+        .expect("Invalid escaped JSON secret regex")
+    })
+}
+
+/// A secret key whose value starts with an auth header label. Captures what
+/// the key=value rule leaves behind.
+fn header_value_secret_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)(?:(?:x-api-key|x-goog-api-key):([ \t]+[^\s,;"'{}\[\]&?#]+)|authorization:(?:([ \t]+basic[ \t]+[^\s,;"'{}\[\]&?#]+)|basic([ \t]+[^\s,;"'{}\[\]&?#]+)))"#,
+        )
+        .expect("Invalid header value secret regex")
+    })
+}
+
+/// A secret key whose value starts with a quoted `Authorization: Basic`
+/// value. Group 2 is the `Basic` word (with its leading whitespace) and group
+/// 3 is the opening quote.
+fn quoted_basic_secret_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)authorization[ \t]*:([ \t]*basic)[ \t]*(["'])"#,
+        )
+        .expect("Invalid quoted basic secret regex")
+    })
+}
+
+fn quoted_value_end(text: &str, quote: u8) -> usize {
+    let mut escaped = false;
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b'\r' | b'\n' => return index,
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            byte if byte == quote => return index,
+            _ => {}
+        }
+    }
+    text.len()
+}
+
+/// A quoted secret pair, plain or escaped. Group 1 is the backslash run
+/// before the value's opening quote.
+fn quoted_secret_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)\\*"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\\*"\s*:\s*(\\*)""#,
+        )
+        .expect("Invalid quoted secret regex")
+    })
+}
+
+/// Length of an escaped JSON value whose opening quote has `depth`
+/// backslashes. A quote inside the value has a longer backslash run; a shorter
+/// one ends the string around the JSON. A value without a closing quote ends
+/// with its line.
+fn escaped_value_len(text: &str, depth: usize) -> usize {
+    const MARKER: &[u8] = b"[REDACTED]";
+    let mut backslashes = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b'\\' => backslashes += 1,
+            b'\r' | b'\n' => return index,
+            // A header rule ate the backslashes of a quote inside the value. A
+            // marker that is the whole value was closed by the outer string.
+            b'"' if backslashes == 0
+                && index > MARKER.len()
+                && text.as_bytes()[..index].ends_with(MARKER) => {}
+            b'"' if backslashes < depth => return index - backslashes,
+            b'"' if backslashes % (2 * (depth + 1)) == depth => return index - depth,
+            _ => backslashes = 0,
+        }
+    }
+    text.len()
+}
+
+const MARKER: &str = "[REDACTED]";
+
+/// Text being redacted, with the original position of every byte. Marker bytes
+/// have none, so a later pass can tell apart equal words by position.
+struct Masked {
+    text: String,
+    origin: Vec<Option<usize>>,
+}
+
+impl Masked {
+    fn new(text: &str) -> Self {
+        Self {
+            text: text.to_string(),
+            origin: (0..text.len()).map(Some).collect(),
+        }
+    }
+
+    /// Swaps the given ranges, in order and not overlapping, for markers.
+    fn mask(&mut self, ranges: &[Range<usize>]) {
+        if ranges.is_empty() {
+            return;
+        }
+        let mut text = String::with_capacity(self.text.len());
+        let mut origin = Vec::with_capacity(self.origin.len());
+        let mut from = 0;
+        for range in ranges {
+            text.push_str(&self.text[from..range.start]);
+            origin.extend_from_slice(&self.origin[from..range.start]);
+            text.push_str(MARKER);
+            origin.extend([None; MARKER.len()]);
+            from = range.end;
+        }
+        text.push_str(&self.text[from..]);
+        origin.extend_from_slice(&self.origin[from..]);
+        *self = Self { text, origin };
+    }
+
+    /// Masks every match of a rule, except its group 1 and its last
+    /// `keep_end` bytes.
+    fn mask_matches(&mut self, regex: &Regex, keep_end: usize) {
+        let ranges: Vec<_> = regex
+            .captures_iter(&self.text)
+            .filter_map(|captures| {
+                let whole = captures.get(0)?;
+                let start = captures.get(1).map_or(whole.start(), |key| key.end());
+                Some(start..whole.end() - keep_end)
+            })
+            .collect();
+        self.mask(&ranges);
+    }
+}
+
+/// Value ranges of the secret pairs `regex` finds. Its group 1 is the
+/// backslash run before the value's opening quote.
+fn quoted_value_ranges(regex: &Regex, text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut from = 0;
+    while let Some(captures) = regex.captures(&text[from..]) {
+        let (Some(pair), Some(quote)) = (captures.get(0), captures.get(1)) else {
+            break;
+        };
+        let start = from + pair.end();
+        let end = start + escaped_value_len(&text[start..], quote.as_str().len());
+        if start < end {
+            ranges.push(start..end);
+        }
+        from = end;
+    }
+    ranges
+}
+
+/// The rules can stop in the middle of a secret. This hides what they left of
+/// the secrets found in the original text, by position, so equal words
+/// elsewhere are kept. Returns whether it hid anything.
+fn hide_leftovers(original: &str, masked: &mut Masked) -> bool {
+    let mut secret = vec![false; original.len()];
+    for captures in header_value_secret_regex().captures_iter(original) {
+        if let Some(tail) = (2..=4).find_map(|group| captures.get(group)) {
+            secret[tail.range()].fill(true);
+        }
+    }
+    for captures in quoted_basic_secret_regex().captures_iter(original) {
+        if let Some(basic) = captures.get(2) {
+            secret[basic.range()].fill(true);
+        }
+        if let Some(quote) = captures.get(3) {
+            let start = quote.end();
+            let quote_byte = quote.as_str().as_bytes()[0];
+            let end = start + quoted_value_end(&original[start..], quote_byte);
+            if start < end {
+                secret[start..end].fill(true);
+            }
+        }
+    }
+    let mut quoted = vec![false; original.len()];
+    for range in quoted_value_ranges(quoted_secret_regex(), original) {
+        let value = &original[range.clone()];
+        // A value that runs to the end of its line has no closing quote.
+        let closed = original[range.end..]
+            .trim_start_matches('\\')
+            .starts_with('"');
+        if closed && !value.contains(MARKER) && value.chars().any(char::is_alphanumeric) {
+            secret[range.clone()].fill(true);
+            quoted[range].fill(true);
+        }
+    }
+
+    let mut text = String::with_capacity(masked.text.len());
+    let mut hid = false;
+    let mut in_secret = false;
+    for (index, c) in masked.text.char_indices() {
+        let place = masked.origin[index].filter(|place| secret[*place]);
+        let Some(place) = place else {
+            in_secret = false;
+            text.push(c);
+            continue;
+        };
+        hid = true;
+        if in_secret {
+            continue;
+        }
+        in_secret = true;
+        if !text.ends_with(MARKER) {
+            text.push_str(MARKER);
+        } else if quoted[place] && (c.is_whitespace() || c == '&' || c == '#') {
+            // Keeps the query rule from taking the closing quote next time.
+            text.push(c);
+        }
+    }
+    if hid {
+        *masked = Masked::new(&text);
+    }
+    hid
+}
+
 /// Redacts local secrets before they enter logs or frontend-visible errors.
 pub struct SecretRedactor;
 
@@ -115,31 +339,45 @@ const MAX_REDACT_PASSES: usize = 4;
 
 impl SecretRedactor {
     pub fn redact(text: &str) -> String {
-        let mut redacted = Self::redact_once(text);
-        if redacted == text {
-            return redacted;
-        }
-        for _ in 1..MAX_REDACT_PASSES {
-            let next = Self::redact_once(&redacted);
-            if next == redacted {
+        let mut redacted = text.to_string();
+        for _ in 0..MAX_REDACT_PASSES {
+            let mut masked = Masked::new(&redacted);
+            Self::redact_rules(&mut masked);
+            if hide_leftovers(&redacted, &mut masked) {
+                Self::redact_rules(&mut masked);
+            }
+            if masked.text == redacted {
                 break;
             }
-            redacted = next;
+            redacted = masked.text;
         }
         redacted
     }
 
-    fn redact_once(text: &str) -> String {
-        let redacted = bearer_regex().replace_all(text, "${1}[REDACTED]");
-        let redacted = cookie_header_regex().replace_all(&redacted, "${1}[REDACTED]");
-        let redacted = query_secret_regex().replace_all(&redacted, "${1}[REDACTED]");
-        let redacted = json_secret_regex().replace_all(&redacted, "${1}[REDACTED]\"");
-        let redacted = secret_field_regex().replace_all(&redacted, "${1}[REDACTED]");
-        let redacted = basic_auth_regex().replace_all(&redacted, "${1}[REDACTED]");
-        let redacted = api_key_header_regex().replace_all(&redacted, "${1}[REDACTED]");
-        api_key_regex()
-            .replace_all(&redacted, "[REDACTED]")
-            .to_string()
+    /// Escaped JSON goes last and only replaces text the other rules have
+    /// finished with, so it can't hide a key they need to find a secret.
+    fn redact_rules(masked: &mut Masked) {
+        for _ in 0..MAX_REDACT_PASSES {
+            let before = masked.text.clone();
+            Self::redact_once(masked);
+            if masked.text == before {
+                break;
+            }
+        }
+        let ranges = quoted_value_ranges(escaped_json_secret_regex(), &masked.text);
+        masked.mask(&ranges);
+    }
+
+    fn redact_once(masked: &mut Masked) {
+        masked.mask_matches(bearer_regex(), 0);
+        masked.mask_matches(cookie_header_regex(), 0);
+        masked.mask_matches(query_secret_regex(), 0);
+        // The JSON rule's match ends with the closing quote.
+        masked.mask_matches(json_secret_regex(), 1);
+        masked.mask_matches(secret_field_regex(), 0);
+        masked.mask_matches(basic_auth_regex(), 0);
+        masked.mask_matches(api_key_header_regex(), 0);
+        masked.mask_matches(api_key_regex(), 0);
     }
 }
 
@@ -369,6 +607,13 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_unclosed_quoted_value_ends_at_its_line_even_after_a_backslash() {
+        assert_eq!(quoted_value_end("ab\\\nnext\"", b'"'), 3);
+        assert_eq!(quoted_value_end("ab\\\r\nnext\"", b'"'), 3);
+        assert_eq!(quoted_value_end(r#"a\"b" rest"#, b'"'), 4);
+    }
+
     /// Bug #1285: secret shapes the rules used to leave in clear.
     #[test]
     fn redacts_json_password_api_key_headers_and_basic_auth() {
@@ -428,6 +673,65 @@ mod tests {
         }
     }
 
+    /// Bug #1300: a JSON secret escaped inside another string.
+    #[test]
+    fn redacts_escaped_json_values() {
+        for (input, expected) in [
+            (
+                r#"{\"access_token\":\"eyJ123\"}"#,
+                r#"{\"access_token\":\"[REDACTED]\"}"#,
+            ),
+            (
+                r#"error: "{\"error\":{\"password\": \"hunter2\",\"code\":1}}""#,
+                r#"error: "{\"error\":{\"password\": \"[REDACTED]\",\"code\":1}}""#,
+            ),
+            (
+                r#"{\\\"token\\\":\\\"abc\\\"}"#,
+                r#"{\\\"token\\\":\\\"[REDACTED]\\\"}"#,
+            ),
+            (
+                r#"{\"code\":\"rate_limited\"}"#,
+                r#"{\"code\":\"rate_limited\"}"#,
+            ),
+            (
+                r#"{\"password\":\"ab\\\"cdSECRET\",\"code\":1}"#,
+                r#"{\"password\":\"[REDACTED]\",\"code\":1}"#,
+            ),
+            (
+                "{\\\"token\\\":\\\"Bearer abc\\\"}\nHTTP 401",
+                "{\\\"token\\\":\\\"[REDACTED]\nHTTP 401",
+            ),
+            (
+                "{\\\"token\\\":\\\"abc\nHTTP 500 from server",
+                "{\\\"token\\\":\\\"[REDACTED]\nHTTP 500 from server",
+            ),
+            (
+                r#"body: "{\"token\":\"abc" status 500"#,
+                r#"body: "{\"token\":\"[REDACTED]" status 500"#,
+            ),
+            (
+                r#"{\"token\":\"cut off password="SECRET" status 500"#,
+                r#"{\"token\":\"[REDACTED]"#,
+            ),
+            (
+                r#"{\"token\":\"x-api-key: abc\\\"TAIL\",\"code\":1}"#,
+                r#"{\"token\":\"[REDACTED]\",\"code\":1}"#,
+            ),
+            (
+                r#"{\"password\":\"Authorization: Basic abc\\\"TAIL\"}"#,
+                r#"{\"password\":\"[REDACTED]\"}"#,
+            ),
+            (
+                r#"client_secret: "{\"token\":\"Bearer abc" failed, token=SECRET""#,
+                "client_secret: [REDACTED]",
+            ),
+        ] {
+            let once = SecretRedactor::redact(input);
+            assert_eq!(once, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&once), once, "{input}");
+        }
+    }
+
     /// Bug #1285 review: API-key headers with a quoted value, plain or as a
     /// JSON header map.
     #[test]
@@ -448,6 +752,249 @@ mod tests {
             assert_eq!(SecretRedactor::redact(&once), once, "{input}");
         }
     }
+
+    #[test]
+    fn hides_what_the_key_value_rules_leave_behind() {
+        for (input, expected) in [
+            (r#"password=x-api-key: abc"#, r#"password=[REDACTED]"#),
+            (
+                r#"password: x-goog-api-key: abc"#,
+                r#"password: [REDACTED]"#,
+            ),
+            (r#"secret=Authorization: Basic abc"#, r#"secret=[REDACTED]"#),
+            (r#"secret=Authorization:Basic abc"#, r#"secret=[REDACTED]"#),
+            (
+                r#"secret=Authorization: Basic dXNlcjpwYXNz=="#,
+                r#"secret=[REDACTED]"#,
+            ),
+            (
+                r#"api_key=x-api-key: abc, status 401"#,
+                r#"api_key=[REDACTED], status 401"#,
+            ),
+            (
+                r#"password=x-api-key: abc secret=Authorization: Basic abc"#,
+                r#"password=[REDACTED] secret=[REDACTED]"#,
+            ),
+            (
+                r#"{"password":"x-api-key: abc"}"#,
+                r#"{"password":"[REDACTED]"}"#,
+            ),
+            (
+                r#"password=x-api-key: abc.def-ghi_jkl+mno/pqr="#,
+                r#"password=[REDACTED]"#,
+            ),
+            (
+                r#"error: "secret=Authorization: Basic abc""#,
+                r#"error: "secret=[REDACTED]""#,
+            ),
+            (
+                r#"{\"url\":\"u?token=abc\",\"password\":\"two words\"}"#,
+                r#"{\"url\":\"u?token=[REDACTED] \"}"#,
+            ),
+            (
+                r#"{\"url\":\"u?a=1&code=abc\",\"client_secret\":\"two words\"}"#,
+                r#"{\"url\":\"u?a=1&code=[REDACTED] \"}"#,
+            ),
+            (
+                r#"{"url":"u?token=abc","password":"two words"}"#,
+                r#"{"url":"u?token=[REDACTED] "}"#,
+            ),
+            (
+                r#"{\"url\":\"u?token=abc\",\"password\":\"a&b c#d\"}"#,
+                r#"{\"url\":\"u?token=[REDACTED]&\"}"#,
+            ),
+            (
+                r#"{\"url\":\"u?token=abc\",\"password\":\"one two three\",\"code\":\"x y\"}"#,
+                r#"{\"url\":\"u?token=[REDACTED] \",\"code\":\"x y\"}"#,
+            ),
+            (
+                r#"{\\\"url\\\":\\\"u?token=abc\\\",\\\"password\\\":\\\"two words\\\"}"#,
+                r#"{\\\"url\\\":\\\"u?token=[REDACTED] \\\"}"#,
+            ),
+            (
+                r#"{\"url\":\"u?token=abc\",\"password\": \"two words\"}"#,
+                r#"{\"url\":\"u?token=[REDACTED] \"[REDACTED]\"}"#,
+            ),
+            (
+                r#"{\"token\":\"x-api-key: abc\",\\\"password\\\":\"SECRET\"}"#,
+                r#"{\"token\":\"[REDACTED]\"[REDACTED]\"}"#,
+            ),
+            (
+                "{\\\"token\\\":\\\"x-api-key: abc\\\",\\\\\\\"password\\\\\\\":\n\\\\\\\"SECRET\\\\\\\"}",
+                "{\\\"token\\\":\\\"[REDACTED]\n\\\\\\\"[REDACTED]\\\\\\\"}",
+            ),
+            (
+                "{\\\"token\\\":\\\"x-api-key: abc\\\",\\\\\\\"password\\\":\n\\\\\\\"SECRET\\\"}",
+                "{\\\"token\\\":\\\"[REDACTED]\\\":\n\\\\\\\"[REDACTED]\\\"}",
+            ),
+            (
+                r#"{\"token\":\"Authorization: Basic abc\",\\\"password\\\":\"SECRET\"}"#,
+                r#"{\"token\":\"[REDACTED]\"[REDACTED]\"}"#,
+            ),
+            (
+                r#"{\"token\":\"x-api-key: abc\",\\\"password\\\":\"SEC RET\"}"#,
+                r#"{\"token\":\"[REDACTED]\"[REDACTED]\"}"#,
+            ),
+            (r#"password=x-api-key:abc"#, r#"password=[REDACTED]"#),
+            (
+                "password=x-api-key:\nHTTP 500",
+                "password=[REDACTED]\nHTTP 500",
+            ),
+            (
+                r#"password=hunter2 Basic plan"#,
+                r#"password=[REDACTED] Basic plan"#,
+            ),
+            (r#"password=hunter2 abc"#, r#"password=[REDACTED] abc"#),
+            (r#"Basic plan, 5 seats"#, r#"Basic plan, 5 seats"#),
+            (
+                r#"secret=Authorization: Bearer abc"#,
+                r#"secret=[REDACTED] Bearer [REDACTED]"#,
+            ),
+            (
+                r#"Invalid api-key: please check settings"#,
+                r#"Invalid api-key: please check settings"#,
+            ),
+            (
+                r#"Authorization: Basic abc"#,
+                r#"Authorization: Basic [REDACTED]"#,
+            ),
+            (r#"x-api-key: abc"#, r#"x-api-key: [REDACTED]"#),
+            (
+                r#"{\"code\":\"rate_limited\"}"#,
+                r#"{\"code\":\"rate_limited\"}"#,
+            ),
+            (
+                r#"password=x-api-key: "abc""#,
+                r#"password=[REDACTED] "[REDACTED]""#,
+            ),
+            (
+                r#"secret=Authorization: Basic "abc""#,
+                r#"secret=[REDACTED] "[REDACTED]""#,
+            ),
+            (
+                r#"secret=Authorization: Basic 'abc'"#,
+                r#"secret=[REDACTED] '[REDACTED]'"#,
+            ),
+            (
+                r#"secret=Authorization:Basic "abc""#,
+                r#"secret=[REDACTED] "[REDACTED]""#,
+            ),
+            (
+                r#"secret=Authorization:Basic 'abc'"#,
+                r#"secret=[REDACTED] '[REDACTED]'"#,
+            ),
+            (
+                r#"{\"url\":\"u?token=abc\", \"password\": \"two words\"}"#,
+                r#"{\"url\":\"u?token=[REDACTED] \"password\": \"[REDACTED]\"}"#,
+            ),
+            (r#"Bearer SYNTHETIC123"#, r#"Bearer [REDACTED]"#),
+            (r#"Cookie: session=SYNTHETIC123"#, r#"Cookie: [REDACTED]"#),
+            (r#"Cookie: a=abc; b=def"#, r#"Cookie: [REDACTED]"#),
+            (
+                r#"https://api.example.com/cb?token=SYNTHETIC123&x=1"#,
+                r#"https://api.example.com/cb?token=[REDACTED]&x=1"#,
+            ),
+            (
+                r#"{"access_token":"SYNTHETIC123"}"#,
+                r#"{"access_token":"[REDACTED]"}"#,
+            ),
+            (r#"api_key=SYNTHETIC123"#, r#"api_key=[REDACTED]"#),
+            (r#"sk-SYNTHETIC123"#, r#"[REDACTED]"#),
+            (
+                r#"https://api.example.com/v1?api_key=SYNTHETIC123&v=1, status 401"#,
+                r#"https://api.example.com/v1?api_key=[REDACTED]&v=1, status 401"#,
+            ),
+            (
+                r#"?api_key=SYNTHETIC123&password = SYNTHETIC123"#,
+                r#"?api_key=[REDACTED]&password = [REDACTED]"#,
+            ),
+            (
+                r#"{"password":"SYNTHETIC123"}"#,
+                r#"{"password":"[REDACTED]"}"#,
+            ),
+            (r#"x-api-key: SYNTHETIC123"#, r#"x-api-key: [REDACTED]"#),
+            (
+                r#"Authorization: Basic SYNTHETIC123"#,
+                r#"Authorization: Basic [REDACTED]"#,
+            ),
+            (
+                r#"password = "two SYNTHETIC123""#,
+                r#"password = [REDACTED]"#,
+            ),
+            (r#"secret='a SYNTHETIC123'"#, r#"secret=[REDACTED]"#),
+            (r#"password=]SYNTHETIC123"#, r#"password=[REDACTED]"#),
+            (
+                r#"{\"access_token\":\"SYNTHETIC123\"}"#,
+                r#"{\"access_token\":\"[REDACTED]\"}"#,
+            ),
+            (
+                r#"{\"token\":\"x-api-key: abc\",\"password\":\"two words\",\"secret\":\"SECRET\"}"#,
+                r#"{\"token\":\"[REDACTED]\"password\":\"[REDACTED]\",\"secret\":\"[REDACTED]\"}"#,
+            ),
+            (
+                r#"{\"token\":\"x-api-key: abc\",\\\"password\\\":\\\"SECRET\\\",\\\"secret\\\":\\\"HIDDEN\\\"}"#,
+                r#"{\"token\":\"[REDACTED]"#,
+            ),
+            (
+                r#"{\"token\":\"x-api-key: abc\",\"password\":\\\"two words\",\"secret\":\"SECRET\"}"#,
+                r#"{\"token\":\"[REDACTED]\"password\":\\\"[REDACTED]\",\"secret\":\"[REDACTED]\"}"#,
+            ),
+            (
+                r#"Reset your password in Settings"#,
+                r#"Reset your password in Settings"#,
+            ),
+            (r#"u?page=2"#, r#"u?page=2"#),
+            (
+                r#"{"password":"user"} {"name":"user"}"#,
+                r#"{"password":"[REDACTED]"} {"name":"user"}"#,
+            ),
+            (r#"{"password":"password"}"#, r#"{"password":"[REDACTED]"}"#),
+            (
+                r#"{"token":"error","error":"bad request"}"#,
+                r#"{"token":"[REDACTED]","error":"bad request"}"#,
+            ),
+            (
+                r#"{\"token\":\"user\",\"kind\":\"user\"}"#,
+                r#"{\"token\":\"[REDACTED]\",\"kind\":\"user\"}"#,
+            ),
+            (
+                r#"password=x-api-key: a secret=q and more"#,
+                r#"password=[REDACTED] secret=[REDACTED] and more"#,
+            ),
+            (
+                r#"Bearer zzz abc; password=x-api-key: abc"#,
+                r#"Bearer [REDACTED] abc; password=[REDACTED]"#,
+            ),
+            (
+                r#"Authorization: Basic zzz abc | secret=x-api-key: abc"#,
+                r#"Authorization: Basic [REDACTED] abc | secret=[REDACTED]"#,
+            ),
+            (
+                r#"?token=q1 abc password=x-api-key: abc"#,
+                r#"?token=[REDACTED] abc password=[REDACTED]"#,
+            ),
+            (
+                r#"{"password":"two words"} Bearer abc words""#,
+                r#"{"password":"[REDACTED]"} Bearer [REDACTED] words""#,
+            ),
+            (
+                r#"password=x-api-key: a, password=hunter2 and more"#,
+                r#"password=[REDACTED], password=[REDACTED] and more"#,
+            ),
+            (
+                r#"password=x-api-key: the; password=hunter2 the server rejected it"#,
+                r#"password=[REDACTED]; password=[REDACTED] the server rejected it"#,
+            ),
+            (
+                r#"{\"url\":\"u?token=abc\",\"password\":\"two words\"} Bearer zzz words\""#,
+                r#"{\"url\":\"u?token=[REDACTED] \"} Bearer [REDACTED] words\""#,
+            ),
+        ] {
+            let once = SecretRedactor::redact(input);
+            assert_eq!(once, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&once), once, "{input}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -458,7 +1005,7 @@ mod properties {
 
     /// One secret-bearing template per `SecretRedactor::redact` rule, in the
     /// order the rules run. `{s}` is replaced by the generated secret.
-    const SECRET_FORMS: [&str; 14] = [
+    const SECRET_FORMS: [&str; 15] = [
         "Bearer {s}",
         "Cookie: session={s}",
         "https://api.example.com/cb?token={s}&x=1",
@@ -473,6 +1020,7 @@ mod properties {
         "password = \"two {s}\"",
         "secret='a {s}'",
         "password=]{s}",
+        "{\\\"access_token\\\":\\\"{s}\\\"}",
     ];
 
     /// Tokens the redactor's rules key on, including an existing marker, so
@@ -611,4 +1159,163 @@ mod properties {
             );
         }
     }
+
+    /// Frozen copy of `redact` from before the leftover pass was added.
+    fn rules_alone(text: &str) -> String {
+        fn once(text: &str) -> String {
+            let redacted = bearer_regex().replace_all(text, "${1}[REDACTED]");
+            let redacted = cookie_header_regex().replace_all(&redacted, "${1}[REDACTED]");
+            let redacted = query_secret_regex().replace_all(&redacted, "${1}[REDACTED]");
+            let redacted = json_secret_regex().replace_all(&redacted, "${1}[REDACTED]\"");
+            let redacted = secret_field_regex().replace_all(&redacted, "${1}[REDACTED]");
+            let redacted = basic_auth_regex().replace_all(&redacted, "${1}[REDACTED]");
+            let redacted = api_key_header_regex().replace_all(&redacted, "${1}[REDACTED]");
+            api_key_regex()
+                .replace_all(&redacted, "[REDACTED]")
+                .to_string()
+        }
+
+        let mut redacted = text.to_string();
+        for _ in 0..MAX_REDACT_PASSES {
+            let next = once(&redacted);
+            if next == redacted {
+                break;
+            }
+            redacted = next;
+        }
+        let mut out = String::new();
+        let mut rest = redacted.as_str();
+        while let Some(captures) = escaped_json_secret_regex().captures(rest) {
+            let (before, value) = rest.split_at(captures.get(0).unwrap().end());
+            let depth = captures.get(1).unwrap().as_str().len();
+            let (secret, after) = value.split_at(escaped_value_len(value, depth));
+            out.push_str(before);
+            if !secret.is_empty() {
+                out.push_str("[REDACTED]");
+            }
+            rest = after;
+        }
+        out + rest
+    }
+
+    /// Chained and escaped shapes added to `VOCAB` for the comparison below.
+    const CHAINED: &[&str] = &[
+        "{a}",
+        "{b}",
+        "x-api-key: ",
+        "\\\"",
+        "\n",
+        "password=",
+        "secret=Authorization: Basic ",
+        "\\\"password\\\":\\\"",
+        "\\\"token\\\":\\\"",
+        "\"password\":\"",
+    ];
+
+    /// Ordinary text: no piece or join of pieces forms a secret key.
+    const ORDINARY: &[&str] = &[
+        "Basic ",
+        "Authorization: ",
+        "plan",
+        "seats",
+        "Reset your ",
+        "u?page=2",
+        "HTTP 500",
+        "\"",
+        "\\",
+        ":",
+        " ",
+        ",",
+        "{",
+        "}",
+        "\n",
+        "Cookie: ",
+        "Bearer ",
+        "sk-abcdefgh12",
+        "=",
+        "&",
+    ];
+
+    proptest! {
+        #[test]
+        fn leftover_pass_hides_at_least_what_the_rules_hide(
+            tokens in prop::collection::vec(
+                prop_oneof![prop::sample::select(VOCAB), prop::sample::select(CHAINED)],
+                0..24,
+            ),
+            a in secret_strategy(),
+            b in secret_strategy(),
+        ) {
+            let text = tokens.concat().replace("{a}", &a).replace("{b}", &b);
+            let before = rules_alone(&text);
+            let after = SecretRedactor::redact(&text);
+            for secret in [&a, &b] {
+                prop_assert!(
+                    before.contains(secret.as_str()) || !after.contains(secret.as_str()),
+                    "{text:?} -> {after:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn leftover_pass_leaves_text_without_a_secret_key_alone(
+            tokens in prop::collection::vec(prop::sample::select(ORDINARY), 0..24),
+        ) {
+            let text = tokens.concat();
+            prop_assert_eq!(SecretRedactor::redact(&text), rules_alone(&text));
+        }
+
+        /// Bug #1300 review: hiding one secret's leftovers must not delete
+        /// equal words that belong to another part of the text.
+        #[test]
+        fn each_fragment_is_redacted_as_if_it_stood_alone(
+            fragments in prop::collection::vec(prop::sample::select(FRAGMENTS), 1..6),
+            separator in prop::sample::select(&["\n", ", ", " ", "; "][..]),
+        ) {
+            let join = |parts: Vec<&str>| parts.join(separator);
+            let text = join(fragments.iter().map(|fragment| fragment.0).collect());
+            let expected = join(fragments.iter().map(|fragment| fragment.1).collect());
+            prop_assert_eq!(SecretRedactor::redact(&text), expected, "{}", text);
+        }
+
+        #[test]
+        fn redact_is_idempotent_for_chained_secrets(
+            tokens in prop::collection::vec(
+                prop_oneof![prop::sample::select(VOCAB), prop::sample::select(CHAINED)],
+                0..24,
+            ),
+        ) {
+            let text = tokens.concat();
+            let once = SecretRedactor::redact(&text);
+            prop_assert_eq!(SecretRedactor::redact(&once), once.as_str(), "{}", text);
+        }
+    }
+
+    /// Input and output of fragments that share short words.
+    const FRAGMENTS: &[(&str, &str)] = &[
+        ("password=x-api-key: a", "password=[REDACTED]"),
+        ("password=x-api-key: the", "password=[REDACTED]"),
+        ("secret=Authorization: Basic a", "secret=[REDACTED]"),
+        ("password=hunter2 and more", "password=[REDACTED] and more"),
+        (
+            "secret=q the server words",
+            "secret=[REDACTED] the server words",
+        ),
+        (
+            r#"{\"url\":\"u?token=abc\",\"password\":\"two words\"}"#,
+            r#"{\"url\":\"u?token=[REDACTED] \"}"#,
+        ),
+        (
+            r#"{"url":"u?token=abc","password":"two words"}"#,
+            r#"{"url":"u?token=[REDACTED] "}"#,
+        ),
+        (
+            r#"{"password":"two words"}"#,
+            r#"{"password":"[REDACTED]"}"#,
+        ),
+        (r#"Bearer zzz words\""#, r#"Bearer [REDACTED] words\""#),
+        ("the words and a", "the words and a"),
+        ("x-api-key: abc abc", "x-api-key: [REDACTED] abc"),
+        ("Basic plan", "Basic plan"),
+    ];
 }

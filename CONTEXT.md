@@ -9,14 +9,15 @@ Trigger rules, caches, fork PRs and the release workflow are in [`.github/CI.md`
 - **CircleCI Windows** runs the hosted PR and `main` check (`pr-check`). It builds no releases.
 - **GitHub Actions Windows** (`windows-latest`) builds, signs and drafts tagged releases in `.github/workflows/release.yml`.
 - **Blacksmith Linux** runs the frontend slice (`-Slice ci-frontend`) in `.github/workflows/frontend-check.yml` on PRs whose changes reach the frontend.
-- **Blacksmith Windows** runs `.github/workflows/pr-check.yml` by manual dispatch only, as a reserve or second opinion.
-- **GitHub-hosted Ubuntu** (`ubuntu-latest`) runs the interaction guard for authors who are not owners, members or collaborators. It also runs `.github/workflows/virustotal.yml` when a release is published or by manual dispatch for a tag: it reads the `VT_API_KEY` secret and appends VirusTotal report links to the release notes.
+- **GitHub-hosted Ubuntu** (`ubuntu-latest`) runs `.github/workflows/virustotal.yml` when a release is published or by manual dispatch for a tag: it reads the `VT_API_KEY` secret and appends VirusTotal report links to the release notes.
 
-The CircleCI Rust slices and the Blacksmith Linux frontend slice together cover `scripts/local-check.ps1 -Slice ci`, which the Blacksmith Windows reserve runs whole.
+There is no interaction guard workflow since 2026-12-19. If spam from new accounts appears, use GitHub's built-in interaction limits (Settings > Moderation > Interaction limits).
+
+The CircleCI Rust slices and the Blacksmith Linux frontend slice together cover `scripts/local-check.ps1 -Slice ci`.
 
 ## Blacksmith pool
 
-Win-CodexBar shares its Blacksmith allowance with `linear-cli`. Win-CodexBar spends it on two things: the frontend check on the cheapest Linux runner, only for PRs that change frontend inputs and never for merge-queue or fork runs, and the manual Windows reserve. Don't run the Windows reserve beside a healthy CircleCI run. When the allowance runs out, set the Actions variable `FRONTEND_CHECK_RUNNER` to `ubuntu-latest` (see `.github/CI.md`).
+Win-CodexBar shares its Blacksmith allowance with `linear-cli`. Win-CodexBar spends it on the frontend check only, on the cheapest Linux runner, only for PRs that change frontend inputs and never for merge-queue or fork runs. When the allowance runs out, set the Actions variable `FRONTEND_CHECK_RUNNER` to `ubuntu-latest` (see `.github/CI.md`).
 
 The original split between the repos was about **60% Win-CodexBar, 30% linear-cli and 10% buffer**. That split is budget history. It is not a reason to run duplicate checks.
 
@@ -24,11 +25,11 @@ The original split between the repos was about **60% Win-CodexBar, 30% linear-cl
 
 `CI_BUDGET_MODE` is the emergency stop for hosted checks. It takes `normal`, `thin` or `off`. Unset or empty means `normal`.
 
-| Mode | CircleCI PR check | Frontend check | Interaction guard | Blacksmith reserve | Release |
-| --- | --- | --- | --- | --- | --- |
-| `normal` | runs when in scope | runs when frontend inputs change | runs when needed | manual only | GitHub Actions on a canonical `vX.Y.Z` tag |
-| `thin` | runs when in scope | runs when frontend inputs change | runs when needed | manual only | GitHub Actions on a canonical `vX.Y.Z` tag |
-| `off` | skips | skips | skips | skips | GitHub Actions on a canonical `vX.Y.Z` tag |
+| Mode | CircleCI PR check | Frontend check | Release |
+| --- | --- | --- | --- |
+| `normal` | runs when in scope | runs when frontend inputs change | GitHub Actions on a canonical `vX.Y.Z` tag |
+| `thin` | runs when in scope | runs when frontend inputs change | GitHub Actions on a canonical `vX.Y.Z` tag |
+| `off` | skips | skips | GitHub Actions on a canonical `vX.Y.Z` tag |
 
 The release workflow triggers on any `v*.*.*` tag, then fails at once unless the tag is canonical `vX.Y.Z` (no leading zeros, no suffix). Only canonical tags produce a draft release.
 
@@ -41,7 +42,7 @@ A PR whose diff is docs-only or frontend-only also skips the Windows check: the 
 Set the variable in each CI service's settings, not in source code:
 
 - CircleCI: Project Settings > Environment Variables > `CI_BUDGET_MODE`. The `pr-check` gate reads it.
-- GitHub Actions: Settings > Secrets and variables > Actions > Variables. `pr-check.yml`, `frontend-check.yml` and `interaction-guard.yml` read it.
+- GitHub Actions: Settings > Secrets and variables > Actions > Variables. `frontend-check.yml` reads it.
 
 `release.yml` doesn't read `CI_BUDGET_MODE`, so budget mode never stops a tagged release.
 
@@ -53,12 +54,12 @@ The hosted Windows check runs this command from the repo root:
 .\scripts\local-check.ps1 -Slice ci
 ```
 
-It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 4 and 16,
-`-Slice ci-frontend` runs steps 5 to 15, `-Slice ci-tests-a` runs steps 17
-and 18 on `codexbar-provider-kit`, `codexbar-providers` and the
+It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 4 and 15,
+`-Slice ci-frontend` runs steps 5 to 14, `-Slice ci-tests-a` runs steps 16
+and 17 on `codexbar-provider-kit`, `codexbar-providers` and the
 `codexbar-providers-<group>` crates under `rust/provider-groups/` and
 `codexbar-desktop-gpui`, and
-`-Slice ci-tests-b` runs steps 17 to 19 on the other three crates (see
+`-Slice ci-tests-b` runs steps 16 to 18 on the other three crates (see
 `.github/CI.md`). On CircleCI the three Rust slices run on
 three parallel nodes (`ci-rust-checks`, `ci-tests-a` and `ci-tests-b` on nodes 0,
 1 and 2) and report one `ci/circleci: pr-check` status. `ci-frontend` runs on a
@@ -68,21 +69,20 @@ Blacksmith Linux runner and reports "Frontend check".
 2. `scripts/release-pipeline.tests.ps1` (release-pipeline helper tests)
 3. `cargo fmt --all --check`
 4. `scripts/gh-safe.tests.sh` (GitHub write-safety tests, run with Git Bash)
-5. `node --test .github/scripts/interaction-guard.test.mjs`
-6. `node --test .github/scripts/frontend-check-scope.test.mjs`
-7. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
-8. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
-9. `pnpm --dir apps/desktop-tauri run lint` (`bun lint`)
-10. `node scripts/check-toolchain-contract.mjs`
-11. `node --test scripts/check-toolchain-contract.test.mjs`
-12. `pnpm --dir apps/desktop-tauri run check:anti-slop`
-13. `pnpm --dir apps/desktop-tauri run test:anti-slop`
-14. `pnpm --dir apps/desktop-tauri run build`
-15. `pnpm --dir apps/desktop-tauri test`
-16. `cargo clippy --workspace --all-targets -- -D warnings`
-17. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report; the test slices pass their own `-p` list instead of `--workspace`)
-18. `cargo test --workspace` (likewise per slice)
-19. Generated bridge types match the committed files and have no orphans
+5. `node --test .github/scripts/frontend-check-scope.test.mjs`
+6. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
+7. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
+8. `pnpm --dir apps/desktop-tauri run lint` (`bun lint`)
+9. `node scripts/check-toolchain-contract.mjs`
+10. `node --test scripts/check-toolchain-contract.test.mjs`
+11. `pnpm --dir apps/desktop-tauri run check:anti-slop`
+12. `pnpm --dir apps/desktop-tauri run test:anti-slop`
+13. `pnpm --dir apps/desktop-tauri run build`
+14. `pnpm --dir apps/desktop-tauri test`
+15. `cargo clippy --workspace --all-targets -- -D warnings`
+16. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report; the test slices pass their own `-p` list instead of `--workspace`)
+17. `cargo test --workspace` (likewise per slice)
+18. Generated bridge types match the committed files and have no orphans
 
 The fast checks run first, so a format or frontend mistake fails in about a
 minute. Clippy and the test build run after them; clippy compiles the whole

@@ -110,26 +110,48 @@ pub fn import_browser_cookies(
         .find(|b| b.browser_type.key() == browser_type.as_str())
         .ok_or_else(|| format!("Browser '{browser_type}' not found or not installed"))?;
 
-    // Extract the cookie header.
-    let mut cookies = CookieExtractor::extract_for_domain(&browser, target.scan_domain)
-        .map_err(|e| e.user_message_for_browser(browser.browser_type))?;
-    target.retain(&mut cookies);
+    // Extract the cookie header. A provider whose cookies are only valid as a
+    // set from one profile gets its header built one profile at a time.
+    let cookie_header = match codexbar::providers::instantiate_provider(pid).profile_cookie_header() {
+        Some(header) => codexbar::browser::session_scan::profile_session_header(
+            codexbar::browser::session_scan::SystemCookieStore,
+            &browser,
+            target.scan_domain,
+            target.scope,
+            header,
+        )
+        .map_err(|e| e.user_message_for_browser(browser.browser_type))?
+        .ok_or_else(|| {
+            format!(
+                "No cookies found for {domain} in {}. Make sure you are signed in to that site in the browser.",
+                browser.browser_type.display_name()
+            )
+        })?,
+        None => {
+            let mut cookies = CookieExtractor::extract_for_domain(&browser, target.scan_domain)
+                .map_err(|e| e.user_message_for_browser(browser.browser_type))?;
+            target.retain(&mut cookies);
 
-    if cookies.is_empty() {
-        return Err(format!(
-            "No cookies found for {domain} in {}. Make sure you are signed in to that site in the browser.",
-            browser.browser_type.display_name()
-        ));
-    }
+            if cookies.is_empty() {
+                return Err(format!(
+                    "No cookies found for {domain} in {}. Make sure you are signed in to that site in the browser.",
+                    browser.browser_type.display_name()
+                ));
+            }
 
-    let cookie_header = CookieExtractor::build_cookie_header(&cookies);
+            CookieExtractor::build_cookie_header(&cookies)
+        }
+    };
     validate_single_line_secret(&cookie_header, "Cookie header", MAX_COOKIE_HEADER_LEN)?;
 
     // Persist as manual cookie.
     let mut manual = ManualCookies::load();
-    manual.set(pid.cli_name(), &cookie_header);
+    let changed =
+        super::credentials::store_manual_cookie(&mut manual, pid.cli_name(), &cookie_header);
     manual.save().map_err(|e| e.to_string())?;
-    super::provider_refresh::credentials_changed(&app, pid);
+    if changed {
+        super::provider_refresh::credentials_changed(&app, pid);
+    }
 
     Ok(get_manual_cookies())
 }

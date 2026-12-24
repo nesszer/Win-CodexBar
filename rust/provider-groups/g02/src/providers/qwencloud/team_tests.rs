@@ -531,7 +531,7 @@ async fn load_human_info_failure_stops_the_team_lane() {
 fn team_auth_errors_report_an_expired_session() {
     use crate::core::{Provider, ProviderStateKind};
     let provider = super::QwenCloudProvider::new();
-    for status in [401, 403] {
+    for status in [301, 302, 303, 307, 308, 401, 403] {
         let error = super::team::parse_response(status, b"{}").unwrap_err();
         assert_eq!(
             provider.error_state_kind(&error),

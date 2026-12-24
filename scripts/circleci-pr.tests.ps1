@@ -110,6 +110,7 @@ $releaseInputs = @(
     'apps/desktop-tauri/vite.config.ts', 'apps/desktop-tauri/package.json',
     'Cargo.toml', '.circleci/config.yml', '.signpath/artifact-configuration.xml',
     '.github/workflows/release.yml', '.github/workflows/signpath-test.yml',
+    '.github/workflows/unsigned-release-build.yml',
     'scripts/windows-release-build.ps1', 'scripts/install-release-prerequisites.ps1',
     'scripts/publish-github-release.ps1', 'scripts/finalize-signed-release.ps1',
     'scripts/verify-windows-executables.ps1'
@@ -487,7 +488,7 @@ Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-rust-checks",\s*
 Assert-True ($localCheckText -match [regex]::Escape('(@("test") + $testPackages + @("--no-run", "--timings"))')) 'local-check builds the test binaries in their own step'
 Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs workspace clippy'
 $sliceSteps = @(
-    'CircleCI helper tests', 'Release pipeline helper tests', 'Rust format check', 'GitHub write-safety tests', 'Interaction guard script tests',
+    'CircleCI helper tests', 'Release pipeline helper tests', 'Rust format check', 'GitHub write-safety tests', 'Frontend check scope tests',
     'Frontend install', 'Third-party notices freshness', 'Frontend Oxlint', 'Anti-slop tooling type check',
     'Anti-slop rule tests', 'Frontend type check / build', 'Frontend tests', 'Rust clippy (workspace)',
     'Rust test build (workspace)', 'Rust tests (workspace)'

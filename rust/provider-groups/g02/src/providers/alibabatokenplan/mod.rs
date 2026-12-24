@@ -21,11 +21,15 @@ use chrono::{DateTime, Utc};
 use regex_lite::Regex;
 use serde_json::Value;
 
+use crate::browser::cookies::{Cookie, CookieExtractor, CookieRequestScope};
+use crate::browser::session_scan::{BrowserCookieStore, SystemCookieStore};
 use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
     UsageSnapshot,
 };
-use crate::providers::{browser_cookie_header, strip_cookie_prefix};
+use crate::providers::{
+    cookie_is_unexpired, first_browser_session, is_login_redirect, strip_cookie_prefix,
+};
 
 use region::AlibabaTokenPlanRegion as Region;
 
@@ -38,6 +42,13 @@ use fields::{
 
 pub(super) const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 pub(super) const LANGUAGE: &str = "en-US";
+
+/// Hosts the console redirects to when the browser session is signed out.
+const LOGIN_HOSTS: &[&str] = &[
+    "signin.aliyun.com",
+    "account.aliyun.com",
+    "passport.alibabacloud.com",
+];
 pub(super) const PERSONAL_CONSOLE_PRODUCT: &str = "sfm_bailian";
 pub(super) const PERSONAL_USAGE_API: &str = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
 pub(super) const PERSONAL_SUBSCRIPTION_API: &str =
@@ -100,25 +111,19 @@ impl AlibabaTokenPlanProvider {
 
     async fn fetch_via_web(&self, ctx: &FetchContext) -> Result<UsageSnapshot, ProviderError> {
         let region = Self::resolve_region(ctx);
-        let cookie_header = Self::resolve_cookie_header(ctx, region)?;
+        let (api_cookie, dashboard_cookie) = Self::resolve_cookie_headers(ctx, region)?;
         let client = crate::core::credentialed_http_client_builder()
             .timeout(std::time::Duration::from_secs(ctx.web_timeout.max(1)))
-            .redirect(reqwest::redirect::Policy::limited(5))
             .build()
             .map_err(|e| ProviderError::Other(e.to_string()))?;
 
         let snapshot = if region.uses_personal_api() {
-            let sec_token = Self::resolve_sec_token(&client, &cookie_header, region, ctx).await;
-            personal::fetch_personal_usage(
-                &client,
-                &cookie_header,
-                region,
-                sec_token.as_deref(),
-                ctx,
-            )
-            .await?
+            let sec_token =
+                Self::resolve_sec_token(&client, &api_cookie, &dashboard_cookie, region, ctx).await;
+            personal::fetch_personal_usage(&client, &api_cookie, region, sec_token.as_deref(), ctx)
+                .await?
         } else {
-            self.fetch_team_usage(&client, &cookie_header, region, ctx)
+            self.fetch_team_usage(&client, &api_cookie, &dashboard_cookie, region, ctx)
                 .await?
         };
         Self::snapshot_to_usage(snapshot)
@@ -127,11 +132,13 @@ impl AlibabaTokenPlanProvider {
     async fn fetch_team_usage(
         &self,
         client: &reqwest::Client,
-        cookie_header: &str,
+        api_cookie: &str,
+        dashboard_cookie: &str,
         region: Region,
         ctx: &FetchContext,
     ) -> Result<TokenPlanSnapshot, ProviderError> {
-        let sec_token = Self::resolve_sec_token(client, cookie_header, region, ctx).await;
+        let sec_token =
+            Self::resolve_sec_token(client, api_cookie, dashboard_cookie, region, ctx).await;
         let mut form = vec![
             ("product", "BssOpenAPI-V3".to_string()),
             ("action", "GetSubscriptionSummary".to_string()),
@@ -141,7 +148,7 @@ impl AlibabaTokenPlanProvider {
         push_sec_token(&mut form, sec_token.as_deref());
         let body = send_console_form(
             client.post(Self::team_quota_url(region)),
-            cookie_header,
+            api_cookie,
             region,
             "*/*",
             &form,
@@ -151,13 +158,18 @@ impl AlibabaTokenPlanProvider {
         Self::parse_usage_snapshot(&body)
     }
 
-    fn resolve_cookie_header(ctx: &FetchContext, region: Region) -> Result<String, ProviderError> {
+    /// Api and dashboard cookie headers. A manual or env value serves both
+    /// requests; otherwise the browser session supplies one header per host.
+    fn resolve_cookie_headers(
+        ctx: &FetchContext,
+        region: Region,
+    ) -> Result<SessionHeaders, ProviderError> {
         if let Some(raw) = ctx
             .manual_cookie_header
             .as_deref()
             .and_then(normalize_cookie_header)
         {
-            return Ok(raw);
+            return Ok((raw.clone(), raw));
         }
         for env_name in [
             "ALIBABA_TOKEN_PLAN_COOKIE",
@@ -167,23 +179,23 @@ impl AlibabaTokenPlanProvider {
             if let Ok(raw) = std::env::var(env_name)
                 && let Some(header) = normalize_cookie_header(&raw)
             {
-                return Ok(header);
+                return Ok((header.clone(), header));
             }
         }
-        browser_cookie_header(region.cookie_domains())
-            .and_then(|header| normalize_cookie_header(&header).ok_or(ProviderError::NoCookies))
+        browser_cookie_headers_for_region(SystemCookieStore, region)
     }
 
     async fn resolve_sec_token(
         client: &reqwest::Client,
-        cookie_header: &str,
+        api_cookie: &str,
+        dashboard_cookie: &str,
         region: Region,
         ctx: &FetchContext,
     ) -> Option<String> {
         let response = client
             .get(region.dashboard_url())
             .timeout(std::time::Duration::from_secs(ctx.web_timeout.clamp(1, 10)))
-            .header("Cookie", cookie_header)
+            .header("Cookie", dashboard_cookie)
             .header(
                 "Accept",
                 "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -198,10 +210,10 @@ impl AlibabaTokenPlanProvider {
             .await
             .ok()?;
         if !response.status().is_success() {
-            return cookie_value("sec_token", cookie_header);
+            return sec_token_cookie(api_cookie, dashboard_cookie);
         }
         let text = response.text().await.ok()?;
-        extract_sec_token(&text).or_else(|| cookie_value("sec_token", cookie_header))
+        extract_sec_token(&text).or_else(|| sec_token_cookie(api_cookie, dashboard_cookie))
     }
 
     fn team_quota_url(region: Region) -> String {
@@ -380,6 +392,74 @@ impl Provider for AlibabaTokenPlanProvider {
             _ => error.state_kind(),
         }
     }
+
+    fn owns_browser_cookie_resolution(&self) -> bool {
+        true
+    }
+}
+
+/// Api and dashboard cookie headers, in that order.
+type SessionHeaders = (String, String);
+
+/// Cookie family a region's console session lives under.
+fn browser_scan_domain(region: Region) -> &'static str {
+    match region {
+        Region::Cn | Region::CnPersonal => "aliyun.com",
+        Region::Intl | Region::IntlPersonal => "alibabacloud.com",
+    }
+}
+
+/// Api and dashboard cookie headers for one browser profile, or `None` when
+/// the profile has no signed-in console session for `region`. Each header
+/// keeps only the non-empty, unexpired cookies its host receives. The api
+/// header must carry the login ticket with one of the login pk or id cookies.
+fn session_headers(cookies: &[Cookie], region: Region, now: i64) -> Option<SessionHeaders> {
+    let scoped_for = |host: &'static str| -> Vec<Cookie> {
+        let scope = CookieRequestScope {
+            scan_domain: browser_scan_domain(region),
+            host,
+        };
+        cookies
+            .iter()
+            .filter(|cookie| {
+                !cookie.value.is_empty()
+                    && cookie_is_unexpired(cookie.expires, now)
+                    && scope.applies_to(&cookie.domain)
+            })
+            .cloned()
+            .collect()
+    };
+    let api = scoped_for(region.api_host());
+    let has = |name: &str| api.iter().any(|cookie| cookie.name == name);
+    if !has("login_aliyunid_ticket")
+        || !["login_aliyunid_pk", "login_current_pk", "login_aliyunid"]
+            .iter()
+            .any(|name| has(name))
+    {
+        return None;
+    }
+    let dashboard = scoped_for(region.dashboard_host());
+    Some((
+        CookieExtractor::build_cookie_header(&api),
+        CookieExtractor::build_cookie_header(&dashboard),
+    ))
+}
+
+/// Api and dashboard headers for `region`, read through `store` one browser
+/// profile at a time; the first profile with a signed-in session wins.
+fn browser_cookie_headers_for_region<S: BrowserCookieStore>(
+    store: S,
+    region: Region,
+) -> Result<SessionHeaders, ProviderError> {
+    let now = chrono::Utc::now().timestamp();
+    first_browser_session(store, browser_scan_domain(region), |cookies| {
+        session_headers(cookies, region, now)
+    })
+}
+
+/// The `sec_token` cookie: the dashboard header first, then the api header.
+fn sec_token_cookie(api_cookie: &str, dashboard_cookie: &str) -> Option<String> {
+    cookie_value("sec_token", dashboard_cookie).or_else(|| cookie_value("sec_token", api_cookie))
 }
 
 pub(super) fn push_sec_token(form: &mut Vec<(&'static str, String)>, sec_token: Option<&str>) {
@@ -417,6 +497,9 @@ pub(super) async fn send_console_form(
     }
 
     let response = request.send().await?;
+    if is_login_redirect(&response, LOGIN_HOSTS) {
+        return Err(ProviderError::AuthRequired);
+    }
     let status = response.status();
     let body = response.bytes().await?;
     if !status.is_success() {

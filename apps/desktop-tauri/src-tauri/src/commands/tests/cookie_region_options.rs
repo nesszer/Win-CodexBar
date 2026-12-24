@@ -103,6 +103,36 @@ fn siliconflow_region_options_match_regional_hosts() {
 }
 
 #[test]
+fn gemini_region_options_are_account_slots() {
+    let opts = crate::commands::region_options_for("gemini", Language::English);
+    let values: Vec<_> = opts.iter().map(|option| option.value.as_str()).collect();
+    let labels: Vec<_> = opts.iter().map(|option| option.label.as_str()).collect();
+    assert_eq!(
+        values,
+        vec!["auto", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    );
+    assert_eq!(
+        labels,
+        vec![
+            "Automatic",
+            "/u/0",
+            "/u/1",
+            "/u/2",
+            "/u/3",
+            "/u/4",
+            "/u/5",
+            "/u/6",
+            "/u/7",
+            "/u/8",
+            "/u/9"
+        ]
+    );
+    let es = crate::commands::region_options_for("gemini", Language::Spanish);
+    assert_eq!(es[0].label, "Automático");
+    assert_eq!(es[1].label, "/u/0");
+}
+
+#[test]
 fn cookie_and_region_options_are_localized_for_every_provider() {
     // Every description and region label must come from the locale catalog: none may stay
     // English in another language, except the labels in ALLOWED_SAME_AS_ENGLISH, which the
@@ -140,6 +170,9 @@ fn cookie_and_region_options_are_localized_for_every_provider() {
             let other = crate::commands::region_options_for(id, lang);
             assert_eq!(en.len(), other.len(), "{lang:?} {id} regions");
             for (en, other) in en.iter().zip(&other) {
+                if id == "gemini" && en.value != "auto" {
+                    continue;
+                }
                 if ALLOWED_SAME_AS_ENGLISH.contains(&(lang, id, en.value.as_str())) {
                     continue;
                 }

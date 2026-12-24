@@ -18,10 +18,12 @@ use crate::providers::FalProvider;
 use crate::providers::FloraProvider;
 use crate::providers::FutureAgiProvider;
 use crate::providers::GoogleDeveloperProvider;
+use crate::providers::HiggsfieldProvider;
 use crate::providers::IBMBobProvider;
 use crate::providers::LangdockProvider;
 use crate::providers::LinkupProvider;
 use crate::providers::LithosAIProvider;
+use crate::providers::MeshyProvider;
 use crate::providers::MunitoProvider;
 use crate::providers::MuseAIProvider;
 use crate::providers::OpenDesignProvider;
@@ -53,6 +55,7 @@ use crate::providers::{
     VertexAIProvider, WarpProvider, WayfinderProvider, WindsurfProvider, XKiroProvider,
     XaiProvider, XapiProvider, ZaiProvider, ZedProvider, ZenMuxProvider, ZoomMateProvider,
 };
+use crate::settings::Settings;
 
 /// Instantiate the concrete [`Provider`] implementation for a given [`ProviderId`].
 ///
@@ -180,6 +183,8 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::Tripo => Box::new(TripoProvider::new()),
         ProviderId::OpenDesign => Box::new(OpenDesignProvider::new()),
         ProviderId::GoogleDeveloper => Box::new(GoogleDeveloperProvider::new()),
+        ProviderId::Meshy => Box::new(MeshyProvider::new()),
+        ProviderId::Higgsfield => Box::new(HiggsfieldProvider::new()),
     }
 }
 
@@ -309,8 +314,71 @@ pub fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn CostCliExte
         | ProviderId::TrustedRouter
         | ProviderId::Tripo
         | ProviderId::OpenDesign
-        | ProviderId::GoogleDeveloper => None,
+        | ProviderId::GoogleDeveloper
+        | ProviderId::Meshy
+        | ProviderId::Higgsfield => None,
     }
+}
+
+/// Whether `id` declares [`Provider::extra_fetch_inputs`], so a settings save
+/// builds only these providers. A test keeps the list complete.
+fn has_extra_fetch_inputs(id: ProviderId) -> bool {
+    matches!(
+        id,
+        ProviderId::Claude | ProviderId::Codex | ProviderId::JetBrains | ProviderId::WorkBuddy
+    )
+}
+
+/// Providers whose fetch reads a setting that differs between the two.
+///
+/// Compares the common per-provider settings plus each provider's
+/// [`Provider::extra_fetch_inputs`]. Values are only compared, never logged.
+pub fn providers_with_changed_inputs(before: &Settings, after: &Settings) -> Vec<ProviderId> {
+    fn common(settings: &Settings, id: ProviderId) -> [&str; 6] {
+        [
+            settings.usage_source(id),
+            settings.cookie_source(id),
+            settings.api_region(id),
+            settings.workspace_id(id),
+            settings.gateway_url(id),
+            settings.organization_id(id),
+        ]
+    }
+    ProviderId::all()
+        .iter()
+        .copied()
+        .filter(|&id| {
+            if common(before, id) != common(after, id) {
+                return true;
+            }
+            if !has_extra_fetch_inputs(id) {
+                return false;
+            }
+            let provider = instantiate(id);
+            provider.extra_fetch_inputs(before) != provider.extra_fetch_inputs(after)
+        })
+        .collect()
+}
+
+/// Whether a save changed a value that needs a forced refresh. Compares values,
+/// because the UI can send an unedited field (the Copilot seat field on blur).
+pub fn provider_data_settings_differ(before: &Settings, after: &Settings) -> bool {
+    before.enabled_providers != after.enabled_providers
+        || before.claude_allow_reading_claude_code_credentials
+            != after.claude_allow_reading_claude_code_credentials
+        || before.codex_openai_web_extras() != after.codex_openai_web_extras()
+        || before.live_usage_enabled(ProviderId::OpenAIApi)
+            != after.live_usage_enabled(ProviderId::OpenAIApi)
+        || before.organization_id(ProviderId::OpenAIApi)
+            != after.organization_id(ProviderId::OpenAIApi)
+        || before.manual_user_agent(ProviderId::WorkBuddy)
+            != after.manual_user_agent(ProviderId::WorkBuddy)
+        || before.codex_external_oauth_sources_allowed != after.codex_external_oauth_sources_allowed
+        || before.api_region(ProviderId::AlibabaTokenPlan)
+            != after.api_region(ProviderId::AlibabaTokenPlan)
+        || before.seat_credit_entitlement(ProviderId::Copilot)
+            != after.seat_credit_entitlement(ProviderId::Copilot)
+        || before.weekly_progress_work_days != after.weekly_progress_work_days
 }
 
 /// Every registered `codexbar cost` extension, in [`ProviderId::all`] order.
@@ -323,6 +391,18 @@ pub fn cost_cli_extensions() -> impl Iterator<Item = &'static dyn CostCliExtensi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_extra_fetch_inputs_list_names_every_provider_that_declares_them() {
+        let settings = Settings::default();
+        for &id in ProviderId::all() {
+            assert_eq!(
+                has_extra_fetch_inputs(id),
+                !instantiate(id).extra_fetch_inputs(&settings).is_empty(),
+                "{id}"
+            );
+        }
+    }
 
     #[test]
     fn every_provider_id_is_instantiable() {
@@ -372,6 +452,16 @@ mod tests {
                 },
             }
         );
+        assert_eq!(
+            limit_reset_policy(ProviderId::Antigravity),
+            ProviderLimitResetPolicy {
+                supported: true,
+                weekly: WeeklyResetRule::ElapsedFutureBoundary,
+                missing_identity: MissingIdentityRule::Track {
+                    requires_low_confirmation: false,
+                },
+            }
+        );
         let unsupported = [
             ProviderId::TinyApi,
             ProviderId::Xapi,
@@ -389,7 +479,10 @@ mod tests {
             if !unsupported.contains(&id)
                 && !matches!(
                     id,
-                    ProviderId::Claude | ProviderId::Codex | ProviderId::Grok
+                    ProviderId::Claude
+                        | ProviderId::Codex
+                        | ProviderId::Grok
+                        | ProviderId::Antigravity
                 )
             {
                 assert_eq!(

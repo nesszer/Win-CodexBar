@@ -326,6 +326,11 @@ pub async fn trigger_provider_login(
         return run_cli_provider_login(&app, &provider_id, "kiro", 120).await;
     }
 
+    let provider = codexbar::providers::instantiate_provider(id);
+    if provider.opens_cli_login(codexbar::settings::Settings::load().usage_source(id)) {
+        return provider.launch_cli_login();
+    }
+
     // For other providers, surface the dashboard URL as the login flow
     // is not yet wired through the Tauri shell.
     if let Some(url) = dashboard_url_for_provider(&provider_id, None) {
@@ -355,7 +360,10 @@ async fn run_cli_provider_login(
     }
 
     match result.outcome {
-        LoginOutcome::Success => Ok(()),
+        LoginOutcome::Success => {
+            super::provider_refresh::credentials_changed(app, ProviderId::Kiro);
+            Ok(())
+        }
         LoginOutcome::MissingBinary => Err(format!(
             "{display_name} CLI not found. Install it and ensure it is on your PATH."
         )),
@@ -379,6 +387,7 @@ async fn run_copilot_device_login(app: &tauri::AppHandle) -> Result<(), String> 
     };
     events::emit_login_phase(app, provider_id, end, None, None);
     result?;
+    super::provider_refresh::credentials_changed(app, ProviderId::Copilot);
 
     let _ = app.emit(
         events::PROVIDER_UPDATED,
@@ -454,6 +463,16 @@ mod tests {
     fn apps_use_light_theme_zero_or_unreadable_reads_as_dark() {
         assert_eq!(theme_from_apps_use_light(Some(0)), "dark");
         assert_eq!(theme_from_apps_use_light(None), "dark");
+    }
+
+    #[test]
+    fn antigravity_opens_agy_login_only_for_antigravity_on_auto() {
+        let antigravity = codexbar::providers::instantiate_provider(ProviderId::Antigravity);
+        assert!(antigravity.opens_cli_login("auto"));
+        assert!(!antigravity.opens_cli_login("cli"));
+        assert!(!antigravity.opens_cli_login("oauth"));
+        let codex = codexbar::providers::instantiate_provider(ProviderId::Codex);
+        assert!(!codex.opens_cli_login("auto"));
     }
 }
 

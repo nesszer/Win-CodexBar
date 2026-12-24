@@ -149,7 +149,8 @@ pub(super) fn parse_summary(data: &Map<String, Value>) -> Result<Summary, Provid
         }
         summary.total += amount(item.get("CycleTotalCapacity"), "CycleTotalCapacity")?;
         summary.remaining += amount(item.get("CycleRemainCapacity"), "CycleRemainCapacity")?;
-        if let Some(frozen) = item.get("CycleFrozenCapacity") {
+        // A null frozen amount means none was reported (upstream #5686).
+        if let Some(frozen) = item.get("CycleFrozenCapacity").filter(|v| !v.is_null()) {
             summary.frozen += amount(Some(frozen), "CycleFrozenCapacity")?;
         }
     }

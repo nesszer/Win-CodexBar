@@ -28,6 +28,10 @@ export function RegionSection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Gemini's region picker is the account slot, so its heading reads "Account".
+  const labelKey: LocaleKey =
+    providerId === "gemini" ? "Account" : "ProviderRegion";
+
   if (options.length === 0) return null;
 
   const selected = currentValue ?? options[0]?.value ?? "";
@@ -48,12 +52,12 @@ export function RegionSection({
 
   return (
     <section className="provider-detail-section provider-detail-region">
-      <h4>{t("ProviderRegion")}</h4>
+      <h4>{t(labelKey)}</h4>
       <select
         className="provider-detail-select"
         value={selected}
         disabled={busy}
-        aria-label={t("ProviderRegion")}
+        aria-label={t(labelKey)}
         onChange={(e) => void handleChange(e.target.value)}
       >
         {options.map((opt) => (

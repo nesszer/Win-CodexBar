@@ -479,6 +479,7 @@ export function ProviderDetailPane({
           onBuyCredits={handleBuyCredits}
           loginProgress={loginProgress}
           onCodeCopied={markLoginCodeCopied}
+          showAgyLogin={detail.id === "antigravity" && detail.usageSource === "auto"}
           t={t}
         />
       </SettingsGroup>

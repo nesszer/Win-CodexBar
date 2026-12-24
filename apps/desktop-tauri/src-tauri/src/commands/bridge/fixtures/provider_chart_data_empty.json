@@ -6,5 +6,6 @@
   "localUsage": null,
   "tokensHistory": [],
   "tokensIncomplete": false,
+  "costIncomplete": false,
   "quotaWindowHistory": null
 }

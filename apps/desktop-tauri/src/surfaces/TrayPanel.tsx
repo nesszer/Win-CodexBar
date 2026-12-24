@@ -13,6 +13,7 @@ import MenuCard from "../components/MenuCard";
 import MenuSurface, { MenuEmpty } from "../components/MenuSurface";
 import UpdateBanner from "../components/UpdateBanner";
 import ErrorReportingPrompt from "../components/ErrorReportingPrompt";
+import MinimalOverview from "../components/MinimalOverview";
 import ProviderGrid from "../components/ProviderGrid";
 import PanelResizeHandle from "../components/PanelResizeHandle";
 import AgentSessions from "../components/AgentSessions";
@@ -54,6 +55,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
     sorted,
     gridProviders,
     selectedProviderId,
+    minimalOverview,
     gridExpanded,
     setGridExpanded,
     visibleProviders,
@@ -153,6 +155,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
           display={{
             hideEmail,
             resetTimeRelative: settings.resetTimeRelative,
+            resetTimeShowBoth: settings.resetTimeShowBoth,
             showResetWhenExhausted: settings.showResetWhenExhausted,
             showPace: settings.showPace ?? true,
             showAsUsed: settings.showAsUsed,
@@ -187,6 +190,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
             hidePersonalInfo: settings.hidePersonalInfo,
             accountWord: t("Account"),
             unavailableText: t("CodexAccountsUsageUnavailable"),
+            currentWord: t("ClaudeSwapCurrentLogin"),
           },
           claudeTokenAccounts.loaded ? claudeTokenAccounts : null,
           claudeSwapAccounts.loaded ? claudeSwapAccounts : null,
@@ -195,6 +199,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
           key: provider.providerId,
           provider,
           accountId: null,
+          accountSession: null,
         }));
 
   const stayAwakeStatus = stayAwakeHeld ? (
@@ -229,42 +234,55 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
   return (
     <div className={containerClassName} data-theme={panelTheme}>
       {moveHandle}
-      <MenuSurface banner={banner} footerGroups={footerGroups}
+      <MenuSurface banner={banner} footerGroups={footerGroups} inlineFooter={minimalOverview}
         statusLine={statusLine} style={surfaceStyle} hoverHighlight={hoverHighlight}
         variant={panelStyle}>
         {stayAwakeStatus}
         {errorReportingPrompt}
         {settings.agentSessionsEnabled && <AgentSessions key={settings.agentSessionsLocalOnly ? "local-only" : "all-hosts"} />}
-        <ProviderGrid
-          providers={gridProviders}
-          selectedProviderId={selectedProviderId}
-          showAsUsed={settings.showAsUsed}
-          showProviderIcons={settings.switcherShowsIcons}
-          variant={panelStyle}
-          expanded={gridExpanded}
-          onExpandedChange={setGridExpanded}
-          onSelect={handleGridClick}
-          onReorder={handleReorder}
-          onGestureStart={handleGestureStart}
-          onGestureEnd={handleGestureEnd}
-        />
-        <div className="provider-grid__divider" />
-        {selectedProviderId === null && (
-          <OverviewSpendSummary
-            providerIds={sorted.map((provider) => provider.providerId)}
-            period={settings.costReportingPeriod}
-            costTrackingEnabled={settings.costUsageEnabled ?? true}
-            t={t}
+        {minimalOverview ? (
+          <MinimalOverview
+            entries={cardEntries}
+            showAsUsed={settings.showAsUsed}
+            resetTimeRelative={settings.resetTimeRelative}
+            hidePersonalInfo={settings.hidePersonalInfo}
+            providerMetrics={settings.providerMetrics}
+            onSelect={handleGridClick}
           />
+        ) : (
+          <>
+            <ProviderGrid
+              providers={gridProviders}
+              selectedProviderId={selectedProviderId}
+              showAsUsed={settings.showAsUsed}
+              showProviderIcons={settings.switcherShowsIcons}
+              variant={panelStyle}
+              expanded={gridExpanded}
+              onExpandedChange={setGridExpanded}
+              onSelect={handleGridClick}
+              onReorder={handleReorder}
+              onGestureStart={handleGestureStart}
+              onGestureEnd={handleGestureEnd}
+            />
+            <div className="provider-grid__divider" />
+            {selectedProviderId === null && (
+              <OverviewSpendSummary
+                providerIds={sorted.map((provider) => provider.providerId)}
+                period={settings.costReportingPeriod}
+                costTrackingEnabled={settings.costUsageEnabled ?? true}
+                t={t}
+              />
+            )}
+            <div className="menu-stack">
+              {cardEntries.map((entry, idx) => (
+                <Fragment key={entry.key}>
+                  {idx > 0 && <div className="menu-stack__sep" />}
+                  {renderProviderCard(entry.provider, entry)}
+                </Fragment>
+              ))}
+            </div>
+          </>
         )}
-        <div className="menu-stack">
-          {cardEntries.map((entry, idx) => (
-            <Fragment key={entry.key}>
-              {idx > 0 && <div className="menu-stack__sep" />}
-              {renderProviderCard(entry.provider, entry)}
-            </Fragment>
-          ))}
-        </div>
       </MenuSurface>
       {resizeHandles}
     </div>
@@ -394,6 +412,8 @@ function OverviewSpendSummary({
   );
   if (aggregate.total == null && aggregate.considered === 0) return null;
   const partial = aggregate.included < aggregate.considered;
+  // A row whose period tokens are a lower bound (partial scan) floors the total too.
+  const floor = rows.some((row) => row.periodCost != null && row.periodTokensLowerBound === true);
 
   const { heading, detail } = splitSpendTitle(
     t("OverviewSpendPeriodTitle"),
@@ -402,7 +422,7 @@ function OverviewSpendSummary({
   const total =
     aggregate.total == null
       ? "—"
-      : `${partial ? "~" : ""}${new Intl.NumberFormat(undefined, { style: "currency", currency: target === "AUTO" ? "USD" : target, maximumFractionDigits: 2 }).format(aggregate.total)}`;
+      : `${floor ? "≥" : partial ? "~" : ""}${new Intl.NumberFormat(undefined, { style: "currency", currency: target === "AUTO" ? "USD" : target, maximumFractionDigits: 2 }).format(aggregate.total)}`;
 
   // Upstream `OverviewSpendSummaryView`: headline, the title2 total, then captions.
   return (

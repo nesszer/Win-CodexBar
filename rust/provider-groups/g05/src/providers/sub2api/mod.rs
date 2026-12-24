@@ -9,8 +9,8 @@ use reqwest::{Client, Url};
 use serde::Deserialize;
 
 use crate::core::{
-    CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId,
-    RateWindow, SourceMode, UsageSnapshot,
+    CostSnapshot, FetchContext, IconLane, NamedRateWindow, Provider, ProviderError,
+    ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
 pub use crate::provider_config::sub2api_endpoint::validated_sub2api_base_url;
 
@@ -428,6 +428,12 @@ fn snapshot_from_parsed(parsed: ParsedUsage) -> ProviderFetchResult {
             snap
         }
         Kind::KeyQuota => {
+            // Rate-limit-only payload: promote the 5h window (else the first) to primary.
+            let promoted = if parsed.quota.is_none() {
+                promoted_rate_limit_index(&parsed.rate_limits)
+            } else {
+                None
+            };
             let mut snap = if let Some(quota) = &parsed.quota {
                 UsageSnapshot::new(RateWindow::with_details(
                     used_percent(quota.used, quota.limit),
@@ -435,18 +441,15 @@ fn snapshot_from_parsed(parsed: ParsedUsage) -> ProviderFetchResult {
                     None,
                     Some(amount_description(quota.used, quota.limit, &quota.unit)),
                 ))
-            } else if let Some(first) = parsed.rate_limits.first() {
-                // Rate-limit-only payload: promote the first window to primary.
-                UsageSnapshot::new(rate_limit_window(first, &parsed.unit))
+            } else if let Some(index) = promoted {
+                UsageSnapshot::new(rate_limit_window(&parsed.rate_limits[index], &parsed.unit))
             } else {
                 UsageSnapshot::new(RateWindow::informational("Key quota"))
             };
-            let skip_first_rate_limit = parsed.quota.is_none() && !parsed.rate_limits.is_empty();
-            for rate_limit in parsed
-                .rate_limits
-                .iter()
-                .skip(usize::from(skip_first_rate_limit))
-            {
+            for (index, rate_limit) in parsed.rate_limits.iter().enumerate() {
+                if Some(index) == promoted {
+                    continue;
+                }
                 snap = with_rate_limit_extra(snap, rate_limit, &parsed.unit);
             }
             snap
@@ -552,16 +555,39 @@ fn rate_limit_window(rate_limit: &ParsedRateLimit, unit: &str) -> RateWindow {
     )
 }
 
+/// Index of the rate limit promoted to primary when a key has no quota: the
+/// `5h` window (case-insensitive), else the first one.
+fn promoted_rate_limit_index(rate_limits: &[ParsedRateLimit]) -> Option<usize> {
+    rate_limits
+        .iter()
+        .position(|rate_limit| rate_limit.window.eq_ignore_ascii_case("5h"))
+        .or_else(|| (!rate_limits.is_empty()).then_some(0))
+}
+
 fn with_rate_limit_extra(
-    snapshot: UsageSnapshot,
+    mut snapshot: UsageSnapshot,
     rate_limit: &ParsedRateLimit,
     unit: &str,
 ) -> UsageSnapshot {
-    snapshot.with_extra_rate_window(
+    // Tray icon lanes: the 5h window fills the upper meter, the 7d window the lower one.
+    let icon_lane = if rate_limit.window.eq_ignore_ascii_case("5h") {
+        Some(IconLane::Primary)
+    } else if rate_limit.window.eq_ignore_ascii_case("7d") {
+        Some(IconLane::Secondary)
+    } else {
+        None
+    };
+    let extra = NamedRateWindow::new(
         rate_limit.window.clone(),
         rate_limit_title(&rate_limit.window),
         rate_limit_window(rate_limit, unit),
-    )
+    );
+    let extra = match icon_lane {
+        Some(lane) => extra.with_icon_fallback(lane),
+        None => extra,
+    };
+    snapshot.extra_rate_windows.push(extra);
+    snapshot
 }
 
 fn classify_usage_kind(parsed: &ParsedUsage) -> Kind {

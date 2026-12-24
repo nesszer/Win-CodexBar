@@ -63,7 +63,9 @@ pub struct CursorApi {
 impl CursorApi {
     pub fn new() -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: crate::core::apply_app_proxy(reqwest::Client::builder())
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
             base_url: BASE_URL.to_string(),
         }
     }

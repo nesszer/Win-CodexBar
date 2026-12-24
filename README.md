@@ -128,6 +128,9 @@ For Claude, browser cookies (the `sessionKey`) are preferred, because they match
 | Xiaomi MiMo | Cookies | Balance, Token Plan |
 | Doubao | API Key | Request Limits |
 | Command Code | Cookies | Monthly Credits, Purchased Credits |
+| Sakana AI | API Key / Cookies | 5-hour, Weekly, Pay-as-you-go balance |
+| Meshy | API Key | API credit balance |
+| Higgsfield | Higgsfield CLI session | Plan credit balance and plan |
 | Aerostack | API Key (Account JWT) | Monthly AI tokens used/allowance |
 | Cosmic AI | API Key | Input tokens used/allowance, Output tokens used/allowance |
 | StepFun | Oasis Token | 5h, Weekly, Token refresh |

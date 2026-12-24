@@ -625,6 +625,74 @@ describe("FloatBar", () => {
     expect(container.textContent).not.toContain("$12.50");
   });
 
+  it("prefixes a lower-bound cost with ≥ in the pill", async () => {
+    tauriMocks.getCachedProviders.mockResolvedValue([snapshot("codex", "Codex", 75)]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(
+      settings({ floatBarShowCost: true, costReportingPeriod: "month-to-date" }),
+    );
+    tauriMocks.getProviderLocalUsageSummary.mockResolvedValue({
+      todayCost: 1.25,
+      thirtyDayCost: 12.5,
+      thirtyDayTokens: 1000,
+      periodCost: 4.75,
+      periodTokens: 300,
+      reportingPeriod: "month-to-date",
+      latestTokens: 200,
+      topModel: "gpt-5",
+      estimateNote: "Estimated from local logs",
+      tokenCostUpdatedAtMs: 1234,
+      tokensAreLowerBound: true,
+    });
+
+    const { container } = renderFloatBar(
+      bootstrap({ floatBarShowCost: true, costReportingPeriod: "month-to-date" }),
+    );
+
+    await waitFor(() => {
+      const items = Array.from(container.querySelectorAll(".floatbar__cost-item")).map(
+        (item) => item.textContent,
+      );
+      expect(items).toEqual(["Today≥$1.25", "MTD≥$4.75"]);
+    });
+    expect(container.querySelector(".floatbar__cost-pill")?.getAttribute("title")).toContain(
+      "≥$1.25",
+    );
+  });
+
+  it("marks only the period cost when only the period has unpriced requests", async () => {
+    tauriMocks.getCachedProviders.mockResolvedValue([snapshot("codex", "Codex", 75)]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(
+      settings({ floatBarShowCost: true, costReportingPeriod: "month-to-date" }),
+    );
+    tauriMocks.getProviderLocalUsageSummary.mockResolvedValue({
+      todayCost: 1.25,
+      thirtyDayCost: 12.5,
+      thirtyDayTokens: 1000,
+      periodCost: 4.75,
+      periodTokens: 300,
+      reportingPeriod: "month-to-date",
+      latestTokens: 200,
+      topModel: "gpt-5",
+      estimateNote: "Estimated from local logs",
+      tokenCostUpdatedAtMs: 1234,
+      periodUnpricedRequestCount: 1,
+    });
+
+    const { container } = renderFloatBar(
+      bootstrap({ floatBarShowCost: true, costReportingPeriod: "month-to-date" }),
+    );
+
+    await waitFor(() => {
+      const items = Array.from(container.querySelectorAll(".floatbar__cost-item")).map(
+        (item) => item.textContent,
+      );
+      expect(items).toEqual(["Today$1.25", "MTD≥$4.75"]);
+    });
+    const title = container.querySelector(".floatbar__cost-pill")?.getAttribute("title");
+    expect(title).toContain("Today $1.25");
+    expect(title).toContain("MTD ≥$4.75");
+  });
+
   it("does not scan local costs by default", async () => {
     tauriMocks.getCachedProviders.mockResolvedValue([
       snapshot("codex", "Codex", 75),

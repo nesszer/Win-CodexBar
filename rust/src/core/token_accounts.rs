@@ -165,7 +165,7 @@ impl TokenAccountSupport {
             ),
             ProviderId::MiMo => Some(Self::cookie(
                 "Store multiple Xiaomi MiMo Cookie headers.",
-                "Cookie: api-platform_serviceToken=...; userId=...",
+                "Cookie: mimo-mi-st_serviceToken=...; userId=...",
             )),
             ProviderId::CommandCode => Some(
                 Self::cookie(
@@ -395,7 +395,9 @@ impl TokenAccountSupport {
             | ProviderId::TrustedRouter
             | ProviderId::Tripo
             | ProviderId::OpenDesign
-            | ProviderId::GoogleDeveloper => None,
+            | ProviderId::GoogleDeveloper
+            | ProviderId::Meshy
+            | ProviderId::Higgsfield => None,
         }
     }
 
@@ -893,6 +895,7 @@ impl TokenAccountOverride {
     pub fn effective_source_mode(&self, requested: SourceMode) -> Option<SourceMode> {
         match (self.provider, self.kind, requested) {
             (ProviderId::Kimi, _, _) => Some(SourceMode::Web),
+            (ProviderId::MiniMax, _, _) => Some(SourceMode::Web),
             (ProviderId::Doubao, _, _) => Some(SourceMode::OAuth),
             (ProviderId::OpenCodeGo, TokenAccountKind::Cookie, SourceMode::Auto) => {
                 Some(SourceMode::Web)

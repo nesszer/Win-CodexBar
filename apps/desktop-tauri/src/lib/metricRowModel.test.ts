@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fromFtl } from "../test/localeHarness";
 import type { RateWindowSnapshot, WindowPaceSnapshot } from "../types/bridge";
 import {
+  metricResetShortText,
   metricResetText,
   metricRowPresentation,
   type MetricRowInput,
@@ -95,9 +96,59 @@ describe("metricResetText", () => {
   it.each([
     [new Date(2026, 9, 10, 18, 5), "Resets 6:05 PM"],
     [new Date(2026, 9, 11, 9, 24), "Resets tomorrow, 9:24 AM"],
-    [new Date(2026, 9, 14, 9, 24), "Resets Oct 14, 9:24 AM"],
-  ])("formats the absolute reset %s as today, tomorrow or a date", (date, expected) => {
+    [new Date(2026, 9, 14, 9, 24), "Resets Wed 9:24 AM"],
+    [new Date(2026, 9, 17, 9, 24), "Resets Oct 17, 9:24 AM"],
+  ])("formats the absolute reset %s as today, tomorrow, a weekday or a date", (date, expected) => {
     expect(resetIn(date.getTime() - NOW, false)).toBe(expected);
+  });
+
+  it("uses a localized weekday only two through six calendar days ahead", () => {
+    const fixedNow = 1_797_465_600_000;
+    const now = new Date(fixedNow);
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const twoDays = new Date(
+      startOfToday.getFullYear(),
+      startOfToday.getMonth(),
+      startOfToday.getDate() + 2,
+      9,
+      24,
+    );
+    const nextWeek = new Date(
+      startOfToday.getFullYear(),
+      startOfToday.getMonth(),
+      startOfToday.getDate() + 7,
+    );
+    const yesterday = new Date(
+      startOfToday.getFullYear(),
+      startOfToday.getMonth(),
+      startOfToday.getDate() - 1,
+      9,
+      24,
+    );
+    const lastWeekMinute = new Date(nextWeek.getTime() - 1000);
+    const expectedWeekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(twoDays);
+    const expectedTime = new Intl.DateTimeFormat("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    })
+      .format(twoDays)
+      .replace(/\u202f/g, " ");
+    const format = (date: Date) =>
+      metricResetText(
+        rateWindow({ resetsAt: date.toISOString() }),
+        false,
+        fixedNow,
+        en,
+      )?.replace(/\u202f/g, " ");
+
+    expect(format(twoDays)).toBe(`Resets ${expectedWeekday} ${expectedTime}`);
+    expect(format(lastWeekMinute)).toBe(
+      `Resets ${new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(lastWeekMinute)} ${new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" })
+        .format(lastWeekMinute)
+        .replace(/\u202f/g, " ")}`,
+    );
+    expect(format(yesterday)).toMatch(/^Resets [A-Z][a-z]{2} \d{1,2}, /);
+    expect(format(nextWeek)).toMatch(/^Resets [A-Z][a-z]{2} \d{1,2}, /);
   });
 
   it("falls back to the provider reset description without a timestamp", () => {
@@ -113,6 +164,29 @@ describe("metricResetText", () => {
       ),
     ).toBeNull();
     expect(metricResetText(rateWindow({ resetsAt: "not a date" }), true, NOW, en)).toBeNull();
+  });
+
+  it("shows the countdown and local clock together when combined is on", () => {
+    const snap = rateWindow({ resetsAt: new Date(NOW + 2 * HOUR).toISOString() });
+    expect(metricResetText(snap, true, NOW, en, true)?.replace(/\u202f/g, " ")).toBe(
+      "Resets in 2h (5:40 PM)",
+    );
+    expect(metricResetText(snap, false, NOW, en, true)?.replace(/\u202f/g, " ")).toBe(
+      "Resets in 2h (5:40 PM)",
+    );
+  });
+
+  it("shows only Resets now once the combined reset has passed", () => {
+    const snap = rateWindow({ resetsAt: new Date(NOW - MINUTE).toISOString() });
+    expect(metricResetText(snap, true, NOW, en, true)).toBe("Resets now");
+    expect(metricResetText(snap, false, NOW, en, true)).toBe("Resets now");
+  });
+
+  it("keeps the provided description without resetsAt when combined is on", () => {
+    expect(
+      metricResetText(rateWindow({ resetDescription: "resets in 3h" }), true, NOW, en, true),
+    ).toBe("Resets in 3h");
+    expect(metricResetText(rateWindow({ resetsAt: null }), true, NOW, en, true)).toBeNull();
   });
 
   // Upstream `syntheticRegenDetail`: "Regenerates %@" around the unlocalized
@@ -148,6 +222,29 @@ describe("metricResetText", () => {
       resetRegenerates: true,
     });
     expect(metricResetText(snap, true, NOW, fromFtl(file))?.replace(/\u202f/g, " ")).toBe(expected);
+  });
+});
+
+describe("metricResetShortText", () => {
+  const HOUR = 3_600_000;
+  const short = (offset: number, relative: boolean, file = "en-US.ftl") =>
+    metricResetShortText(NOW + offset, relative, NOW, fromFtl(file)).replace(/\u202f/g, " ");
+
+  it("shows a bare countdown", () => {
+    expect(short(14 * HOUR, true)).toBe("14h");
+    expect(short(125 * HOUR, true)).toBe("5d 5h");
+  });
+
+  it("shows the weekday and time within a week, then the date", () => {
+    const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+    expect(short(100 * HOUR, false)).toMatch(
+      new RegExp(`^${weekday.format(NOW + 100 * HOUR)},? \\d{1,2}:\\d{2} [AP]M$`),
+    );
+    expect(short(7 * 24 * HOUR, false)).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/);
+  });
+
+  it("follows the app language", () => {
+    expect(short(100 * HOUR, false, "ja-JP.ftl")).not.toMatch(/[A-Za-z]/);
   });
 });
 

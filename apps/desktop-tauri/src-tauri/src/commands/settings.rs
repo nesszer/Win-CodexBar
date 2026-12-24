@@ -58,6 +58,7 @@ pub struct SettingsUpdate {
     pub show_all_token_accounts_in_menu: Option<bool>,
     pub enable_animations: Option<bool>,
     pub reset_time_relative: Option<bool>,
+    pub reset_time_show_both: Option<bool>,
     pub show_reset_when_exhausted: Option<bool>,
     pub menu_bar_display_mode: Option<String>,
     pub overview_layout: Option<String>,
@@ -163,19 +164,6 @@ pub struct SettingsUpdate {
 }
 
 impl SettingsUpdate {
-    fn refreshes_provider_data(&self) -> bool {
-        self.enabled_providers.is_some()
-            || self.claude_allow_reading_claude_code_credentials.is_some()
-            || self.codex_openai_web_extras.is_some()
-            || self.openai_live_usage_enabled.is_some()
-            || self.openai_organization_id.is_some()
-            || self.workbuddy_user_agent.is_some()
-            || self.codex_external_oauth_sources_allowed.is_some()
-            || self.alibaba_token_plan_region.is_some()
-            || self.copilot_seat_credit_entitlement.is_some()
-            || self.weekly_progress_work_days.is_some()
-    }
-
     fn notifies_float_bar(&self) -> bool {
         self.enabled_providers.is_some()
             || self.refresh_interval_secs.is_some()
@@ -191,6 +179,7 @@ impl SettingsUpdate {
             || self.provider_quota_warnings.is_some()
             || self.show_as_used.is_some()
             || self.reset_time_relative.is_some()
+            || self.reset_time_show_both.is_some()
             || self.show_reset_when_exhausted.is_some()
     }
 
@@ -229,6 +218,7 @@ impl SettingsUpdate {
             || self.menu_bar_color_by_provider.is_some()
             || self.show_as_used.is_some()
             || self.reset_time_relative.is_some()
+            || self.reset_time_show_both.is_some()
             || self.menu_bar_display_mode.is_some()
             || self.overview_layout.is_some()
             || self.provider_metrics.is_some()
@@ -403,6 +393,9 @@ impl SettingsUpdate {
         }
         if let Some(v) = self.reset_time_relative {
             settings.reset_time_relative = v;
+        }
+        if let Some(v) = self.reset_time_show_both {
+            settings.reset_time_show_both = v;
         }
         if let Some(v) = self.show_reset_when_exhausted {
             settings.show_reset_when_exhausted = v;
@@ -897,8 +890,8 @@ pub async fn update_settings(
 
     let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
+    let before = settings.clone();
     let notify_float_bar = patch.notifies_float_bar();
-    let refresh_provider_data = patch.refreshes_provider_data();
     let clear_local_usage_cache = patch.codex_custom_sessions_dirs.is_some()
         || patch.codex_opencode_local_history_enabled.is_some()
         || patch.antigravity_additional_profile_homes.is_some()
@@ -915,8 +908,8 @@ pub async fn update_settings(
     let previous_promoted = settings.promote_tray_icon;
     let previous_language = settings.ui_language;
     let previous_limit_reset = settings.limit_reset_notifications_enabled;
-    let status_targets_changed =
-        patch.status_checks_enabled.is_some() || patch.enabled_providers.is_some();
+    let status_checks_sent = patch.status_checks_enabled.is_some();
+    let status_targets_changed = status_checks_sent || patch.enabled_providers.is_some();
 
     let float_bar_patch = patch.apply_to(&mut settings)?;
 
@@ -927,6 +920,9 @@ pub async fn update_settings(
         .map_err(|e| e.to_string())?;
     drop(write_guard);
     drop(shortcut_guard);
+    let inputs_changed = super::provider_refresh::clear_changed_inputs(&app, &before, &settings);
+    let force_provider_refresh =
+        codexbar::providers::provider_data_settings_differ(&before, &settings);
     if settings.ui_language != previous_language {
         let _ = app.emit(events::LOCALE_CHANGED, language_label(settings.ui_language));
     }
@@ -946,19 +942,18 @@ pub async fn update_settings(
         crate::commands::clear_provider_local_usage_cache();
     }
     if share_usage_with_cli_changed {
-        crate::commands::cli_usage_cache::publish(
-            &app.state::<Mutex<AppState>>(),
-            settings.share_usage_with_cli,
-        );
+        crate::commands::cli_usage_cache::publish(&app.state::<Mutex<AppState>>());
     }
 
     if overview_all_accounts_turned_on {
         crate::commands::spawn_background_pool_read(&app, &settings, true);
     }
 
-    if refresh_provider_data {
+    if force_provider_refresh {
         // Invalidate any in-flight publish work and drop disabled providers from
-        // the live cache before a follow-up refresh starts.
+        // the live cache before a follow-up refresh starts. A background follow-up
+        // needs no second invalidation: `clear_changed_inputs` already did it, and
+        // a batch started since then would lose its `refresh-complete`.
         let enabled_ids = settings.get_enabled_provider_ids();
         let state = app.state::<Mutex<AppState>>();
         let _ =
@@ -973,7 +968,11 @@ pub async fn update_settings(
         crate::tray_bridge::rebuild_tray_menu(&app);
     }
     if status_targets_changed {
-        crate::status_poller::settings_changed(&app, &settings, !refresh_provider_data);
+        crate::status_poller::settings_changed(
+            &app,
+            &settings,
+            status_checks_sent && !force_provider_refresh,
+        );
     }
     if refresh_tray_presentation {
         crate::tray_bridge::refresh_tray_presentation(&app);
@@ -997,11 +996,13 @@ pub async fn update_settings(
     // settings live — e.g. the Display tab's window-scale slider takes effect
     // immediately instead of only after the PopOut is reopened.
     events::emit_settings_changed(&app);
-    if refresh_provider_data {
+    if force_provider_refresh {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let _ = crate::commands::do_refresh_providers(&app).await;
         });
+    } else if inputs_changed {
+        super::provider_refresh::start_provider_refresh(&app);
     }
 
     Ok(SettingsSnapshot::from(settings))

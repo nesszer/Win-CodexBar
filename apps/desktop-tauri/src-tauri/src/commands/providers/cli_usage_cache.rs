@@ -7,9 +7,14 @@ use std::path::Path;
 
 use codexbar::cli_usage_cache::{self, Entry};
 use codexbar::core::{ProviderId, UsageSnapshot};
+use codexbar::settings::Settings;
 
 use crate::commands::ProviderUsageSnapshot;
 use crate::state::AppState;
+
+/// Serializes cache publishes from reading state through writing the file, so
+/// an older publisher cannot overwrite a newer file or recreate a withdrawn one.
+static PUBLISH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Record the outcome of one provider refresh. Only a fresh fetch under the
 /// default account (no active token account or managed account) matches what
@@ -76,9 +81,16 @@ pub(super) fn publish_to(path: &Path, entries: Option<Vec<Entry>>) {
     }
 }
 
-/// Publish the current state to the default cache path. Proof-harness runs
-/// carry synthetic data and never touch the real config directory.
-pub(crate) fn publish(state: &std::sync::Mutex<AppState>, share_usage_with_cli: bool) {
+/// Publish under the publish lock, reading the sharing choice inside it.
+fn publish_locked(
+    path: &Path,
+    read_share_choice: impl FnOnce() -> bool,
+    state: &std::sync::Mutex<AppState>,
+) {
+    let _publish = PUBLISH_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let share_usage_with_cli = read_share_choice();
     let entries = {
         let Ok(guard) = state.lock() else {
             return;
@@ -92,9 +104,16 @@ pub(crate) fn publish(state: &std::sync::Mutex<AppState>, share_usage_with_cli: 
             &guard.provider_cache,
         )
     };
-    if let Some(path) = cli_usage_cache::default_path() {
-        publish_to(&path, entries);
-    }
+    publish_to(path, entries);
+}
+
+/// Publish the current state to the default cache path. Proof-harness runs
+/// carry synthetic data and never touch the real config directory.
+pub(crate) fn publish(state: &std::sync::Mutex<AppState>) {
+    let Some(path) = cli_usage_cache::default_path() else {
+        return;
+    };
+    publish_locked(&path, || Settings::load().share_usage_with_cli, state);
 }
 
 #[cfg(test)]
@@ -180,6 +199,131 @@ mod tests {
             .map(|entry| entry.provider.as_str())
             .collect();
         assert_eq!(providers, ["codex"]);
+    }
+
+    fn test_cache_path(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir()
+            .join(format!(
+                "codexbar-cli-usage-cache-{}-{}-{tag}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ))
+            .join("CodexBar")
+            .join("cli-usage-cache.json")
+    }
+
+    fn state_for(id: ProviderId) -> std::sync::Mutex<AppState> {
+        let mut state = AppState::new();
+        let mut entries = HashMap::new();
+        record_refresh(&mut entries, id, Some(&usage()), false, false);
+        state.cli_usage_entries = entries;
+        state.provider_cache.push(ok_snapshot(id));
+        std::sync::Mutex::new(state)
+    }
+
+    #[test]
+    fn two_publishers_cannot_interleave_so_the_later_reader_wins() {
+        let path = test_cache_path("interleave");
+        let old_state = state_for(ProviderId::Codex);
+        let new_state = state_for(ProviderId::Claude);
+        let (first_in_choice_tx, first_in_choice_rx) = std::sync::mpsc::channel();
+        let (release_first_tx, release_first_rx) = std::sync::mpsc::channel::<()>();
+        let (second_started_tx, second_started_rx) = std::sync::mpsc::channel();
+        let second_in_choice = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let first_path = path.clone();
+        let first = std::thread::spawn(move || {
+            publish_locked(
+                &first_path,
+                || {
+                    first_in_choice_tx.send(()).unwrap();
+                    release_first_rx.recv().unwrap();
+                    true
+                },
+                &old_state,
+            );
+        });
+        first_in_choice_rx.recv().unwrap();
+
+        let second_path = path.clone();
+        let second_in_choice_clone = second_in_choice.clone();
+        let second = std::thread::spawn(move || {
+            second_started_tx.send(()).unwrap();
+            publish_locked(
+                &second_path,
+                || {
+                    second_in_choice_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+                    true
+                },
+                &new_state,
+            );
+        });
+        second_started_rx.recv().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        release_first_tx.send(()).unwrap();
+        first.join().unwrap();
+        second.join().unwrap();
+
+        assert!(second_in_choice.load(std::sync::atomic::Ordering::SeqCst));
+        let loaded = CliUsageCache::load(&path).unwrap();
+        let providers: Vec<&str> = loaded
+            .entries
+            .iter()
+            .map(|entry| entry.provider.as_str())
+            .collect();
+        assert_eq!(providers, ["claude"]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_publisher_that_waits_while_sharing_is_off_removes_the_file() {
+        let path = test_cache_path("withdraw");
+        let state = std::sync::Arc::new(state_for(ProviderId::Codex));
+        let first_state = state.clone();
+        let (first_in_choice_tx, first_in_choice_rx) = std::sync::mpsc::channel();
+        let (release_first_tx, release_first_rx) = std::sync::mpsc::channel::<()>();
+        let (second_started_tx, second_started_rx) = std::sync::mpsc::channel();
+        let second_choice_ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let first_path = path.clone();
+        let first = std::thread::spawn(move || {
+            publish_locked(
+                &first_path,
+                || {
+                    first_in_choice_tx.send(()).unwrap();
+                    release_first_rx.recv().unwrap();
+                    true
+                },
+                &first_state,
+            );
+        });
+        first_in_choice_rx.recv().unwrap();
+
+        let second_path = path.clone();
+        let second_choice_clone = second_choice_ran.clone();
+        let second = std::thread::spawn(move || {
+            second_started_tx.send(()).unwrap();
+            publish_locked(
+                &second_path,
+                || {
+                    second_choice_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+                    false
+                },
+                &state,
+            );
+        });
+        second_started_rx.recv().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        release_first_tx.send(()).unwrap();
+        first.join().unwrap();
+        second.join().unwrap();
+
+        assert!(second_choice_ran.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }
 
     #[test]

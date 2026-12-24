@@ -24,6 +24,7 @@ function chartData(overrides: Partial<ProviderChartData>): ProviderChartData {
     localUsage: null,
     tokensHistory: [{ date: "2026-08-16", tokens: 9000 }],
     tokensIncomplete: false,
+    costIncomplete: false,
     quotaWindowHistory: null,
     ...overrides,
   };
@@ -74,6 +75,47 @@ describe("ChartsSection tokens mode (upstream 0.50.0 #2930)", () => {
     await waitFor(() => {
       expect(screen.getByText("DetailChartRefreshing")).toBeTruthy();
     });
+  });
+
+  it("says the Cost chart is partial and counts unpriced requests, bar or no bar", async () => {
+    mockChart.mockResolvedValue(
+      chartData({
+        providerId: "grok",
+        costHistory: [
+          { date: "2026-08-15", value: null, unpricedRequestCount: 3 },
+          { date: "2026-08-16", value: 1.5, unpricedRequestCount: 2 },
+        ],
+      }),
+    );
+    const { container } = render(
+      <ChartsSection providerId="grok" accountEmail={null} t={(key) => key} />,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText("PanelPartialEstimate \u00b7 UsageSpendUnpricedCount 5"),
+      ).toBeTruthy();
+    });
+    const titles = [...container.querySelectorAll("rect > title")].map((n) => n.textContent);
+    expect(titles).toEqual([
+      "2026-08-15 \u00b7 UsageSpendUnpricedCount 3",
+      "2026-08-16: $1.50 \u00b7 UsageSpendUnpricedCount 2",
+    ]);
+  });
+
+  it.each([
+    [{ costIncomplete: true }, 1],
+    [{ costIncomplete: false }, 0],
+    // Codex raises the token flag for idle days too, so it must not count here.
+    [{ tokensIncomplete: true }, 0],
+  ])("marks the Cost chart partial only for an incomplete cost scan: %o", async (flags, notes) => {
+    mockChart.mockResolvedValue(
+      chartData({ providerId: "grok", ...flags }),
+    );
+    render(<ChartsSection providerId="grok" accountEmail={null} t={(key) => key} />);
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { selected: true }).textContent).toBe("DetailChartCost");
+    });
+    expect(screen.queryAllByText("PanelPartialEstimate")).toHaveLength(notes);
   });
 
   it("hides the Tokens tab when no day carries token data", async () => {

@@ -390,8 +390,8 @@ function DashboardBody({
           <h4 className="usage-spend__currency-code">{entry.currency}</h4>
           <p className="settings-section__caption">{t("UsageSpendLocalHistory")}</p>
           <dl className="usage-spend__strip">
-            <Stat label={t("UsageSpendEstimatedSpend")} value={formatUsd(entry.cost, entry.currency)} large />
-            <Stat label={t("UsageSpendTrackedTokens")} value={formatCompactTokens(entry.tokens)} large />
+            <Stat label={t("UsageSpendEstimatedSpend")} value={`${entry.cost != null && entry.costIsLowerBound ? "≥" : ""}${formatUsd(entry.cost, entry.currency)}`} large />
+            <Stat label={t("UsageSpendTrackedTokens")} value={`${entry.tokensAreLowerBound ? "≥" : ""}${formatCompactTokens(entry.tokens)}`} large />
             <Stat label={t("UsageSpendSources")} value={entry.sources.toLocaleString()} large />
           </dl>
         </div>
@@ -486,10 +486,11 @@ function TokenMix({ contract, t }: { contract: SpendContract; t: Translate }) {
     ["UsageSpendTokenReasoning", mix.reasoningTokens],
   ];
   if (cells.every(([, value]) => value == null)) return null;
+  const floor = contract.historyCoverageEstablished ? "" : "≥";
   return (
     <dl className="usage-spend__mix" aria-label={t("UsageSpendTokenMix")}>
       {cells.map(([key, value]) => (
-        <Stat key={key} label={t(key)} value={formatCompactTokens(value)} />
+        <Stat key={key} label={t(key)} value={`${value == null ? "" : floor}${formatCompactTokens(value)}`} />
       ))}
     </dl>
   );

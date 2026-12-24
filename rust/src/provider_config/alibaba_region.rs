@@ -123,12 +123,7 @@ impl AlibabaRegion {
     /// Browser cookie domains to try, in priority order, for auto-import.
     pub fn cookie_domains(self) -> &'static [&'static str] {
         match self {
-            Self::ChinaMainland => &[
-                "bailian.console.alibabacloud.com",
-                "bailian.console.aliyun.com",
-                "alibabacloud.com",
-                "aliyun.com",
-            ],
+            Self::ChinaMainland => &["bailian.console.aliyun.com", "aliyun.com"],
             _ => &["modelstudio.console.alibabacloud.com", "alibabacloud.com"],
         }
     }
@@ -142,8 +137,8 @@ impl AlibabaRegion {
     pub fn request_profile(self) -> AlibabaRequestProfile {
         match self {
             Self::ChinaMainland => AlibabaRequestProfile {
-                gateway: "https://bailian.console.alibabacloud.com",
-                console_domain: "bailian.console.alibabacloud.com",
+                gateway: "https://bailian.console.aliyun.com",
+                console_domain: "bailian.console.aliyun.com",
                 ..INTL_PROFILE
             },
             _ => INTL_PROFILE,
@@ -207,12 +202,9 @@ mod tests {
     fn china_routes_to_its_own_gateway_and_cookies() {
         let cn = AlibabaRegion::ChinaMainland;
         assert!(cn.is_china());
-        assert_eq!(cn.gateway(), "https://bailian.console.alibabacloud.com");
+        assert_eq!(cn.gateway(), "https://bailian.console.aliyun.com");
         assert_ne!(cn.gateway(), AlibabaRegion::Singapore.gateway());
-        assert_eq!(
-            cn.primary_cookie_domain(),
-            "bailian.console.alibabacloud.com"
-        );
+        assert_eq!(cn.primary_cookie_domain(), "bailian.console.aliyun.com");
         assert_ne!(
             cn.primary_cookie_domain(),
             AlibabaRegion::Singapore.primary_cookie_domain()
@@ -241,12 +233,12 @@ mod tests {
 
     #[test]
     fn china_cookie_domains_include_legacy_aliyun() {
+        // Upstream 0.88.1 (#5513) moved China to the aliyun.com family only; the
+        // old alibabacloud.com China hosts are dropped, which contradicts the
+        // previous expectation.
         let domains = AlibabaRegion::ChinaMainland.cookie_domains();
-        assert!(
-            domains.contains(&"bailian.console.aliyun.com"),
-            "legacy aliyun.com fallback must remain for upgrading users; got {domains:?}",
-        );
-        assert!(domains.contains(&"bailian.console.alibabacloud.com"));
+        assert_eq!(domains, ["bailian.console.aliyun.com", "aliyun.com"]);
+        assert!(!domains.contains(&"bailian.console.alibabacloud.com"));
     }
 
     #[test]
@@ -272,7 +264,7 @@ mod tests {
         );
         let cn_url = format!("{}?tab=plan", AlibabaRegion::ChinaMainland.dashboard_url());
         assert_eq!(
-            cn_url, "https://bailian.console.alibabacloud.com?tab=plan",
+            cn_url, "https://bailian.console.aliyun.com?tab=plan",
             "CN dashboard URL must NOT contain a region-code path segment",
         );
     }

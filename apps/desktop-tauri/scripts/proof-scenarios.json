@@ -201,6 +201,38 @@
       ]
     },
     {
+      "name": "tray-overview-minimal",
+      "query": "window=main&fixture=overview-minimal&theme=light",
+      "size": [310, 1032],
+      "steps": [
+        { "expectOrder": { "selector": ".minimal-overview__name", "texts": ["Claude", "Gemini", "Codex", "Cursor"] } },
+        { "expectOrder": { "selector": ".minimal-overview__value", "texts": ["80%", "52%", "85%", "—"] } },
+        { "expectOrder": { "selector": ".minimal-overview__reset", "texts": ["14h", "1d 12h", "5d 2h", "—"] } },
+        { "expectOrder": { "selector": ".menu-surface__footer-row > span:first-child", "texts": ["Settings...", "Quit"] } },
+        { "expectNoOverflow": ".minimal-overview__name" },
+        { "screenshot": "tray-overview-minimal", "clip": "panel" },
+        { "click": { "selector": ".minimal-overview__row", "label": "Claude, 80% left, Resets in 14h" } },
+        { "expectSelector": ".menu-card .card-header__name" },
+        { "wait": 500 },
+        { "screenshot": "tray-overview-minimal-card", "clip": "panel" },
+        { "click": { "selector": ".provider-grid__item", "label": "All providers" } },
+        { "expectSelector": ".minimal-overview" }
+      ]
+    },
+    {
+      "name": "tray-overview-minimal-clock-dark",
+      "query": "window=main&fixture=overview-minimal-clock&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectOrder": { "selector": ".minimal-overview__name", "texts": ["Claude", "Gemini", "Codex", "Cursor"] } },
+        { "expectSelector": ".minimal-overview__dot[data-reset=\"within24h\"]" },
+        { "expectSelector": ".minimal-overview__dot[data-reset=\"within48h\"]" },
+        { "expectSelector": ".minimal-overview__dot[data-reset=\"later\"]" },
+        { "expectSelector": ".minimal-overview__dot[data-reset=\"unknown\"]" },
+        { "screenshot": "tray-overview-minimal-clock-dark", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-claude-reset-credits-hidden",
       "query": "window=main&fixture=claude-reset-credits-hidden",
       "size": [310, 1032],

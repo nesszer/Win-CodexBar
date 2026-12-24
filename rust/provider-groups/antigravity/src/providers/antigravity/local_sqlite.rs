@@ -383,9 +383,35 @@ const RELATIVE_ROOTS: [&str; 4] = [
     "antigravity-acp/conversations",
 ];
 
+const ORCA_SESSIONS_DIR: &str = "agy-sessions";
+
+/// An Orca session conversations root: `<...>/agy-sessions/<session>/conversations`.
+fn is_orca_conversations_root(root: &Path) -> bool {
+    root.file_name().and_then(|value| value.to_str()) == Some("conversations")
+        && root
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .and_then(|value| value.to_str())
+            == Some(ORCA_SESSIONS_DIR)
+}
+
+/// Keeps each Orca session's label distinct, so a same-named database in two
+/// sessions is not deduplicated into one conversation.
+fn orca_root_label(root: &Path) -> Option<String> {
+    if !is_orca_conversations_root(root) {
+        return None;
+    }
+    let session = root.parent()?.file_name()?.to_str()?;
+    Some(format!("{ORCA_SESSIONS_DIR}/{session}/conversations"))
+}
+
 /// Matches a root on its trailing components, so the label is the same for
 /// every home. Unrecognized roots fall back to their own path.
 fn relative_root_label(root: &Path) -> String {
+    if let Some(label) = orca_root_label(root) {
+        return label;
+    }
     RELATIVE_ROOTS
         .iter()
         .find(|relative| root.ends_with(relative))
@@ -398,95 +424,238 @@ fn relative_root_label(root: &Path) -> String {
 fn discover_databases(roots: &[PathBuf], budget: &mut Budget) -> (Vec<DiscoveredDatabase>, bool) {
     let mut paths = Vec::new();
     let mut complete = true;
+    let mut seen_roots = HashSet::new();
 
     for root in roots {
         if !budget.check() {
             budget.exhausted = true;
             return (paths, false);
         }
-        let root_label = relative_root_label(root);
-        let resolved_root = match fs::canonicalize(root) {
-            Ok(path) => path,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => {
-                complete = false;
-                continue;
+        if root.file_name().and_then(|value| value.to_str()) == Some(ORCA_SESSIONS_DIR) {
+            if !scan_orca_sessions(root, budget, &mut seen_roots, &mut paths, &mut complete) {
+                return (paths, false);
             }
-        };
-        match fs::metadata(&resolved_root) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) | Err(_) => {
-                complete = false;
-                continue;
-            }
+            continue;
         }
-        let entries = match fs::read_dir(&resolved_root) {
-            Ok(entries) => entries,
-            Err(_) => {
-                complete = false;
-                continue;
-            }
+        let is_orca_root = is_orca_conversations_root(root);
+        let directory = if is_orca_root {
+            root.parent()
+                .and_then(|parent| fs::canonicalize(parent).ok())
+                .map_or_else(|| root.clone(), |parent| parent.join("conversations"))
+        } else {
+            root.clone()
         };
-        for entry in entries {
-            if !budget.check() {
-                budget.exhausted = true;
-                return (paths, false);
-            }
-            budget.directory_entries += 1;
-            if budget.directory_entries > MAX_DIRECTORY_ENTRIES {
-                budget.exhausted = true;
-                return (paths, false);
-            }
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => {
-                    complete = false;
-                    continue;
-                }
-            };
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
-                complete = false;
-                continue;
-            };
-            if name.starts_with('.') {
-                continue;
-            }
-            let is_db = path
-                .extension()
-                .and_then(|value| value.to_str())
-                .is_some_and(|value| value.eq_ignore_ascii_case("db"));
-            if !is_db {
-                continue;
-            }
-            let resolved = match fs::canonicalize(&path) {
-                Ok(path) => path,
-                Err(_) => {
-                    complete = false;
-                    continue;
-                }
-            };
-            match fs::metadata(&resolved) {
-                Ok(metadata) if metadata.is_file() => {}
-                Ok(_) | Err(_) => {
-                    complete = false;
-                    continue;
-                }
-            }
-            if paths.len() >= MAX_DATABASES {
-                budget.exhausted = true;
-                return (paths, false);
-            }
-            paths.push(DiscoveredDatabase {
-                path: resolved,
-                root_label: root_label.clone(),
-            });
+        let root_label = relative_root_label(root);
+        if !scan_database_root(
+            &directory,
+            &root_label,
+            is_orca_root,
+            budget,
+            &mut seen_roots,
+            &mut paths,
+            &mut complete,
+        ) {
+            return (paths, false);
         }
     }
     // The same file reached through two roots is one database.
     paths.sort_by(|left, right| left.path.cmp(&right.path));
     paths.dedup_by(|later, kept| later.path == kept.path);
     (paths, complete)
+}
+
+/// Expands an `agy-sessions` directory into its session conversation roots,
+/// skipping hidden and symlinked session folders. Shares the scan budget.
+fn scan_orca_sessions(
+    root: &Path,
+    budget: &mut Budget,
+    seen_roots: &mut HashSet<String>,
+    paths: &mut Vec<DiscoveredDatabase>,
+    complete: &mut bool,
+) -> bool {
+    let directory = match fs::canonicalize(root) {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+        Err(_) => {
+            *complete = false;
+            return true;
+        }
+    };
+    let key = directory.to_string_lossy().into_owned();
+    if !seen_roots.insert(key) {
+        return true;
+    }
+    match fs::metadata(&directory) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) | Err(_) => {
+            *complete = false;
+            return true;
+        }
+    }
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(_) => {
+            *complete = false;
+            return true;
+        }
+    };
+    for entry in entries {
+        if !budget.check() {
+            budget.exhausted = true;
+            return false;
+        }
+        budget.directory_entries += 1;
+        if budget.directory_entries > MAX_DIRECTORY_ENTRIES {
+            budget.exhausted = true;
+            return false;
+        }
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => {
+                *complete = false;
+                continue;
+            }
+        };
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            *complete = false;
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Ok(_) => continue,
+            Err(_) => {
+                *complete = false;
+                continue;
+            }
+        }
+        let session_root = path.join("conversations");
+        let label = format!("{ORCA_SESSIONS_DIR}/{name}/conversations");
+        if !scan_database_root(
+            &session_root,
+            &label,
+            true,
+            budget,
+            seen_roots,
+            paths,
+            complete,
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
+fn scan_database_root(
+    directory: &Path,
+    root_label: &str,
+    is_orca_root: bool,
+    budget: &mut Budget,
+    seen_roots: &mut HashSet<String>,
+    paths: &mut Vec<DiscoveredDatabase>,
+    complete: &mut bool,
+) -> bool {
+    if is_orca_root {
+        // An Orca conversations directory must be a real directory: a link
+        // marks the scan partial instead of following it.
+        match fs::symlink_metadata(directory) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Ok(_) => {
+                *complete = false;
+                return true;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => {
+                *complete = false;
+                return true;
+            }
+        }
+    }
+    let resolved_root = match fs::canonicalize(directory) {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+        Err(_) => {
+            *complete = false;
+            return true;
+        }
+    };
+    let key = resolved_root.to_string_lossy().into_owned();
+    if !seen_roots.insert(key) {
+        return true;
+    }
+    match fs::metadata(&resolved_root) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) | Err(_) => {
+            *complete = false;
+            return true;
+        }
+    }
+    let entries = match fs::read_dir(&resolved_root) {
+        Ok(entries) => entries,
+        Err(_) => {
+            *complete = false;
+            return true;
+        }
+    };
+    for entry in entries {
+        if !budget.check() {
+            budget.exhausted = true;
+            return false;
+        }
+        budget.directory_entries += 1;
+        if budget.directory_entries > MAX_DIRECTORY_ENTRIES {
+            budget.exhausted = true;
+            return false;
+        }
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => {
+                *complete = false;
+                continue;
+            }
+        };
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            *complete = false;
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let is_db = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| value.eq_ignore_ascii_case("db"));
+        if !is_db {
+            continue;
+        }
+        let resolved = match fs::canonicalize(&path) {
+            Ok(path) => path,
+            Err(_) => {
+                *complete = false;
+                continue;
+            }
+        };
+        match fs::metadata(&resolved) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) | Err(_) => {
+                *complete = false;
+                continue;
+            }
+        }
+        if paths.len() >= MAX_DATABASES {
+            budget.exhausted = true;
+            return false;
+        }
+        paths.push(DiscoveredDatabase {
+            path: resolved,
+            root_label: root_label.to_string(),
+        });
+    }
+    true
 }
 
 fn session_key(path: &Path, root_label: &str, identity: SessionIdentity) -> String {

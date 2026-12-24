@@ -8,6 +8,8 @@ use chrono::{DateTime, Datelike, TimeZone, Utc};
 use reqwest::Client;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 mod pricing;
 mod subscription;
@@ -656,6 +658,74 @@ impl Provider for MistralProvider {
     fn menu_bar_primary_label(&self) -> Option<&'static str> {
         Some(INCLUDED_API_LABEL)
     }
+
+    fn detect_version(&self) -> Option<String> {
+        detect_vibe_version()
+    }
+}
+
+/// Search directories for the Vibe CLI: absolute PATH entries, then `~/.local/bin`.
+fn vibe_search_dirs(path_var: Option<&OsStr>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = path_var
+        .map(crate::host::helper_lookup::absolute_path_entries)
+        .unwrap_or_default();
+    if let Some(home) = home {
+        let local_bin = home.join(".local").join("bin");
+        if !dirs.contains(&local_bin) {
+            dirs.push(local_bin);
+        }
+    }
+    dirs
+}
+
+/// First `vibe` binary in the ordered directories.
+fn find_vibe_in_dirs(dirs: &[PathBuf]) -> Option<PathBuf> {
+    let joined = std::env::join_paths(dirs).ok()?;
+    crate::host::helper_lookup::find_helper_in("vibe", Some(joined.as_os_str()))
+}
+
+/// Accept only `vibe <major>.<minor>.<patch>` on the first output line.
+fn parse_vibe_version(output: &str) -> Option<String> {
+    let line = output.lines().next()?.trim();
+    let rest = line.strip_prefix("vibe ")?;
+    let mut parts = rest.split('.');
+    let major = parts.next()?;
+    let minor = parts.next()?;
+    let patch = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if [major, minor, patch]
+        .iter()
+        .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        Some(line.to_string())
+    } else {
+        None
+    }
+}
+
+fn detect_vibe_version() -> Option<String> {
+    let path_var = std::env::var_os("PATH");
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let dirs = vibe_search_dirs(path_var.as_deref(), home.as_deref());
+    let binary = find_vibe_in_dirs(&dirs)?;
+    let mut command = std::process::Command::new(binary);
+    command.args(["--version"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_vibe_version(&stdout)
 }
 
 #[cfg(test)]
@@ -1661,5 +1731,60 @@ mod properties {
                 );
             }
         }
+    }
+
+    fn plant_vibe(dir: &Path) -> PathBuf {
+        let name = if cfg!(windows) { "vibe.exe" } else { "vibe" };
+        let file = dir.join(name);
+        std::fs::write(&file, b"fixture").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        file
+    }
+
+    #[test]
+    fn vibe_version_parser_accepts_only_vibe_semver() {
+        assert_eq!(
+            parse_vibe_version("vibe 3.2.7\n"),
+            Some("vibe 3.2.7".to_string())
+        );
+        assert_eq!(
+            parse_vibe_version("  vibe 3.2.7  "),
+            Some("vibe 3.2.7".to_string())
+        );
+        assert_eq!(parse_vibe_version("other tool 3.2.7"), None);
+        assert_eq!(parse_vibe_version("vibe 3.2"), None);
+        assert_eq!(parse_vibe_version("vibe 3.2.7.1"), None);
+        assert_eq!(parse_vibe_version("vibe 3.2.x"), None);
+        assert_eq!(parse_vibe_version(""), None);
+    }
+
+    #[test]
+    fn vibe_search_dirs_put_path_before_local_bin() {
+        let path_dir = tempfile::tempdir().unwrap();
+        let home_dir = tempfile::tempdir().unwrap();
+        let local_bin = home_dir.path().join(".local").join("bin");
+        std::fs::create_dir_all(&local_bin).unwrap();
+        let path_vibe = plant_vibe(path_dir.path());
+        let local_vibe = plant_vibe(&local_bin);
+        let path_var = std::env::join_paths([path_dir.path()]).unwrap();
+        let dirs = vibe_search_dirs(Some(&path_var), Some(home_dir.path()));
+        assert_eq!(dirs, vec![path_dir.path().to_path_buf(), local_bin.clone()]);
+        assert_eq!(find_vibe_in_dirs(&dirs), Some(path_vibe.clone()));
+        std::fs::remove_file(&path_vibe).unwrap();
+        assert_eq!(find_vibe_in_dirs(&dirs), Some(local_vibe));
+    }
+
+    #[test]
+    fn vibe_search_dirs_drop_relative_path_entries() {
+        let absolute = std::env::temp_dir();
+        let joined = std::env::join_paths([absolute.clone()]).unwrap();
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let raw = format!("{}{sep}relative-bin{sep}{sep}.", joined.to_string_lossy());
+        let dirs = vibe_search_dirs(Some(OsStr::new(&raw)), None);
+        assert_eq!(dirs, vec![absolute]);
     }
 }

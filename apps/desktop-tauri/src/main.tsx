@@ -5,6 +5,7 @@ import { initErrorReporting } from "./lib/errorReporting";
 import "./styles.css";
 import "./surfaces/settings/settings-layout.css";
 import "./surfaces/menu-surface-layout.css";
+import "./surfaces/minimal-overview.css";
 import "./surfaces/tray-card-dark.css";
 import "./surfaces/tray-card-modern.css";
 import "./surfaces/tray-card.css";

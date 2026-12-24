@@ -23,10 +23,12 @@ pub(super) const REGIONS: &[ApiRegionOption] = &[
     ApiRegionOption {
         value: "cn",
         label_key: LocaleKey::RegionMiMoChinaMainland,
+        literal_label: None,
     },
     ApiRegionOption {
         value: "sgp",
         label_key: LocaleKey::RegionMiMoSingapore,
+        literal_label: None,
     },
 ];
 
@@ -68,7 +70,17 @@ fn env_region() -> &'static str {
     std::env::var(REGION_ENV)
         .ok()
         .and_then(|value| {
-            let region = value.trim();
+            let trimmed = value.trim();
+            let unquoted = trimmed
+                .strip_prefix('"')
+                .and_then(|inner| inner.strip_suffix('"'))
+                .or_else(|| {
+                    trimmed
+                        .strip_prefix('\'')
+                        .and_then(|inner| inner.strip_suffix('\''))
+                })
+                .unwrap_or(trimmed);
+            let region = unquoted.trim().to_ascii_lowercase();
             REGIONS
                 .iter()
                 .find(|option| option.value == region)

@@ -98,6 +98,52 @@ async fn cookie_remains_request_parses_a_json_body() {
 }
 
 #[tokio::test]
+async fn cookie_remains_sign_in_redirect_reads_as_auth_required() {
+    let mut server = mockito::Server::new_async().await;
+    let mock = console_mock(&mut server, "/remains")
+        .with_status(302)
+        .with_header("location", "https://account.minimax.cn/login")
+        .expect(1)
+        .create_async()
+        .await;
+    let result = MiniMaxProvider::new()
+        .fetch_remains_once(
+            "session=fixture",
+            &format!("{}/remains", server.url()),
+            &MiniMaxRegion::Global.legacy_endpoints(),
+            Utc::now(),
+        )
+        .await;
+    mock.assert_async().await;
+    assert_status_error(result.map(|_| ()), None, 302);
+}
+
+#[tokio::test]
+async fn cookie_remains_lookalike_redirect_stays_a_plain_302() {
+    let mut server = mockito::Server::new_async().await;
+    let mock = console_mock(&mut server, "/remains")
+        .with_status(302)
+        .with_header("location", "https://account.minimax.io.example.org/login")
+        .expect(1)
+        .create_async()
+        .await;
+    let result = MiniMaxProvider::new()
+        .fetch_remains_once(
+            "session=fixture",
+            &format!("{}/remains", server.url()),
+            &MiniMaxRegion::Global.legacy_endpoints(),
+            Utc::now(),
+        )
+        .await;
+    mock.assert_async().await;
+    assert_status_error(
+        result.map(|_| ()),
+        Some("Parse:MiniMax remains returned status 302 Found"),
+        302,
+    );
+}
+
+#[tokio::test]
 async fn coding_plan_page_request_sends_html_accept_without_the_xhr_marker() {
     let mut server = mockito::Server::new_async().await;
     let mock = browser_mock(

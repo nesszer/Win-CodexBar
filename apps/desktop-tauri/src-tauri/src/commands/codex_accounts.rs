@@ -363,12 +363,13 @@ pub async fn codex_account_reauthenticate(
             Err(e)
         }
     };
-    let pending = {
+    {
+        let settings = codexbar::settings::Settings::load();
         let state = app.state::<Mutex<AppState>>();
         let mut state = state.lock().map_err(|e| e.to_string())?;
-        invalidate_account_usage(&mut state, ProviderId::Codex)
-    };
-    events::emit_provider_updated(&app, &pending);
+        let pending = invalidate_account_usage(&mut state, ProviderId::Codex);
+        events::emit_provider_updated(&app, &pending, &settings);
+    }
 
     let refresh_app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -389,9 +390,23 @@ pub fn codex_account_remove(app: tauri::AppHandle, id: String) -> Result<(), Str
         .find(|account| account.id.to_string() == id)
         .ok_or_else(|| "Codex account not found.".to_string())?;
 
-    manager
+    // Codex fetches from CODEX_HOME when set; removing that home changes the account.
+    let fetched_auth = resolve_fetched_codex_auth_path(
+        std::env::var("CODEX_HOME").ok().as_deref(),
+        codexbar::codex_accounts::file_locations::ambient_codex_home(),
+    );
+    let fetched_auth_existed = fetched_auth.is_file();
+    let removal = manager
         .remove_managed_files_if_owned(target, &accounts)
-        .map_err(into_user_message)?;
+        .map_err(into_user_message);
+    // Removal can delete the fetched home and then fail on another one, so the
+    // auth check and credentials change happen before returning that error.
+    let (fetched_auth_removed, removal) =
+        codex_account_remove_outcome(fetched_auth_existed, fetched_auth.is_file(), removal);
+    if fetched_auth_removed {
+        super::provider_refresh::credentials_changed(&app, ProviderId::Codex);
+    }
+    removal?;
     runtime
         .invalidate_restart_for_removed_account(target)
         .map_err(into_user_message)?;
@@ -434,12 +449,13 @@ pub async fn codex_account_switch(
     runtime
         .remember_restart(&result)
         .map_err(into_user_message)?;
-    let pending = {
+    {
+        let settings = codexbar::settings::Settings::load();
         let state = app.state::<Mutex<AppState>>();
         let mut state = state.lock().map_err(|e| e.to_string())?;
-        invalidate_account_usage(&mut state, ProviderId::Codex)
-    };
-    events::emit_provider_updated(&app, &pending);
+        let pending = invalidate_account_usage(&mut state, ProviderId::Codex);
+        events::emit_provider_updated(&app, &pending, &settings);
+    }
     persist_materialized_account(result.materialized_account.as_ref());
 
     // Discovery must see the persisted account ID before a lane fetch starts.
@@ -453,6 +469,31 @@ pub async fn codex_account_switch(
     events::emit_settings_changed(&app);
     accounts_changed(&app);
     Ok(result)
+}
+
+/// Resolve the auth file the Codex fetcher reads: `CODEX_HOME` trimmed and
+/// non-empty when set, otherwise the ambient `~/.codex` home.
+fn resolve_fetched_codex_auth_path(
+    codex_home: Option<&str>,
+    ambient_home: std::path::PathBuf,
+) -> std::path::PathBuf {
+    let home = codex_home
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or(ambient_home);
+    home.join("auth.json")
+}
+
+fn codex_account_remove_outcome(
+    fetched_auth_existed_before: bool,
+    fetched_auth_exists_after: bool,
+    removal: Result<(), String>,
+) -> (bool, Result<(), String>) {
+    (
+        fetched_auth_existed_before && !fetched_auth_exists_after,
+        removal,
+    )
 }
 
 fn persist_materialized_account(materialized: Option<&CodexAccount>) {

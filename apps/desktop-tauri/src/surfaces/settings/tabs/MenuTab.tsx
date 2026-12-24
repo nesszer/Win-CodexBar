@@ -114,13 +114,29 @@ export default function MenuTab({ settings, set, saving }: TabProps) {
         <Field label={t("ResetTimesLabel")}>
           <Select
             variant="menu"
-            value={settings.resetTimeRelative ? "countdown" : "clock"}
+            value={
+              settings.resetTimeShowBoth
+                ? "both"
+                : settings.resetTimeRelative
+                  ? "countdown"
+                  : "clock"
+            }
             disabled={saving}
             options={[
               { value: "countdown", label: t("ResetTimesCountdown") },
               { value: "clock", label: t("ResetTimesClockTime") },
+              {
+                value: "both",
+                label: `${t("ResetTimesCountdown")} + ${t("ResetTimesClockTime")}`,
+              },
             ]}
-            onChange={(v) => set({ resetTimeRelative: v === "countdown" })}
+            onChange={(v) =>
+              set(
+                v === "both"
+                  ? { resetTimeShowBoth: true }
+                  : { resetTimeRelative: v === "countdown", resetTimeShowBoth: false },
+              )
+            }
           />
         </Field>
       </SettingsGroup>
@@ -222,6 +238,7 @@ export default function MenuTab({ settings, set, saving }: TabProps) {
             options={[
               { value: "detailed", label: t("OverviewLayoutDetailed") },
               { value: "compact", label: t("OverviewLayoutCompact") },
+              { value: "minimal", label: t("OverviewLayoutMinimal") },
             ]}
             onChange={(v) => set({ overviewLayout: v as OverviewLayout })}
           />

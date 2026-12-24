@@ -198,6 +198,13 @@ impl Provider for CodexProvider {
         ProviderId::Codex
     }
 
+    fn extra_fetch_inputs(&self, settings: &crate::settings::Settings) -> Vec<String> {
+        vec![
+            settings.codex_external_oauth_sources_allowed.to_string(),
+            settings.codex_openai_web_extras().to_string(),
+        ]
+    }
+
     fn retains_last_good_on_transport_failure(&self) -> bool {
         true
     }

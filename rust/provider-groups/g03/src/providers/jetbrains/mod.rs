@@ -206,6 +206,10 @@ impl Provider for JetBrainsProvider {
         ProviderId::JetBrains
     }
 
+    fn extra_fetch_inputs(&self, settings: &crate::settings::Settings) -> Vec<String> {
+        vec![settings.jetbrains_ide_base_path().to_string()]
+    }
+
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         tracing::debug!("Fetching JetBrains AI usage");
 

@@ -175,8 +175,15 @@ async fn fetch_points_history(
 
 fn snapshot_from_balance_at(value: &Value, updated_at: DateTime<Utc>) -> UsageSnapshot {
     let balance = first_number(value, BALANCE_KEYS);
-    let mut primary = RateWindow::new(0.0);
-    primary.reset_description = balance.map(|v| format!("Balance: {v:.0} points"));
+    let primary = match balance {
+        Some(balance) => {
+            let mut primary = RateWindow::new(0.0);
+            primary.reset_description = Some(format!("Balance: {balance:.0} points"));
+            primary
+        }
+        // A missing balance is unknown, not zero: keep the row off the card.
+        None => RateWindow::informational("Poe API").hidden_on_card(),
+    };
     let label = primary
         .reset_description
         .clone()
@@ -386,6 +393,46 @@ mod tests {
             snapshot.login_method.as_deref(),
             Some("Balance: 1234 points")
         );
+    }
+
+    #[test]
+    fn missing_balance_is_informational_not_zero() {
+        let updated_at = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
+        for value in [
+            serde_json::json!({}),
+            serde_json::json!({"current_point_balance": "  "}),
+        ] {
+            let snapshot = snapshot_from_balance_at(&value, updated_at);
+            assert!(snapshot.primary.is_informational);
+            assert!(snapshot.primary.hidden_on_card);
+            assert!(!snapshot.primary.usage_known());
+            assert!(
+                !snapshot
+                    .primary
+                    .reset_description
+                    .as_deref()
+                    .unwrap_or_default()
+                    .starts_with("Balance:")
+            );
+            assert!(
+                !snapshot
+                    .login_method
+                    .as_deref()
+                    .unwrap_or_default()
+                    .starts_with("Balance:")
+            );
+            assert_eq!(snapshot.login_method.as_deref(), Some("Poe API"));
+        }
+    }
+
+    #[test]
+    fn zero_balance_still_reads_as_zero() {
+        let snapshot = snapshot_from_balance_at(
+            &serde_json::json!({"current_point_balance": 0}),
+            Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap(),
+        );
+        assert!(!snapshot.primary.is_informational);
+        assert_eq!(snapshot.login_method.as_deref(), Some("Balance: 0 points"));
     }
 
     #[test]

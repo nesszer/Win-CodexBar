@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::core::{NamedRateWindow, ProviderError, ProviderId, RateWindow, UsageSnapshot};
@@ -113,6 +113,45 @@ fn figures(usage: &UsageSnapshot) -> UsageSnapshot {
     figures
 }
 
+/// Drop the windows that have reset by `now`. An expired primary stays as
+/// an informational placeholder so the CLI shows no live figure for it.
+fn unexpired(mut usage: UsageSnapshot, now: DateTime<Utc>) -> UsageSnapshot {
+    let updated_at = usage.updated_at;
+    let live = |window: &RateWindow| window_is_live(window, updated_at, now);
+    if !live(&usage.primary) {
+        usage.primary = RateWindow {
+            is_informational: true,
+            usage_known: false,
+            ..RateWindow::new(0.0)
+        };
+    }
+    if usage.secondary.as_ref().is_some_and(|window| !live(window)) {
+        usage.secondary = None;
+    }
+    if usage
+        .model_specific
+        .as_ref()
+        .is_some_and(|window| !live(window))
+    {
+        usage.model_specific = None;
+    }
+    if usage.tertiary.as_ref().is_some_and(|window| !live(window)) {
+        usage.tertiary = None;
+    }
+    usage.extra_rate_windows.retain(|named| live(&named.window));
+    usage
+}
+
+/// A window is live until its reset. With no reset it lives for its window
+/// length after `updated_at`; with no length either, it is kept.
+fn window_is_live(window: &RateWindow, updated_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    match (window.resets_at, window.window_minutes) {
+        (Some(resets_at), _) => resets_at > now,
+        (None, Some(minutes)) => now - updated_at < Duration::minutes(i64::from(minutes)),
+        (None, None) => true,
+    }
+}
+
 fn has_rate_windows(usage: &UsageSnapshot) -> bool {
     std::iter::once(&usage.primary)
         .chain(usage.secondary.as_ref())
@@ -177,7 +216,7 @@ impl CliUsageCache {
             .entries
             .iter()
             .find(|entry| entry.provider == provider.cli_name())?;
-        let usage = figures(&entry.usage);
+        let usage = unexpired(figures(&entry.usage), now);
         if !has_rate_windows(&usage) {
             return None;
         }

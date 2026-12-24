@@ -7,6 +7,7 @@ import type {
   CodexAccountUsageSnapshot,
 } from "../types/bridge";
 import {
+  accountMetricWindow,
   expandOverviewAccountRows,
   type ClaudeTokenOverviewAccounts,
   type CodexOverviewAccounts,
@@ -16,6 +17,7 @@ const OPTIONS = {
   hidePersonalInfo: false,
   accountWord: "Account",
   unavailableText: "No usage data",
+  currentWord: "Current",
 };
 
 function account(id: string, emailHint: string): CodexAccount {
@@ -296,6 +298,7 @@ function swapState(
         updatedAt: "2026-05-23T20:00:00Z",
       },
     },
+    showCurrentLogin: false,
     ...overrides,
   };
 }
@@ -416,5 +419,105 @@ describe("expandOverviewAccountRows for claude-swap and tcr pools", () => {
     ]);
     const keys = entries.map((e) => e.key);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe("expandOverviewAccountRows for the Claude current-login row", () => {
+  it("puts a live Claude row named with the current word first, before the pool accounts", () => {
+    const entries = expandOverviewAccountRows(
+      [activeClaude],
+      null,
+      OPTIONS,
+      null,
+      swapState({ showCurrentLogin: true }),
+    );
+    expect(entries.map((e) => e.key)).toEqual([
+      "claude",
+      "claude/account/claude-swap:1",
+      "claude/account/claude-swap:2",
+      "claude/account/claude-swap:3",
+    ]);
+    const [current] = entries;
+    expect(current.accountId).toBeNull();
+    expect(current.provider).toEqual({ ...activeClaude, displayName: "Claude · Current" });
+    expect(current.provider.accountEmail).toBe("active@example.com");
+  });
+
+  it("omits the current-login row when showCurrentLogin is false", () => {
+    const entries = expandOverviewAccountRows([activeClaude], null, OPTIONS, null, swapState());
+    expect(entries.map((e) => e.key)).not.toContain("claude");
+    expect(entries).toHaveLength(3);
+  });
+
+  it("adds the current-login row next to a single pool account", () => {
+    const single = swapState({
+      accounts: [{ id: "claude-swap:1", slot: 1, label: "work@example.com" }],
+      showCurrentLogin: true,
+    });
+    const entries = expandOverviewAccountRows([activeClaude], null, OPTIONS, null, single);
+    expect(entries.map((e) => e.key)).toEqual(["claude", "claude/account/claude-swap:1"]);
+    expect(entries[0].provider.displayName).toBe("Claude · Current");
+    expect(entries[1].accountId).toBe("claude-swap:1");
+  });
+
+  it("keeps the plain Claude name on the current-login row when no current word is passed", () => {
+    const single = swapState({
+      accounts: [{ id: "claude-swap:1", slot: 1, label: "work@example.com" }],
+      showCurrentLogin: true,
+    });
+    const { currentWord: _unused, ...withoutWord } = OPTIONS;
+    const entries = expandOverviewAccountRows([activeClaude], null, withoutWord, null, single);
+    expect(entries[0].provider.displayName).toBe(activeClaude.displayName);
+    expect(entries[0].accountId).toBeNull();
+  });
+
+  it("keeps the plain Claude card when there is no pool account and no current login", () => {
+    const none = swapState({ accounts: [], showCurrentLogin: false });
+    const entries = expandOverviewAccountRows([activeClaude], null, OPTIONS, null, none);
+    expect(entries).toEqual([
+      { key: "claude", provider: activeClaude, accountId: null, accountSession: null },
+    ]);
+  });
+});
+
+describe("the session quota of an account row", () => {
+  const week = { usedPercent: 41, windowMinutes: 10_080 };
+  const unused = { usedPercent: 0, windowMinutes: 300 };
+
+  it("is missing when a Codex account reported only its weekly window", () => {
+    const codex = codexState({ snapshots: { "acc-work": usage({ primaryWindow: null }) } });
+    const [row] = expandOverviewAccountRows([activeCodex], codex, OPTIONS);
+    expect(row.provider.primary.usedPercent).toBe(10);
+    expect(accountMetricWindow(row, "session")).toBeNull();
+    expect(accountMetricWindow(row, "weekly")?.usedPercent).toBe(10);
+  });
+
+  it("tells a missing Claude session apart from an unused one", () => {
+    const updatedAt = "2026-05-24T00:00:00Z";
+    const claudeTokens = claudeState({
+      usage: {
+        "tok-work": { primary: null, secondary: week, updatedAt },
+        "tok-personal": { primary: unused, secondary: week, updatedAt },
+      },
+    });
+    const rows = expandOverviewAccountRows([activeClaude], null, OPTIONS, claudeTokens);
+    expect(rows.map((row) => accountMetricWindow(row, "session")?.usedPercent)).toEqual([
+      undefined,
+      0,
+    ]);
+  });
+
+  it("tells a missing claude-swap session apart from an unused one", () => {
+    const updatedAt = "2026-05-24T00:00:00Z";
+    const pool = swapState({
+      usage: {
+        "claude-swap:1": { primary: null, secondary: week, updatedAt },
+        "claude-swap:2": { primary: unused, secondary: week, updatedAt },
+      },
+    });
+    const [weeklyOnly, idle] = expandOverviewAccountRows([activeClaude], null, OPTIONS, null, pool);
+    expect(accountMetricWindow(weeklyOnly, "session")).toBeNull();
+    expect(accountMetricWindow(weeklyOnly, "weekly")?.usedPercent).toBe(41);
+    expect(accountMetricWindow(idle, "session")?.usedPercent).toBe(0);
   });
 });

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 
@@ -405,10 +405,12 @@ struct ModelsDevCacheLoad {
     is_stale: bool,
 }
 
+/// One file revision's decode slot. Concurrent cold loads of the same revision
+/// share the cell, so the file is decoded once; a new revision gets a new entry.
 struct ModelsDevCacheMemoEntry {
     modified_at: Option<SystemTime>,
     size: Option<u64>,
-    artifact: Option<Arc<ModelsDevCacheArtifact>>,
+    artifact: Arc<OnceLock<Option<Arc<ModelsDevCacheArtifact>>>>,
 }
 
 static CACHE_MEMO: LazyLock<Mutex<HashMap<PathBuf, ModelsDevCacheMemoEntry>>> =
@@ -454,33 +456,39 @@ impl ModelsDevCache {
         }
         let cache_path = standardized_cache_path(&cache_path);
         let (modified_at, size) = file_identity(&cache_path);
-        let memoized = {
-            let memo = CACHE_MEMO.lock().expect("models.dev cache memo lock");
-            memo.get(&cache_path)
-                .filter(|entry| entry.modified_at == modified_at && entry.size == size)
-                .map(|entry| entry.artifact.clone())
+        let cell = {
+            let mut memo = CACHE_MEMO.lock().expect("models.dev cache memo lock");
+            match memo.get(&cache_path) {
+                Some(entry) if entry.modified_at == modified_at && entry.size == size => {
+                    Arc::clone(&entry.artifact)
+                }
+                _ => {
+                    let cell = Arc::new(OnceLock::new());
+                    memo.insert(
+                        cache_path.clone(),
+                        ModelsDevCacheMemoEntry {
+                            modified_at,
+                            size,
+                            artifact: Arc::clone(&cell),
+                        },
+                    );
+                    cell
+                }
+            }
         };
-        let artifact = memoized.unwrap_or_else(|| {
-            let artifact = fs::read(&cache_path)
-                .ok()
-                .and_then(|contents| {
-                    serde_json::from_slice::<ModelsDevCacheArtifact>(&contents).ok()
-                })
-                .filter(|artifact| artifact.version == Self::ARTIFACT_VERSION)
-                .map(Arc::new);
-            CACHE_MEMO
-                .lock()
-                .expect("models.dev cache memo lock")
-                .insert(
-                    cache_path,
-                    ModelsDevCacheMemoEntry {
-                        modified_at,
-                        size,
-                        artifact: artifact.clone(),
-                    },
-                );
-            artifact
-        });
+        // The memo lock is released before decoding; only callers sharing this
+        // revision's cell wait on the one decode.
+        let artifact = cell
+            .get_or_init(|| {
+                fs::read(&cache_path)
+                    .ok()
+                    .and_then(|contents| {
+                        serde_json::from_slice::<ModelsDevCacheArtifact>(&contents).ok()
+                    })
+                    .filter(|artifact| artifact.version == Self::ARTIFACT_VERSION)
+                    .map(Arc::new)
+            })
+            .clone();
         let is_stale = artifact
             .as_ref()
             .is_none_or(|artifact| artifact.is_stale(now));
@@ -536,7 +544,7 @@ impl ModelsDevCache {
                 ModelsDevCacheMemoEntry {
                     modified_at,
                     size,
-                    artifact: Some(artifact),
+                    artifact: Arc::new(OnceLock::from(Some(artifact))),
                 },
             );
         true
@@ -562,6 +570,60 @@ mod models_dev_cache_atomic_tests {
 
         assert!(crate::atomic_file::replace_staged(&staged, &cache_path).is_err());
         assert_eq!(std::fs::read(cache_path).unwrap(), b"old-cache");
+    }
+
+    #[test]
+    fn concurrent_cold_loads_share_one_decoded_artifact() {
+        use std::sync::{Arc, Barrier};
+        use std::time::SystemTime;
+
+        let root = tempdir().unwrap();
+        let catalog = r#"{
+            "openai": {
+                "models": {
+                    "gpt-fresh": {
+                        "id": "gpt-fresh",
+                        "cost": { "input": 2.5, "output": 10 }
+                    }
+                }
+            }
+        }"#;
+        assert!(super::save_catalog_json_for_tests(
+            catalog,
+            SystemTime::now(),
+            root.path()
+        ));
+        let cache_path =
+            super::standardized_cache_path(&ModelsDevCache::cache_path(Some(root.path())));
+        super::CACHE_MEMO
+            .lock()
+            .expect("models.dev cache memo lock")
+            .remove(&cache_path);
+
+        let barrier = Arc::new(Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let barrier = Arc::clone(&barrier);
+                let root = root.path().to_path_buf();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    ModelsDevCache::load(SystemTime::now(), Some(&root)).artifact
+                })
+            })
+            .collect();
+        let artifacts: Vec<_> = handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .expect("load thread")
+                    .expect("decoded artifact")
+            })
+            .collect();
+
+        for artifact in &artifacts[1..] {
+            assert!(Arc::ptr_eq(&artifacts[0], artifact));
+        }
     }
 }
 

@@ -73,11 +73,27 @@ describe("MenuTab Usage section", () => {
     expect(set).toHaveBeenCalledWith({ showAsUsed: true });
   });
 
-  it("maps Reset times to resetTimeRelative", () => {
+  it("maps Reset times to resetTimeRelative and resetTimeShowBoth", () => {
     const { set } = renderTab();
     expect(select("ResetTimesLabel").value).toBe("countdown");
+    expect(optionLabels("ResetTimesLabel")).toEqual([
+      "ResetTimesCountdown",
+      "ResetTimesClockTime",
+      "ResetTimesCountdown + ResetTimesClockTime",
+    ]);
     fireEvent.change(select("ResetTimesLabel"), { target: { value: "clock" } });
-    expect(set).toHaveBeenCalledWith({ resetTimeRelative: false });
+    expect(set).toHaveBeenCalledWith({ resetTimeRelative: false, resetTimeShowBoth: false });
+    set.mockClear();
+    fireEvent.change(select("ResetTimesLabel"), { target: { value: "both" } });
+    expect(set).toHaveBeenCalledWith({ resetTimeShowBoth: true });
+    set.mockClear();
+    fireEvent.change(select("ResetTimesLabel"), { target: { value: "countdown" } });
+    expect(set).toHaveBeenCalledWith({ resetTimeRelative: true, resetTimeShowBoth: false });
+  });
+
+  it("shows the combined reset style while keeping the last single style", () => {
+    renderTab({ resetTimeRelative: false, resetTimeShowBoth: true });
+    expect(select("ResetTimesLabel").value).toBe("both");
   });
 
   it("toggles quota warning markers and pace", () => {
@@ -165,6 +181,8 @@ describe("MenuTab Content section", () => {
     const { set } = renderTab();
     fireEvent.change(select("OverviewLayoutLabel"), { target: { value: "compact" } });
     expect(set).toHaveBeenCalledWith({ overviewLayout: "compact" });
+    fireEvent.change(select("OverviewLayoutLabel"), { target: { value: "minimal" } });
+    expect(set).toHaveBeenCalledWith({ overviewLayout: "minimal" });
     fireEvent.click(screen.getByRole("checkbox", { name: "ShowAllTokenAccountsLabel" }));
     expect(set).toHaveBeenCalledWith({ showAllTokenAccountsInMenu: true });
   });

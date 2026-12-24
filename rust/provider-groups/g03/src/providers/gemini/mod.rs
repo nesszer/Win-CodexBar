@@ -13,12 +13,72 @@ use async_trait::async_trait;
 
 use crate::browser::cookies::CookieRequestScope;
 use crate::core::{
-    FetchContext, ManualEmptyCookiePolicy, Provider, ProviderError, ProviderFetchResult,
-    ProviderId, SourceMode,
+    ApiRegionOption, FetchContext, ManualEmptyCookiePolicy, Provider, ProviderError,
+    ProviderFetchResult, ProviderId, SourceMode,
 };
+use crate::locale::LocaleKey;
 
 pub use api::GeminiApi;
 pub use web::GeminiWeb;
+
+/// Gemini app account slot: Automatic, or a fixed `/u/N` index.
+const REGIONS: &[ApiRegionOption] = &[
+    ApiRegionOption {
+        value: "auto",
+        label_key: LocaleKey::Automatic,
+        literal_label: None,
+    },
+    ApiRegionOption {
+        value: "0",
+        label_key: LocaleKey::Automatic,
+        literal_label: Some("/u/0"),
+    },
+    ApiRegionOption {
+        value: "1",
+        label_key: LocaleKey::Automatic,
+        literal_label: Some("/u/1"),
+    },
+    ApiRegionOption {
+        value: "2",
+        label_key: LocaleKey::Automatic,
+        literal_label: Some("/u/2"),
+    },
+    ApiRegionOption {
+        value: "3",
+        label_key: LocaleKey::Automatic,
+        literal_label: Some("/u/3"),
+    },
+    ApiRegionOption {
+        value: "4",
+        label_key: LocaleKey::Automatic,
+        literal_label: Some("/u/4"),
+    },
+    ApiRegionOption {
+        value: "5",
+        label_key: LocaleKey::Automatic,
+        literal_label: Some("/u/5"),
+    },
+    ApiRegionOption {
+        value: "6",
+        label_key: LocaleKey::Automatic,
+        literal_label: Some("/u/6"),
+    },
+    ApiRegionOption {
+        value: "7",
+        label_key: LocaleKey::Automatic,
+        literal_label: Some("/u/7"),
+    },
+    ApiRegionOption {
+        value: "8",
+        label_key: LocaleKey::Automatic,
+        literal_label: Some("/u/8"),
+    },
+    ApiRegionOption {
+        value: "9",
+        label_key: LocaleKey::Automatic,
+        literal_label: Some("/u/9"),
+    },
+];
 
 /// Gemini provider for fetching AI usage limits
 pub struct GeminiProvider {
@@ -67,6 +127,19 @@ impl Provider for GeminiProvider {
 
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::Cli, SourceMode::Web]
+    }
+
+    fn api_region_options(&self) -> &'static [ApiRegionOption] {
+        REGIONS
+    }
+
+    fn api_region_heading(&self) -> LocaleKey {
+        LocaleKey::Account
+    }
+
+    /// The account slot only applies to the web usage source with cookies on.
+    fn region_applies(&self, usage_source: &str, cookie_source: &str) -> bool {
+        usage_source == "web" && cookie_source != "off"
     }
 
     /// Gemini app limits belong to a browser account; a cookie must never
@@ -119,6 +192,27 @@ mod tests {
         );
         assert!(provider.owns_browser_cookie_resolution());
         assert_eq!(provider.cookie_request_scope(), Some(web::COOKIE_SCOPE));
+    }
+
+    #[test]
+    fn account_slot_region_options_and_applicability() {
+        let provider = GeminiProvider::new();
+        let options = provider.api_region_options();
+        let values: Vec<_> = options.iter().map(|option| option.value).collect();
+        assert_eq!(
+            values,
+            vec!["auto", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+        );
+        assert_eq!(options[0].label_key, LocaleKey::Automatic);
+        assert_eq!(options[0].literal_label, None);
+        assert_eq!(options[1].literal_label, Some("/u/0"));
+        assert_eq!(options[10].literal_label, Some("/u/9"));
+        assert_eq!(provider.api_region_heading(), LocaleKey::Account);
+        assert!(provider.region_applies("web", "auto"));
+        assert!(provider.region_applies("web", "manual"));
+        assert!(!provider.region_applies("web", "off"));
+        assert!(!provider.region_applies("cli", "auto"));
+        assert!(!provider.region_applies("auto", "auto"));
     }
 
     #[tokio::test]

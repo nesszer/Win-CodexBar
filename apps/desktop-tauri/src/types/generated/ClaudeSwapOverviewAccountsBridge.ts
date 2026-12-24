@@ -2,4 +2,9 @@
 import type { AccountUsageEntry } from "./AccountUsageEntry";
 import type { ClaudeSwapOverviewAccount } from "./ClaudeSwapOverviewAccount";
 
-export type ClaudeSwapOverviewAccountsBridge = { accounts: Array<ClaudeSwapOverviewAccount>, usage: { [key in string]: AccountUsageEntry }, };
+export type ClaudeSwapOverviewAccountsBridge = { accounts: Array<ClaudeSwapOverviewAccount>, usage: { [key in string]: AccountUsageEntry }, 
+/**
+ * Show a "Claude · Current" row: no pool account is active and no saved
+ * Claude token account is either.
+ */
+showCurrentLogin: boolean, };

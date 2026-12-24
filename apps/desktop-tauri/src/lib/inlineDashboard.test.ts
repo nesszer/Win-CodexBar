@@ -214,15 +214,91 @@ describe("inlineDashboardModel", () => {
     expect(model?.scaleLabel).toBeNull();
   });
 
-  it("shows a tokens-only dashboard for Muse", () => {
+  it("shows a tokens-only dashboard for Muse without priced cost", () => {
     const model = inlineDashboardModel({
       ...base,
       providerId: "muse",
-      summary: summary({ todayCost: null, periodCost: null }),
+      summary: summary({ todayCost: null, thirtyDayCost: null, periodCost: null }),
       quotaHistory: null,
     });
     expect(model?.kpis).toEqual([
       { title: "Latest", value: "380K tokens", emphasis: true },
+      { title: "30d tokens", value: "12.4M", emphasis: false },
+    ]);
+  });
+
+  it("shows the cost layout for Muse once any cost is priced", () => {
+    const model = inlineDashboardModel({
+      ...base,
+      providerId: "muse",
+      summary: summary({ todayCost: 1.25, thirtyDayCost: 40, periodCost: 40 }),
+      quotaHistory: null,
+    });
+    expect(model?.kpis).toEqual([
+      { title: "Today", value: "$1.25", emphasis: true },
+      { title: "30d cost", value: "$40.00", emphasis: false },
+      { title: "Latest tokens", value: "380K", emphasis: false },
+      { title: "30d tokens", value: "12.4M", emphasis: false },
+    ]);
+  });
+
+  it("prefixes partial Muse tokens with ≥ in the tokens-only layout", () => {
+    const model = inlineDashboardModel({
+      ...base,
+      providerId: "muse",
+      summary: summary({
+        todayCost: null,
+        thirtyDayCost: null,
+        periodCost: null,
+        tokensAreLowerBound: true,
+      }),
+      quotaHistory: null,
+    });
+    expect(model?.kpis).toEqual([
+      { title: "Latest", value: "≥380K tokens", emphasis: true },
+      { title: "30d tokens", value: "≥12.4M", emphasis: false },
+    ]);
+  });
+
+  it("prefixes partial priced Muse history with ≥ in the cost layout", () => {
+    const model = inlineDashboardModel({
+      ...base,
+      providerId: "muse",
+      summary: summary({ tokensAreLowerBound: true }),
+      quotaHistory: null,
+    });
+    expect(model?.kpis.map((kpi) => kpi.value)).toEqual([
+      "≥$1.25",
+      "≥$40.00",
+      "≥380K",
+      "≥12.4M",
+    ]);
+  });
+
+  it("uses the tokens-only layout for Grok without priced cost", () => {
+    const model = inlineDashboardModel({
+      ...base,
+      providerId: "grok",
+      summary: summary({ todayCost: null, thirtyDayCost: null, periodCost: null }),
+      quotaHistory: null,
+    });
+    expect(model?.kpis).toEqual([
+      { title: "Latest", value: "380K tokens", emphasis: true },
+      { title: "30d tokens", value: "12.4M", emphasis: false },
+    ]);
+  });
+
+  it("uses the cost layout for Grok once any cost is priced", () => {
+    const model = inlineDashboardModel({
+      ...base,
+      providerId: "grok",
+      summary: summary(),
+      quotaHistory: null,
+    });
+    expect(model?.kpis).toEqual([
+      { title: "Today", value: "$1.25", emphasis: true },
+      { title: "30d cost", value: "$40.00", emphasis: false },
+      { title: "Latest tokens", value: "380K", emphasis: false },
       { title: "30d tokens", value: "12.4M", emphasis: false },
     ]);
   });
@@ -245,5 +321,61 @@ describe("shortModelName", () => {
 
   it("truncates longer names to 25 characters and an ellipsis", () => {
     expect(shortModelName("b".repeat(27))).toBe(`${"b".repeat(25)}…`);
+  });
+});
+
+describe("inlineDashboardModel lower-bound tokens", () => {
+  it("prefixes the token KPIs with ≥ only when tokensAreLowerBound is set", () => {
+    const plain = inlineDashboardModel({ ...base, quotaHistory: [], summary: summary() });
+    const floored = inlineDashboardModel({ ...base, quotaHistory: [], summary: summary({ tokensAreLowerBound: true }) });
+    expect(plain).not.toBeNull();
+    expect(floored).not.toBeNull();
+    const plainKpis = plain!.kpis;
+    const flooredKpis = floored!.kpis;
+    const latestIndex = flooredKpis.findIndex((kpi) => kpi.title === "Latest tokens");
+    expect(latestIndex).toBeGreaterThanOrEqual(0);
+    expect(flooredKpis[latestIndex].value.startsWith("≥")).toBe(true);
+    expect(flooredKpis[latestIndex].value).toBe("≥" + plainKpis[latestIndex].value);
+    const periodIndex = flooredKpis.length - 1;
+    expect(flooredKpis[periodIndex].value.startsWith("≥")).toBe(true);
+    expect(flooredKpis[periodIndex].value).toBe("≥" + plainKpis[periodIndex].value);
+    // Default base uses the rolling:30 layout: [today, period cost, latest tokens, period tokens].
+    const todayIndex = flooredKpis.findIndex((kpi) => kpi.title === "Today");
+    expect(todayIndex).toBeGreaterThanOrEqual(0);
+    expect(flooredKpis[todayIndex].value).toBe("≥" + plainKpis[todayIndex].value);
+    const periodCostIndex = 1;
+    expect(flooredKpis[periodCostIndex].title).toBe(plainKpis[periodCostIndex].title);
+    expect(flooredKpis[periodCostIndex].value).toBe("≥" + plainKpis[periodCostIndex].value);
+    expect(plainKpis.some((kpi) => kpi.value.startsWith("≥"))).toBe(false);
+  });
+
+  it("leaves a null token KPI unprefixed", () => {
+    const model = inlineDashboardModel({
+      ...base,
+      quotaHistory: [],
+      summary: summary({ tokensAreLowerBound: true, latestTokens: null }),
+    });
+    const kpis = model!.kpis;
+    const latest = kpis.find((kpi) => kpi.title === "Latest tokens");
+    expect(latest).toBeDefined();
+    expect(latest!.value.startsWith("≥")).toBe(false);
+  });
+
+  it("marks only the cost of the window that has unpriced requests", () => {
+    const periodModel = inlineDashboardModel({
+      ...base,
+      providerId: "grok",
+      summary: summary({ periodUnpricedRequestCount: 1 }),
+      quotaHistory: null,
+    });
+    expect(periodModel?.kpis.map((kpi) => kpi.value)).toEqual(["$1.25", "≥$40.00", "380K", "12.4M"]);
+
+    const todayModel = inlineDashboardModel({
+      ...base,
+      providerId: "grok",
+      summary: summary({ todayUnpricedRequestCount: 1 }),
+      quotaHistory: null,
+    });
+    expect(todayModel?.kpis.map((kpi) => kpi.value)).toEqual(["≥$1.25", "$40.00", "380K", "12.4M"]);
   });
 });

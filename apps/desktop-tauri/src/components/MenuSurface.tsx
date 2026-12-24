@@ -73,6 +73,8 @@ interface MenuSurfaceProps {
   summary?: ReactNode;
   banner?: ReactNode;
   footerGroups?: MenuFooterRow[][];
+  /** Lay the footer rows out side by side on one line. */
+  inlineFooter?: boolean;
   /** Secondary text closing the provider-action group, like the macOS
    *  service-status line (`MenuDescriptor.swift:611-612`). */
   statusLine?: string | null;
@@ -95,6 +97,7 @@ export default function MenuSurface({
   summary,
   banner,
   footerGroups = [],
+  inlineFooter = false,
   statusLine = null,
   style,
   hoverHighlight = true,
@@ -112,7 +115,10 @@ export default function MenuSurface({
       {summary}
       <div className="menu-surface__body">{children}</div>
       {groups.length > 0 && (
-        <nav className="menu-surface__footer" aria-label={t("PanelMenu")}>
+        <nav
+          className={`menu-surface__footer${inlineFooter ? " menu-surface__footer--inline" : ""}`}
+          aria-label={t("PanelMenu")}
+        >
           {groups.map((group, index) => [
             ...(statusLine !== null && index === groups.length - 1
               ? [

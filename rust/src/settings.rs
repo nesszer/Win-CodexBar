@@ -258,6 +258,12 @@ pub struct Settings {
     /// Show reset times as relative (e.g., "2h 30m" instead of "3:00 PM")
     pub reset_time_relative: bool,
 
+    /// Show both the countdown and the local clock time in the open menu
+    /// (upstream `resetTimesShowBoth`). `reset_time_relative` keeps the last
+    /// single style for the menu bar, CLI and settings previews.
+    #[serde(default)]
+    pub reset_time_show_both: bool,
+
     /// Replace exhausted quota text with its concrete future reset time.
     #[serde(default)]
     pub show_reset_when_exhausted: bool,
@@ -918,6 +924,7 @@ impl Default for Settings {
             show_as_used: false,
             enable_animations: true,   // Animations enabled by default
             reset_time_relative: true, // Show relative times by default
+            reset_time_show_both: false,
             show_reset_when_exhausted: false,
             predictive_pace_warning_enabled: false,
             predictive_pace_warning_lead_hours: 0,
@@ -1010,6 +1017,7 @@ pub fn normalize_overview_layout(value: &str) -> String {
     match value.trim().to_ascii_lowercase().as_str() {
         "compact" => "compact".to_string(),
         "detailed" => "detailed".to_string(),
+        "minimal" => "minimal".to_string(),
         _ => default_overview_layout(),
     }
 }

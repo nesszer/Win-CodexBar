@@ -21,7 +21,7 @@ Rules:
 - Keep parsing, auth and display choices inside the provider module. Shared code has no `if provider == X` branches. When shared code needs a provider-specific answer, add a typed field or a trait method with a default, as `menu_bar_pace_lane` and `reset_regenerates` below do.
 - Keep identity, plan and email per provider. Never show one provider's account data on another provider's card or page.
 
-`ProviderId` has 109 variants. A fresh install enables only Claude and Codex. Kimi K2 and CrossModel are deprecated and stay hidden unless they are already enabled.
+`ProviderId` has 122 variants. A fresh install enables only Claude and Codex. Kimi K2 and CrossModel are deprecated and stay hidden unless they are already enabled.
 
 ## Fetch sources
 
@@ -255,6 +255,62 @@ to `https://muse.ai/` with the session cookies and `Sec-Fetch-*` headers.
 - A 401, a 403 or a redirect to `auth.muse.ai` is reported as an expired
   session. Response bodies and cookies are never logged or echoed in errors.
 
+### Sakana AI
+
+Sakana AI reads Sakana Code subscription usage from
+`GET https://api.sakana.ai/v1/usage` with an API key, and can still read the
+console billing page with a Cookie header. It is disabled by default.
+
+- In Settings → Providers → Sakana AI, enter the **API key** from
+  `https://console.sakana.ai/api-keys`, or set `CODEXBAR_SAKANA_API_KEY` (a
+  leading `Bearer ` is accepted). The key is stored with the other API keys.
+  CodexBar never reads `SAKANA_API_KEY`, Sakana Code's login file, or its
+  Keychain item.
+- The **usage source** picks the credential: **Auto** uses a saved manual
+  Cookie header for the Web billing page, otherwise the API key, otherwise
+  the browser `console.sakana.ai` session; **API** uses only the configured key
+  and never reads cookies; **Web** uses a manual Cookie header or browser
+  cookies and reads
+  `https://console.sakana.ai/billing`. A rejected API credential stops the
+  refresh instead of falling back to Web.
+- The API response `billing_mode` supplies the plan label (`Subscription`,
+  `Subscription, then pay-as-you-go`, `Pay-as-you-go`, `Postpaid invoice`).
+  Subscription modes show the **5-hour** window (300 minutes) from
+  `window_usage` and the **weekly** window (10080 minutes) from
+  `weekly_usage`, with `usage_percent` and optional RFC 3339 `reset_at`.
+- With optional credits enabled, `pay_as_you_go.available_amount_micro_usd`
+  (a non-negative safe integer) is shown as **Extra usage → Balance** in USD.
+  Without a primary window the informational headline is the balance (label
+  **Balance**) or "No usage windows".
+- 401/403 ask you to replace the Sakana API key in Settings or update
+  `CODEXBAR_SAKANA_API_KEY`, 429 reports rate limiting, 5xx reports the usage
+  API unavailable with its HTTP status, and other statuses report a failed
+  request. Response bodies are never echoed in errors. The Web source keeps
+  its cookie parsing and best-effort pay-as-you-go tab.
+
+### Meshy
+
+Meshy is disabled by default. In Settings → Providers → Meshy, enter your
+**API key** from `https://www.meshy.ai/developers/keys`, or set
+`MESHY_API_KEY`; the saved key wins. Each refresh sends one
+`GET https://api.meshy.ai/openapi/v2/balance` with the key as a bearer token
+and shows `balance` under **Credits**. A missing or invalid balance is an
+error, never zero.
+
+### Higgsfield
+
+Higgsfield is disabled by default and has no API key field. Run
+`higgsfield auth login`, then `higgsfield workspace set <id>`. CodexBar reads
+the CLI session from `credentials.json` and the selected `workspace_id` from
+`config.json` in `%USERPROFILE%\.config\higgsfield` (this path is not verified
+against the Windows CLI); `HIGGSFIELD_WORKSPACE_ID` overrides the workspace.
+It never writes these files, uses the refresh token or launches the CLI. Each
+refresh sends one
+`GET https://fnf-api-gw.higgsfield.ai/fnf/developer/v2alpha/account/balance`
+with the `hf-workspace-id` header and shows `credits` under **Credits**, with
+`subscription_plan_type` as the plan. An expired or missing session asks you
+to sign in and select a workspace again.
+
 ### TinyApi
 
 TinyApi reads available credit balance from the signed-in dashboard using
@@ -411,6 +467,26 @@ select in Settings → Providers → Muse Code → **Browser team**.
   instead. The device-code token is only sent to `api.meta.ai`; dev.meta.ai
   requests carry only the browser cookie.
 - The CLI does not read browser cookies for Muse Code.
+
+### StepFun
+
+StepFun reads its Step Plan quota with an Oasis-Token saved in Settings, the
+keyring, or `STEPFUN_OASIS_TOKEN` / `STEPFUN_TOKEN`. The **Gateway region**
+picker in Settings → Providers → StepFun chooses China mainland
+(`platform.stepfun.com`, app ID `10300`, the default) or International
+(`platform.stepfun.ai`, app ID `20700`). The region selects the request host
+and `oasis-appid` header, the keyring entry (`codexbar-stepfun` or
+`codexbar-stepfun-intl`) and the dashboard link
+(`https://<host>/plan-usage`). A token whose JWT `app_id` names the other
+region fails with `The Oasis-Token does not match the selected StepFun
+region.` before any request is sent, and the provider never retries the other
+region. The `oasis-webid` header and `Oasis-Webid` cookie carry the token's
+`device_id` claim (the refresh half first), falling back to the built-in web
+ID. Credit plans show the monthly **Credit** window from
+`plan_credit_rate_limit`, or from the top-level
+`subscription_credit_left_rate` / `subscription_credit_reset_time` fields that
+International responses can return; the plan name from `GetStepPlanStatus`
+becomes the login label.
 
 ## API-key gateway providers
 
@@ -1227,7 +1303,21 @@ Origin: https://app.cosmicjs.com
 
 By default the card shows the team's AI Gateway balance and lifetime spend. It
 reads `GET https://ai-gateway.vercel.sh/v1/credits` with `AI_GATEWAY_API_KEY`
-(or the key saved in Settings) and reports no quota percentage.
+(or the key saved in Settings) and reports no quota percentage unless the
+response includes an active Token Pass 5-hour window.
+
+When the team has an active Token Pass, the same response includes a
+`token_pass` object. It adds a **Token Pass** detail section with the remaining
+credit, the monthly reset date, and, when present, the fixed 5-hour window's
+used / limit amounts. A present 5-hour window with a positive limit becomes the
+primary quota: its percentage comes from `window.used` / `window.limit`, its
+cadence is 300 minutes, and its reset comes from `window.resets_at`. When the
+remaining monthly credit is lower than the window limit, availability is capped
+by that remaining credit and the countdown follows the monthly reset; the detail
+row keeps the actual window amounts. A null `remaining` shows as Unavailable,
+and an absent or null `token_pass` leaves team credits unchanged. Malformed
+amounts and invalid calendar dates fail the refresh without echoing the
+response. An HTTP 403 response asks for a team AI Gateway API key.
 
 The personal budget is opt-in and off until you add a Vercel access token. In
 Settings → Providers → Vercel, enter the **Access token** and the **Team ID**, or
@@ -1398,7 +1488,7 @@ The Settings pane id is `usageSpend`. The pane and the Overview read one shared 
 - Codex and Claude local logs are first-class sources.
 - Routed OpenCodex usage is added to the matching Codex, OpenCode Go, Kimi or DeepSeek subscription. It doesn't appear as a separate provider.
 - xAI and OpenRouter can report exact daily USD spend from the provider when their management credentials are set.
-- Grok local sessions add tokens only. The scan covers exactly the requested number of local calendar days, including today.
+- Grok local sessions add tokens and API-equivalent cost estimates from completed local turns, priced at public rates or custom-pricing overrides. Unknown models stay unpriced, never a false `$0`. The scan covers exactly the requested number of local calendar days, including today.
 - A missing spend source stays unknown. It never shows as `$0`.
 - Totals are never converted across currencies.
 

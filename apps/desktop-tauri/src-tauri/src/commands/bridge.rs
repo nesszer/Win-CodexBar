@@ -397,6 +397,24 @@ pub struct ProviderDisplayProgressSnapshot {
     pub total: f64,
 }
 
+/// One point of a display detail chart (for example a daily request count).
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderDisplayChartPointSnapshot {
+    pub label: String,
+    #[ts(type = "number")]
+    pub value: u64,
+}
+
+/// Optional chart carried by a display detail row.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderDisplayChartSnapshot {
+    pub points: Vec<ProviderDisplayChartPointSnapshot>,
+}
+
 /// Display-only provider detail row. It never participates in quota math or
 /// core persistence and contains values validated by the provider carrier.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
@@ -410,6 +428,12 @@ pub struct ProviderDisplayDetailSnapshot {
     pub value: String,
     pub secondary_value: Option<String>,
     pub progress: Option<ProviderDisplayProgressSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub chart: Option<ProviderDisplayChartSnapshot>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub hides_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// A frontend-friendly snapshot of one provider's usage data.
@@ -860,6 +884,17 @@ impl ProviderUsageSnapshot {
                             used: progress.used(),
                             total: progress.total(),
                         }),
+                    chart: detail.chart().map(|chart| ProviderDisplayChartSnapshot {
+                        points: chart
+                            .points()
+                            .iter()
+                            .map(|point| ProviderDisplayChartPointSnapshot {
+                                label: point.label().to_string(),
+                                value: point.value(),
+                            })
+                            .collect(),
+                    }),
+                    hides_at: detail.hides_at(),
                 })
                 .collect(),
             cost: result.cost.as_ref().map(cost_snapshot_bridge),
@@ -894,7 +929,7 @@ impl ProviderUsageSnapshot {
         snapshot
     }
 
-    pub(super) fn from_error(
+    pub(crate) fn from_error(
         id: ProviderId,
         metadata: &ProviderMetadata,
         error: String,

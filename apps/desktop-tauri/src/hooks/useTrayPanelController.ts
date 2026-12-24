@@ -156,8 +156,11 @@ export function useTrayPanelController(state: BootstrapState) {
     initialProviderId,
   );
   const [gridExpanded, setGridExpanded] = useState(false);
+  const minimalOverview =
+    selectedProviderId === null && sorted.length > 0 && settings.overviewLayout === "minimal";
   const expectsDenseOverview =
     selectedProviderId === null &&
+    !minimalOverview &&
     !gridExpanded &&
     settings.enabledProviders.length + 1 > DENSE_OVERVIEW_THRESHOLD;
   const denseTrayProviders = useMemo(() => {
@@ -179,7 +182,7 @@ export function useTrayPanelController(state: BootstrapState) {
   const visibleProviders = useMemo(() => {
     if (selectedProviderId === null) {
       // Overview: show providers in the same Settings/catalog order as the grid.
-      if (sorted.length + 1 > DENSE_OVERVIEW_THRESHOLD && !gridExpanded) {
+      if (sorted.length + 1 > DENSE_OVERVIEW_THRESHOLD && !gridExpanded && !minimalOverview) {
         return denseTrayProviders.slice(0, 4);
       }
       // Settings > Menu Bar > Overview providers: the chosen ones, else the first six.
@@ -196,6 +199,7 @@ export function useTrayPanelController(state: BootstrapState) {
     sorted,
     selectedProviderId,
     gridExpanded,
+    minimalOverview,
     settings.mergedOverviewSelectedProviders,
   ]);
 
@@ -229,13 +233,16 @@ export function useTrayPanelController(state: BootstrapState) {
   // Re-read the clock so "updated N ago" status text keeps advancing.
   const nowMs = useNow();
   // macOS `MenuDescriptor.statusLine`: the selected provider, else the first
-  // enabled one, whether or not it has a usage snapshot yet.
-  const statusLine = serviceStatusLine(
-    serviceStatuses,
-    selectedProviderId ?? denseProviderSlots[0]?.id ?? null,
-    t,
-    nowMs,
-  );
+  // enabled one, whether or not it has a usage snapshot yet. The minimal
+  // Overview leaves it out: the line speaks for one provider only.
+  const statusLine = minimalOverview
+    ? null
+    : serviceStatusLine(
+        serviceStatuses,
+        selectedProviderId ?? denseProviderSlots[0]?.id ?? null,
+        t,
+        nowMs,
+      );
   const links =
     providerLinks !== null && providerLinks.providerId === actionProviderId
       ? providerLinks
@@ -281,11 +288,23 @@ export function useTrayPanelController(state: BootstrapState) {
       onClick: () => void openProviderStatusPage(providerId).catch(() => {}),
     });
   }
-  const footerGroups: MenuFooterRow[][] = [
+  const settingsRow: MenuFooterRow = {
+    id: "settings",
+    label: t("MenuSettings"),
+    shortcut: "Ctrl+,",
+    onClick: openSettings,
+  };
+  const quitRow: MenuFooterRow = {
+    id: "quit",
+    label: t("MenuQuit"),
+    shortcut: "Ctrl+Q",
+    onClick: quitApp,
+  };
+  const fullFooterGroups: MenuFooterRow[][] = [
     actionRows,
     [
       { id: "refresh", label: t("ActionRefresh"), shortcut: "Ctrl+R", onClick: refresh },
-      { id: "settings", label: t("MenuSettings"), shortcut: "Ctrl+,", onClick: openSettings },
+      settingsRow,
       {
         id: "about",
         // The classic menu names the version; the modern one is text-only.
@@ -295,9 +314,10 @@ export function useTrayPanelController(state: BootstrapState) {
             : t("MenuAbout"),
         onClick: openAbout,
       },
-      { id: "quit", label: t("MenuQuit"), shortcut: "Ctrl+Q", onClick: quitApp },
+      quitRow,
     ],
   ];
+  const footerGroups = minimalOverview ? [[settingsRow, quitRow]] : fullFooterGroups;
   const actionRowIds = actionRows.map((row) => row.id).join(",");
 
   const layoutKey = useMemo(
@@ -309,7 +329,7 @@ export function useTrayPanelController(state: BootstrapState) {
         updateState.status,
         updateState.version ?? "",
         updateState.error ?? "",
-        expectsDenseOverview ? "dense" : "normal",
+        expectsDenseOverview ? "dense" : minimalOverview ? "minimal" : "normal",
         hasLoadedCache ? "cache-ready" : "cache-pending",
         visibleProviders.map((provider) => provider.providerId).join(","),
         actionRowIds,
@@ -324,6 +344,7 @@ export function useTrayPanelController(state: BootstrapState) {
       updateState.version,
       updateState.error,
       expectsDenseOverview,
+      minimalOverview,
       hasLoadedCache,
       visibleProviders,
       actionRowIds,
@@ -336,6 +357,7 @@ export function useTrayPanelController(state: BootstrapState) {
     // Waiting for the theme keeps the first reveal from flashing the wrong one.
     canMeasure: (hasLoadedCache || sorted.length > 0) && panelTheme !== null,
     denseOverview: expectsDenseOverview,
+    minimalOverview,
     detailMode: selectedProviderId !== null,
     layoutKey,
     zoom: trayScale,
@@ -437,6 +459,7 @@ export function useTrayPanelController(state: BootstrapState) {
     sorted,
     gridProviders,
     selectedProviderId,
+    minimalOverview,
     gridExpanded,
     setGridExpanded,
     visibleProviders,

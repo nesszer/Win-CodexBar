@@ -1,6 +1,9 @@
 use chrono::{TimeZone, Utc};
 use reqwest::redirect::Policy;
 
+use crate::browser::detection::BrowserType;
+use crate::browser::session_scan::test_support::FakeCookieStore;
+
 use super::snapshot::{editor_result, web_result};
 use super::*;
 use crate::providers::test_support::{mock_response_expect, mock_status, mock_status_expect};
@@ -476,6 +479,69 @@ async fn editor_lane_keeps_auth_required_for_rejected_credentials() {
         test_provider(&server.url()).fetch_usage(&ctx).await,
         Err(ProviderError::AuthRequired)
     ));
+}
+
+/// Automatic browser sessions are scoped to the cloud API host: `.zed.dev`
+/// and `cloud.zed.dev` cookies reach it.
+#[tokio::test]
+async fn browser_cookies_reach_zed_when_the_request_scope_allows_them() {
+    for (host_key, name, value) in [
+        (".zed.dev", "zed_domain", "domain-value"),
+        ("cloud.zed.dev", "zed_cloud", "cloud-value"),
+    ] {
+        let mut server = mockito::Server::new_async().await;
+        let expected_cookie = format!("{name}={value}");
+        let mock = server
+            .mock("GET", "/frontend/billing/usage")
+            .match_header("cookie", expected_cookie.as_str())
+            .with_status(200)
+            .with_body(BILLING)
+            .create_async()
+            .await;
+        let store = FakeCookieStore::default().host_cookies(
+            BrowserType::Chrome,
+            "zed.dev",
+            &[(host_key, name, value)],
+        );
+        let ctx = FetchContext {
+            source_mode: SourceMode::Web,
+            ..FetchContext::default()
+        };
+
+        let result = test_provider(&server.url())
+            .fetch_web(&ctx, &store)
+            .await
+            .unwrap();
+        mock.assert_async().await;
+        assert_eq!(result.cost.unwrap().used, 2.5, "{host_key}");
+    }
+}
+
+/// Host-only `zed.dev` and `dashboard.zed.dev` cookies never reach the API.
+#[tokio::test]
+async fn host_only_browser_cookies_never_reach_zed() {
+    let mut server = mockito::Server::new_async().await;
+    // No request may leave: a sent cookie would reach the mock, which expects none.
+    let mock = mock_status_expect(&mut server, "GET", mockito::Matcher::Any, 200, 0).await;
+    let store = FakeCookieStore::default().host_cookies(
+        BrowserType::Chrome,
+        "zed.dev",
+        &[
+            ("zed.dev", "zed_host", "1"),
+            ("dashboard.zed.dev", "zed_dashboard", "2"),
+        ],
+    );
+    let ctx = FetchContext {
+        source_mode: SourceMode::Web,
+        ..FetchContext::default()
+    };
+
+    let result = test_provider(&server.url()).fetch_web(&ctx, &store).await;
+    assert!(
+        result.is_err(),
+        "host-only cookies must not yield a usable session"
+    );
+    mock.assert_async().await;
 }
 
 fn test_provider(base_url: &str) -> ZedProvider {

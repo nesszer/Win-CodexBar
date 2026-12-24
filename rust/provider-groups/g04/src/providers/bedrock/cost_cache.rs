@@ -24,11 +24,13 @@ pub(super) struct CostExplorerCache {
     pub(super) daily: CostSlot<Vec<CostDailyPoint>>,
 }
 
-/// What one Cost Explorer query was asked for: the resolved access key, the
-/// configured region and the requested UTC period.
+/// What one Cost Explorer query was asked for: the resolved credentials, the
+/// configured region and the requested UTC period. The secret and session token
+/// are kept only as a digest, so a changed secret never reuses an old cost.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CostCacheKey {
     pub(super) access_key_id: String,
+    pub(super) secret_digest: String,
     pub(super) region: String,
     pub(super) start: String,
     pub(super) end: String,
@@ -102,6 +104,7 @@ mod tests {
     fn key(access_key_id: &str, region: &str) -> CostCacheKey {
         CostCacheKey {
             access_key_id: access_key_id.into(),
+            secret_digest: "digest".into(),
             region: region.into(),
             start: "2026-04-01".into(),
             end: "2026-04-07".into(),

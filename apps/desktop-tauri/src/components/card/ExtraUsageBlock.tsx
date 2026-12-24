@@ -39,11 +39,13 @@ export default function ExtraUsageBlock({
   cost,
   style,
   resetTimeRelative,
+  resetTimeShowBoth = false,
 }: {
   providerId: string;
   cost: CostSnapshotBridge;
   style: CostSummaryDisplayStyle | undefined;
   resetTimeRelative: boolean;
+  resetTimeShowBoth?: boolean;
 }) {
   const { t } = useLocale();
   const currency = useCurrency();
@@ -52,7 +54,7 @@ export default function ExtraUsageBlock({
   const resetsAt = section && !section.inline && style !== "compact" ? cost.resetsAt : null;
   const now = useCountdownNow(Boolean(resetsAt));
   const resetText = resetsAt
-    ? metricResetText(costResetWindow(resetsAt), resetTimeRelative, now, t)
+    ? metricResetText(costResetWindow(resetsAt), resetTimeRelative, now, t, resetTimeShowBoth)
     : null;
   if (!section) return null;
 

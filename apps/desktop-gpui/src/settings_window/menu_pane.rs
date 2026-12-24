@@ -37,7 +37,7 @@ type TrackBounds = Rc<Cell<Option<(f32, f32)>>>;
 /// Per-window state for this pane.
 pub(crate) struct MenuState {
     /// Focus target for the SSH host input.
-    ssh_focus: FocusHandle,
+    pub(super) ssh_focus: FocusHandle,
     /// Text being typed in the SSH host input; None when not editing.
     ssh_draft: Option<String>,
     /// Slider being dragged and its live value; None when no drag is on.
@@ -51,7 +51,7 @@ pub(crate) struct MenuState {
     /// Focus targets for the three sliders, so Tab reaches each one.
     slider_focus: [FocusHandle; 3],
     /// Focus target for the custom day count input.
-    custom_focus: FocusHandle,
+    pub(super) custom_focus: FocusHandle,
 }
 
 impl MenuState {
@@ -157,13 +157,32 @@ impl SettingsView {
             vec![
                 ("countdown".to_string(), t(K::ResetTimesCountdown)),
                 ("clock".to_string(), t(K::ResetTimesClockTime)),
+                (
+                    "both".to_string(),
+                    SharedString::from(format!(
+                        "{} + {}",
+                        t(K::ResetTimesCountdown),
+                        t(K::ResetTimesClockTime)
+                    )),
+                ),
             ],
-            if s.reset_time_relative {
+            if s.reset_time_show_both {
+                "both"
+            } else if s.reset_time_relative {
                 "countdown"
             } else {
                 "clock"
             },
-            |this, v, cx| this.update(cx, |st| st.reset_time_relative = v == "countdown"),
+            |this, v, cx| {
+                this.update(cx, |st| {
+                    if v == "both" {
+                        st.reset_time_show_both = true;
+                    } else {
+                        st.reset_time_relative = v == "countdown";
+                        st.reset_time_show_both = false;
+                    }
+                })
+            },
             cx,
         );
 
@@ -235,6 +254,7 @@ impl SettingsView {
             vec![
                 ("detailed".to_string(), t(K::OverviewLayoutDetailed)),
                 ("compact".to_string(), t(K::OverviewLayoutCompact)),
+                ("minimal".to_string(), t(K::OverviewLayoutMinimal)),
             ],
             &s.overview_layout,
             |this, v, cx| this.update(cx, |st| st.overview_layout = v.to_string()),

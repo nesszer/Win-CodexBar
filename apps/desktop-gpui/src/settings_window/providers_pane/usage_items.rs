@@ -280,6 +280,7 @@ mod tests {
             value: None,
             secondary_value: None,
             progress: None,
+            chart: None,
         }
     }
 

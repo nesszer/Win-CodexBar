@@ -256,7 +256,12 @@ fn local_usage_provider_ids(settings: &Settings) -> Vec<String> {
         .get_enabled_provider_ids()
         .into_iter()
         .map(|provider| provider.cli_name().to_string())
-        .filter(|provider_id| matches!(provider_id.as_str(), "codex" | "claude" | "pi" | "muse"))
+        .filter(|provider_id| {
+            matches!(
+                provider_id.as_str(),
+                "codex" | "claude" | "pi" | "muse" | "grok"
+            )
+        })
         .collect()
 }
 
@@ -465,6 +470,7 @@ mod tests {
             enabled_providers: [
                 "codex".to_string(),
                 "muse".to_string(),
+                "grok".to_string(),
                 "cursor".to_string(),
             ]
             .into_iter()
@@ -472,7 +478,10 @@ mod tests {
             ..Default::default()
         };
 
-        assert_eq!(local_usage_provider_ids(&settings), vec!["codex", "muse"]);
+        assert_eq!(
+            local_usage_provider_ids(&settings),
+            vec!["codex", "grok", "muse"]
+        );
         assert!(!settings.powertoys_status_pipe_enabled);
     }
 

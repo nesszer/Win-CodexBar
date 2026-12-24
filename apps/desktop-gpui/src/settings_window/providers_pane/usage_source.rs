@@ -283,6 +283,22 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             ],
             &["oauth"],
         ),
+        "sakana" => (
+            vec![
+                opt(
+                    "auto",
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceSakanaAutoDesc),
+                ),
+                opt("oauth", Key(K::Api), Key(K::UsageSourceSakanaApiDesc)),
+                opt(
+                    "web",
+                    Key(K::ProviderMiMoBrowserCookies),
+                    Key(K::UsageSourceSakanaWebDesc),
+                ),
+            ],
+            &["oauth"],
+        ),
         _ => return None,
     };
     Some(UsagePolicy {

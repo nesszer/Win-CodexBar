@@ -25,9 +25,11 @@ pub mod providers {
     pub mod deepgram;
     pub mod fal;
     pub mod fireworks;
+    pub mod higgsfield;
     pub mod infini;
     pub mod linkup;
     pub mod longcat;
+    pub mod meshy;
     pub mod meta;
     pub mod nanogpt;
     pub mod pi;
@@ -53,9 +55,11 @@ pub mod providers {
     pub use deepgram::DeepgramProvider;
     pub use fal::FalProvider;
     pub use fireworks::FireworksProvider;
+    pub use higgsfield::HiggsfieldProvider;
     pub use infini::InfiniProvider;
     pub use linkup::LinkupProvider;
     pub use longcat::LongCatProvider;
+    pub use meshy::MeshyProvider;
     pub use meta::MetaProvider;
     pub use nanogpt::NanoGPTProvider;
     pub use pi::PiProvider;

@@ -4,6 +4,7 @@
 //! China (`qoder.com.cn`) usage API. Every cookie is bound to the origin it
 //! belongs to; see `routing`.
 
+mod org;
 mod routing;
 
 use async_trait::async_trait;
@@ -11,7 +12,7 @@ use chrono::{DateTime, Utc};
 use reqwest::Client;
 use reqwest::header::HeaderValue;
 use serde_json::Value;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
@@ -21,8 +22,18 @@ use crate::providers::{normalize_cookie_pairs, strip_cookie_prefix};
 
 const BX_VERSION: &str = "2.5.35";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// Upstream organization lookups stop starting new requests after this budget.
+const ORGANIZATION_BUDGET: Duration = Duration::from_secs(16);
+/// Each optional organization GET waits at most this long (min of the request timeout and 3 s).
+const OPTIONAL_REQUEST_TIMEOUT: Duration = if REQUEST_TIMEOUT.as_secs() < 3 {
+    REQUEST_TIMEOUT
+} else {
+    Duration::from_secs(3)
+};
+const ORGANIZATION_UNIT: &str = "credits";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
+use org::{enterprise_snapshot, parse_organization, plan_refresh};
 use routing::QoderSite;
 
 pub struct QoderProvider {
@@ -86,6 +97,7 @@ impl QoderProvider {
         &self,
         candidate: &Candidate,
     ) -> Result<ProviderFetchResult, ProviderError> {
+        let started = Instant::now();
         let request = build_request(&self.client, candidate)?;
         let response = self.client.execute(request).await?;
         let status = response.status();
@@ -102,10 +114,86 @@ impl QoderProvider {
             .json::<Value>()
             .await
             .map_err(|e| ProviderError::Parse(format!("Failed to parse Qoder usage: {e}")))?;
-        Ok(ProviderFetchResult::new(
-            snapshot_from_payload(&value, &candidate.source)?,
-            "web",
-        ))
+        let member = snapshot_from_payload(&value, &candidate.source)?;
+        let snapshot = self
+            .with_organization_lookup(candidate, &value, member, started)
+            .await;
+        Ok(ProviderFetchResult::new(snapshot, "web"))
+    }
+
+    /// Upstream organization lookup. A positive member total is returned as is.
+    /// Otherwise the usage response may name an organization package; an
+    /// enterprise member also reads its shared quota and plan refresh date.
+    async fn with_organization_lookup(
+        &self,
+        candidate: &Candidate,
+        value: &Value,
+        member: UsageSnapshot,
+        started: Instant,
+    ) -> UsageSnapshot {
+        if !organization_lookup_needed(value.get("data").unwrap_or(value)) {
+            return member;
+        }
+        let Some(usage_body) = self
+            .optional_json(candidate, "/sash/api/v2/me/usage", started)
+            .await
+        else {
+            return member;
+        };
+        let usage = usage_body.get("data").unwrap_or(&usage_body);
+        if usage.get("displayMode").and_then(Value::as_str) != Some("enterprise") {
+            return match parse_organization(usage, &member, ORGANIZATION_UNIT) {
+                Some(org) => labeled(org),
+                None => member,
+            };
+        }
+        let Some(shared_body) = self
+            .optional_json(
+                candidate,
+                "/api/v1/me/organization-shared-usages/big_model_credits",
+                started,
+            )
+            .await
+        else {
+            return member;
+        };
+        let shared = shared_body.get("data").unwrap_or(&shared_body);
+        let Some(org) = enterprise_snapshot(shared, &member, ORGANIZATION_UNIT) else {
+            return member;
+        };
+        let mut snapshot = labeled(org);
+        if let Some(plan_body) = self
+            .optional_json(candidate, "/api/v1/me/userplan", started)
+            .await
+        {
+            let plan = plan_body.get("data").unwrap_or(&plan_body);
+            if let Some(refresh) = plan_refresh(plan) {
+                snapshot.primary.resets_at = Some(refresh);
+            }
+        }
+        snapshot
+    }
+
+    /// Upstream `optionalJSON`: one GET on the candidate's origin with the same
+    /// headers. Skipped once the fetch is past its 16 s budget. Transport,
+    /// non-2xx and JSON failures all yield `None`, which keeps the snapshot.
+    async fn optional_json(
+        &self,
+        candidate: &Candidate,
+        path: &str,
+        started: Instant,
+    ) -> Option<Value> {
+        if started.elapsed() > ORGANIZATION_BUDGET {
+            return None;
+        }
+        let url = format!("{}{path}", candidate.site.origin());
+        let mut request = request_to(&self.client, candidate, &url).ok()?;
+        *request.timeout_mut() = Some(OPTIONAL_REQUEST_TIMEOUT);
+        let response = self.client.execute(request).await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.json::<Value>().await.ok()
     }
 }
 
@@ -135,12 +223,20 @@ fn build_request(
     client: &Client,
     candidate: &Candidate,
 ) -> Result<reqwest::Request, ProviderError> {
+    request_to(client, candidate, &candidate.site.usage_url())
+}
+
+fn request_to(
+    client: &Client,
+    candidate: &Candidate,
+    url: &str,
+) -> Result<reqwest::Request, ProviderError> {
     let origin = candidate.site.origin();
     let mut cookie =
         HeaderValue::from_str(&candidate.cookie_header).map_err(|_| ProviderError::NoCookies)?;
     cookie.set_sensitive(true);
     Ok(client
-        .get(candidate.site.usage_url())
+        .get(url)
         .header("Cookie", cookie)
         .header("Accept", "application/json, text/plain, */*")
         .header("Accept-Language", "en-US,en;q=0.9")
@@ -150,6 +246,36 @@ fn build_request(
         .header("X-Requested-With", "XMLHttpRequest")
         .header("Bx-V", BX_VERSION)
         .build()?)
+}
+
+/// Upstream `planTotal > 0`: a positive base-plus-shared member total means no
+/// organization request. A response without a totalQuota summary never looks
+/// up an organization, and an unreadable summary keeps the member snapshot.
+fn organization_lookup_needed(root: &Value) -> bool {
+    matches!(
+        quota_summary(root, &["totalQuota", "total_quota"]),
+        Ok(Some(_))
+    ) && member_quota_total(root).is_ok_and(|total| total <= 0.0)
+}
+
+fn member_quota_total(root: &Value) -> Result<f64, ProviderError> {
+    let mut total = 0.0;
+    for keys in [
+        &["totalQuota", "total_quota"][..],
+        &["sharedQuota", "shared_quota"][..],
+    ] {
+        if let Some(summary) = quota_summary(root, keys)? {
+            total += summary.total;
+        }
+    }
+    Ok(total)
+}
+
+/// Organization snapshots carry the member's credits and the shared balance.
+fn labeled(snapshot: UsageSnapshot) -> UsageSnapshot {
+    snapshot
+        .with_primary_label("Credits")
+        .with_secondary_label("Shared credits")
 }
 
 /// Outcome bookkeeping across candidates. A rejection (401/403) moves on to
@@ -246,8 +372,9 @@ fn quota_summary_snapshot(
     } else {
         base
     };
-    let reset =
-        string_from_value_keys(root, &["nextResetAt", "next_reset_at"]).and_then(parse_datetime);
+    let reset = ["nextResetAt", "next_reset_at"]
+        .iter()
+        .find_map(|key| string_from_value_keys(root, &[*key]).and_then(parse_datetime));
     let description = Some(format!(
         "{:.0}/{:.0} {} used, {:.0} remaining",
         merged.used,
@@ -417,11 +544,9 @@ fn rate_window_from_object(map: &serde_json::Map<String, Value>) -> Option<RateW
         (Some(used), Some(total)) if total > 0.0 => Some(used / total * 100.0),
         _ => None,
     })?;
-    let reset = string_from_keys(
-        map,
-        &["nextResetAt", "next_reset_at", "resetAt", "reset_at"],
-    )
-    .and_then(parse_datetime);
+    let reset = ["nextResetAt", "next_reset_at", "resetAt", "reset_at"]
+        .iter()
+        .find_map(|key| string_from_keys(map, &[*key]).and_then(parse_datetime));
     let description = match (used, total) {
         (Some(used), Some(total)) => Some(format!("{used:.0}/{total:.0} credits")),
         (Some(used), None) => Some(format!("{used:.0} credits used")),
@@ -457,6 +582,10 @@ fn normalized_percent(value: f64) -> f64 {
 
 fn parse_datetime(raw: String) -> Option<DateTime<Utc>> {
     if let Ok(number) = raw.parse::<f64>() {
+        // Zero and negative timestamps are placeholders, not dates; treat them as missing.
+        if !number.is_finite() || number <= 0.0 {
+            return None;
+        }
         let seconds = if number > 10_000_000_000.0 {
             number / 1000.0
         } else {
@@ -492,6 +621,10 @@ impl Provider for QoderProvider {
 
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::Web]
+    }
+
+    fn automatic_prefers_window_with_room(&self) -> bool {
+        true
     }
 }
 
@@ -540,6 +673,67 @@ mod tests {
             snapshot.primary.reset_description.as_deref(),
             Some("75/300 credits used, 225 remaining")
         );
+        assert!(snapshot.primary.resets_at.is_some());
+    }
+
+    #[test]
+    fn qoder_non_positive_reset_timestamps_are_ignored() {
+        for raw in [0_i64, -1] {
+            let payload = serde_json::json!({
+                "totalQuota": {
+                    "quotaSummary": {
+                        "usedValue": 50,
+                        "limitValue": 200,
+                        "remainingValue": 150,
+                        "unit": "credits"
+                    }
+                },
+                "nextResetAt": raw
+            });
+            let snapshot = snapshot_from_payload(&payload, "Qoder").unwrap();
+            assert!(snapshot.primary.resets_at.is_none());
+        }
+    }
+
+    #[test]
+    fn qoder_zero_quota_summary_reset_falls_back_to_next_reset_at() {
+        let payload = serde_json::json!({
+            "totalQuota": {
+                "quotaSummary": {
+                    "usedValue": 50,
+                    "limitValue": 200,
+                    "remainingValue": 150,
+                    "unit": "credits"
+                }
+            },
+            "nextResetAt": 0,
+            "next_reset_at": 1783036800000_i64
+        });
+        let snapshot = snapshot_from_payload(&payload, "Qoder").unwrap();
+        assert!(snapshot.primary.resets_at.is_some());
+    }
+
+    #[test]
+    fn qoder_credit_window_non_positive_reset_is_ignored_then_falls_back() {
+        let zero_only = serde_json::json!({
+            "data": {
+                "totalCredits": 1000,
+                "usedCredits": 125,
+                "nextResetAt": 0
+            }
+        });
+        let snapshot = snapshot_from_payload(&zero_only, "Qoder").unwrap();
+        assert!(snapshot.primary.resets_at.is_none());
+
+        let with_fallback = serde_json::json!({
+            "data": {
+                "totalCredits": 1000,
+                "usedCredits": 125,
+                "nextResetAt": 0,
+                "next_reset_at": 1783036800000_i64
+            }
+        });
+        let snapshot = snapshot_from_payload(&with_fallback, "Qoder").unwrap();
         assert!(snapshot.primary.resets_at.is_some());
     }
 
@@ -629,6 +823,22 @@ Host: qoder.com.cn"
             assert_eq!(header("Accept-Language"), "en-US,en;q=0.9");
             assert!(request.headers().get("Cookie").unwrap().is_sensitive());
         }
+    }
+
+    #[test]
+    fn positive_member_total_makes_no_organization_lookup() {
+        let member = serde_json::json!({
+            "totalQuota": {"quotaSummary": {"usedValue": 125, "limitValue": 1000}},
+            "sharedQuota": {"quotaSummary": {"usedValue": 0, "limitValue": 200}}
+        });
+        assert!(!organization_lookup_needed(&member));
+        let empty = serde_json::json!({
+            "totalQuota": {"quotaSummary": {"usedValue": 0, "limitValue": 0}}
+        });
+        assert!(organization_lookup_needed(&empty));
+        assert!(!organization_lookup_needed(
+            &serde_json::json!({"totalCredits": 1000, "usedCredits": 125})
+        ));
     }
 
     #[test]

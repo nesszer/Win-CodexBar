@@ -3,10 +3,11 @@
 //!
 //! Upstream scopes this per task (`ProviderInteractionContext`). The Windows
 //! shell sets it around each provider fetch: non-forced refreshes (the
-//! scheduled timer, the auto-resume probe, and stale-gated launch and poll
-//! refreshes) are `Background`; forced refreshes (the Refresh action, tray
-//! Refresh, saved settings or account changes) are `UserInitiated`. Outside a
-//! scope, such as the CLI, the value is `UserInitiated`.
+//! scheduled timer, the auto-resume probe, stale-gated launch and poll
+//! refreshes, and the refresh after a credential or fetch-input change) are
+//! `Background`; forced refreshes (the Refresh action, tray Refresh, provider
+//! toggles, account switches) are `UserInitiated`. Outside a scope, such as
+//! the CLI, the value is `UserInitiated`.
 
 use std::future::Future;
 

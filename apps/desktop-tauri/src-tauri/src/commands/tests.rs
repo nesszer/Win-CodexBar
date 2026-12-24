@@ -167,8 +167,8 @@ fn command_inputs_reject_multiline_secrets() {
 
 #[test]
 fn command_inputs_reject_unknown_cookie_source_and_region_values() {
-    assert!(super::set_provider_cookie_source("codex".into(), "browser".into()).is_err());
-    assert!(super::set_provider_region("zai".into(), "moon".into()).is_err());
+    assert!(super::write_provider_cookie_source("codex", "browser").is_err());
+    assert!(super::write_provider_region("zai", "moon").is_err());
 }
 
 #[test]
@@ -353,6 +353,12 @@ fn provider_region_lookup_roundtrips_known_providers() {
         provider_region_lookup(&s, "alibaba").as_deref(),
         Some("china")
     );
+    assert_eq!(
+        provider_region_lookup(&s, "gemini").as_deref(),
+        Some("auto")
+    );
+    super::provider_region_set(&mut s, "gemini", "3".to_string()).unwrap();
+    assert_eq!(provider_region_lookup(&s, "gemini").as_deref(), Some("3"));
     // Non-regional providers return None.
     assert!(provider_region_lookup(&s, "claude").is_none());
 }
@@ -559,17 +565,20 @@ fn chart_data_serde_roundtrip_preserves_fields() {
                 date: "2025-01-01".into(),
                 value: Some(1.25),
                 incomplete_request_count: None,
+                unpriced_request_count: None,
             },
             DailyCostPoint {
                 date: "2025-01-02".into(),
                 value: Some(0.0),
                 incomplete_request_count: None,
+                unpriced_request_count: None,
             },
         ],
         credits_history: vec![DailyCostPoint {
             date: "2025-01-01".into(),
             value: Some(42.0),
             incomplete_request_count: None,
+            unpriced_request_count: None,
         }],
         usage_breakdown: vec![DailyUsageBreakdown {
             day: "2025-01-01".into(),
@@ -591,6 +600,7 @@ fn chart_data_serde_roundtrip_preserves_fields() {
             tokens: 123_456,
         }],
         tokens_incomplete: true,
+        cost_incomplete: false,
         quota_window_history: Some(QuotaWindowHistoryBridge {
             provider_id: "codex".into(),
             account_scope: Some("person@example.com".into()),

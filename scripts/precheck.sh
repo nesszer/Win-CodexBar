@@ -67,7 +67,11 @@ scope_for_files() {
   fi
 
   if printf '%s\n' "$files" | grep -qE '^\.github/scripts/'; then
-    steps+=(interaction)
+    steps+=(ghscripts)
+  fi
+
+  if printf '%s\n' "$files" | grep -qE '^rust/provider-groups/split[^/]*\.mjs$'; then
+    steps+=(split)
   fi
 
   if [ "${PRECHECK_WIN_CLIPPY:-0}" = "1" ]; then
@@ -77,20 +81,110 @@ scope_for_files() {
   printf '%s\n' "${steps[@]}"
 }
 
+# Process ids and temp folder of the run_side_by_side call in this shell.
+SIDE_PIDS=()
+SIDE_DIR=""
+SIDE_STOP=0
+
+# Runs the named functions at the same time, each in its own process group with
+# its output held back, then prints the outputs in the order given. Leaves exit
+# codes in SIDE_STATUS and seconds in SIDE_SECONDS. A stop signal or an early
+# exit ends them all.
+run_side_by_side() {
+  local fn i
+  SIDE_STATUS=()
+  SIDE_SECONDS=()
+  SIDE_PIDS=()
+  SIDE_DIR=""
+  SIDE_STOP=0
+  # A signal during the launch is only noted, so no started check can be missed.
+  trap 'SIDE_STOP=1' INT TERM HUP
+  # A closed pipe would end the shell without the cleanup, so exit instead.
+  trap 'trap "" PIPE; exit 141' PIPE
+  trap end_side_by_side EXIT
+  # mktemp ignores the signals, so it cannot die after making the folder and
+  # before handing back its name.
+  SIDE_DIR="$(trap '' INT TERM HUP; mktemp -d "${TMPDIR:-/tmp}/precheck.XXXXXX")"
+  set -m
+  for fn in "$@"; do
+    (
+      set +e
+      start="${EPOCHREALTIME:-$(date +%s)}"
+      ("$fn")
+      status=$?
+      awk -v s="$start" -v e="${EPOCHREALTIME:-$(date +%s)}" 'BEGIN { printf "%.1f", e - s }' >"$SIDE_DIR/$fn.seconds"
+      exit "$status"
+    ) >"$SIDE_DIR/$fn.log" 2>&1 </dev/null &
+    SIDE_PIDS+=("$!")
+  done
+  set +m
+  trap stop_side_by_side INT TERM HUP
+  if [ "$SIDE_STOP" -ne 0 ]; then stop_side_by_side; fi
+  i=0
+  for fn in "$@"; do
+    local status=0
+    wait "${SIDE_PIDS[$i]}" || status=$?
+    if [ "${FUNCNAME[1]}" = "main" ]; then # not for the parts inside one step
+      printf '\n==> %s\n' "${fn#step_}"
+    fi
+    cat "$SIDE_DIR/$fn.log"
+    SIDE_STATUS+=("$status")
+    SIDE_SECONDS+=("$(cat "$SIDE_DIR/$fn.seconds" 2>/dev/null || echo 0)")
+    i=$((i + 1))
+  done
+  rm -rf "$SIDE_DIR"
+  trap - EXIT INT TERM HUP PIPE
+}
+
+# Ends the recorded check groups and removes the temp folder.
+end_side_by_side() {
+  local pid tries
+  trap '' INT TERM HUP PIPE
+  set +m
+  for pid in ${SIDE_PIDS[@]+"${SIDE_PIDS[@]}"}; do kill -TERM -- "-$pid" 2>/dev/null || true; done
+  # A check signalled while it was still starting can miss that TERM, so send it
+  # again while the group lives, for at most 5 s per group.
+  for pid in ${SIDE_PIDS[@]+"${SIDE_PIDS[@]}"}; do
+    tries=0
+    while [ "$tries" -lt 50 ] && kill -TERM -- "-$pid" 2>/dev/null; do
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+  done
+  wait
+  if [ -n "$SIDE_DIR" ]; then rm -rf "$SIDE_DIR"; fi
+}
+
+stop_side_by_side() {
+  trap - EXIT
+  end_side_by_side
+  exit 130
+}
+
 step_fmt() { cargo fmt --all --check; }
 
 step_notices() { (cd apps/desktop-tauri && pnpm run notices:check); }
 
+# cd so corepack resolves the packageManager-pinned pnpm from package.json.
+part_lint() { cd apps/desktop-tauri && pnpm run lint; }
+part_anti_slop() { cd apps/desktop-tauri && pnpm run check:anti-slop; }
+part_anti_slop_tests() { cd apps/desktop-tauri && pnpm run test:anti-slop; }
+# Type check only; CI's `pnpm run build` also runs vite build, left to CI.
+part_tsc() { cd apps/desktop-tauri && pnpm exec tsc --noEmit; }
+# Past about 8 workers Vitest gets slower here: 18 s with 35 workers, 11 s with 8.
+part_vitest() {
+  local cpus workers=8
+  cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+  if [ "$cpus" -lt "$workers" ]; then workers="$cpus"; fi
+  cd apps/desktop-tauri && pnpm exec vitest run --changed "$PRECHECK_BASE_REF" --maxWorkers="$workers"
+}
+
 step_frontend() {
-  # cd so corepack resolves the packageManager-pinned pnpm from package.json.
-  local rc=0
-  (cd apps/desktop-tauri && pnpm run lint) || rc=1
-  (cd apps/desktop-tauri && pnpm run check-locale) || rc=1
-  (cd apps/desktop-tauri && pnpm run check:anti-slop) || rc=1
-  (cd apps/desktop-tauri && pnpm run test:anti-slop) || rc=1
-  # Type check only; CI's `pnpm run build` also runs vite build, left to CI.
-  (cd apps/desktop-tauri && pnpm exec tsc --noEmit) || rc=1
-  (cd apps/desktop-tauri && pnpm exec vitest run --changed "$PRECHECK_BASE_REF") || rc=1
+  local rc=0 status
+  run_side_by_side part_lint step_locale part_anti_slop part_anti_slop_tests part_tsc part_vitest
+  for status in "${SIDE_STATUS[@]}"; do
+    if [ "$status" -ne 0 ]; then rc=1; fi
+  done
   return "$rc"
 }
 
@@ -108,7 +202,9 @@ step_ciscripts() {
   pwsh -NoProfile -File scripts/circleci-pr.tests.ps1
 }
 
-step_interaction() { node --test .github/scripts/*.test.mjs; }
+step_ghscripts() { node --test .github/scripts/*.test.mjs; }
+
+step_split() { node --test rust/provider-groups/split.test.mjs; }
 
 step_clippy_win() {
   if [ ! -f scripts/precheck-win-clippy.sh ]; then
@@ -152,28 +248,22 @@ main() {
 
   echo "precheck: base=$base files=$(printf '%s\n' "$changed" | grep -c . || true)"
 
-  local -a names=() results=() times=()
-  local step fn start status elapsed rc=0
+  local -a names=() fns=()
+  local step result i rc=0
   for step in $steps; do
-    fn="step_${step//-/_}"
-    printf '\n==> %s\n' "$step"
-    start="${EPOCHREALTIME:-$(date +%s)}"
-    status=0
-    "$fn" || status=$?
-    elapsed="$(awk -v s="$start" -v e="${EPOCHREALTIME:-$(date +%s)}" 'BEGIN { printf "%.1f", e - s }')"
-    case "$status" in
-      0) results+=(PASS) ;;
-      77) results+=(SKIP) ;;
-      *) results+=(FAIL); rc=1 ;;
-    esac
     names+=("$step")
-    times+=("$elapsed")
+    fns+=("step_${step//-/_}")
   done
+  run_side_by_side "${fns[@]}"
 
   printf '\n%-12s %-5s %8s\n' 'step' 'status' 'seconds'
-  local i
   for i in "${!names[@]}"; do
-    printf '%-12s %-5s %8s\n' "${names[$i]}" "${results[$i]}" "${times[$i]}"
+    case "${SIDE_STATUS[$i]}" in
+      0) result=PASS ;;
+      77) result=SKIP ;;
+      *) result=FAIL; rc=1 ;;
+    esac
+    printf '%-12s %-5s %8s\n' "${names[$i]}" "$result" "${SIDE_SECONDS[$i]}"
   done
 
   return "$rc"

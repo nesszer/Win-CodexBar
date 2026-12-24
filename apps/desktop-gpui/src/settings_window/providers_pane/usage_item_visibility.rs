@@ -1,5 +1,5 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/UsageItemVisibilitySection.tsx.
-//! Ported: window titles localized through `localize_window_label`, a port of Tauri `localizeWindowLabel` (lib/windowLabels.ts): the 190-entry `PROVIDER_LABEL_KEYS` table, the Claude scoped-weekly label, the Chinese duration labels, `X only`, `Team X`, `X balance`, hour and day counts, and the brand-name split. Restore-defaults clears the hidden ids.
+//! Ported: window titles localized through `localize_window_label`, a port of Tauri `localizeWindowLabel` (lib/windowLabels.ts): the 199-entry `PROVIDER_LABEL_KEYS` table, the Claude scoped-weekly label, the Chinese duration labels, `X only`, `Team X`, `X balance`, hour and day counts, and the brand-name split. Restore-defaults clears the hidden ids.
 //! Rows come from `usage_items::usage_item_rows`, a port of Tauri `usage_item_descriptors`: window rows, detail sections, Claude section rows (subscription, reset credits, Extra usage) and placeholders for hidden ids with no current data. Available rows show a localized title; unavailable rows show the not-fetched note. Rows that need the cost summary show a note when the cost summary is hidden. Hidden ids are saved through `hidden_usage_item_ids`, and restore-defaults clears them (disabled when nothing is hidden).
 //! Window ids are `metric:` + the raw key (`primary`, `extra-<id>`), the same ids Tauri saves.
 
@@ -9,7 +9,7 @@ use crate::model::Lane;
 use codexbar::locale::get_text;
 use codexbar::settings::{CostSummaryDisplayStyle, Language};
 
-/// Tauri `PROVIDER_LABEL_KEYS` (lib/windowLabels.ts, lines 49-241), generated from that file.
+/// Tauri `PROVIDER_LABEL_KEYS` (lib/windowLabels.ts, lines 49-247), generated from that file.
 /// Lowercase label to locale key.
 static PROVIDER_LABEL_KEYS: &[(&str, K)] = &[
     ("credits", K::CreditsLabel),
@@ -101,6 +101,12 @@ static PROVIDER_LABEL_KEYS: &[(&str, K)] = &[
     ("monthly spend", K::ProviderLabelMonthlySpend),
     ("limit reset credits", K::ProviderLabelLimitResetCredits),
     ("cloud credits", K::ProviderLabelCloudCredits),
+    ("claude duet credit", K::ProviderLabelClaudeDuetCredit),
+    ("token pass", K::ProviderLabelTokenPass),
+    ("remaining credit", K::ProviderLabelRemainingCredit),
+    ("monthly reset", K::ProviderLabelMonthlyReset),
+    ("5-hour window", K::ProviderLabelFiveHourWindow),
+    ("token pass 5-hour", K::ProviderLabelTokenPass5Hour),
     ("reset credits", K::ProviderLabelResetCredits),
     ("additional credits", K::ProviderLabelAdditionalCredits),
     ("overage usage", K::ProviderLabelOverageUsage),
@@ -211,6 +217,9 @@ static PROVIDER_LABEL_KEYS: &[(&str, K)] = &[
     ),
     ("default", K::ProviderLabelDefault),
     ("other models", K::ProviderLabelOtherModels),
+    ("models (last 24 hours)", K::ProviderLabelModelsLast24Hours),
+    ("models (last 30 days)", K::ProviderLabelModelsLast30Days),
+    ("daily requests (utc)", K::ProviderLabelDailyRequestsUtc),
     ("daily routines", K::ProviderLabelDailyRoutines),
     ("oauth apps", K::ProviderLabelOAuthApps),
     ("extra usage", K::ProviderLabelExtraUsage),

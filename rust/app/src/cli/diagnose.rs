@@ -3,14 +3,15 @@
 //! This intentionally reports configuration shape and fetch outcomes without
 //! printing cookies, tokens, account emails, or provider response bodies.
 
+use super::fetch_context::effective_web_timeout;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use clap::Args;
 use serde::Serialize;
 
 use crate::core::{
-    CostSnapshot, FetchContext, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
-    SourceMode,
+    CostSnapshot, EnvAuthConfig, FetchContext, ProviderError, ProviderFetchResult, ProviderId,
+    RateWindow, SourceMode,
 };
 use crate::providers::{instantiate_provider, manual_cookie_fails_closed};
 use crate::settings::{ApiKeys, ManualCookies, Settings};
@@ -121,7 +122,7 @@ pub async fn run(args: DiagnoseArgs) -> anyhow::Result<()> {
                 &api_keys,
                 &manual_cookies,
                 source_mode,
-                args.web_timeout,
+                effective_web_timeout(args.web_timeout),
             )
             .await,
         );
@@ -311,7 +312,15 @@ fn auth_summary(
     let mut modes = Vec::new();
     let cli_name = provider_id.cli_name();
 
-    if api_keys.has_key(cli_name) || !settings.api_token(provider_id).trim().is_empty() {
+    let provider = instantiate_provider(provider_id);
+    let saved_api_key = [
+        api_keys.get(cli_name),
+        Some(settings.api_token(provider_id).trim()).filter(|token| !token.is_empty()),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|key| provider.saved_key_is_usable(key));
+    if saved_api_key {
         modes.push("api_key".to_string());
     }
     if manual_cookies.get(cli_name).is_some()
@@ -319,13 +328,26 @@ fn auth_summary(
     {
         modes.push("manual_cookie".to_string());
     }
-    if instantiate_provider(provider_id).supports_oauth() {
+    let env: std::collections::HashMap<String, String> = std::env::vars().collect();
+    let env_config = EnvAuthConfig {
+        api_region: settings
+            .provider_config(provider_id)
+            .and_then(|config| config.api_region.as_deref()),
+        cookie_source: settings.cookie_source(provider_id),
+    };
+    let env_modes = provider.env_auth_modes(&env, env_config);
+    for mode in &env_modes {
+        if !modes.iter().any(|existing| existing.as_str() == *mode) {
+            modes.push(mode.to_string());
+        }
+    }
+    if provider.supports_oauth() {
         modes.push("oauth_supported".to_string());
     }
-    if instantiate_provider(provider_id).supports_cli() {
+    if provider.supports_cli() {
         modes.push("cli_supported".to_string());
     }
-    if instantiate_provider(provider_id).supports_web() {
+    if provider.supports_web() {
         modes.push("web_supported".to_string());
     }
 
@@ -334,6 +356,7 @@ fn auth_summary(
 
     ProviderDiagnosticAuthSummary {
         configured: resolved_source.is_some()
+            || !env_modes.is_empty()
             || modes
                 .iter()
                 .any(|mode| matches!(mode.as_str(), "api_key" | "manual_cookie")),
@@ -751,5 +774,56 @@ mod tests {
         let settings = Settings::default();
         let selected = select_providers("all", &settings).unwrap();
         assert!(!selected.is_empty());
+    }
+
+    #[test]
+    fn env_auth_modes_go_through_the_provider_trait() {
+        let env = std::collections::HashMap::from([(
+            "DEEPSEEK_API_KEY".to_string(),
+            "fixture".to_string(),
+        )]);
+        let config = EnvAuthConfig {
+            api_region: None,
+            cookie_source: "auto",
+        };
+        assert_eq!(
+            instantiate_provider(ProviderId::DeepSeek).env_auth_modes(&env, config),
+            vec!["api_key"]
+        );
+        assert!(
+            instantiate_provider(ProviderId::Zai)
+                .env_auth_modes(&env, config)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn doubao_saved_access_key_id_is_not_configured() {
+        let mut keys = ApiKeys::default();
+        keys.set(ProviderId::Doubao.cli_name(), "AKLT-fixture", None);
+        let summary = auth_summary(
+            ProviderId::Doubao,
+            &Settings::default(),
+            &keys,
+            &ManualCookies::default(),
+            None,
+        );
+        assert!(!summary.modes.iter().any(|mode| mode == "api_key"));
+        assert!(!summary.configured);
+    }
+
+    #[test]
+    fn serialized_auth_summary_never_contains_secret_values() {
+        let mut keys = ApiKeys::default();
+        keys.set(ProviderId::DeepSeek.cli_name(), "fixture", None);
+        let summary = auth_summary(
+            ProviderId::DeepSeek,
+            &Settings::default(),
+            &keys,
+            &ManualCookies::default(),
+            None,
+        );
+        let serialized = serde_json::to_string(&summary).unwrap();
+        assert!(!serialized.contains("fixture"));
     }
 }

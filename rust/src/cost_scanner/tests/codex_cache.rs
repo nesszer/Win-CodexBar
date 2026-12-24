@@ -447,8 +447,15 @@ fn codex_partial_rescan_replaces_changed_session_after_cache_reopen() {
             .previous_report
             .as_ref()
             .map(|report| report.input_tokens),
-        Some(200),
-        "the last validated report remains visible during catch-up"
+        Some(300),
+        "the measured subtotal past the last validated report replaces it (#5732)"
+    );
+    assert!(
+        partial_cache
+            .previous_report
+            .as_ref()
+            .is_some_and(|report| report.partial),
+        "a mid-rescan report stays a lower bound"
     );
     let partial_file = partial_cache
         .files

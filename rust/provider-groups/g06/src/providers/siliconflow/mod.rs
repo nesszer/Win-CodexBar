@@ -100,10 +100,12 @@ const REGIONS: &[ApiRegionOption] = &[
     ApiRegionOption {
         value: "cn",
         label_key: LocaleKey::RegionSiliconFlowChina,
+        literal_label: None,
     },
     ApiRegionOption {
         value: "global",
         label_key: LocaleKey::RegionSiliconFlowGlobal,
+        literal_label: None,
     },
 ];
 

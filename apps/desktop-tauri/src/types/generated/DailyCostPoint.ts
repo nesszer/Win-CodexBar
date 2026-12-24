@@ -8,4 +8,9 @@ export type DailyCostPoint = { date: string, value: number | null,
  * Claude requests that only produced a preliminary proxy usage row that
  * day (upstream 0.60.5 #3688). Omitted when zero or not applicable.
  */
-incompleteRequestCount?: number, };
+incompleteRequestCount?: number, 
+/**
+ * Grok or Muse requests that day with no known price: `value` leaves
+ * their cost out. Omitted when zero or not applicable.
+ */
+unpricedRequestCount?: number, };

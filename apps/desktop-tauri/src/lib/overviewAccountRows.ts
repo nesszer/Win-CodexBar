@@ -1,5 +1,6 @@
 import { buildCodexAccountSurfaceLabels } from "../components/codexAccountDisplay";
 import { buildAccountOrdinals } from "../components/claudeAccountDisplay";
+import { weeklyLane } from "../components/providerGridUtils";
 import type {
   AccountUsageEntryBridge,
   AccountUsageWindowBridge,
@@ -7,6 +8,7 @@ import type {
   CodexAccount,
   CodexAccountUsageSnapshot,
   CodexUsageWindow,
+  MetricPreference,
   ProviderUsageSnapshot,
   RateWindowSnapshot,
 } from "../types/bridge";
@@ -37,6 +39,12 @@ export interface OverviewEntry {
   provider: ProviderUsageSnapshot;
   /** The account a row belongs to; null for an ordinary provider card. */
   accountId: string | null;
+  /**
+   * The account's own session window, or null when it reported none. The card
+   * model can't say so: `primary` then holds another lane or an empty window.
+   * Always null for an ordinary provider card.
+   */
+  accountSession: RateWindowSnapshot | null;
 }
 
 export interface OverviewRowOptions {
@@ -45,6 +53,12 @@ export interface OverviewRowOptions {
   accountWord: string;
   /** Localized "No usage data", shown for an account with no cached usage. */
   unavailableText: string;
+  /**
+   * Localized "Current", suffixed to the Claude card when no pool account is active.
+   * Optional so callers that never show a live login (the Codex-only card tests)
+   * need not pass it; without it the Claude card keeps its plain name.
+   */
+  currentWord?: string;
 }
 
 const CODEX_PROVIDER_ID = "codex";
@@ -53,6 +67,8 @@ const CLAUDE_PROVIDER_ID = "claude";
 /**
  * Expand each Overview provider into one row per cached account. Only the
  * already-selected providers are passed in, so rows never take a provider slot.
+ * When claude-swap reports no active account, the Claude card gains a
+ * "<name> · <current>" row first, showing the live login's own snapshot.
  *
  * Codex expands over its managed accounts. Claude expands over its claude-swap
  * or tcr pool accounts when two or more are listed, which takes precedence, and
@@ -72,12 +88,29 @@ export function expandOverviewAccountRows(
     key: provider.providerId,
     provider,
     accountId: null,
+    accountSession: null,
   });
   return providers.flatMap((provider): OverviewEntry[] => {
     if (provider.providerId === CODEX_PROVIDER_ID && codex && codex.accounts.length > 1) {
       return codexAccountRows(provider, codex, options);
     }
     if (provider.providerId === CLAUDE_PROVIDER_ID) {
+      if (claudeSwap && claudeSwap.showCurrentLogin && claudeSwap.accounts.length >= 1) {
+        return [
+          {
+            key: provider.providerId,
+            provider: {
+              ...provider,
+              displayName: options.currentWord
+                ? `${provider.displayName} · ${options.currentWord}`
+                : provider.displayName,
+            },
+            accountId: null,
+            accountSession: null,
+          },
+          ...claudeSwapAccountRows(provider, claudeSwap, options),
+        ];
+      }
       if (claudeSwap && claudeSwap.accounts.length > 1) {
         return claudeSwapAccountRows(provider, claudeSwap, options);
       }
@@ -110,6 +143,7 @@ function codexAccountRows(
       options.unavailableText,
     ),
     accountId: account.id,
+    accountSession: codexRateWindow(codex.snapshots[account.id]?.primaryWindow),
   }));
 }
 
@@ -135,6 +169,7 @@ function claudeTokenAccountRows(
         options.unavailableText,
       ),
       accountId: account.id,
+      accountSession: claudeRateWindow(claude.usage[account.id]?.primary),
     };
   });
 }
@@ -161,6 +196,7 @@ function claudeSwapAccountRows(
         options.unavailableText,
       ),
       accountId: account.id,
+      accountSession: claudeRateWindow(swap.usage[account.id]?.primary),
     };
   });
 }
@@ -256,6 +292,32 @@ function claudeAccountOverviewSnapshot(
     fetchDurationMs: null,
     wayfinderUsage: null,
   };
+}
+
+/**
+ * The quota a chosen metric means on one account's row, or null when the
+ * account's cached usage doesn't hold it. The backend resolves `selectedMetric`
+ * for the active account only, so account rows resolve it from their own data.
+ */
+export function accountMetricWindow(
+  { provider, accountSession }: OverviewEntry,
+  metric: MetricPreference,
+): RateWindowSnapshot | null {
+  switch (metric) {
+    case "session":
+      return accountSession;
+    case "weekly":
+      return weeklyLane(provider);
+    case "credits":
+    case "extraUsage": {
+      const { cost } = provider;
+      return cost?.limit && cost.limit > 0
+        ? rateWindow((cost.used / cost.limit) * 100, null, cost.resetsAt)
+        : null;
+    }
+    default:
+      return null;
+  }
 }
 
 function codexRateWindow(window: CodexUsageWindow | null | undefined): RateWindowSnapshot | null {
