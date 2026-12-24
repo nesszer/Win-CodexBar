@@ -2473,6 +2473,9 @@ fn main() {
 }
 
 #[cfg(test)]
+mod value_places_tests;
+
+#[cfg(test)]
 mod provider_staleness_tests {
     use super::*;
 

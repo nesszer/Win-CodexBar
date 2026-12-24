@@ -12,6 +12,8 @@ mod throughput;
 #[cfg(test)]
 mod throughput_tests;
 #[cfg(test)]
+mod value_places_tests;
+#[cfg(test)]
 mod wire_shape_tests;
 pub(crate) use openai_live::{ModelRateLimitSnapshot, OrgRateLimitsSnapshot};
 pub(crate) use openai_usage::OpenAiApiUsageSnapshot;
