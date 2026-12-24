@@ -149,11 +149,12 @@ fn grace_outcome(
 async fn refresh_after_claude_change(
     app: tauri::AppHandle,
 ) -> Result<claude_reconciliation::ClaudeReconciliationSnapshot, String> {
+    let settings = codexbar::settings::Settings::load();
     let (reconciliation, reconciliation_pending) = {
         let state = app.state::<Mutex<AppState>>();
         let mut state = state.lock().map_err(|e| e.to_string())?;
         let usage_pending = invalidate_account_usage(&mut state, ProviderId::Claude);
-        crate::events::emit_provider_updated(&app, &usage_pending);
+        crate::events::emit_provider_updated(&app, &usage_pending, &settings);
         state.claude_reconciliation.begin()
     };
     claude_reconciliation::emit(&app, &reconciliation_pending);

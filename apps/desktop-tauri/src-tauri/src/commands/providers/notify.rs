@@ -5,17 +5,10 @@ pub(super) fn update_tray_and_notifications(
     state: &tauri::State<'_, Mutex<AppState>>,
     settings: &Settings,
     token_accounts: &HashMap<ProviderId, ProviderAccountData>,
+    credential_epochs: &HashMap<ProviderId, u64>,
 ) -> Result<(), String> {
-    let (cached, notifiable) = {
-        let guard = state.lock().map_err(|e| e.to_string())?;
-        let cached = guard.provider_cache.clone();
-        let notifiable = without_seeded_providers(&cached, &guard.seeded_provider_ids);
-        (cached, notifiable)
-    };
-    crate::tray_bridge::update_tray_status_items(app, &cached);
-    crate::tray_bridge::update_tray_icon_and_tooltip(app, &cached);
-    notify_usage_thresholds(state, settings, token_accounts, &notifiable);
-    Ok(())
+    crate::tray_bridge::refresh_tray_presentation(app);
+    notify_usage_thresholds(state, settings, token_accounts, credential_epochs)
 }
 
 /// Synthetic proof seeds stay in the tray but must never fire toasts or
@@ -37,13 +30,22 @@ fn notify_usage_thresholds(
     state: &tauri::State<'_, Mutex<AppState>>,
     settings: &Settings,
     token_accounts: &HashMap<ProviderId, ProviderAccountData>,
-    cached: &[ProviderUsageSnapshot],
-) {
+    credential_epochs: &HashMap<ProviderId, u64>,
+) -> Result<(), String> {
     let cli_map = codexbar::core::cli_name_map();
-    let persistence = if let Ok(mut guard) = state.lock() {
-        for snapshot in cached {
+    let persistence = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let cached = without_seeded_providers(&guard.provider_cache, &guard.seeded_provider_ids);
+        for snapshot in &cached {
+            // `token_accounts` belongs to this batch, so a provider whose
+            // credentials changed since then waits for its own refresh.
             if snapshot.error.is_none()
                 && let Some(&provider) = cli_map.get(snapshot.provider_id.as_str())
+                && crate::commands::credentials_are_current(
+                    &guard,
+                    provider,
+                    credential_epochs.get(&provider).copied().unwrap_or(0),
+                )
             {
                 let token_account_id = token_accounts
                     .get(&provider)
@@ -139,12 +141,11 @@ fn notify_usage_thresholds(
         guard
             .notification_manager
             .finish_limit_reset_batch(settings, chrono::Utc::now())
-    } else {
-        None
     };
     if let Some(persistence) = persistence {
         persistence.apply();
     }
+    Ok(())
 }
 
 /// Reset-detector input for one cached snapshot. Only real session lanes

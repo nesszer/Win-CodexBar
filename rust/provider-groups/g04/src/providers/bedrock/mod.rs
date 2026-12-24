@@ -639,8 +639,14 @@ fn cost_cache_key(
     start: &str,
     end: &str,
 ) -> CostCacheKey {
+    let secret = format!(
+        "{}\n{}",
+        credentials.secret_access_key,
+        credentials.session_token.as_deref().unwrap_or_default()
+    );
     CostCacheKey {
         access_key_id: credentials.access_key_id.clone(),
+        secret_digest: sha256_hex(secret.as_bytes()),
         region: region.to_string(),
         start: start.to_string(),
         end: end.to_string(),

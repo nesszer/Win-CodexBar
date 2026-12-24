@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::commands::{ProviderUsageSnapshot, RateWindowSnapshot};
+use crate::commands::{ProviderUsageSnapshot, RateWindowSnapshot, credentials_are_current};
 use crate::state::AppState;
 use tauri::Manager;
 
@@ -102,6 +102,7 @@ pub(crate) async fn observe_fresh_snapshot(
     snapshot: &ProviderUsageSnapshot,
     token_account_id: Option<uuid::Uuid>,
     account_identity: Option<&str>,
+    credential_epoch: u64,
 ) {
     if !supports_auto_resume(provider) {
         return;
@@ -152,6 +153,7 @@ pub(crate) async fn observe_fresh_snapshot(
             token_account_id,
             quota_source,
             account_identity.as_deref(),
+            credential_epoch,
         ) else {
             return;
         };
@@ -159,9 +161,13 @@ pub(crate) async fn observe_fresh_snapshot(
         return;
     }
 
-    let Some(capture_operation) =
-        begin_capture(app, provider, quota_source, account_identity.as_deref())
-    else {
+    let Some(capture_operation) = begin_capture(
+        app,
+        provider,
+        quota_source,
+        account_identity.as_deref(),
+        credential_epoch,
+    ) else {
         return;
     };
 
@@ -308,11 +314,31 @@ fn begin_capture(
     provider: ProviderId,
     quota_source: ResumeSource,
     account_identity: Option<&str>,
+    credential_epoch: u64,
 ) -> Option<InFlightOp> {
     let state = app.state::<Mutex<AppState>>();
-    let Ok(mut guard) = state.lock() else {
+    let mut guard = state.lock().ok()?;
+    begin_capture_state(
+        &mut guard,
+        provider,
+        quota_source,
+        account_identity,
+        credential_epoch,
+    )
+}
+
+/// The credentials can change between publishing the snapshot and this lock;
+/// the old account's quota must not arm a resume then.
+fn begin_capture_state(
+    guard: &mut AppState,
+    provider: ProviderId,
+    quota_source: ResumeSource,
+    account_identity: Option<&str>,
+    credential_epoch: u64,
+) -> Option<InFlightOp> {
+    if !credentials_are_current(guard, provider, credential_epoch) {
         return None;
-    };
+    }
     if guard
         .auto_resume
         .arms
@@ -416,11 +442,33 @@ fn begin_resume_attempt(
     token_account_id: Option<uuid::Uuid>,
     quota_source: ResumeSource,
     account_identity: Option<&str>,
+    credential_epoch: u64,
 ) -> Option<(ResumeTarget, InFlightOp)> {
     let state = app.state::<Mutex<AppState>>();
-    let Ok(mut guard) = state.lock() else {
+    let mut guard = state.lock().ok()?;
+    begin_resume_attempt_state(
+        &mut guard,
+        provider,
+        snapshot,
+        token_account_id,
+        quota_source,
+        account_identity,
+        credential_epoch,
+    )
+}
+
+fn begin_resume_attempt_state(
+    guard: &mut AppState,
+    provider: ProviderId,
+    snapshot: &ProviderUsageSnapshot,
+    token_account_id: Option<uuid::Uuid>,
+    quota_source: ResumeSource,
+    account_identity: Option<&str>,
+    credential_epoch: u64,
+) -> Option<(ResumeTarget, InFlightOp)> {
+    if !credentials_are_current(guard, provider, credential_epoch) {
         return None;
-    };
+    }
     let source_changed = guard
         .auto_resume
         .arms

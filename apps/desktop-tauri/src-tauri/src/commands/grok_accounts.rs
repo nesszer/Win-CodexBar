@@ -26,10 +26,11 @@ fn changed(app: &tauri::AppHandle) {
 
 fn refresh_after_grok_change(app: tauri::AppHandle) -> Result<(), String> {
     {
+        let settings = codexbar::settings::Settings::load();
         let state = app.state::<Mutex<AppState>>();
         let mut state = state.lock().map_err(|e| e.to_string())?;
         let pending = invalidate_account_usage(&mut state, ProviderId::Grok);
-        crate::events::emit_provider_updated(&app, &pending);
+        crate::events::emit_provider_updated(&app, &pending, &settings);
     }
     changed(&app);
     tauri::async_runtime::spawn(async move {

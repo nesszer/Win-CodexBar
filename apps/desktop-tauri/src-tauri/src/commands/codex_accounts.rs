@@ -364,10 +364,11 @@ pub async fn codex_account_reauthenticate(
         }
     };
     {
+        let settings = codexbar::settings::Settings::load();
         let state = app.state::<Mutex<AppState>>();
         let mut state = state.lock().map_err(|e| e.to_string())?;
         let pending = invalidate_account_usage(&mut state, ProviderId::Codex);
-        events::emit_provider_updated(&app, &pending);
+        events::emit_provider_updated(&app, &pending, &settings);
     }
 
     let refresh_app = app.clone();
@@ -449,10 +450,11 @@ pub async fn codex_account_switch(
         .remember_restart(&result)
         .map_err(into_user_message)?;
     {
+        let settings = codexbar::settings::Settings::load();
         let state = app.state::<Mutex<AppState>>();
         let mut state = state.lock().map_err(|e| e.to_string())?;
         let pending = invalidate_account_usage(&mut state, ProviderId::Codex);
-        events::emit_provider_updated(&app, &pending);
+        events::emit_provider_updated(&app, &pending, &settings);
     }
     persist_materialized_account(result.materialized_account.as_ref());
 

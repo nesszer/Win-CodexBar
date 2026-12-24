@@ -82,6 +82,12 @@ fn changed_settings_inputs_map_to_the_providers_that_read_them() {
                 s.codex_external_oauth_sources_allowed = !s.codex_external_oauth_sources_allowed;
             },
         ),
+        ("codex_openai_web_extras", ProviderId::Codex, |s| {
+            s.set_openai_web_extras(ProviderId::Codex, !s.codex_openai_web_extras())
+        }),
+        ("manual_user_agent", ProviderId::WorkBuddy, |s| {
+            s.set_manual_user_agent(ProviderId::WorkBuddy, "Agent/1.0")
+        }),
     ];
 
     for (name, expected, change) in cases {

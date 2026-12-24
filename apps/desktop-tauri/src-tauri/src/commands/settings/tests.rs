@@ -54,45 +54,56 @@ fn provider_metrics_patch_keeps_only_declared_named_extras() {
 }
 
 #[test]
-fn only_data_affecting_settings_refresh_providers() {
-    assert!(
-        SettingsUpdate {
-            enabled_providers: Some(vec!["codex".to_string()]),
-            ..Default::default()
+fn only_changed_data_settings_force_a_refresh() {
+    let differs = |patches: &[serde_json::Value]| {
+        let mut settings = Settings::default();
+        let mut result = false;
+        for patch in patches {
+            let before = settings.clone();
+            let patch: SettingsUpdate = serde_json::from_value(patch.clone()).expect("patch");
+            patch.apply_to(&mut settings).expect("patch applies");
+            result = codexbar::providers::provider_data_settings_differ(&before, &settings);
         }
-        .refreshes_provider_data()
-    );
-    assert!(
-        SettingsUpdate {
-            claude_allow_reading_claude_code_credentials: Some(true),
-            ..Default::default()
-        }
-        .refreshes_provider_data()
-    );
-    assert!(
-        !SettingsUpdate {
-            provider_metrics: Some(Default::default()),
-            tray_icon_mode: Some("single".to_string()),
-            ..Default::default()
-        }
-        .refreshes_provider_data()
-    );
-    assert!(
-        !SettingsUpdate {
-            provider_hidden_usage_item_ids: Some(
-                [("codex".to_string(), Vec::new())].into_iter().collect(),
-            ),
-            ..Default::default()
-        }
-        .refreshes_provider_data()
-    );
-    assert!(
-        !SettingsUpdate {
-            claude_daily_routines_usage_visible: Some(false),
-            ..Default::default()
-        }
-        .refreshes_provider_data()
-    );
+        result
+    };
+    let defaults = Settings::default();
+    for patch in [
+        serde_json::json!({ "enabledProviders": ["gemini"] }),
+        serde_json::json!({ "claudeAllowReadingClaudeCodeCredentials":
+            !defaults.claude_allow_reading_claude_code_credentials }),
+        serde_json::json!({ "codexOpenaiWebExtras": !defaults.codex_openai_web_extras() }),
+        serde_json::json!({ "openAiLiveUsageEnabled":
+            !defaults.live_usage_enabled(codexbar::core::ProviderId::OpenAIApi) }),
+        serde_json::json!({ "openAiOrganizationId": "org-test" }),
+        serde_json::json!({ "workBuddyUserAgent": "Agent/1.0" }),
+        serde_json::json!({ "codexExternalOauthSourcesAllowed":
+            !defaults.codex_external_oauth_sources_allowed }),
+        serde_json::json!({ "alibabaTokenPlanRegion": "cn-personal" }),
+        serde_json::json!({ "copilotSeatCreditEntitlement": 300.0 }),
+        serde_json::json!({ "weeklyProgressWorkDays": 5 }),
+    ] {
+        assert!(differs(std::slice::from_ref(&patch)), "{patch}");
+        assert!(!differs(&[patch.clone(), patch.clone()]), "again: {patch}");
+    }
+    for patch in [
+        serde_json::json!({ "trayIconMode": "single" }),
+        serde_json::json!({ "providerHiddenUsageItemIds": { "codex": [] } }),
+        serde_json::json!({ "claudeDailyRoutinesUsageVisible": false }),
+    ] {
+        assert!(!differs(std::slice::from_ref(&patch)), "{patch}");
+    }
+}
+
+/// A second invalidation after a background batch started would drop that
+/// batch's `refresh-complete`, and the follow-up can then skip as fresh.
+#[test]
+fn a_background_follow_up_does_not_invalidate_the_refresh_twice() {
+    let source = include_str!("../settings.rs");
+    let call = source
+        .find("invalidate_provider_refresh_and_prune_disabled(")
+        .expect("invalidation call");
+    let guard = source[..call].rfind("    if ").expect("guard");
+    assert!(source[guard..].starts_with("    if force_provider_refresh {"));
 }
 
 #[test]
@@ -115,7 +126,6 @@ fn codex_options_and_quota_warnings_round_trip_through_the_bridge() {
     .expect("bridge patch deserializes");
     assert!(patch.notifies_float_bar());
     assert!(patch.refreshes_tray_presentation());
-    assert!(patch.refreshes_provider_data());
 
     let mut settings = Settings::default();
     assert!(
@@ -468,7 +478,6 @@ fn menu_pane_keys_apply_from_camel_case_patch() {
     settings.weekly_progress_work_days = Some(5);
     let update: SettingsUpdate =
         serde_json::from_str(r#"{"weeklyProgressWorkDays":null}"#).unwrap();
-    assert!(update.refreshes_provider_data());
     update
         .apply_display_settings(&mut settings)
         .apply_advanced_settings(&mut settings);

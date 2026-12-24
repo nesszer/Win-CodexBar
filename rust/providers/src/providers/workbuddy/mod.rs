@@ -292,6 +292,10 @@ impl Provider for WorkBuddyProvider {
         true
     }
 
+    fn extra_fetch_inputs(&self, settings: &crate::settings::Settings) -> Vec<String> {
+        vec![settings.manual_user_agent(ProviderId::WorkBuddy).to_owned()]
+    }
+
     fn error_state_kind(&self, error: &ProviderError) -> ProviderStateKind {
         match error {
             ProviderError::Other(message) if message == SESSION_EXPIRED => {

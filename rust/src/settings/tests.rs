@@ -65,7 +65,9 @@ fn plain_save_keeps_the_error_reporting_choice_on_disk() {
         error_reporting_enabled: true,
         ..Settings::default()
     };
+    let saves = Settings::save_count();
     opted_in.save_to_path(&path).expect("save");
+    assert!(Settings::save_count() > saves);
     assert!(!Settings::load_from_path(Some(&path)).error_reporting_enabled);
 
     // The settings patch path can turn it on.
