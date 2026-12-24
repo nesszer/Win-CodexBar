@@ -102,14 +102,8 @@ impl DoubaoProvider {
 
         let status = response.status();
         let bytes = response.bytes().await?;
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(ProviderError::AuthRequired);
-        }
-        if !status.is_success() {
-            return Err(ProviderError::Other(format!(
-                "Doubao Coding Plan API returned {status}: {}",
-                sanitized_body(&String::from_utf8_lossy(&bytes))
-            )));
+        if let Some(error) = coding_plan_status_error(status, &String::from_utf8_lossy(&bytes)) {
+            return Err(error);
         }
 
         Ok(coding_plan_snapshot(decode_coding_plan_usage(&bytes)?))
@@ -711,6 +705,19 @@ fn percent_encode(value: &str, encode_slash: bool) -> String {
         .collect()
 }
 
+fn coding_plan_status_error(status: reqwest::StatusCode, body: &str) -> Option<ProviderError> {
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Some(ProviderError::AuthRequired);
+    }
+    if !status.is_success() {
+        return Some(ProviderError::Other(format!(
+            "Doubao Coding Plan API returned {status}: {}",
+            sanitized_body(body)
+        )));
+    }
+    None
+}
+
 fn sanitized_body(body: &str) -> String {
     crate::core::sanitized_body(body, 200)
 }
@@ -739,6 +746,12 @@ impl Provider for DoubaoProvider {
         }
         match ctx.source_mode {
             SourceMode::Auto | SourceMode::OAuth => {
+                if ctx.api_key.as_deref().is_some_and(is_incomplete_key_pair) {
+                    return Err(ProviderError::Other(
+                        "Save both Volcengine keys in Doubao settings, or clear both and set the pair in the environment."
+                            .to_string(),
+                    ));
+                }
                 if let Some(credentials) = Self::coding_plan_credentials(ctx.api_key.as_deref()) {
                     return Ok(ProviderFetchResult::new(
                         self.fetch_coding_plan(&credentials).await?,
@@ -817,9 +830,15 @@ impl Provider for DoubaoProvider {
     }
 
     fn saved_key_is_usable(&self, key: &str) -> bool {
-        let key = key.trim();
-        !key.is_empty() && !(key.starts_with("AKLT") && !key.contains('|') && !key.starts_with('{'))
+        !key.trim().is_empty() && !is_incomplete_key_pair(key)
     }
+}
+
+fn is_incomplete_key_pair(saved: &str) -> bool {
+    let trimmed = saved.trim();
+    !trimmed.is_empty()
+        && DoubaoCodingPlanCredentials::parse(trimmed).is_none()
+        && (trimmed.starts_with("AKLT") || trimmed.starts_with('{') || trimmed.contains('|'))
 }
 
 fn selected_ark_api_key(ctx: &FetchContext) -> Result<String, ProviderError> {

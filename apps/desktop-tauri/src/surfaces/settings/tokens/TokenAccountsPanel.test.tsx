@@ -244,6 +244,37 @@ describe("TokenAccountsPanel", () => {
     ).toBe(true);
   });
 
+  it("keeps a saved account and shows why it isn't active yet", async () => {
+    tauri.getTokenAccounts.mockResolvedValue(snapshot([]));
+    const saved = snapshot([{ ...WORK, isActive: false }]);
+    tauri.addTokenAccount.mockResolvedValue({ ...saved, activationError: "fixture add warning" });
+    tauri.setActiveTokenAccount.mockResolvedValueOnce({
+      ...saved,
+      activationError: "fixture switch warning",
+    });
+    tauri.setActiveTokenAccount.mockResolvedValueOnce(snapshot([WORK]));
+    const { container } = render(<TokenAccountsPanel providerId="claude" />);
+    const label = (await screen.findByPlaceholderText(
+      "TokenAccountLabelPlaceholder",
+    )) as HTMLInputElement;
+    const token = container.querySelector(
+      ".token-accounts-add textarea",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(label, { target: { value: "Work" } });
+    fireEvent.change(token, { target: { value: "fixture" } });
+    fireEvent.click(screen.getByRole("button", { name: "TokenAccountAddButton" }));
+
+    expect(await screen.findByText("fixture add warning")).toBeTruthy();
+    expect(row("Work")).toBeTruthy();
+    expect([label.value, token.value]).toEqual(["", ""]);
+
+    fireEvent.click(screen.getByRole("button", { name: "TokenAccountSetActive" }));
+    expect(await screen.findByText("fixture switch warning")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "TokenAccountSetActive" }));
+    await waitFor(() => expect(screen.queryByText("fixture switch warning")).toBeNull());
+    expect(within(row("Work")).getByText("TokenAccountActive")).toBeTruthy();
+  });
+
   it("moves an account down by sending its next index", async () => {
     tauri.moveTokenAccount.mockResolvedValue(snapshot([PERSONAL, WORK]));
     render(<TokenAccountsPanel providerId="claude" />);

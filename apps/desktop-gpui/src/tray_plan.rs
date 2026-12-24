@@ -7,8 +7,10 @@
 //! - Metric choice: Session, Weekly and Tertiary/Model pick that lane;
 //!   Automatic and the rest rank lanes by exhaustion then used percent, but
 //!   skip Tauri's depletion forecast and per-provider policies (usage_metric.rs).
+//!   A monthly-only snapshot whose ranked lanes are all absent falls back to the
+//!   provider's live blocking-quota Extra window (upstream #5773).
 //! - Pace tint uses the card pace the model already holds.
-//! - No balance, cost, tokens/min or named-extra status text, no estimated `~`.
+//! - No cost, tokens/min or named-extra status text, no estimated `~`.
 
 use chrono::{DateTime, Utc};
 use codexbar::core::{
@@ -18,7 +20,7 @@ use codexbar::locale::{LocaleKey, get_text};
 use codexbar::providers::instantiate_provider;
 use codexbar::settings::{Language, MenuBarIconStyle, MetricPreference, Settings, TrayIconMode};
 use codexbar::tray::{
-    TrayPaceColor, render_bar_icon_rgba_tinted, render_percent_icon_rgba_tinted,
+    TrayPaceColor, UNKNOWN_PERCENT, render_bar_icon_rgba_tinted, render_percent_icon_rgba_tinted,
     render_stacked_bar_icon_rgba_tinted, render_stacked_bars_icon_rgba_tinted,
 };
 
@@ -80,13 +82,28 @@ fn automatic(p: &Provider) -> Option<(&str, &RateWindow)> {
     {
         return automatic_with_room(p);
     }
-    [Lane::Primary, Lane::Secondary, Lane::Tertiary]
+    let ranked = [Lane::Primary, Lane::Secondary, Lane::Tertiary]
         .into_iter()
         .filter_map(|lane| lane_entry(p, lane))
         .fold(None, |best: Option<(&str, &RateWindow)>, c| match best {
             Some(b) if !outranks(c.1, b.1) => Some(b),
             _ => Some(c),
+        });
+    if ranked.is_some() {
+        return ranked;
+    }
+    let expected = ProviderId::from_cli_name(&p.id).and_then(|id| id.blocking_quota_window_id());
+    let expected = expected?;
+    let now = Utc::now();
+    p.windows
+        .iter()
+        .find(|(_, w, l)| {
+            *l == Lane::Extra
+                && !w.informational
+                && w.extra_id.as_deref().is_some_and(|e| e == expected)
+                && w.resets_at.is_none_or(|r| r > now)
         })
+        .map(|(t, w, _)| (t.as_str(), w))
 }
 
 /// Automatic for providers that keep the session window while it has room
@@ -220,7 +237,27 @@ fn display_percent(w: &RateWindow, show_as_used: bool) -> f64 {
     if show_as_used { used } else { 100.0 - used }
 }
 
+/// tray_presentation::uses_neutral_balance_glyph: a balance is not a quota
+/// meter, so the icon draws the neutral dash (upstream #5308).
+fn uses_neutral_balance_glyph(p: &Provider) -> bool {
+    p.balance().is_some()
+        && p.windows.iter().all(|(_, w, lane)| {
+            *lane == Lane::Primary
+                && w.minutes.is_none()
+                && w.resets_at.is_none()
+                && (w.used <= 0.0 || w.used >= 100.0)
+        })
+}
+
+/// A provider the tray can show: it has a quota window or a balance.
+fn is_healthy(p: &Provider, s: &Settings) -> bool {
+    p.error.is_none() && (p.balance().is_some() || selected(p, s).0.is_some())
+}
+
 fn percents(p: &Provider, s: &Settings) -> (f64, Option<f64>) {
+    if uses_neutral_balance_glyph(p) {
+        return (UNKNOWN_PERCENT, None);
+    }
     let (sel, companion) = selected(p, s);
     (
         sel.map_or(0.0, |w| display_percent(w, s.show_as_used)),
@@ -228,10 +265,11 @@ fn percents(p: &Provider, s: &Settings) -> (f64, Option<f64>) {
     )
 }
 
+/// A provider with only a balance ranks below every quota.
 fn used_rank(p: &Provider, s: &Settings) -> f64 {
     selected(p, s)
         .0
-        .map_or(0.0, |w| if w.exhausted { 100.0 } else { w.used })
+        .map_or(-1.0, |w| if w.exhausted { 100.0 } else { w.used })
 }
 
 fn parse_hex_rgb(value: &str) -> Option<Rgb> {
@@ -339,7 +377,7 @@ pub fn resolve(s: &Settings, providers: &[Provider]) -> Plan {
     let lang = s.ui_language;
     let healthy: Vec<&Provider> = ordered(s, providers)
         .into_iter()
-        .filter(|p| p.error.is_none() && selected(p, s).0.is_some())
+        .filter(|p| is_healthy(p, s))
         .collect();
     let error = healthy.is_empty() && !providers.is_empty();
     let chosen = if s.menu_bar_shows_highest_usage {
@@ -433,8 +471,16 @@ fn stacked_pair<'a>(
 }
 
 /// compact_tray_status_label for the selected window: "58% left • Resets in 2h 10m".
+/// A balance-only provider shows its balance instead of the headline percentage.
 pub fn metric_label(p: &Provider, s: &Settings, lang: Language) -> String {
-    let Some((title, w)) = selected_titled(p, s) else {
+    let selected = selected_titled(p, s);
+    let headline = lane_window(p, Lane::Primary);
+    if let Some(balance) = p.balance()
+        && selected.is_none_or(|(_, w)| headline.is_some_and(|h| std::ptr::eq(h, w)))
+    {
+        return balance.to_string();
+    }
+    let Some((title, w)) = selected else {
         return get_text(lang, LocaleKey::ProviderTextUnavailable);
     };
     let suffix = get_text(
@@ -578,6 +624,105 @@ mod tests {
             provider_order: vec!["codex".into(), "claude".into()],
             ..Settings::default()
         }
+    }
+
+    #[test]
+    fn kimi_monthly_only_uses_live_blocking_quota_extra() {
+        let s = settings();
+        let monthly = ProviderId::Kimi
+            .blocking_quota_window_id()
+            .expect("Kimi declares a monthly blocking-quota window");
+        let extra = |id: &str, used: f64, resets_at: Option<DateTime<Utc>>| {
+            let mut w = win(used);
+            w.extra_id = Some(id.into());
+            w.resets_at = resets_at;
+            ("Monthly".into(), w, Lane::Extra)
+        };
+        let future = Some(Utc::now() + chrono::Duration::hours(2));
+        let past = Some(Utc::now() - chrono::Duration::hours(2));
+
+        let mut live = provider("kimi", 0.0, 0.0);
+        live.windows = vec![extra(monthly, 35.0, future)];
+        let (title, sel) = selected_titled(&live, &s).expect("live monthly window selected");
+        assert_eq!(sel.used, 35.0);
+        assert_eq!(title, Some("Monthly"));
+
+        let mut expired = provider("kimi", 0.0, 0.0);
+        expired.windows = vec![extra(monthly, 35.0, past)];
+        assert!(selected_titled(&expired, &s).is_none());
+
+        let mut other = provider("kimi", 0.0, 0.0);
+        other.windows = vec![extra("something-else", 35.0, future)];
+        assert!(selected_titled(&other, &s).is_none());
+    }
+
+    #[test]
+    fn a_balance_replaces_only_the_headline_percentage() {
+        let s = settings();
+        let lang = Language::English;
+        let mut lumo = provider("lumo", 0.0, 0.0);
+        lumo.hidden_windows = vec![lumo.windows.remove(0)];
+        lumo.windows.clear();
+        let unavailable = get_text(lang, LocaleKey::ProviderTextUnavailable);
+        assert_eq!(metric_label(&lumo, &s, lang), unavailable);
+        lumo.balance_text = Some("$12.34".into());
+        assert_eq!(metric_label(&lumo, &s, lang), "$12.34");
+        let row = crate::model::balance_row(&lumo, &crate::model::Display::default());
+        assert_eq!(
+            row.map(|r| (r.label, r.kind)),
+            Some((
+                "Session".into(),
+                crate::model::RowKind::Info {
+                    primary: "$12.34".into(),
+                    secondary: None
+                }
+            ))
+        );
+
+        let mut other = provider("deepseek", 10.0, 90.0);
+        other.balance_text = Some("$1.00".into());
+        assert!(crate::model::balance_row(&other, &crate::model::Display::default()).is_none());
+        other.windows.remove(0);
+        assert_ne!(metric_label(&other, &s, lang), "$1.00");
+    }
+
+    #[test]
+    fn a_balance_only_provider_reaches_the_tray_with_a_neutral_icon() {
+        let mut s = settings();
+        s.menu_bar_icon_style = MenuBarIconStyle::Percent;
+        let mut lumo = provider("lumo", 0.0, 0.0);
+        lumo.windows.clear();
+        lumo.balance_text = Some("$12.34".into());
+        let alone = resolve(&s, &[lumo.clone()]);
+        assert!(matches!(
+            alone.icon,
+            IconPlan::Percent { percent, error: false, .. } if percent.is_nan()
+        ));
+        assert_eq!(
+            alone.status_rows,
+            [("status_summary".to_string(), "LUMO $12.34".to_string())]
+        );
+
+        // Highest usage prefers any quota, even an unused one.
+        s.menu_bar_shows_highest_usage = true;
+        s.provider_order = vec!["lumo".into(), "codex".into()];
+        let both = [lumo.clone(), provider("codex", 0.0, 0.0)];
+        assert!(resolve(&s, &both).status_rows[0].1.starts_with("CODEX "));
+        s.tray_icon_mode = TrayIconMode::PerProvider;
+        let rows = resolve(&s, &both).status_rows;
+        assert_eq!(rows[0], ("lumo".to_string(), "LUMO $12.34".to_string()));
+        assert_eq!(rows.len(), 2);
+
+        // DeepSeek's availability flag is not a meter either; a real window is.
+        let mut deepseek = provider("deepseek", 0.0, 0.0);
+        deepseek.balance_text = Some("$1.00".into());
+        assert!(!uses_neutral_balance_glyph(&deepseek));
+        deepseek.windows.truncate(1);
+        assert!(!uses_neutral_balance_glyph(&deepseek));
+        deepseek.windows[0].1.minutes = None;
+        assert!(uses_neutral_balance_glyph(&deepseek));
+        lumo.error = Some("signed out".into());
+        assert!(!is_healthy(&lumo, &s));
     }
 
     #[test]

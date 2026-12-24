@@ -468,6 +468,7 @@ fn empty_provider_token_accounts_wire_shape() {
         support: token_support(),
         accounts: Vec::new(),
         active_index: 0,
+        activation_error: None,
     };
     assert_wire(
         &accounts,
@@ -501,6 +502,7 @@ fn full_provider_token_accounts_wire_shape() {
             },
         ],
         active_index: 0,
+        activation_error: None,
     };
     assert_wire(
         &accounts,

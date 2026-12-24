@@ -435,6 +435,30 @@ fn a_selected_cookie_account_drops_the_saved_key_and_uses_web() {
 }
 
 #[test]
+fn automatic_restores_minimax_api_key() {
+    let mut settings = crate::settings::Settings::default();
+    settings.set_cookie_source(ProviderId::MiniMax, "auto");
+    let mut api_keys = crate::settings::ApiKeys::default();
+    api_keys.set("minimax", "sk-cp-saved", None);
+    let mut data = crate::core::ProviderAccountData::new();
+    data.add_account(crate::core::TokenAccount::new(
+        "work",
+        "HERTZ-SESSION=work-cookie",
+    ));
+    let selected = settings.selected_token_account(ProviderId::MiniMax, Some(&data));
+    assert!(selected.is_none());
+    let ctx = crate::providers::build_fetch_context(
+        ProviderId::MiniMax,
+        &settings,
+        &crate::settings::ManualCookies::default(),
+        &api_keys,
+        selected,
+    );
+    assert_eq!(ctx.api_key.as_deref(), Some("sk-cp-saved"));
+    assert!(ctx.token_account_kind.is_none());
+}
+
+#[test]
 fn a_saved_key_beats_the_environment_key_on_the_legacy_path() {
     assert_eq!(
         legacy_api_key(Some(" sk-saved "), Some("sk-env".into())).as_deref(),

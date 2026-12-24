@@ -533,7 +533,8 @@ fn store_account_sources(
         if s.token_account_edits != edits
             && let Some(loaded) = &mut sources
         {
-            loaded.claude_tokens = accounts::load_claude_tokens();
+            loaded.claude_tokens =
+                accounts::load_claude_tokens(&codexbar::settings::Settings::load());
         }
         s.accounts = sources;
         cx.notify();
@@ -554,7 +555,8 @@ pub(crate) fn token_accounts_edited(cx: &mut App, id: ProviderId) {
             .iter()
             .any(|p| p.id == id.cli_name() && live::is_pending(p));
         if !waiting && let Some(sources) = &mut s.accounts {
-            sources.claude_tokens = accounts::load_claude_tokens();
+            sources.claude_tokens =
+                accounts::load_claude_tokens(&codexbar::settings::Settings::load());
             cx.notify();
         }
     });
@@ -818,6 +820,7 @@ fn rows_of(p: &Provider, look: &Look) -> Vec<Row> {
                 look.now,
             )
         })
+        .chain(model::balance_row(p, &look.display))
         .collect()
 }
 

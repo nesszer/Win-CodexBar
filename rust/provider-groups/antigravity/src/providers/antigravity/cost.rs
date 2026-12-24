@@ -27,11 +27,23 @@ const PRICING_MODEL_ALIASES: [(&str, &str); 9] = [
     ("claude-opus-5-5-high", "claude-opus-5-5"),
 ];
 
-const EXPLICIT_CATALOG_ENTRIES: [(&str, &str, &str); 1] = [(
-    "gpt-oss-120b-medium",
-    "google-vertex",
-    "openai/gpt-oss-120b-maas",
-)];
+/// `gemini-4-helium` is the ID Antigravity records for standard Gemini Helium turns, while
+/// Google's Models API and models.dev catalog list it as `gemini-helium`
+/// (see `anomalyco/models.dev#17160`). Only the exact recorded name is mapped so suffixed
+/// variants remain unpriced.
+///
+/// `gpt-oss-120b` is an open-weight model, so no first-party vendor lists a price for it.
+/// Google serves it inside Antigravity, so the Google Vertex list price applies. Antigravity
+/// records it as `gpt-oss-120b-medium`, which the shared Claude pricing never routes to Vertex.
+/// Only the exact recorded name is mapped, so other effort tiers stay unpriced.
+const EXPLICIT_CATALOG_ENTRIES: [(&str, &str, &str); 2] = [
+    ("gemini-4-helium", "google", "gemini-helium"),
+    (
+        "gpt-oss-120b-medium",
+        "google-vertex",
+        "openai/gpt-oss-120b-maas",
+    ),
+];
 
 fn explicit_catalog_entry(model: &str) -> Option<(&'static str, &'static str)> {
     let model = model.trim();
@@ -833,6 +845,32 @@ mod explicit_catalog_tests {
         }
     }"#;
 
+    const HELIUM_CATALOG: &str = r#"{
+        "google": {
+            "id": "google",
+            "name": "Google",
+            "models": {
+                "gemini-helium": {
+                    "id": "gemini-helium",
+                    "cost": {"input": 1.5, "output": 7.5, "cache_read": 0.075}
+                }
+            }
+        }
+    }"#;
+
+    const HELIUM_RESELLER_CATALOG: &str = r#"{
+        "fixture-reseller": {
+            "id": "fixture-reseller",
+            "name": "Fixture Reseller",
+            "models": {
+                "google/gemini-4-helium": {
+                    "id": "google/gemini-4-helium",
+                    "cost": {"input": 5, "output": 6}
+                }
+            }
+        }
+    }"#;
+
     fn at() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap()
     }
@@ -893,6 +931,41 @@ mod explicit_catalog_tests {
             targets["openai"],
             HashSet::from(["gpt-oss-120b-high".to_string()])
         );
+    }
+
+    #[test]
+    fn gemini_4_helium_prices_at_the_google_gemini_helium_catalog_entry() {
+        let cost = cost_with_catalog(HELIUM_CATALOG, "gemini-4-helium")
+            .expect("the Google gemini-helium entry should price the recorded model");
+        let expected = 100.0 * 1.5e-6 + 50.0 * 0.075e-6 + 37.0 * 7.5e-6;
+        assert!((cost - expected).abs() < 1e-12, "{cost} != {expected}");
+    }
+
+    #[test]
+    fn gemini_4_helium_stays_unpriced_with_only_a_reseller_entry() {
+        assert_eq!(
+            cost_with_catalog(HELIUM_RESELLER_CATALOG, "gemini-4-helium"),
+            None
+        );
+    }
+
+    #[test]
+    fn other_gemini_4_helium_names_do_not_get_the_google_gemini_helium_price() {
+        for model in [
+            "gemini-4-helium-tiered",
+            "gemini-4-helium-low",
+            "gemini-helium-tiered-xhigh",
+        ] {
+            assert_eq!(cost_with_catalog(HELIUM_CATALOG, model), None, "{model}");
+        }
+    }
+
+    #[test]
+    fn explicit_refresh_prices_gemini_4_helium_from_a_cold_catalog_through_its_google_entry() {
+        let mut estimate = LocalCostEstimate::default();
+        estimate.record_list_price(Some("gemini-4-helium"), None);
+        let targets = refresh_targets(&estimate);
+        assert!(targets["google"].contains("gemini-helium"), "{targets:?}");
     }
 }
 

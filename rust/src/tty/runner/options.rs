@@ -4,6 +4,15 @@ use std::ffi::OsString;
 
 use super::*;
 
+/// Ask a running interactive CLI to exit gracefully before the session is killed.
+#[derive(Debug, Clone, Copy)]
+pub struct GracefulExit {
+    /// Command line to type into the session (without the trailing carriage return).
+    pub command: &'static str,
+    /// How long to wait for the child to exit after sending the command.
+    pub wait: std::time::Duration,
+}
+
 /// Options for running TTY commands
 #[derive(Debug, Clone)]
 pub struct TtyCommandOptions {
@@ -53,6 +62,8 @@ pub struct TtyCommandOptions {
     pub idle_timeout_after_done_secs: Option<f64>,
     /// Environment variables to set (`Debug` renders only the entry count)
     pub env: ProcessEnvironment<HashMap<String, String>>,
+    /// Gracefully ask the child to exit before the session is torn down
+    pub graceful_exit: Option<GracefulExit>,
     /// PATH for the child when it cannot be stored as Unicode. Wins over any
     /// PATH entry in `env`.
     pub path: Option<OsString>,
@@ -81,6 +92,7 @@ impl Default for TtyCommandOptions {
             script_echo_substrings: Vec::new(),
             idle_timeout_after_done_secs: None,
             env: ProcessEnvironment::default(),
+            graceful_exit: None,
             path: None,
         }
     }
@@ -170,6 +182,11 @@ impl TtyCommandOptions {
         keys: impl Into<String>,
     ) -> Self {
         self.send_on_substrings.insert(trigger.into(), keys.into());
+        self
+    }
+
+    pub fn with_graceful_exit(mut self, command: &'static str, wait: std::time::Duration) -> Self {
+        self.graceful_exit = Some(GracefulExit { command, wait });
         self
     }
 }

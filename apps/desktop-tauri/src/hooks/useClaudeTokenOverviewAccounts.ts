@@ -29,8 +29,10 @@ export function useClaudeTokenOverviewAccounts({ enabled = true }: { enabled?: b
         getProviderAccountUsage(CLAUDE_PROVIDER_ID),
       ]);
       if (request !== requestRef.current) return;
+      // The backend marks no account active when Automatic leaves the selected cookie account inactive.
+      const inactive = tokens.accounts.every((account) => account.isActive === false);
       setView({
-        accounts: tokens.accounts.map((account) => ({ id: account.id, label: account.label })),
+        accounts: inactive ? [] : tokens.accounts.map((account) => ({ id: account.id, label: account.label })),
         usage: usage.accounts,
       });
     } catch {

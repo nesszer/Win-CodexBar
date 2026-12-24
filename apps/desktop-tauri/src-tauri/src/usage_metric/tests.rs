@@ -296,6 +296,83 @@ fn kimi_monthly_only_snapshot_selects_the_total_usage_lane() {
     }
 }
 
+fn kimi_monthly_extra(
+    used_percent: f64,
+    resets_at: Option<DateTime<Utc>>,
+) -> crate::commands::NamedRateWindowSnapshot {
+    crate::commands::NamedRateWindowSnapshot {
+        id: ProviderId::Kimi
+            .blocking_quota_window_id()
+            .expect("kimi monthly window id")
+            .to_string(),
+        title: "Total usage".to_string(),
+        window: RateWindowSnapshot {
+            window_minutes: Some(43_200),
+            resets_at: resets_at.map(|reset| reset.to_rfc3339()),
+            ..window(used_percent)
+        },
+        fallback_lane: false,
+        icon_fallback: None,
+    }
+}
+
+fn kimi_monthly_snapshot(
+    primary: RateWindowSnapshot,
+    secondary: Option<RateWindowSnapshot>,
+    monthly: crate::commands::NamedRateWindowSnapshot,
+) -> ProviderUsageSnapshot {
+    ProviderUsageSnapshot {
+        provider_id: "kimi".to_string(),
+        display_name: "Kimi".to_string(),
+        primary,
+        secondary,
+        extra_rate_windows: vec![monthly],
+        ..snapshot()
+    }
+}
+
+#[test]
+fn expired_exhausted_monthly_usage_does_not_override_live_code_windows() {
+    let now = depletion_now();
+    let live = |resets_at| {
+        kimi_monthly_snapshot(
+            timed_window(20.0, 10_080, 0),
+            Some(timed_window(15.0, 300, 0)),
+            kimi_monthly_extra(100.0, Some(resets_at)),
+        )
+    };
+    for offset in [chrono::Duration::zero(), chrono::Duration::seconds(-60)] {
+        let snapshot = live(now + offset);
+        let selected = selected_usage_window_at(&snapshot, &Settings::default(), now);
+        assert_eq!(selected.used_percent, 20.0);
+    }
+    let snapshot = live(now + chrono::Duration::hours(1));
+    let selected = selected_usage_window_at(&snapshot, &Settings::default(), now);
+    assert_eq!(selected.used_percent, 100.0);
+    assert_eq!(selected.window_minutes, Some(43_200));
+}
+
+#[test]
+fn lapsed_monthly_only_snapshot_falls_back_to_the_monthly_gauge() {
+    let now = depletion_now();
+    let informational = || RateWindowSnapshot {
+        is_informational: true,
+        ..window(0.0)
+    };
+    let active = kimi_monthly_snapshot(
+        informational(),
+        None,
+        kimi_monthly_extra(35.0, Some(now + chrono::Duration::hours(1))),
+    );
+    let selected = selected_usage_window_at(&active, &Settings::default(), now);
+    assert!(!selected.is_informational);
+    assert_eq!(selected.used_percent, 35.0);
+
+    let expired = kimi_monthly_snapshot(informational(), None, kimi_monthly_extra(35.0, Some(now)));
+    let selected = selected_usage_window_at(&expired, &Settings::default(), now);
+    assert!(selected.is_informational);
+}
+
 #[test]
 fn opencodego_automatic_prefers_explicitly_exhausted_window_over_higher_percentage() {
     let mut snapshot = snapshot();

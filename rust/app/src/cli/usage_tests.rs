@@ -718,6 +718,46 @@ fn kimi_account_projection_forces_isolated_web_and_preserves_region() {
 }
 
 #[test]
+fn explicit_auto_leaves_a_kimi_cookie_account_unprojected_unless_requested() {
+    let mut settings = Settings::default();
+    settings.set_cookie_source(ProviderId::Kimi, "auto");
+    let mut data = ProviderAccountData::new();
+    data.add_account(TokenAccount::new("Work", "selected-kimi-auth"));
+    data.set_active(0);
+
+    let plain = super::fetch_helpers::usage_fetch_context(
+        ProviderId::Kimi,
+        &usage_command(ProviderId::Kimi, SourceMode::Auto, None, false),
+        &settings,
+        Some(&data),
+        || None,
+        crate::settings::ManualCookies::default,
+    )
+    .unwrap();
+    assert_eq!(plain.token_account_kind, None);
+    assert!(!plain.token_account_isolated);
+    assert_eq!(plain.manual_cookie_header, None);
+    assert_eq!(plain.source_mode, SourceMode::Auto);
+
+    let requested = super::fetch_helpers::usage_fetch_context(
+        ProviderId::Kimi,
+        &usage_command(ProviderId::Kimi, SourceMode::Auto, Some("Work"), false),
+        &settings,
+        Some(&data),
+        || None,
+        crate::settings::ManualCookies::default,
+    )
+    .unwrap();
+    assert_eq!(requested.token_account_kind, Some(TokenAccountKind::Cookie));
+    assert!(requested.token_account_isolated);
+    assert_eq!(
+        requested.manual_cookie_header.as_deref(),
+        Some("kimi-auth=selected-kimi-auth")
+    );
+    assert_eq!(requested.source_mode, SourceMode::Web);
+}
+
+#[test]
 fn doubao_account_projection_uses_only_the_selected_ark_key() {
     let account = TokenAccount::new("work", "selected-ark-key");
     let mut ctx = FetchContext {

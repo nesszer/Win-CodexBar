@@ -167,6 +167,16 @@ mod tests {
     }
 
     #[test]
+    fn polling_pauses_while_a_seen_page_is_hidden() {
+        let html = render_shell(60);
+        assert!(html.contains("refreshDue: false"));
+        assert!(html.contains("if (hasBeenVisible && document.hidden) state.refreshDue = true;"));
+        assert!(html.contains("if (!hasBeenVisible && document.hidden) return;"));
+        assert!(html.contains("document.onvisibilitychange"));
+        assert!(html.contains("if (state.refreshDue) refresh();"));
+    }
+
+    #[test]
     fn daily_chart_gate_reads_upstream_total_cost_key() {
         let html = render_shell(60);
         // Gate: render only when some row has a positive totalCost.

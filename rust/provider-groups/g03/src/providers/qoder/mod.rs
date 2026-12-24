@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use reqwest::Client;
 use reqwest::header::HeaderValue;
 use serde_json::Value;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::core::{
@@ -100,16 +101,14 @@ impl QoderProvider {
         let started = Instant::now();
         let request = build_request(&self.client, candidate)?;
         let response = self.client.execute(request).await?;
-        let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(ProviderError::AuthRequired);
-        }
-        if !status.is_success() {
-            return Err(ProviderError::Other(format!(
-                "Qoder API returned HTTP {}.",
-                status.as_u16()
-            )));
-        }
+        let status = response.status().as_u16();
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let final_url = response.url().as_str().to_owned();
+        check_response(status, location.as_deref(), &final_url, candidate.site)?;
         let value = response
             .json::<Value>()
             .await
@@ -246,6 +245,53 @@ fn request_to(
         .header("X-Requested-With", "XMLHttpRequest")
         .header("Bx-V", BX_VERSION)
         .build()?)
+}
+
+/// Classify a Qoder response. A 401/403 or a redirect (or followed final URL)
+/// to the selected site's sign-in page means the session was rejected. Other
+/// non-2xx responses keep their HTTP error; 2xx responses are accepted.
+fn check_response(
+    status: u16,
+    location: Option<&str>,
+    final_url: &str,
+    site: QoderSite,
+) -> Result<(), ProviderError> {
+    if status == 401 || status == 403 {
+        return Err(ProviderError::AuthRequired);
+    }
+    let sign_in_url = match status {
+        301 | 302 | 303 | 307 | 308 => location,
+        200 => Some(final_url),
+        _ => None,
+    };
+    if sign_in_url.is_some_and(|url| is_sign_in_url(url, site)) {
+        return Err(ProviderError::AuthRequired);
+    }
+    if !(200..300).contains(&status) {
+        return Err(ProviderError::Other(format!(
+            "Qoder API returned HTTP {status}."
+        )));
+    }
+    Ok(())
+}
+
+/// Matches an HTTPS (or scheme-relative) login/signin URL and captures its
+/// regional domain when one is named.
+fn is_sign_in_url(url: &str, site: QoderSite) -> bool {
+    static PATTERN: OnceLock<regex_lite::Regex> = OnceLock::new();
+    let pattern = PATTERN.get_or_init(|| {
+        regex_lite::Regex::new(
+            r"(?i)^(?:(?:https:)?//(?:www\.)?(qoder\.com(?:\.cn)?)(?::443)?)?/(?:login|signin)(?:[/?#]|$)",
+        )
+        .expect("valid Qoder sign-in URL pattern")
+    });
+    let Some(captures) = pattern.captures(url) else {
+        return false;
+    };
+    match captures.get(1) {
+        Some(domain) => domain.as_str().to_ascii_lowercase() == site.domain(),
+        None => true,
+    }
 }
 
 /// Upstream `planTotal > 0`: a positive base-plus-shared member total means no
@@ -843,6 +889,72 @@ Host: qoder.com.cn"
             AttemptTally::default().into_error(),
             ProviderError::NoCookies
         ));
+    }
+
+    #[test]
+    fn check_response_treats_regional_sign_in_redirects_as_rejected_sessions() {
+        for (status, location, sign_in) in [
+            (302, "https://www.qoder.com/login", true),
+            (302, "//www.qoder.com/login", true),
+            (302, "//qoder.com.cn/login", false),
+            (302, "/login?next=usage", true),
+            (200, "https://qoder.com/signin", true),
+            (302, "https://qoder.com/maintenance", false),
+            (302, "https://qoder.com.invalid/login", false),
+            (302, "https://qoder.com.cn/login", false),
+            (302, "http://qoder.com/login", false),
+            (304, "/login", false),
+        ] {
+            let final_url = if status == 200 {
+                location
+            } else {
+                "https://qoder.com/api/v2/me/usages/big_model_credits"
+            };
+            let result =
+                check_response(status, Some(location), final_url, QoderSite::International);
+            if sign_in {
+                assert!(
+                    matches!(result, Err(ProviderError::AuthRequired)),
+                    "{status} {location} should reject the session"
+                );
+            } else {
+                let expected = format!("Qoder API returned HTTP {status}.");
+                assert!(
+                    matches!(result, Err(ProviderError::Other(message)) if message == expected),
+                    "{status} {location} should keep its HTTP error"
+                );
+            }
+        }
+
+        for (status, location, sign_in) in [
+            (302, "https://www.qoder.com.cn/login", true),
+            (302, "https://qoder.com/login", false),
+        ] {
+            let final_url = "https://qoder.com.cn/api/v2/me/usages/big_model_credits";
+            let result = check_response(status, Some(location), final_url, QoderSite::China);
+            if sign_in {
+                assert!(
+                    matches!(result, Err(ProviderError::AuthRequired)),
+                    "{status} {location} should reject the China session"
+                );
+            } else {
+                let expected = format!("Qoder API returned HTTP {status}.");
+                assert!(
+                    matches!(result, Err(ProviderError::Other(message)) if message == expected),
+                    "{status} {location} should keep its HTTP error"
+                );
+            }
+        }
+
+        let redirect = check_response(
+            302,
+            Some("https://qoder.com/login"),
+            "https://qoder.com/api/v2/me/usages/big_model_credits",
+            QoderSite::International,
+        );
+        let mut tally = AttemptTally::default();
+        tally.record(redirect.expect_err("sign-in redirect is rejected"));
+        assert!(matches!(tally.into_error(), ProviderError::AuthRequired));
     }
 
     #[test]

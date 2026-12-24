@@ -571,6 +571,8 @@ export function ProviderDetailPane({
             key={`token-${credKey}`}
             providerId={detail.id}
             compact
+            cookieSource={detail.cookieSource}
+            onChanged={reload}
           />
         )}
       </SettingsGroup>

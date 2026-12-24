@@ -5,8 +5,6 @@ use super::print_json;
 use super::usage::ProviderSelection;
 use clap::{Args, Subcommand};
 use serde::Serialize;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::core::{
@@ -65,8 +63,6 @@ pub struct HooksTestArgs {
 pub const HOOKS_WATCH_DEFAULT_INTERVAL: u64 = 300;
 /// Floor for `--interval`. Rejected rather than clamped.
 pub const HOOKS_WATCH_MINIMUM_INTERVAL: u64 = 60;
-/// Sleep tick so Ctrl-C is noticed without waiting the full interval.
-const HOOKS_WATCH_SLEEP_TICK: Duration = Duration::from_millis(200);
 
 #[derive(Args, Debug, Clone)]
 pub struct HooksWatchArgs {
@@ -154,12 +150,11 @@ async fn run_watch(args: HooksWatchArgs) -> anyhow::Result<()> {
         anyhow::bail!("No hook rules configured. See `codexbar hooks list`.");
     }
 
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_for_signal = Arc::clone(&stop);
+    let (stop_tx, mut stop) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         // Best-effort signal wait; no signal just means the loop stops when hooks finish.
         let _signal = tokio::signal::ctrl_c().await;
-        stop_for_signal.store(true, Ordering::SeqCst);
+        stop_tx.send_replace(true);
     });
 
     let mut detector = HookTransitionDetector::new();
@@ -181,9 +176,9 @@ async fn run_watch(args: HooksWatchArgs) -> anyhow::Result<()> {
         println!("Press Ctrl-C to stop.");
     }
 
-    while !stop.load(Ordering::SeqCst) {
+    while !*stop.borrow() {
         for provider in &providers {
-            if stop.load(Ordering::SeqCst) {
+            if *stop.borrow() {
                 break;
             }
             let observation = hooks_watch_observation(
@@ -214,10 +209,10 @@ async fn run_watch(args: HooksWatchArgs) -> anyhow::Result<()> {
             }
         }
 
-        if stop.load(Ordering::SeqCst) {
+        if *stop.borrow() {
             break;
         }
-        sleep_interruptibly(interval, &stop).await;
+        sleep_interruptibly(interval, &mut stop).await;
     }
 
     Ok(())
@@ -456,6 +451,7 @@ fn map_status_indicator(indicator: StatusIndicator) -> HookProviderStatus {
 fn hook_refresh_failure_status(error: &ProviderError) -> String {
     match error {
         ProviderError::AuthRequired
+        | ProviderError::SignInRequired(_)
         | ProviderError::NoCookies
         | ProviderError::OAuth(_)
         | ProviderError::OAuthExpired(_)
@@ -480,12 +476,11 @@ fn hook_refresh_failure_status(error: &ProviderError) -> String {
     }
 }
 
-async fn sleep_interruptibly(interval: Duration, stop: &AtomicBool) {
-    let mut remaining = interval;
-    while remaining > Duration::ZERO && !stop.load(Ordering::SeqCst) {
-        let tick = remaining.min(HOOKS_WATCH_SLEEP_TICK);
-        tokio::time::sleep(tick).await;
-        remaining = remaining.saturating_sub(tick);
+async fn sleep_interruptibly(interval: Duration, stop: &mut tokio::sync::watch::Receiver<bool>) {
+    tokio::select! {
+        biased;
+        _ = stop.wait_for(|requested| *requested) => {}
+        _ = tokio::time::sleep(interval) => {}
     }
 }
 
@@ -1024,5 +1019,37 @@ mod tests {
             panic!("expected hooks watch");
         };
         assert_eq!(args.provider, vec!["both", "cursor", "all"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn already_requested_stop_skips_sleep() {
+        let (tx, mut stop) = tokio::sync::watch::channel(true);
+        let started = tokio::time::Instant::now();
+        sleep_interruptibly(Duration::from_secs(30), &mut stop).await;
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        drop(tx);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_signal_cancels_the_sleep() {
+        let (tx, mut stop) = tokio::sync::watch::channel(false);
+        let started = tokio::time::Instant::now();
+        let sleeper = tokio::spawn(async move {
+            sleep_interruptibly(Duration::from_secs(30), &mut stop).await;
+        });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        tx.send_replace(true);
+        sleeper.await.unwrap();
+        assert_eq!(started.elapsed(), Duration::from_secs(1));
+        drop(tx);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_sleep_lasts_exactly_the_interval() {
+        let (tx, mut stop) = tokio::sync::watch::channel(false);
+        let started = tokio::time::Instant::now();
+        sleep_interruptibly(Duration::from_secs(30), &mut stop).await;
+        assert_eq!(started.elapsed(), Duration::from_secs(30));
+        drop(tx);
     }
 }

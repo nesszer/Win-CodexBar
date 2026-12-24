@@ -324,6 +324,24 @@ fn an_unreadable_cycle_date_does_not_hide_the_next_reset() {
     );
 }
 
+/// The reward expiry is the inclusive cycle end, not the reset's +1 s, so a
+/// grant ending at 23:59:59 on Nov 11 still shows Nov 11.
+#[test]
+fn reward_expiry_is_the_inclusive_cycle_end() {
+    let body = r#"{"code":0,"msg":"OK","data":{"Accounts":[{"PackageCode":"TCACA_code_007_nzdH5h4Nl0","CapacityUnit":"credits","CycleEndTime":"2026-11-11 23:59:59","CycleCapacityRemain":"21"}]}}"#;
+    let expiry = listing_ends(&data(body), fixture_now(), true)
+        .reward_expiry
+        .expect("reward expiry");
+    assert_eq!(
+        expiry,
+        DateTime::parse_from_rfc3339("2026-11-11T23:59:59+08:00")
+            .expect("fixture date")
+            .to_utc()
+    );
+    let china = chrono::FixedOffset::east_opt(8 * 3600).expect("offset");
+    assert_eq!(month_day(expiry, &china), "Nov 11");
+}
+
 /// Upstream `ctx.format.monthDay` reads the host's local date, so a cycle
 /// end late on Nov 11 in China is Nov 12 east of it.
 #[test]

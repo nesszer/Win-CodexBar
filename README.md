@@ -131,6 +131,7 @@ For Claude, browser cookies (the `sessionKey`) are preferred, because they match
 | Sakana AI | API Key / Cookies | 5-hour, Weekly, Pay-as-you-go balance |
 | Meshy | API Key | API credit balance |
 | Higgsfield | Higgsfield CLI session | Plan credit balance and plan |
+| Proton Lumo | Lumo Code file login / manual AUTH cookie | API credit balance |
 | Aerostack | API Key (Account JWT) | Monthly AI tokens used/allowance |
 | Cosmic AI | API Key | Input tokens used/allowance, Output tokens used/allowance |
 | StepFun | Oasis Token | 5h, Weekly, Token refresh |

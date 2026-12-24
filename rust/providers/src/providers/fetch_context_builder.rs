@@ -52,7 +52,9 @@ pub fn build_fetch_context(
     // authoritative. Do not let an active OAuth token account silently
     // replace it; this keeps tray refresh behavior aligned with diagnose,
     // whose Claude Auto path tries the supplied Web cookie before OAuth.
+    // A selected cookie account is itself a manual choice, so it keeps its own cookie.
     let manual_cookie_wins = cookie_source == "manual"
+        && active_token_cookie.is_none()
         && provider.manual_cookie_precedes_token_account()
         && stored_cookie
             .as_deref()

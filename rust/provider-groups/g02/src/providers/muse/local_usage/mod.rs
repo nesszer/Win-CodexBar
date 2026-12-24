@@ -512,6 +512,7 @@ fn scan_in_with_pricing(
     };
     let mut cache_data = load_cache(cache_root, root);
     // A different line limit can change which records the parser sees, even at the same stamp.
+    let mut cache_changed = cache_data.line_byte_limit != Some(MAX_LINE_BYTES);
     if cache_data.line_byte_limit != Some(MAX_LINE_BYTES) {
         cache_data.files.clear();
     }
@@ -532,17 +533,18 @@ fn scan_in_with_pricing(
         let key = path.to_string_lossy().into_owned();
         let Some(stamp) = file_stamp(&path) else {
             complete = false;
-            cache_data.files.insert(
-                key,
-                CachedFile {
-                    stamp: None,
-                    events: Vec::new(),
-                    complete: false,
-                    digest: String::new(),
-                    since_day: None,
-                    until_day: None,
-                },
-            );
+            let entry = CachedFile {
+                stamp: None,
+                events: Vec::new(),
+                complete: false,
+                digest: String::new(),
+                since_day: None,
+                until_day: None,
+            };
+            if cache_data.files.get(&key) != Some(&entry) {
+                cache_data.files.insert(key, entry);
+                cache_changed = true;
+            }
             continue;
         };
         let cached = cache_data
@@ -582,7 +584,10 @@ fn scan_in_with_pricing(
                     until_day: None,
                 },
             };
-            cache_data.files.insert(key, entry);
+            if cache_data.files.get(&key) != Some(&entry) {
+                cache_data.files.insert(key, entry);
+                cache_changed = true;
+            }
             (events, file_complete)
         };
         complete &= file_complete;
@@ -672,9 +677,15 @@ fn scan_in_with_pricing(
     // stays partial or the scan later stops on its budget; unvisited paths are still
     // in `discovered`, so they are kept.
     if discovery_complete {
+        let before = cache_data.files.len();
         cache_data.files.retain(|path, _| discovered.contains(path));
+        if cache_data.files.len() < before {
+            cache_changed = true;
+        }
     }
-    save_cache(cache_root, root, cache_data);
+    if cache_changed {
+        save_cache(cache_root, root, cache_data);
+    }
 
     if contradictory {
         return withheld_report();

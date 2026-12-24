@@ -173,7 +173,11 @@ pub(crate) fn supports_auto_resume(provider: ProviderId) -> bool {
 pub(crate) fn is_auto_resume_available(provider: ProviderId) -> bool {
     let unmanaged = TokenAccountStore::new()
         .load_provider(provider)
-        .map(|data| data.active_account().is_none())
+        .map(|data| {
+            Settings::load()
+                .selected_token_account(provider, Some(&data))
+                .is_none()
+        })
         .unwrap_or(false);
     unmanaged
         && auto_resume_rules_for(provider)

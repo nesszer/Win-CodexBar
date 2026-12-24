@@ -17,8 +17,8 @@ use tokio::time::Instant;
 
 use crate::cli::fetch_context::populate_api_region_from_settings;
 use crate::core::{
-    CostScanOptions, FetchContext, ProviderFetchResult, ProviderId, TokenAccount,
-    TokenAccountSupport,
+    CostScanOptions, FetchContext, ProviderAccountData, ProviderFetchResult, ProviderId,
+    TokenAccount, TokenAccountSupport,
 };
 use crate::cost_scanner::{self, CostScanner};
 use crate::providers::{
@@ -454,13 +454,15 @@ fn claude_account_rows(
     if data.accounts.is_empty() {
         return Ok(None);
     }
-    let active_index = data.active_account().map(|active| active.id);
+    let active_id = settings
+        .selected_token_account(ProviderId::Claude, Some(&data))
+        .map(|active| active.id);
     let rows = data
         .accounts
         .into_iter()
         .map(|account| {
             let ctx = claude_account_context(&account, settings, cookies, api_keys, web_timeout);
-            let active = active_index == Some(account.id);
+            let active = active_id == Some(account.id);
             ClaudeAccountRow {
                 account,
                 active,
@@ -516,7 +518,8 @@ async fn claude_account_rows_off_runtime(
 }
 
 /// Claude token-account rows (upstream "claude-swap" analog): per-account
-/// cookie-override fetches, active flag from the store, errors as rows.
+/// cookie-override fetches, active flag from the store and the cookie source,
+/// errors as rows.
 async fn collect_claude_accounts(
     claude_enabled: bool,
     settings: &Settings,
@@ -592,7 +595,7 @@ pub(in crate::cli::serve) async fn usage_account_section(
     if provider_id == ProviderId::Claude {
         return collect_claude_accounts(true, settings, Some(web_timeout)).await;
     }
-    let mut plan = match plan_token_accounts_off_runtime(&[provider_id], settings)
+    let plan = match plan_token_accounts_off_runtime(&[provider_id], settings)
         .await
         .remove(&provider_id)?
     {
@@ -609,13 +612,20 @@ pub(in crate::cli::serve) async fn usage_account_section(
     if plan.passive {
         return None;
     }
+    let (_, section) = fetch_account_plan(accounts_only(plan, web_timeout), None).await;
+    Some(section)
+}
+
+/// `plan` for `/usage`, which reads only the account rows: the provider's own
+/// fetch would be waited for and thrown away.
+fn accounts_only(mut plan: AccountPlan, web_timeout: u64) -> AccountPlan {
+    plan.provider_ctx = None;
     for (_, ctx) in &mut plan.rows {
         ctx.web_timeout = web_timeout;
         // Account rows are read as they are now, like the plain /usage row.
         ctx.requires_optional_usage_completeness = false;
     }
-    let (_, section) = fetch_account_plan(plan, None).await;
-    Some(section)
+    plan
 }
 
 /// The wall-clock budget shared by every fetch in one snapshot build.
@@ -665,9 +675,9 @@ struct AccountPlan {
     /// The saved sessions are inactive for this route, so the rows are listed
     /// as unavailable instead of fetched (see [`passive_account_rows`]).
     passive: bool,
-    /// For a passive plan, the provider row's context built from settings with
-    /// no selected account, so configured API keys and the cookie source still
-    /// apply (an empty context would ignore them).
+    /// With no active account (a passive plan, or an explicit Automatic cookie
+    /// source), the provider row's context built from settings alone, so
+    /// configured API keys and the cookie source still apply.
     provider_ctx: Option<FetchContext>,
 }
 
@@ -729,36 +739,55 @@ fn plan_token_accounts(
         if data.accounts.is_empty() {
             continue;
         }
-        let passive = token_account_session_is_passive(provider_id, settings);
-        let rows = data
-            .accounts
-            .iter()
-            .map(|account| {
-                // Passive rows are never fetched, and building their context
-                // could read a browser, so they keep an empty context.
-                let ctx = if passive {
-                    FetchContext::default()
-                } else {
-                    account_fetch_context(provider_id, settings, &cookies, &api_keys, account)
-                };
-                (account.clone(), ctx)
-            })
-            .collect();
         plans.insert(
             provider_id,
-            Ok(AccountPlan {
+            Ok(account_plan(
                 provider_id,
-                rows,
-                active_id: data.active_account().map(|active| active.id),
-                minimum_delay: TokenAccountSupport::for_provider(provider_id)
-                    .and_then(|support| support.minimum_delay_between_account_refreshes),
-                passive,
-                provider_ctx: passive
-                    .then(|| build_fetch_context(provider_id, settings, &cookies, &api_keys, None)),
-            }),
+                &data,
+                settings,
+                &cookies,
+                &api_keys,
+            )),
         );
     }
     plans
+}
+
+fn account_plan(
+    provider_id: ProviderId,
+    data: &ProviderAccountData,
+    settings: &Settings,
+    cookies: &ManualCookies,
+    api_keys: &ApiKeys,
+) -> AccountPlan {
+    let passive = token_account_session_is_passive(provider_id, settings);
+    let active_id = settings
+        .selected_token_account(provider_id, Some(data))
+        .map(|active| active.id);
+    let rows = data
+        .accounts
+        .iter()
+        .map(|account| {
+            // Passive rows are never fetched, and building their context
+            // could read a browser, so they keep an empty context.
+            let ctx = if passive {
+                FetchContext::default()
+            } else {
+                account_fetch_context(provider_id, settings, cookies, api_keys, account)
+            };
+            (account.clone(), ctx)
+        })
+        .collect();
+    AccountPlan {
+        provider_id,
+        rows,
+        active_id,
+        minimum_delay: TokenAccountSupport::for_provider(provider_id)
+            .and_then(|support| support.minimum_delay_between_account_refreshes),
+        passive,
+        provider_ctx: (passive || active_id.is_none())
+            .then(|| build_fetch_context(provider_id, settings, cookies, api_keys, None)),
+    }
 }
 
 /// Rows for a passive plan: every account is listed as unavailable with no
@@ -809,29 +838,43 @@ fn account_fetch_context(
 
 /// Fetch every account of one provider; the provider's top-level row is the
 /// active account's result, so that account is fetched only once (upstream
-/// `DashboardSnapshotBuilder.selectedPayloads`).
+/// `DashboardSnapshotBuilder.selectedPayloads`). With no active account the
+/// provider takes its own fetch beside the accounts.
 async fn fetch_account_plan(
     plan: AccountPlan,
     deadline: Option<BuildDeadline>,
 ) -> (ProviderFetchEnvelope, ClaudeAccountsInput) {
     let provider_id = plan.provider_id;
     let rows = &plan.rows;
-    let results = collect_account_results(
+    let provider_ctx = plan.provider_ctx;
+    let provider_fetch = async {
+        let ctx = provider_ctx?;
+        Some(
+            match deadline.map(|deadline| (deadline, deadline.next_budget())) {
+                None => bounded_fetch(provider_id, ctx, None, None).await,
+                Some((_, Some(budget))) => {
+                    bounded_fetch(provider_id, ctx, None, Some(budget)).await
+                }
+                Some((deadline, None)) => Err(deadline.expired_error()),
+            },
+        )
+    };
+    let account_fetches = collect_account_results(
         rows.len(),
         plan.minimum_delay,
         deadline,
         |index, budget| bounded_fetch(provider_id, rows[index].1.clone(), None, budget),
         tokio::time::sleep,
-    )
-    .await;
+    );
+    let (provider_result, results) = tokio::join!(provider_fetch, account_fetches);
 
-    let (top_level, accounts) = account_rows(
+    let (active_result, accounts) = account_rows(
         rows.iter().map(|(account, _)| account),
         plan.active_id,
         results,
     );
     (
-        provider_envelope(provider_id, top_level),
+        provider_envelope(provider_id, provider_result.unwrap_or(active_result)),
         ClaudeAccountsInput {
             accounts: Ok(accounts),
             incomplete: false,
@@ -1528,6 +1571,63 @@ mod usage_account_tests {
             .save_provider(ProviderId::Claude, &data)
             .expect("save accounts");
         (dir, store)
+    }
+
+    /// An explicit Automatic cookie source leaves saved cookie accounts
+    /// inactive, so the provider row takes its own fetch.
+    #[test]
+    fn automatic_cookies_leave_no_account_active() {
+        let id = ProviderId::Cursor;
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new(
+            "Work",
+            "WorkosCursorSessionToken=work-session",
+        ));
+        let mut settings = Settings::default();
+        for (cookie_source, active) in [("auto", false), ("manual", true)] {
+            settings.set_cookie_source(id, cookie_source);
+            let plan = account_plan(
+                id,
+                &data,
+                &settings,
+                &ManualCookies::default(),
+                &ApiKeys::default(),
+            );
+            assert_eq!(plan.active_id.is_some(), active, "{cookie_source}");
+            assert_eq!(plan.provider_ctx.is_none(), active, "{cookie_source}");
+            if let Some(ctx) = &plan.provider_ctx {
+                assert!(ctx.manual_cookie_header.is_none());
+            }
+            // `/usage` keeps the account rows and drops the provider's own fetch.
+            let plan = accounts_only(plan, 7);
+            assert!(plan.provider_ctx.is_none(), "{cookie_source}");
+            assert_eq!(plan.rows.len(), 1);
+            assert_eq!(plan.rows[0].1.web_timeout, 7);
+        }
+    }
+
+    #[test]
+    fn automatic_cookies_flag_no_claude_cookie_account_active() {
+        let (_dir, store) = claude_store(0, 0);
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("Cookie", "sessionKey=cookie-account"));
+        store
+            .save_provider(ProviderId::Claude, &data)
+            .expect("save accounts");
+        let mut settings = Settings::default();
+        for (cookie_source, active) in [("auto", false), ("manual", true)] {
+            settings.set_cookie_source(ProviderId::Claude, cookie_source);
+            let rows = claude_account_rows(
+                &store,
+                &settings,
+                &ManualCookies::default(),
+                &ApiKeys::default(),
+                None,
+            )
+            .expect("accounts readable")
+            .expect("one configured account");
+            assert_eq!(rows[0].active, active, "{cookie_source}");
+        }
     }
 
     /// Claude's configured accounts all reach the `/usage` expansion, also with

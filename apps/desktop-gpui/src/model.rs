@@ -65,6 +65,14 @@ pub struct RateWindow {
     pub block: Option<Option<chrono::DateTime<chrono::Utc>>>,
 }
 
+impl Provider {
+    /// The balance text when it has any content.
+    pub fn balance(&self) -> Option<&str> {
+        let text = self.balance_text.as_deref()?.trim();
+        (!text.is_empty()).then_some(text)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lane {
     Primary,
@@ -1102,6 +1110,18 @@ fn bare(label: &str, kind: RowKind, d: &Display) -> Row {
         markers: Vec::new(),
         high_contrast_ticks: d.high_contrast_ticks,
     }
+}
+
+/// A balance-only provider's balance (Proton Lumo) as a row, when its only
+/// window is hidden and no other row would show the amount.
+pub fn balance_row(p: &Provider, d: &Display) -> Option<Row> {
+    if !p.windows.is_empty() {
+        return None;
+    }
+    let primary = p.balance()?.to_string();
+    let label = &p.hidden_windows.first()?.0;
+    let secondary = None;
+    Some(bare(label, RowKind::Info { primary, secondary }, d))
 }
 
 /// CardMetricRow.tsx plus metricRowModel.ts `metricRowPresentation`.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ProviderTokenAccountsBridge,
   TokenAccountBridge,
@@ -26,6 +26,8 @@ interface Props {
    * When `false` (default), renders the full standalone-tab layout.
    */
   compact?: boolean;
+  cookieSource?: string | null;
+  onChanged?: () => void;
 }
 
 /**
@@ -39,7 +41,12 @@ interface Props {
  * Used by:
  *   - `ProviderDetailPane.tsx` (inline in provider detail pane)
  */
-export function TokenAccountsPanel({ providerId, compact = false }: Props) {
+export function TokenAccountsPanel({
+  providerId,
+  compact = false,
+  cookieSource,
+  onChanged,
+}: Props) {
   const { t } = useLocale();
   const [data, setData] = useState<ProviderTokenAccountsBridge | null>(null);
   const [busy, setBusy] = useState(false);
@@ -85,6 +92,13 @@ export function TokenAccountsPanel({ providerId, compact = false }: Props) {
     setError(null);
     void load();
   }, [load]);
+
+  const lastCookieSource = useRef(cookieSource);
+  useEffect(() => {
+    if (lastCookieSource.current === cookieSource) return;
+    lastCookieSource.current = cookieSource;
+    void load();
+  }, [cookieSource, load]);
 
   const startEdit = (account: TokenAccountBridge) => {
     setEditingId(account.id);
@@ -145,8 +159,10 @@ export function TokenAccountsPanel({ providerId, compact = false }: Props) {
         addToken.trim(),
       );
       setData(next);
+      setError(next.activationError ?? null);
       setAddLabel("");
       setAddToken("");
+      onChanged?.();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -175,6 +191,8 @@ export function TokenAccountsPanel({ providerId, compact = false }: Props) {
     try {
       const next = await setActiveTokenAccount(providerId, accountId);
       setData(next);
+      setError(next.activationError ?? null);
+      onChanged?.();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

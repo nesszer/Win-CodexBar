@@ -13,6 +13,9 @@ use std::io;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+/// Identifies one saved token account, wherever it sits in the list.
+pub type TokenAccountId = Uuid;
+
 /// How to inject a token into a fetch request
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -397,7 +400,8 @@ impl TokenAccountSupport {
             | ProviderId::OpenDesign
             | ProviderId::GoogleDeveloper
             | ProviderId::Meshy
-            | ProviderId::Higgsfield => None,
+            | ProviderId::Higgsfield
+            | ProviderId::Lumo => None,
         }
     }
 

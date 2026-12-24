@@ -3,6 +3,7 @@
 use super::*;
 use crate::browser::detection::BrowserType;
 use crate::browser::session_scan::test_support::{FakeCookieStore, FakeRead};
+use chrono::TimeZone;
 
 pub(super) const JSON_ACCEPT: &str = "application/json, text/plain, */*";
 
@@ -1018,4 +1019,170 @@ async fn one_header_on_both_domains_still_reaches_the_legacy_console() {
     }
     let result = result.expect("legacy session");
     assert!((result.usage.primary.used_percent - 8.0).abs() < 1e-9);
+}
+
+fn billing_page_body(records: &[serde_json::Value], total_cnt: Option<i64>) -> String {
+    let mut body = serde_json::json!({
+        "charge_records": records,
+        "base_resp": {"status_code": 0}
+    });
+    if let Some(total) = total_cnt {
+        body["total_cnt"] = serde_json::json!(total);
+    }
+    body.to_string()
+}
+
+fn billing_record(ymd: &str, tokens: i64) -> serde_json::Value {
+    serde_json::json!({"consume_token": tokens, "ymd": ymd})
+}
+
+async fn billing_page_mock(
+    server: &mut mockito::Server,
+    page: usize,
+    body: &str,
+    expect: usize,
+) -> mockito::Mock {
+    server
+        .mock("GET", "/billing")
+        .match_query(mockito::Matcher::AllOf(vec![
+            mockito::Matcher::UrlEncoded("page".into(), page.to_string()),
+            mockito::Matcher::UrlEncoded("limit".into(), "100".into()),
+            mockito::Matcher::UrlEncoded("aggregate".into(), "false".into()),
+        ]))
+        .with_header("content-type", "application/json")
+        .with_body(body)
+        .expect(expect)
+        .create_async()
+        .await
+}
+
+#[tokio::test]
+async fn billing_history_stops_after_a_page_that_reaches_before_the_window() {
+    let mut server = mockito::Server::new_async().await;
+    let recent = billing_page_body(
+        &[
+            billing_record("2026-05-17", 1),
+            billing_record("2026-05-16", 1),
+        ],
+        None,
+    );
+    let old = billing_page_body(
+        &[
+            billing_record("2026-04-17", 1),
+            billing_record("2026-04-17", 1),
+        ],
+        None,
+    );
+    let mocks = [
+        billing_page_mock(&mut server, 1, &recent, 1).await,
+        billing_page_mock(&mut server, 2, &recent, 1).await,
+        billing_page_mock(&mut server, 3, &old, 1).await,
+        billing_page_mock(&mut server, 4, &recent, 0).await,
+    ];
+    let client = http_client().expect("client");
+    let now = Utc.with_ymd_and_hms(2026, 5, 17, 12, 0, 0).unwrap();
+    let summary = fetch_billing_history(
+        &client,
+        &format!("{}/billing", server.url()),
+        "session=fixture",
+        now,
+    )
+    .await
+    .expect("summary");
+    for mock in mocks {
+        mock.assert_async().await;
+    }
+    assert_eq!(summary.last_30_days_tokens, 4);
+}
+
+#[tokio::test]
+async fn billing_history_stops_when_it_has_the_total_count() {
+    let mut server = mockito::Server::new_async().await;
+    let body = billing_page_body(
+        &[
+            billing_record("2026-05-17", 1),
+            billing_record("2026-05-16", 1),
+        ],
+        Some(4),
+    );
+    let mocks = [
+        billing_page_mock(&mut server, 1, &body, 1).await,
+        billing_page_mock(&mut server, 2, &body, 1).await,
+        billing_page_mock(&mut server, 3, &body, 0).await,
+    ];
+    let client = http_client().expect("client");
+    let now = Utc.with_ymd_and_hms(2026, 5, 17, 12, 0, 0).unwrap();
+    let summary = fetch_billing_history(
+        &client,
+        &format!("{}/billing", server.url()),
+        "session=fixture",
+        now,
+    )
+    .await
+    .expect("summary");
+    for mock in mocks {
+        mock.assert_async().await;
+    }
+    assert_eq!(summary.last_30_days_tokens, 4);
+}
+
+#[tokio::test]
+async fn billing_history_refuses_a_partial_summary_after_two_hundred_pages() {
+    let mut server = mockito::Server::new_async().await;
+    let records: Vec<_> = (0..100).map(|_| billing_record("2026-05-17", 1)).collect();
+    let body = billing_page_body(&records, Some(20100));
+    let mut mocks = Vec::new();
+    for page in 1..=200 {
+        mocks.push(billing_page_mock(&mut server, page, &body, 1).await);
+    }
+    let client = http_client().expect("client");
+    let now = Utc.with_ymd_and_hms(2026, 5, 17, 12, 0, 0).unwrap();
+    let result = fetch_billing_history(
+        &client,
+        &format!("{}/billing", server.url()),
+        "session=fixture",
+        now,
+    )
+    .await;
+    for mock in mocks {
+        mock.assert_async().await;
+    }
+    match result {
+        Err(ProviderError::Other(message)) => assert_eq!(message, "Incomplete billing history"),
+        other => panic!("expected Other(\"Incomplete billing history\"), got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn billing_history_ignores_a_zero_created_at_and_reads_consume_time() {
+    let mut server = mockito::Server::new_async().await;
+    let body = billing_page_body(
+        &[
+            serde_json::json!({
+                "consume_token": 750,
+                "created_at": 0,
+                "ymd": "2026-05-17"
+            }),
+            serde_json::json!({
+                "consume_token": 200,
+                "ymd": "  ",
+                "consume_time": "2026-05-16 09:00:00"
+            }),
+        ],
+        Some(2),
+    );
+    let mock = billing_page_mock(&mut server, 1, &body, 1).await;
+    let client = http_client().expect("client");
+    let now = Utc.with_ymd_and_hms(2026, 5, 17, 12, 0, 0).unwrap();
+    let summary = fetch_billing_history(
+        &client,
+        &format!("{}/billing", server.url()),
+        "session=fixture",
+        now,
+    )
+    .await
+    .expect("summary");
+    mock.assert_async().await;
+    assert_eq!(summary.today_tokens, 750);
+    assert_eq!(summary.last_30_days_tokens, 950);
 }

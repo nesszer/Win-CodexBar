@@ -221,7 +221,8 @@ pub(super) struct ListingEnds {
 /// free listing, reward grants expire instead of refilling the allowance, so
 /// they never supply the reset; they bound the reward expiry instead, and
 /// only while they still hold a readable, non-zero balance (spent grants stay
-/// listed until their cycle ends).
+/// listed until their cycle ends). The reset is `CycleEndTime` + 1 s; the
+/// reward expiry is the inclusive `CycleEndTime`.
 pub(super) fn listing_ends(
     data: &Map<String, Value>,
     now: DateTime<Utc>,
@@ -250,7 +251,7 @@ pub(super) fn listing_ends(
         } else if amount(account.get("CycleCapacityRemain"), "CycleCapacityRemain")
             .is_ok_and(|left| left > 0.0)
         {
-            earliest(&mut ends.reward_expiry, end);
+            earliest(&mut ends.reward_expiry, end - Duration::seconds(1));
         }
     }
     ends
