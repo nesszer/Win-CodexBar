@@ -2,11 +2,11 @@
 
 ## [Windows] 0.88.3 - 2026-12-25
 
-Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a GPUI preview of the desktop app, opt-in error reports, a Minimal Overview layout and much faster Claude history scans. Five upstream items are not ported yet: Muse's Usage source choice (upstream #5714), the plugin secret CLI (upstream #5464), Google AI Ultra (upstream #5514), the Codex "No cap" credits row (upstream #5550) and Mistral's fallback to a saved API key (upstream #5804). Six upstream cost-history changes also wait for timings on Windows (upstream #5754, #5737, #5741, #5837, #5843, #5862).
+Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a new native desktop app (GPUI), opt-in error reports, a Minimal Overview layout and much faster Claude history scans. Five upstream items are not ported yet: Muse's Usage source choice (upstream #5714), the plugin secret CLI (upstream #5464), Google AI Ultra (upstream #5514), the Codex "No cap" credits row (upstream #5550) and Mistral's fallback to a saved API key (upstream #5804). Six upstream cost-history changes also wait for timings on Windows (upstream #5754, #5737, #5741, #5837, #5843, #5862).
 
 ### Added
 
-- GPUI preview: Setup also installs a second desktop app, `codexbar-gpui.exe`, with a "CodexBar GPUI preview" Start-menu entry. Quit CodexBar before opening it, because both apps share one instance lock. It reads the same settings and never registers itself to start at login; the regular app stays the default. (#1389)
+- New desktop app: CodexBar is now a native GPUI app instead of a WebView2 one. It installs as `codexbar.exe`, reads the same settings and opens the flyout where you left it. The WebView2 app stays for one more release as `codexbar-legacy.exe`: to go back, quit CodexBar and start "CodexBar (previous version)" from the Start menu. (#1389, #1314)
 - Error reports: an opt-in switch in Settings > Advanced > Privacy, off by default, sends crashes, errors, the app's info, warning and error log lines, and a sample of operation timings to Sentry. The tray panel asks once, and the privacy policy describes the reports. A change applies on the next launch. (#1364, #1393, #1394)
 - Overview: a Minimal layout (Settings > Menu > Overview layout) shows one line per provider with its percent, its next reset and a dot for how close that reset is, sorted by the soonest reset. Contributed by @Zakko2. (#1413)
 - Tray: an opt-in setting, Keep panel height when switching tabs (Settings > Menu), stops the open panel from shrinking when you switch to a shorter tab. (#1395)
@@ -35,7 +35,7 @@ Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a GPUI preview of 
 - Mistral: the installed Vibe CLI version is detected. (upstream #5618, #1424)
 - Proton Lumo: new provider that shows the Lumo API credit balance from the Lumo Code sign-in file or one `AUTH` cookie. Off by default, and not yet checked with a real login. (upstream #5734, #1459)
 - Antigravity: `gemini-4-helium` usage is priced. (upstream #5787, #5792, #1459)
-- Browser cookies: for each provider that imports cookies automatically, choose which browser they are read from, in Settings, the GPUI preview or with `codexbar config set-browser`. Only the chosen browser is read; if it is missing, no other browser is used instead. (upstream #5838, #5844, #5860, #1463)
+- Browser cookies: for each provider that imports cookies automatically, choose which browser they are read from, in Settings or with `codexbar config set-browser`. Only the chosen browser is read; if it is missing, no other browser is used instead. (upstream #5838, #5844, #5860, #1463)
 - Czech language. The translation was made by a model and has not been checked by a native speaker. Versions before 0.88.3 can't read settings saved in Czech and reset them, so pick another language before going back to one. (upstream #5801, #1463; #1464)
 - WorkBuddy: several saved accounts when the cookie source is Manual. (upstream #5842, #5860, #1463)
 - Vercel AI Gateway: Token Pass shows its monthly credit. (upstream #5835, #1463)
@@ -91,7 +91,7 @@ Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a GPUI preview of 
 - Doubao: an expired arkcli SSO session shows how to sign in again instead of a cut-off error. (upstream #5504, #1424)
 - Doubao: a saved Ark key now wins over access keys from the environment. (#1424)
 - Tray: providers that report only a balance no longer get a percentage meter in the switcher. (upstream #5451, #1424)
-- Refresh: changing a key, cookie, token or account clears that provider's old numbers and starts one new refresh, and a late result from the old login is dropped. (#1421; GPUI preview #1423)
+- Refresh: changing a key, cookie, token or account clears that provider's old numbers and starts one new refresh, and a late result from the old login is dropped. (#1421, #1423)
 - Refresh: the spinner no longer keeps turning after a refresh has ended. (#1421)
 - Redaction: more forms of quoted and unclosed secrets are removed from logs and errors. (#1421)
 - Claude: the CLI gets a moment to exit by itself after a usage check, so a renewed login can be saved. (upstream #5784, #5794, #1459)
@@ -107,7 +107,7 @@ Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a GPUI preview of 
 - Qoder: a redirect to the sign-in page is treated as signed out. (upstream #5766, #5768, #1459)
 - Codex cost: requests in forked sessions are priced one by one, forks with an archived or deleted parent keep their saved days, and a fork that cannot be resolved no longer holds back other sessions. Request, tool and turn details also read sessions that exist only as `.zst`. (#1431)
 - Refresh: a notice or auto-resume no longer acts on the numbers of an account you just changed, and an unedited Copilot seat field no longer refreshes everything. (#1425)
-- GPUI preview: auto-resume follows the same rules as the regular app. (#1428)
+- Auto-resume follows the same rules in the new app and the previous version. (#1428)
 - Error reports: the webview part sends nothing while the network proxy setting is on, so reports never go around the proxy. (#1427)
 - Venice: Auto uses the saved API key instead of asking for a session cookie. A saved Cookie header is used only when the usage source is Browser session. Contributed by @renatoconstanciofilho. (#1430)
 - OpenCode Go: with default settings, the server quota is shown instead of a local estimate. Contributed by @renatoconstanciofilho. (#1434)
