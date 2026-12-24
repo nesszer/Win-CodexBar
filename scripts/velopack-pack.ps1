@@ -15,7 +15,7 @@ name the Inno install used, which the Velopack install removes
 (apps/desktop-gpui/src/inno_retire.rs).
 
 .EXAMPLE
-.\scripts\velopack-pack.ps1 -GpuiExe target\release\codexbar.exe -CliExe target\release\codexbar-cli.exe -Version 0.88.0 -OutDir out\velopack
+.\scripts\velopack-pack.ps1 -GpuiExe target\release-gpui\codexbar-desktop-gpui.exe -CliExe target\release\codexbar.exe -Version 0.88.0 -OutDir out\velopack
 #>
 [CmdletBinding()]
 param(

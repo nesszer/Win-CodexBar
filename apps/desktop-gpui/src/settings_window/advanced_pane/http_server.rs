@@ -243,6 +243,8 @@ impl HttpServerUi {
             self.config.enabled = false;
         }
         if self.file_unreadable() {
+            // As in Tauri: no server runs on settings that can no longer be read.
+            stop();
             self.notice = Some(K::HttpServerLoadError);
             return None;
         }
@@ -366,6 +368,8 @@ impl SettingsView {
         let http = &mut self.advanced.http;
         http.notice = None;
         if !overwrite && http.file_unreadable() {
+            // As in Tauri: no server runs on settings that can no longer be read.
+            stop();
             http.confirm_overwrite = true;
             cx.notify();
             return;
@@ -376,16 +380,17 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        stop();
         let saved = http
             .config_path
             .as_ref()
             .is_some_and(|path| candidate.save_to(path).is_ok());
         if !saved {
+            // The running server still matches the saved file, so it keeps running.
             http.notice = Some(K::HttpServerApplyFailed);
             cx.notify();
             return;
         }
+        stop();
         http.config = candidate.clone();
         http.load_failed = false;
         http.confirm_overwrite = false;
@@ -663,6 +668,41 @@ mod tests {
         }
         // A server that is off may still save an incomplete draft.
         assert_eq!(apply_error(&HttpServerConfig::default()), None);
+    }
+
+    /// Applies the pane's draft against `path` while a server runs. True when it still runs.
+    fn server_survives_apply(path: PathBuf) -> bool {
+        let mut cx = crate::view_tests::test_cx();
+        cx.update(|app| crate::install_store(Vec::new(), None, None, app));
+        let window = cx.add_window(|window, cx| SettingsView::new(Pane::Advanced, window, cx));
+        let (stop_tx, _stop_rx) = oneshot::channel::<()>();
+        {
+            let mut runtime = state();
+            runtime.stop = Some(stop_tx);
+            runtime.status = ServerStatus::Running("http://127.0.0.1:8080/".to_string());
+        }
+        window
+            .update(&mut cx, |view, _, cx| {
+                view.advanced.http.config_path = Some(path);
+                view.advanced.http.load_failed = false;
+                view.advanced_http_apply(cx);
+            })
+            .expect("settings window should stay open");
+        let runs = matches!(current_status(), ServerStatus::Running(_));
+        stop();
+        runs
+    }
+
+    #[test]
+    fn apply_stops_the_server_only_when_the_saved_file_is_unreadable() {
+        let dir = std::env::temp_dir().join(format!("codexbar-http-ui-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("http_server.json");
+        std::fs::write(&file, "not json").expect("write");
+        assert!(!server_survives_apply(file.clone()));
+        // The parent is a file, so the save fails while the old settings still hold.
+        assert!(server_survives_apply(file.join("http_server.json")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

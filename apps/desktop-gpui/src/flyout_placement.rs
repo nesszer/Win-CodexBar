@@ -105,7 +105,8 @@ pub fn clear() -> Result<(), String> {
 }
 
 /// Converts the Tauri `flyout` entry (physical pixels) to `flyout_gpui` (logical)
-/// once, returning the saved float bar position when it is on-screen.
+/// once, returning the saved float bar position when it is on-screen. The marker is
+/// set only when the flyout needs no later retry.
 fn plan_import(
     f: &mut GeometryFile,
     scale_at: impl Fn(i32, i32) -> Option<f32>,
@@ -138,15 +139,18 @@ fn plan_import(
         .get("floatbar")
         .filter(|e| e.x > -10_000 && e.y > -10_000)
         .map(|e| (e.x as f32, e.y as f32));
-    f.entries.insert(
-        IMPORT_MARKER.into(),
-        StoredGeometry {
-            x: 0,
-            y: 0,
-            width: None,
-            height: None,
-        },
-    );
+    // An unknown display scale leaves the flyout for the next launch.
+    if f.entries.contains_key(FLYOUT_KEY) || !f.entries.contains_key("flyout") {
+        f.entries.insert(
+            IMPORT_MARKER.into(),
+            StoredGeometry {
+                x: 0,
+                y: 0,
+                width: None,
+                height: None,
+            },
+        );
+    }
     f.version = GEOMETRY_VERSION;
     Some(bar)
 }
@@ -165,8 +169,10 @@ pub fn import_tauri() {
     };
     if let Some((x, y)) = bar
         && crate::floatbar::saved_path().is_some_and(|p| !p.exists())
+        && !crate::floatbar::save_saved(x, y)
     {
-        crate::floatbar::save_saved(x, y);
+        // Not written, so the next launch tries again.
+        f.entries.remove(IMPORT_MARKER);
     }
     let _ = save_file(&f);
 }
@@ -499,12 +505,15 @@ mod tests {
     }
 
     #[test]
-    fn import_skips_flyout_when_display_is_unknown() {
+    fn import_retries_flyout_after_an_unknown_display() {
         let mut f = geo(1, &[("flyout", entry(150, 300))]);
         assert_eq!(plan_import(&mut f, |_, _| None), Some(None));
         assert!(!f.entries.contains_key(FLYOUT_KEY));
-        assert!(f.entries.contains_key(IMPORT_MARKER));
+        assert!(!f.entries.contains_key(IMPORT_MARKER));
         assert_eq!(f.version, GEOMETRY_VERSION);
+        assert_eq!(plan_import(&mut f, |_, _| Some(1.5)), Some(None));
+        assert_eq!(f.entries.get(FLYOUT_KEY), Some(&entry(100, 200)));
+        assert!(f.entries.contains_key(IMPORT_MARKER));
     }
 
     #[test]

@@ -42,6 +42,7 @@ Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a new native deskt
 
 ### Fixed
 
+- Updates: quitting CodexBar after an in-app update no longer opens it again. (#1314)
 - Tray: the icon and its menu are touched only on the main thread, a likely fix for a background crash in 0.87.0 (#1411). (#1414)
 - Tray: the panel stays inside its monitor's work area, including at 125% scale and with a side taskbar. (#1391)
 - Tray: the panel follows the Theme setting instead of always being light. Contributed by @ertunga2004. (#1281)

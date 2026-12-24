@@ -64,10 +64,11 @@ Type: files; Name: "{autoprograms}\CodexBar GPUI preview.lnk"
 [Run]
 ; Interactive installs: optional checkbox on the finish page.
 Filename: "{app}\codexbar.exe"; Parameters: "menubar"; Description: "Launch CodexBar"; Flags: nowait postinstall skipifsilent; Check: CanLaunchCodexBar
-; Silent upgrades (winget / in-app updater): always relaunch so the tray icon
-; returns after CloseApplications kills the previous process. Single-instance
-; handles a second launch from the updater helper if both fire.
-Filename: "{app}\codexbar.exe"; Parameters: "menubar"; Flags: nowait postinstall skipifnotsilent; Check: CanLaunchCodexBar
+; Silent upgrades (winget): relaunch so the tray icon returns after
+; CloseApplications kills the previous process. The in-app updater relaunches
+; CodexBar itself. Its helper waits for Setup and everything Setup started, so
+; a launch from here would keep it waiting and reopen CodexBar when the user quits.
+Filename: "{app}\codexbar.exe"; Parameters: "menubar"; Flags: nowait postinstall skipifnotsilent; Check: CanLaunchAfterSilentSetup
 
 [Code]
 var
@@ -146,4 +147,23 @@ end;
 function CanLaunchCodexBar(): Boolean;
 begin
   Result := not NeedsWebView2Restart;
+end;
+
+function HasSetupSwitch(const Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), Name) = 0 then
+      Result := True;
+end;
+
+// The in-app updater runs Setup with /SILENT and /CLOSEAPPLICATIONS
+// (rust/src/updater.rs). winget passes /SILENT or /VERYSILENT without
+// /CLOSEAPPLICATIONS.
+function CanLaunchAfterSilentSetup(): Boolean;
+begin
+  Result := CanLaunchCodexBar() and
+    not (HasSetupSwitch('/SILENT') and HasSetupSwitch('/CLOSEAPPLICATIONS'));
 end;
