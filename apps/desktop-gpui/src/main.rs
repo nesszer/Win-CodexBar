@@ -540,10 +540,10 @@ fn store_account_sources(
     });
 }
 
-/// Reloads the Claude token-account rows after an edit that kept the credentials
+/// Reloads the saved token-account rows of `id` after an edit that kept the credentials
 /// the next fetch uses, such as a new label or order. Nothing is fetched again.
-/// While Claude waits for a refresh its rows stay cleared; that refresh loads them.
-pub(crate) fn claude_token_accounts_edited(cx: &mut App) {
+/// While the provider waits for a refresh its rows stay cleared; that refresh loads them.
+pub(crate) fn token_accounts_edited(cx: &mut App, id: ProviderId) {
     if seed_mode() {
         return;
     }
@@ -552,7 +552,7 @@ pub(crate) fn claude_token_accounts_edited(cx: &mut App) {
         let waiting = s
             .providers
             .iter()
-            .any(|p| p.id == ProviderId::Claude.cli_name() && live::is_pending(p));
+            .any(|p| p.id == id.cli_name() && live::is_pending(p));
         if !waiting && let Some(sources) = &mut s.accounts {
             sources.claude_tokens = accounts::load_claude_tokens();
             cx.notify();

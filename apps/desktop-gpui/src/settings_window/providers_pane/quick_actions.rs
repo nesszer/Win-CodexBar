@@ -58,6 +58,15 @@ pub(super) fn region_dashboard_url(id: ProviderId, region: &str, fallback: &str)
         .unwrap_or_else(|| fallback.to_string())
 }
 
+/// Whether the login command ran, so it may have replaced the saved login even when it
+/// didn't finish.
+fn login_may_have_changed(outcome: &LoginOutcome) -> bool {
+    !matches!(
+        outcome,
+        LoginOutcome::MissingBinary | LoginOutcome::LaunchFailed(_)
+    )
+}
+
 /// Tauri run_cli_provider_login for Kiro, with its error strings.
 fn switch_kiro_login(cx: &mut Context<SettingsView>) {
     if SWITCH.with(|s| s.borrow().busy) {
@@ -74,6 +83,7 @@ fn switch_kiro_login(cx: &mut Context<SettingsView>) {
     });
     cx.spawn(async move |this, cx| {
         let outcome = task.await;
+        let invalidate = login_may_have_changed(&outcome);
         let error = match outcome {
             LoginOutcome::Success => None,
             LoginOutcome::MissingBinary => Some(format!(
@@ -86,13 +96,12 @@ fn switch_kiro_login(cx: &mut Context<SettingsView>) {
                 Some(format!("{name} login failed with exit code {status}"))
             }
         };
-        let ok = error.is_none();
         SWITCH.with(|s| {
             let mut s = s.borrow_mut();
             s.busy = false;
             s.error = error;
         });
-        if ok {
+        if invalidate {
             // On the app, so the sign-in counts when Settings has closed.
             cx.update(|cx| {
                 crate::account_changed(cx, ProviderId::Kiro);
@@ -225,6 +234,20 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_that_ran_counts_as_a_change_even_when_it_failed() {
+        for (outcome, expected) in [
+            (LoginOutcome::Success, true),
+            (LoginOutcome::TimedOut, true),
+            (LoginOutcome::Cancelled, true),
+            (LoginOutcome::Failed { status: 1 }, true),
+            (LoginOutcome::MissingBinary, false),
+            (LoginOutcome::LaunchFailed("no".into()), false),
+        ] {
+            assert_eq!(login_may_have_changed(&outcome), expected, "{outcome:?}");
+        }
+    }
 
     #[test]
     fn region_dashboard_url_follows_the_stepfun_region() {

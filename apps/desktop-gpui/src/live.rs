@@ -498,16 +498,16 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
     });
     // Codex lanes run after the provider fetch, as Tauri does. A failed account
     // load keeps the registry as it was.
-    let lanes = if ids
+    let lane_owner = ids
         .iter()
-        .any(|&id| account_lists_for(id).contains(&AccountList::CodexManaged))
-    {
-        fetch_codex_lanes(&rt)
-    } else {
-        Some(Vec::new())
+        .copied()
+        .find(|&id| account_lists_for(id).contains(&AccountList::CodexManaged));
+    let lanes = match lane_owner {
+        Some(_) => fetch_codex_lanes(&rt),
+        None => Some(Vec::new()),
     };
     // Lanes read before a credential change wait for the follow-up round, as rows do.
-    let outdated = ids.contains(&ProviderId::Codex) && superseded(ProviderId::Codex, epochs);
+    let outdated = lane_owner.is_some_and(|id| superseded(id, epochs));
     if let Some(lanes) = lanes.filter(|_| !outdated) {
         model::set_codex_lanes(lane_round, lanes);
     }

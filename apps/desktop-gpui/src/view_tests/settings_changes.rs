@@ -456,7 +456,7 @@ fn account_switches_start_a_user_refresh() {
         (
             "claude-swap",
             swap,
-            "if applied { crate::account_changed(cx, ProviderId::Claude);",
+            "if invalidate { crate::account_changed(cx, ProviderId::Claude);",
         ),
     ] {
         let source = source.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -528,6 +528,26 @@ fn enabling_a_provider_during_a_round_makes_the_follow_up_user_initiated() {
             ]
         );
         assert!(s.enabled_during_round.is_empty());
+    });
+}
+
+#[test]
+fn turning_a_provider_on_from_the_tray_menu_during_a_round_fetches_it_again() {
+    use codexbar::core::{ProviderId, RefreshInteraction};
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let id = ProviderId::Zai;
+    let _restore = set_enabled(&[id]);
+    cx.update(|app| {
+        crate::install_store(Vec::new(), None, None, app);
+        crate::refresh_all(app);
+        let epochs = crate::live::credential_epochs();
+        crate::tray::toggle_provider(id.cli_name(), app);
+        assert!(crate::store(app).read(app).enabled_during_round.is_empty());
+        crate::tray::toggle_provider(id.cli_name(), app);
+        crate::publish_round(Default::default(), &epochs, &[id], app);
+        let user = RefreshInteraction::UserInitiated;
+        assert_eq!(crate::store(app).read(app).refresh_starts, [user, user]);
     });
 }
 
@@ -611,7 +631,7 @@ fn renaming_a_claude_token_account_updates_its_row_without_a_refresh() {
         store
             .save_provider(ProviderId::Claude, &data)
             .expect("token accounts save");
-        crate::claude_token_accounts_edited(app);
+        crate::token_accounts_edited(app, ProviderId::Claude);
         assert_eq!(labels(app), ["New name"]);
         assert!(crate::store(app).read(app).refresh_starts.is_empty());
 
@@ -656,6 +676,7 @@ fn claude_account_labels(app: &gpui::App) -> Vec<String> {
 
 #[test]
 fn a_rename_before_the_first_account_load_is_not_lost() {
+    use codexbar::core::ProviderId;
     let _guard = super::save_lock();
     let cx = super::test_cx();
     save_claude_token_account("Old name");
@@ -663,7 +684,7 @@ fn a_rename_before_the_first_account_load_is_not_lost() {
         let loaded = loaded_claude_accounts();
         crate::install_store(Vec::new(), None, None, app);
         save_claude_token_account("New name");
-        crate::claude_token_accounts_edited(app);
+        crate::token_accounts_edited(app, ProviderId::Claude);
         crate::store_account_sources(crate::store(app), 0, 0, Some(loaded), app);
         assert_eq!(claude_account_labels(app), ["New name"]);
     });
@@ -687,7 +708,7 @@ fn a_rename_while_claude_waits_for_a_refresh_keeps_its_rows_cleared() {
         crate::credentials_changed(app, ProviderId::Claude);
         let edits = crate::store(app).read(app).token_account_edits;
         save_claude_token_account("New name");
-        crate::claude_token_accounts_edited(app);
+        crate::token_accounts_edited(app, ProviderId::Claude);
         assert!(claude_account_labels(app).is_empty());
 
         let round = crate::store(app).read(app).round;

@@ -230,11 +230,9 @@ fn import_browser_cookies(
     if let Some(reason) = cookie_header_error(&header) {
         return Err(get_text(lang, reason));
     }
-    let mut manual = ManualCookies::load();
-    let changed = store_manual_cookie(&mut manual, id.cli_name(), &header);
-    manual
-        .save()
-        .map_err(|_| get_text(lang, K::CookieImportSaveFailed))?;
+    let changed =
+        ManualCookies::update(|manual| store_manual_cookie(manual, id.cli_name(), &header))
+            .map_err(|_| get_text(lang, K::CookieImportSaveFailed))?;
     if changed {
         crate::auto_resume::clear(id);
     }
@@ -324,10 +322,8 @@ impl SettingsView {
                 let rk = save_key.clone();
                 let remove = Self::button("cookie-remove", self.t(K::BrowserCookieRemove), false)
                     .on_press(cx.listener(move |this, _, _, cx| {
-                        let mut cookies = ManualCookies::load();
-                        let changed = remove_stored_cookie(&mut cookies, cli);
-                        match cookies.save() {
-                            Ok(()) => {
+                        match ManualCookies::update(|cookies| remove_stored_cookie(cookies, cli)) {
+                            Ok(changed) => {
                                 this.prov_error_set(&rk, None);
                                 if changed {
                                     crate::credentials_changed(cx, id);
@@ -434,14 +430,14 @@ impl SettingsView {
                     cx.notify();
                     return;
                 }
-                let mut cookies = ManualCookies::load();
-                let changed = store_manual_cookie(&mut cookies, cli, &value);
-                if cookies.save().is_err() {
+                let saved =
+                    ManualCookies::update(|cookies| store_manual_cookie(cookies, cli, &value));
+                let Ok(changed) = saved else {
                     let msg = get_text(this.lang(), K::CookieSaveFailed);
                     this.prov_error_set(&sk, Some(msg));
                     cx.notify();
                     return;
-                }
+                };
                 this.prov_error_set(&sk, None);
                 if changed {
                     crate::credentials_changed(cx, id);

@@ -273,11 +273,13 @@ fn validation_message(
 }
 
 /// Runs one switch or re-authentication. Ok(None) = confirmed; Ok(Some(warning)) = applied but
-/// not confirmed; Err = not applied.
+/// not confirmed; Err = not applied, or the switch failed part-way. `invalidate` is true once
+/// the switch may have changed the login.
 fn run_swap_op(
     path: &str,
     source: ClaudeSwapAccountSource,
     op: SwapOp,
+    invalidate: &mut bool,
 ) -> Result<Option<String>, String> {
     let before = claude_swap::read_account_list(path, source).map_err(|e| e.to_string())?;
     let account = before
@@ -289,8 +291,10 @@ fn run_swap_op(
     if claude_swap::action_for_account(&before, account, source) != Some(op.action()) {
         return Err(validation_message(&before, account, source, op));
     }
+    *invalidate = true;
     let switch = claude_swap::switch_account(path, op.slot()).map_err(|e| e.to_string())?;
     if !switch.switched {
+        *invalidate = false;
         return Err(switch.reason);
     }
     let after = match claude_swap::read_account_list(path, source) {
@@ -370,20 +374,20 @@ fn swap_run(cx: &mut Context<SettingsView>, ctx: SwapCtx, op: SwapOp, done: Stri
     cx.notify();
     let target = ctx.target.clone();
     let task = cx.background_executor().spawn(async move {
+        let mut invalidate = false;
         let outcome = match super::claude_accounts::claude_mutation_guard() {
-            Ok(_mutation) => run_swap_op(&ctx.path, ctx.source, op),
+            Ok(_mutation) => run_swap_op(&ctx.path, ctx.source, op, &mut invalidate),
             Err(error) => Err(error),
         };
-        (outcome, ctx)
+        (outcome, invalidate, ctx)
     });
     let bg = cx.background_executor().clone();
     cx.spawn(async move |this, cx| {
-        let (outcome, ctx) = task.await;
-        let applied = outcome.is_ok();
+        let (outcome, invalidate, ctx) = task.await;
         // On the app and before the list loads, so the change counts at once, also
         // when Settings has closed.
         cx.update(|cx| {
-            if applied {
+            if invalidate {
                 crate::account_changed(cx, ProviderId::Claude);
                 crate::tray::sync(cx);
                 crate::settings_changed(cx);

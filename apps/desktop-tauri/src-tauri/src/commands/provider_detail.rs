@@ -448,26 +448,30 @@ pub fn revoke_provider_credentials(
     let mut failures: Vec<String> = Vec::new();
     let mut store_held_credentials = false;
 
-    let mut keys = ApiKeys::load();
-    let had_key = keys.keys.contains_key(provider_id);
-    keys.remove(provider_id);
-    match keys.save() {
+    let removed_key = ApiKeys::update(|keys| {
+        let had_key = keys.keys.contains_key(provider_id);
+        keys.remove(provider_id);
+        had_key
+    });
+    match removed_key {
         Err(error) => {
             failures.push(format!("API key: {error}"));
             store_held_credentials = true;
         }
-        Ok(()) => store_held_credentials |= had_key,
+        Ok(had_key) => store_held_credentials |= had_key,
     }
 
-    let mut cookies = ManualCookies::load();
-    let had_cookie = cookies.cookies.contains_key(provider_id);
-    cookies.remove(provider_id);
-    match cookies.save() {
+    let removed_cookie = ManualCookies::update(|cookies| {
+        let had_cookie = cookies.cookies.contains_key(provider_id);
+        cookies.remove(provider_id);
+        had_cookie
+    });
+    match removed_cookie {
         Err(error) => {
             failures.push(format!("Manual cookie: {error}"));
             store_held_credentials = true;
         }
-        Ok(()) => store_held_credentials |= had_cookie,
+        Ok(had_cookie) => store_held_credentials |= had_cookie,
     }
 
     let token_store = TokenAccountStore::new();

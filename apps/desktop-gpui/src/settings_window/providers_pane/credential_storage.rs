@@ -30,26 +30,30 @@ fn revoke_stored_credentials(id: ProviderId) -> (bool, Result<(), String>) {
     let mut failures: Vec<String> = Vec::new();
     let mut store_held_credentials = false;
 
-    let mut keys = ApiKeys::load();
-    let had_key = keys.keys.contains_key(cli_name);
-    keys.remove(cli_name);
-    match keys.save() {
+    let removed_key = ApiKeys::update(|keys| {
+        let had_key = keys.keys.contains_key(cli_name);
+        keys.remove(cli_name);
+        had_key
+    });
+    match removed_key {
         Err(error) => {
             failures.push(format!("API key: {error}"));
             store_held_credentials = true;
         }
-        Ok(()) => store_held_credentials |= had_key,
+        Ok(had_key) => store_held_credentials |= had_key,
     }
 
-    let mut cookies = ManualCookies::load();
-    let had_cookie = cookies.cookies.contains_key(cli_name);
-    cookies.remove(cli_name);
-    match cookies.save() {
+    let removed_cookie = ManualCookies::update(|cookies| {
+        let had_cookie = cookies.cookies.contains_key(cli_name);
+        cookies.remove(cli_name);
+        had_cookie
+    });
+    match removed_cookie {
         Err(error) => {
             failures.push(format!("Manual cookie: {error}"));
             store_held_credentials = true;
         }
-        Ok(()) => store_held_credentials |= had_cookie,
+        Ok(had_cookie) => store_held_credentials |= had_cookie,
     }
 
     let token_store = TokenAccountStore::new();

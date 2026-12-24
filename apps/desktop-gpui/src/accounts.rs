@@ -62,13 +62,12 @@ pub struct Sources {
 impl Sources {
     /// Drops the cached account rows for one provider whose credentials changed.
     pub fn clear(&mut self, provider: ProviderId) {
-        match provider {
-            ProviderId::Codex => self.codex.clear(),
-            ProviderId::Claude => {
-                self.claude_tokens.clear();
-                self.claude_swap.clear();
+        for list in account_lists_for(provider) {
+            match list {
+                AccountList::CodexManaged => self.codex.clear(),
+                AccountList::ClaudeSwapPool => self.claude_swap.clear(),
+                AccountList::ClaudeTokens => self.claude_tokens.clear(),
             }
-            _ => {}
         }
     }
 }

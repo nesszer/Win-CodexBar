@@ -46,11 +46,9 @@ fn api_key_write(
     }
     cx.notify();
     let fk = format!("apikey:{cli}");
-    let task = cx.background_executor().spawn(async move {
-        let mut keys = ApiKeys::load();
-        let changed = write(&mut keys);
-        keys.save().map(|()| changed).map_err(|e| e.to_string())
-    });
+    let task = cx
+        .background_executor()
+        .spawn(async move { ApiKeys::update(write).map_err(|e| e.to_string()) });
     cx.spawn(async move |this, cx| {
         let result = task.await;
         API_KEY_BUSY.with(|b| b.borrow_mut().remove(cli));

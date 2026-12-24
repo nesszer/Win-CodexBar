@@ -145,10 +145,10 @@ pub fn import_browser_cookies(
     validate_single_line_secret(&cookie_header, "Cookie header", MAX_COOKIE_HEADER_LEN)?;
 
     // Persist as manual cookie.
-    let mut manual = ManualCookies::load();
-    let changed =
-        super::credentials::store_manual_cookie(&mut manual, pid.cli_name(), &cookie_header);
-    manual.save().map_err(|e| e.to_string())?;
+    let changed = ManualCookies::update(|manual| {
+        super::credentials::store_manual_cookie(manual, pid.cli_name(), &cookie_header)
+    })
+    .map_err(|e| e.to_string())?;
     if changed {
         super::provider_refresh::credentials_changed(&app, pid);
     }

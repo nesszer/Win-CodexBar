@@ -13,9 +13,10 @@ use gpui::{Entity, Focusable};
 use std::cell::RefCell;
 
 use codexbar::core::{
-    ProviderAccountData, TokenAccount, TokenAccountEditError, TokenAccountStore,
+    AccountList, ProviderAccountData, TokenAccount, TokenAccountEditError, TokenAccountStore,
     TokenAccountSupport,
 };
+use codexbar::providers::account_lists_for;
 use codexbar::providers::claude::cost_account::is_config_directory_available;
 use codexbar::providers::copilot::CopilotApi;
 use codexbar::providers::copilot::device_flow::CopilotDeviceFlow;
@@ -102,16 +103,17 @@ fn tok_persist(
     let error = result.err();
     DRAFTS.with(|d| d.borrow_mut().error = error);
     if ok {
+        let has_overview_rows = account_lists_for(id).contains(&AccountList::ClaudeTokens);
         // Clear after the save, so a failed save keeps the memo for the old mapping.
-        if matches!(id, ProviderId::Claude) && mapping_before != mapping_after {
+        if has_overview_rows && mapping_before != mapping_after {
             crate::usage_spend::clear_claude_trend_memo();
         }
         crate::tray::sync(cx);
         crate::settings_changed(cx);
         if credentials_changed {
             crate::credentials_changed(cx, id);
-        } else if matches!(id, ProviderId::Claude) {
-            crate::claude_token_accounts_edited(cx);
+        } else if has_overview_rows {
+            crate::token_accounts_edited(cx, id);
         }
     }
     cx.notify();

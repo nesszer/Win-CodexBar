@@ -210,7 +210,7 @@ pub fn install(cx: &mut App) {
 
 /// tray_bridge MenuAction::ToggleProvider: flip, save, drop a disabled
 /// provider's card, refresh.
-fn toggle_provider(id: &str, cx: &mut App) {
+pub(crate) fn toggle_provider(id: &str, cx: &mut App) {
     let mut enable = false;
     let saved = Settings::update(|settings| {
         enable = !settings.enabled_providers.remove(id);
@@ -223,7 +223,11 @@ fn toggle_provider(id: &str, cx: &mut App) {
         sync(cx);
         return;
     }
-    if !enable {
+    if enable {
+        if let Some(id) = codexbar::core::ProviderId::from_cli_name(id) {
+            crate::provider_enabled_during_round(cx, id);
+        }
+    } else {
         let store = crate::store(cx);
         store.update(cx, |s, cx| {
             s.providers.retain(|p| p.id != id);
