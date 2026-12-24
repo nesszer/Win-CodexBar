@@ -595,7 +595,7 @@ pub(in crate::cli::serve) async fn usage_account_section(
     if provider_id == ProviderId::Claude {
         return collect_claude_accounts(true, settings, Some(web_timeout)).await;
     }
-    let mut plan = match plan_token_accounts_off_runtime(&[provider_id], settings)
+    let plan = match plan_token_accounts_off_runtime(&[provider_id], settings)
         .await
         .remove(&provider_id)?
     {
@@ -612,13 +612,20 @@ pub(in crate::cli::serve) async fn usage_account_section(
     if plan.passive {
         return None;
     }
+    let (_, section) = fetch_account_plan(accounts_only(plan, web_timeout), None).await;
+    Some(section)
+}
+
+/// `plan` for `/usage`, which reads only the account rows: the provider's own
+/// fetch would be waited for and thrown away.
+fn accounts_only(mut plan: AccountPlan, web_timeout: u64) -> AccountPlan {
+    plan.provider_ctx = None;
     for (_, ctx) in &mut plan.rows {
         ctx.web_timeout = web_timeout;
         // Account rows are read as they are now, like the plain /usage row.
         ctx.requires_optional_usage_completeness = false;
     }
-    let (_, section) = fetch_account_plan(plan, None).await;
-    Some(section)
+    plan
 }
 
 /// The wall-clock budget shared by every fetch in one snapshot build.
@@ -1588,9 +1595,14 @@ mod usage_account_tests {
             );
             assert_eq!(plan.active_id.is_some(), active, "{cookie_source}");
             assert_eq!(plan.provider_ctx.is_none(), active, "{cookie_source}");
-            if let Some(ctx) = plan.provider_ctx {
+            if let Some(ctx) = &plan.provider_ctx {
                 assert!(ctx.manual_cookie_header.is_none());
             }
+            // `/usage` keeps the account rows and drops the provider's own fetch.
+            let plan = accounts_only(plan, 7);
+            assert!(plan.provider_ctx.is_none(), "{cookie_source}");
+            assert_eq!(plan.rows.len(), 1);
+            assert_eq!(plan.rows[0].1.web_timeout, 7);
         }
     }
 

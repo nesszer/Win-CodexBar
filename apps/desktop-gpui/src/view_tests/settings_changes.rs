@@ -721,14 +721,27 @@ fn a_rename_while_claude_waits_for_a_refresh_keeps_its_rows_cleared() {
         .expect("temp token accounts removed");
 }
 
+/// Saves Cursor cookie accounts with the first one active; returns their ids.
+fn save_cursor_accounts(labels: &[&str]) -> Vec<codexbar::core::TokenAccountId> {
+    use codexbar::core::{ProviderAccountData, ProviderId, TokenAccount, TokenAccountStore};
+    let mut data = ProviderAccountData::new();
+    for label in labels {
+        data.add_account(TokenAccount::new(*label, "WorkosCursorSessionToken=test"));
+    }
+    TokenAccountStore::new()
+        .save_provider(ProviderId::Cursor, &data)
+        .expect("token accounts save");
+    data.accounts.iter().map(|account| account.id).collect()
+}
+
 #[test]
 fn an_account_can_be_activated_again_after_a_failed_save() {
-    use codexbar::core::{ProviderId, TokenAccount};
+    use codexbar::core::{ProviderId, TokenAccountStore};
     let mut cx = super::test_cx();
     let _guard = super::save_lock();
     let _settings = set_enabled(&[]);
     let id = ProviderId::Cursor;
-    let account = TokenAccount::new("Work", "WorkosCursorSessionToken=test");
+    let account = save_cursor_accounts(&["Work"])[0];
     Settings::update(|s| s.set_cookie_source(id, "auto")).expect("settings save");
     let window = open(&mut cx, Pane::General);
     window
@@ -736,15 +749,59 @@ fn an_account_can_be_activated_again_after_a_failed_save() {
             view.update_with(
                 cx,
                 |_| Err(std::io::Error::other("disk full").into()),
-                |s| {
-                    s.activate_token_account(id, &account);
-                },
+                |s| s.set_cookie_source(id, "manual"),
             );
-            assert!(Settings::load().token_account_is_inactive(id, &account));
-            view.tok_activate(id, &account, cx);
-            assert!(!Settings::load().token_account_is_inactive(id, &account));
+            assert_eq!(Settings::load().cookie_source(id), "auto");
+            view.tok_activate(id, account, cx);
+            assert_eq!(Settings::load().cookie_source(id), "manual");
         })
         .expect("settings window");
+    std::fs::remove_file(TokenAccountStore::default_path()).expect("temp token accounts removed");
+}
+
+#[test]
+fn set_active_follows_what_the_cli_saved_while_the_window_was_open() {
+    use codexbar::core::{ProviderId, TokenAccountStore};
+    let mut cx = super::test_cx();
+    let _guard = super::save_lock();
+    let _settings = set_enabled(&[]);
+    let id = ProviderId::Cursor;
+    let store = TokenAccountStore::new();
+    let accounts = save_cursor_accounts(&["Work", "Home"]);
+    let active = || {
+        let data = store.load_provider(id).expect("token accounts load");
+        data.active_account().map(|account| account.id)
+    };
+    Settings::update(|s| s.set_cookie_source(id, "auto")).expect("settings save");
+    let window = open(&mut cx, Pane::General);
+    window
+        .update(&mut cx, |view, _, cx| {
+            // The CLI switches to Manual and moves "Home" to the front.
+            Settings::update(|s| s.set_cookie_source(id, "manual")).expect("settings save");
+            let mut data = store.load_provider(id).expect("token accounts load");
+            data.move_account(accounts[1], 0).expect("move");
+            store.save_provider(id, &data).expect("token accounts save");
+            assert_eq!(view.settings.cookie_source(id), "auto");
+
+            view.tok_set_active(id, accounts[1], cx);
+            assert_eq!(active(), Some(accounts[1]));
+            assert_eq!(view.settings.cookie_source(id), "manual");
+
+            // An account that is no longer selected must not change the source.
+            Settings::update(|s| s.set_cookie_source(id, "auto")).expect("settings save");
+            view.tok_activate(id, accounts[0], cx);
+            assert_eq!(Settings::load().cookie_source(id), "auto");
+
+            // A removed account is reported and nothing else is selected.
+            data.set_active_by_id(accounts[1]);
+            data.remove_account(accounts[0]);
+            store.save_provider(id, &data).expect("token accounts save");
+            view.tok_set_active(id, accounts[0], cx);
+            assert_eq!(active(), Some(accounts[1]));
+            assert_eq!(Settings::load().cookie_source(id), "auto");
+        })
+        .expect("settings window");
+    std::fs::remove_file(TokenAccountStore::default_path()).expect("temp token accounts removed");
 }
 
 #[test]

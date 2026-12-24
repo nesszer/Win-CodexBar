@@ -157,7 +157,7 @@ async fn add_account(provider_name: &str, label: &str, token: &str) -> anyhow::R
     if data.accounts.len() == 1
         && let Some(active) = data.active_account()
     {
-        activate_saved_token_account(provider, active)?;
+        activate_saved_token_account(&store, provider, active)?;
     }
 
     println!("Added account '{}' for {}.", label, provider.display_name());
@@ -226,7 +226,7 @@ async fn switch_account(provider_name: &str, account_ref: &str) -> anyhow::Resul
     data.set_active_by_id(id);
     store.save_provider(provider, &data)?;
     if let Some(active) = data.active_account() {
-        activate_saved_token_account(provider, active)?;
+        activate_saved_token_account(&store, provider, active)?;
     }
 
     println!(
@@ -237,17 +237,30 @@ async fn switch_account(provider_name: &str, account_ref: &str) -> anyhow::Resul
     Ok(())
 }
 
-/// Selecting an inactive cookie account switches its cookie source back to Manual.
+/// Selecting an inactive cookie account switches its cookie source back to
+/// Manual. The account is already saved, so an error says how to finish.
 fn activate_saved_token_account(
+    store: &TokenAccountStore,
     provider: ProviderId,
     account: &TokenAccount,
 ) -> anyhow::Result<()> {
-    let _write_guard = Settings::lock_writes();
-    let mut settings = Settings::load();
-    if settings.activate_token_account(provider, account) {
-        settings.save()?;
-    }
-    Ok(())
+    Settings::activate_saved_token_account(store, provider, account.id)
+        .map(|_| ())
+        .map_err(|error| activation_error(provider, account, &error))
+}
+
+fn activation_error(
+    provider: ProviderId,
+    account: &TokenAccount,
+    error: &anyhow::Error,
+) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Account '{}' is saved, but its cookie source couldn't be switched to Manual: {error:#}. \
+         To finish, run: codexbar account switch {} {}",
+        account.label,
+        provider.cli_name(),
+        account.id
+    )
 }
 
 /// Resolve a provider that supports token accounts and load its stored accounts.
@@ -331,6 +344,18 @@ mod tests {
         data.add_account(TokenAccount::new("Home", "old-home"));
         data.set_active(1);
         data
+    }
+
+    #[test]
+    fn a_failed_activation_says_the_account_is_saved_and_how_to_finish() {
+        let data = two_accounts();
+        let account = &data.accounts[0];
+        let message =
+            activation_error(ProviderId::Kimi, account, &anyhow::anyhow!("disk full")).to_string();
+        assert!(message.contains("'Work' is saved"), "{message}");
+        assert!(message.contains("disk full"), "{message}");
+        let finish = format!("codexbar account switch kimi {}", account.id);
+        assert!(message.ends_with(&finish), "{message}");
     }
 
     #[test]

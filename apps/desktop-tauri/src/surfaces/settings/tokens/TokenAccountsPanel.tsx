@@ -159,6 +159,7 @@ export function TokenAccountsPanel({
         addToken.trim(),
       );
       setData(next);
+      setError(next.activationError ?? null);
       setAddLabel("");
       setAddToken("");
       onChanged?.();
@@ -190,6 +191,7 @@ export function TokenAccountsPanel({
     try {
       const next = await setActiveTokenAccount(providerId, accountId);
       setData(next);
+      setError(next.activationError ?? null);
       onChanged?.();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));

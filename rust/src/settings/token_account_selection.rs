@@ -8,7 +8,8 @@
 
 use super::*;
 use crate::core::{
-    ProviderAccountData, TokenAccount, TokenAccountKind, TokenAccountSupport, TokenInjection,
+    ProviderAccountData, TokenAccount, TokenAccountError, TokenAccountId, TokenAccountKind,
+    TokenAccountStore, TokenAccountSupport, TokenInjection,
 };
 
 impl Settings {
@@ -62,6 +63,39 @@ impl Settings {
             false
         }
     }
+
+    /// [`Self::activate_token_account`] for `account_id`, but only while `store`
+    /// still has it as the provider's active account: another window or the CLI
+    /// may have selected or removed accounts since. Call it with settings loaded
+    /// under [`Self::lock_writes`].
+    pub fn activate_if_selected(
+        &mut self,
+        store: &TokenAccountStore,
+        id: ProviderId,
+        account_id: TokenAccountId,
+    ) -> Result<bool, TokenAccountError> {
+        let data = store.load_provider(id)?;
+        Ok(data
+            .active_account()
+            .filter(|account| account.id == account_id)
+            .is_some_and(|account| self.activate_token_account(id, account)))
+    }
+
+    /// Loads the settings, runs [`Self::activate_if_selected`] and saves a
+    /// change. Returns whether the saved settings changed.
+    pub fn activate_saved_token_account(
+        store: &TokenAccountStore,
+        id: ProviderId,
+        account_id: TokenAccountId,
+    ) -> anyhow::Result<bool> {
+        let _write_guard = Self::lock_writes();
+        let mut settings = Self::load();
+        let changed = settings.activate_if_selected(store, id, account_id)?;
+        if changed {
+            settings.save()?;
+        }
+        Ok(changed)
+    }
 }
 
 #[cfg(test)]
@@ -106,6 +140,26 @@ mod tests {
             Some("Saved")
         );
         assert!(!settings.activate_token_account(ProviderId::Kimi, account));
+    }
+
+    #[test]
+    fn only_the_account_that_is_still_selected_restores_manual() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = TokenAccountStore::with_path(dir.path().join("token-accounts.json"));
+        let id = ProviderId::Kimi;
+        let mut data = data_with(TokenAccount::new("First", "kimi-auth=first"));
+        data.add_account(TokenAccount::new("Second", "kimi-auth=second"));
+        let (first, second) = (data.accounts[0].id, data.accounts[1].id);
+        data.set_active_by_id(second);
+        store.save_provider(id, &data).expect("accounts save");
+
+        let mut settings = Settings::default();
+        settings.set_cookie_source(id, "auto");
+        // Something else selected the second account after the first was asked for.
+        assert!(!settings.activate_if_selected(&store, id, first).unwrap());
+        assert_eq!(settings.cookie_source(id), "auto");
+        assert!(settings.activate_if_selected(&store, id, second).unwrap());
+        assert_eq!(settings.cookie_source(id), "manual");
     }
 
     #[test]
