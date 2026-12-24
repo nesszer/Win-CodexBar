@@ -119,6 +119,15 @@ impl Provider for VercelProvider {
         ProviderId::Vercel
     }
 
+    fn extra_fetch_inputs(&self, settings: &crate::settings::Settings) -> Vec<String> {
+        vec![
+            settings
+                .management_api_token(ProviderId::Vercel)
+                .unwrap_or_default()
+                .to_string(),
+        ]
+    }
+
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         match ctx.source_mode {
             SourceMode::Auto | SourceMode::OAuth => match (self.access_token_lookup)() {

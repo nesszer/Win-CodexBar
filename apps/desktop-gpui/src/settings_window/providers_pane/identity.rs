@@ -195,6 +195,9 @@ impl SettingsView {
                     }
                 });
                 if enable {
+                    if let Some(id) = ProviderId::from_cli_name(cli) {
+                        crate::provider_enabled_during_round(cx, id);
+                    }
                     crate::refresh_all(cx);
                 } else {
                     // Same as tray.rs: drop the card, then refresh the rest.

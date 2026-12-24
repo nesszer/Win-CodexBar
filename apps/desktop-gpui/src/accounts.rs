@@ -59,6 +59,19 @@ pub struct Sources {
     pub claude_current_login: bool,
 }
 
+impl Sources {
+    /// Drops the cached account rows for one provider whose credentials changed.
+    pub fn clear(&mut self, provider: ProviderId) {
+        for list in account_lists_for(provider) {
+            match list {
+                AccountList::CodexManaged => self.codex.clear(),
+                AccountList::ClaudeSwapPool => self.claude_swap.clear(),
+                AccountList::ClaudeTokens => self.claude_tokens.clear(),
+            }
+        }
+    }
+}
+
 /// A card in the stack: a provider card, or one account's row.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -376,7 +389,7 @@ pub fn claude_account(
     }
 }
 
-fn load_claude_tokens() -> Vec<Account> {
+pub(crate) fn load_claude_tokens() -> Vec<Account> {
     let Ok(data) = TokenAccountStore::new().load_provider(ProviderId::Claude) else {
         return Vec::new();
     };

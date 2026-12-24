@@ -101,6 +101,30 @@ pub fn clear_ambient_codex_home_override() {
     AMBIENT_HOME_OVERRIDE.with(|cell| *cell.borrow_mut() = None);
 }
 
+/// Resolve the auth file the Codex fetcher reads: `CODEX_HOME` trimmed and
+/// non-empty when set, otherwise the ambient `~/.codex` home.
+pub fn resolve_fetched_codex_auth_path(codex_home: Option<&str>, ambient_home: PathBuf) -> PathBuf {
+    let home = codex_home
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or(ambient_home);
+    home.join("auth.json")
+}
+
+/// Whether removing an account removed the auth file the Codex fetcher reads,
+/// even when the removal later failed on another home.
+pub fn codex_account_remove_outcome(
+    fetched_auth_existed_before: bool,
+    fetched_auth_exists_after: bool,
+    removal: Result<(), String>,
+) -> (bool, Result<(), String>) {
+    (
+        fetched_auth_existed_before && !fetched_auth_exists_after,
+        removal,
+    )
+}
+
 pub const DESKTOP_SESSION_SNAPSHOT_DIRECTORY_NAME: &str = "desktop-session";
 
 /// Ensure required directories exist.

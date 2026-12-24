@@ -377,7 +377,12 @@ pub fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn CostCliExte
 fn has_extra_fetch_inputs(id: ProviderId) -> bool {
     matches!(
         id,
-        ProviderId::Claude | ProviderId::Codex | ProviderId::JetBrains | ProviderId::WorkBuddy
+        ProviderId::Claude
+            | ProviderId::Codex
+            | ProviderId::JetBrains
+            | ProviderId::OpenRouter
+            | ProviderId::Vercel
+            | ProviderId::WorkBuddy
     )
 }
 

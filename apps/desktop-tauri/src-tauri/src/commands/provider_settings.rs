@@ -345,14 +345,16 @@ pub fn set_provider_azure_api_version(
     if value.len() > 128 || value.chars().any(char::is_control) {
         return Err("Azure OpenAI API version is invalid".to_string());
     }
-    let mut keys = ApiKeys::load();
-    let before = keys.api_version(id.cli_name()).map(ToOwned::to_owned);
-    keys.set_api_version(
-        id.cli_name(),
-        (!value.is_empty()).then_some(value.to_string()),
-    );
-    keys.save().map_err(|error| error.to_string())?;
-    if keys.api_version(id.cli_name()) != before.as_deref() {
+    let changed = ApiKeys::update(|keys| {
+        let before = keys.api_version(id.cli_name()).map(ToOwned::to_owned);
+        keys.set_api_version(
+            id.cli_name(),
+            (!value.is_empty()).then_some(value.to_string()),
+        );
+        keys.api_version(id.cli_name()) != before.as_deref()
+    })
+    .map_err(|error| error.to_string())?;
+    if changed {
         super::provider_refresh::credentials_changed(&app, id);
     }
     Ok(())
