@@ -1542,7 +1542,7 @@ OpenCode reads usage from `opencode.ai` cookies. Which API it uses depends on th
 
 OpenCode Go's local SQLite reader reads only records attributed to `opencode-go`: legacy assistant messages and v2 `session_message` assistant and compaction requests. A v2 request is skipped only when a legacy copy with the same id has a usable timestamp and a non-negative finite cost, so migrated requests count once and an invalid legacy copy never hides a valid v2 request. V2-only databases (no `message` table, no `auth.json`) still read. OpenAI API-platform usage is a separate provider.
 
-OpenCode Go reads server quota with the active OpenCode CLI login when no API key is configured (upstream #4771), so a signed-in CLI no longer falls back to the local estimate.
+OpenCode Go reads server quota with the active OpenCode CLI login when no API key is configured (upstream #4771), so a signed-in CLI no longer falls back to the local estimate. Manual is the default cookie source, so with no saved cookie it doesn't select an account and Auto keeps the unscoped order below. A saved cookie, a token account or a workspace ID does select one.
 
 - Unscoped Auto keeps this order over local history: a configured API key, then a usable browser session, then the CLI login. A successful CLI read reports `local+cli`. Without local history, Auto tries the API key, then the browser session, then the CLI login, which reports `cli`. An estimate that already carries a browser account's Zen balance never borrows the CLI login.
 - API mode (the `oauth` source) uses the configured key, else the CLI login, without importing cookies. A rejected configured key never falls back to the CLI login.

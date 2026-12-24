@@ -41,8 +41,6 @@ pub fn build_fetch_context(
     let api_key = active_token_api_key.clone().or(stored_api_key);
     let has_kimi_code_api_key =
         id == ProviderId::Kimi && api_key.as_deref().is_some_and(|key| !key.trim().is_empty());
-    let has_opencodego_api_key = id == ProviderId::OpenCodeGo
-        && api_key.as_deref().is_some_and(|key| !key.trim().is_empty());
 
     // Providers whose cookies only enrich an API result keep the configured
     // usage source. Off and the default manual-without-cookie state never read
@@ -169,8 +167,9 @@ pub fn build_fetch_context(
             }
             // OpenCode Go discovers browser sessions inside the provider; the
             // missing-cookie flag tells it that Off forbids that discovery.
+            // Auto can still use the API key or the CLI login.
             "off" if id == ProviderId::OpenCodeGo => {
-                let source_mode = if has_opencodego_api_key && usage_source == SourceMode::Auto {
+                let source_mode = if usage_source == SourceMode::Auto {
                     SourceMode::Auto
                 } else {
                     SourceMode::Cli
@@ -194,17 +193,14 @@ pub fn build_fetch_context(
                     cookie_header.as_deref(),
                     usage_source,
                 );
-                let source_mode = if (has_kimi_code_api_key || has_opencodego_api_key)
-                    && usage_source == SourceMode::Auto
-                {
+                let source_mode = if has_kimi_code_api_key && usage_source == SourceMode::Auto {
                     SourceMode::Auto
                 } else if let Some(mode) = grok_source_mode_for_manual_cookie(id, usage_source) {
                     // Grok Switch writes ~/.grok/auth.json. Leftover grok.com
                     // cookies must not force Web, or Weekly/notifications keep
                     // showing the previous browser account.
                     mode
-                } else if cookie_header.is_some()
-                    && provider.manual_cookie_keeps_usage_source()
+                } else if provider.manual_cookie_keeps_usage_source()
                     && provider.available_sources().contains(&usage_source)
                 {
                     usage_source
@@ -298,7 +294,14 @@ pub fn build_fetch_context(
         .map(str::to_owned);
     // Local-first Auto providers (OpenCode Go) flip to web-first when a
     // token account or manual cookie source scopes the session to web creds.
-    let auto_prefer_web = token_override.is_some() || cookie_source == "manual";
+    // Manual is also the default cookie source, so for a provider that keeps
+    // its usage source an empty one scopes nothing.
+    let has_cookie = cookie_header
+        .as_deref()
+        .is_some_and(|header| !header.trim().is_empty());
+    let auto_prefer_web = token_override.is_some()
+        || (cookie_source == "manual"
+            && (has_cookie || !provider.manual_cookie_keeps_usage_source()));
 
     // These upstream account types are explicit identity selections. Keep the
     // provider's saved region/source settings intact, but project the selected

@@ -1124,7 +1124,9 @@ fn opencodego_cookie_source_off_forbids_provider_browser_discovery() {
         &ApiKeys::default(),
         &no_accounts,
     );
-    assert_eq!(without_key.source_mode, SourceMode::Cli);
+    // Auto can still use the CLI login, which Off doesn't disable.
+    assert_eq!(without_key.source_mode, SourceMode::Auto);
+    assert!(!without_key.auto_prefer_web);
     assert!(without_key.manual_cookie_header.is_none());
     assert!(without_key.manual_cookie_missing);
 
