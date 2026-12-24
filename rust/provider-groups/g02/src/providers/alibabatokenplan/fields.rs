@@ -3,6 +3,8 @@
 use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde_json::Value;
 
+use crate::providers::is_signed_out_message;
+
 const LOGIN_KEYS: &[&str] = &[
     "errorCode",
     "Code",
@@ -10,20 +12,12 @@ const LOGIN_KEYS: &[&str] = &[
     "status",
     "statusCode",
     "errorMsg",
+    "errorMessage",
     "Message",
     "message",
     "msg",
     "statusMessage",
     "status_msg",
-];
-const LOGIN_MARKERS: &[&str] = &[
-    "login",
-    "log in",
-    "tokenerror",
-    "sessionexpired",
-    "request has expired",
-    "refresh page",
-    "请求已经过期",
 ];
 
 pub(crate) fn requires_login(value: &Value) -> bool {
@@ -32,10 +26,9 @@ pub(crate) fn requires_login(value: &Value) -> bool {
         LOGIN_KEYS
             .iter()
             .any(|key| {
-                map.get(*key).and_then(Value::as_str).is_some_and(|text| {
-                    let lower = text.to_lowercase();
-                    LOGIN_MARKERS.iter().any(|marker| lower.contains(marker))
-                })
+                map.get(*key)
+                    .and_then(Value::as_str)
+                    .is_some_and(is_signed_out_message)
             })
             .then_some(())
     })

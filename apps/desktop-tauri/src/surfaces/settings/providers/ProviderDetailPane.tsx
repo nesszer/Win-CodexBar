@@ -526,6 +526,7 @@ export function ProviderDetailPane({
               onChanged={reload}
             />
             <BrowserChoiceSection
+              key={detail.id}
               providerId={detail.id}
               cookieSource={detail.cookieSource}
               usageSource={detail.usageSource}

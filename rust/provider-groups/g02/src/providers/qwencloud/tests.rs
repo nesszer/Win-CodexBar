@@ -325,3 +325,31 @@ fn error_message_asking_to_log_in_is_signed_out() {
         assert!(matches!(err, ProviderError::AuthRequired), "{message}");
     }
 }
+
+#[test]
+fn every_message_key_tells_a_sign_out_from_a_login_outage() {
+    for key in ["message", "errorMessage"] {
+        for status in [
+            serde_json::json!({ "statusCode": 500 }),
+            serde_json::json!({ "success": false }),
+        ] {
+            let parse = |text: &str| {
+                let mut body = status.clone();
+                body[key] = text.into();
+                QwenCloudProvider::parse(body.to_string().as_bytes(), None, None).unwrap_err()
+            };
+            let outage = parse("login backend unavailable");
+            assert!(
+                matches!(outage, ProviderError::Other(_)),
+                "{key}: {outage:?}"
+            );
+            for text in ["login expired", "Please log in", "NeedLogin"] {
+                let error = parse(text);
+                assert!(
+                    matches!(error, ProviderError::AuthRequired),
+                    "{key} {text}: {error:?}"
+                );
+            }
+        }
+    }
+}

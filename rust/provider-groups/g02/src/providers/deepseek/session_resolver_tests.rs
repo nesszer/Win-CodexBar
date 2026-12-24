@@ -421,6 +421,34 @@ async fn shared_token_keeps_the_balance_already_read_this_round() {
 }
 
 #[tokio::test]
+async fn shared_token_outage_belongs_to_the_profile_that_supplied_the_balance() {
+    let cache = fresh_cache();
+    let known = candidate("chrome:Default", "ok-shared");
+    cache.record(&known, true, Instant::now());
+    let candidates = [known, candidate("chrome:Profile 1", "ok-shared")];
+
+    // Only the unchecked Profile 1 is asked, so it supplies the balance.
+    let first = resolve(&candidates, &ProfileSelection::default(), &cache, answer).await;
+    let supplier = owner_of("chrome:Profile 1", "ok-shared");
+    let Resolution::Balance { owner, .. } = first else {
+        panic!("expected balance, got {first:?}");
+    };
+    assert_eq!(owner.as_ref(), Some(&supplier));
+
+    let outage = resolve(
+        &candidates,
+        &ProfileSelection::default(),
+        &cache,
+        |_| async { Err(ProviderError::Timeout) },
+    )
+    .await;
+    assert_eq!(
+        failed(outage).failure_ownership(),
+        FailureOwnership::Owned(supplier)
+    );
+}
+
+#[tokio::test]
 async fn expired_lone_profile_leaves_the_picker_before_it_is_chosen() {
     let candidates = [candidate("profile-1", "ok-only")];
     let cache = fresh_cache();

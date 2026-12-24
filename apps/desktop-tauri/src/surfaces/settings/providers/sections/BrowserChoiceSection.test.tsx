@@ -81,6 +81,81 @@ describe("BrowserChoiceSection", () => {
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
 
+  it("offers a retry when a reload fails after the picker was hidden", async () => {
+    tauriMocks.getProviderBrowserChoice
+      .mockResolvedValueOnce({ selected: "", options: [] })
+      .mockRejectedValueOnce("settings unreadable")
+      .mockResolvedValueOnce(CHOICE);
+    const { rerender, onChanged } = renderSection({ revision: 1 });
+    await act(async () => {});
+    rerender(
+      <BrowserChoiceSection
+        providerId="gemini"
+        cookieSource="auto"
+        usageSource="auto"
+        revision={2}
+        t={(key) => key}
+        onChanged={onChanged}
+      />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("settings unreadable");
+    fireEvent.click(screen.getByRole("button", { name: "BannerRetry" }));
+    expect(
+      await screen.findByRole("combobox", { name: "ProviderCookieBrowser" }),
+    ).toHaveValue("chrome");
+  });
+
+  it("ignores a slow retry that finishes after a newer reload", async () => {
+    let finishRetry: (choice: typeof CHOICE) => void = () => {};
+    tauriMocks.getProviderBrowserChoice
+      .mockRejectedValueOnce("settings unreadable")
+      .mockReturnValueOnce(
+        new Promise<typeof CHOICE>((resolve) => {
+          finishRetry = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ selected: "", options: [] });
+    const { rerender, container, onChanged } = renderSection({ revision: 1 });
+    fireEvent.click(await screen.findByRole("button", { name: "BannerRetry" }));
+    rerender(
+      <BrowserChoiceSection
+        providerId="gemini"
+        cookieSource="auto"
+        usageSource="auto"
+        revision={2}
+        t={(key) => key}
+        onChanged={onChanged}
+      />,
+    );
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    await act(async () => finishRetry(CHOICE));
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("keeps a failed save visible when the detail reloads", async () => {
+    tauriMocks.getProviderBrowserChoice.mockResolvedValue(CHOICE);
+    tauriMocks.setProviderBrowser.mockRejectedValue("disk full");
+    const { rerender, onChanged } = renderSection({ revision: 1 });
+    fireEvent.change(
+      await screen.findByRole("combobox", { name: "ProviderCookieBrowser" }),
+      { target: { value: "edge" } },
+    );
+    await screen.findByText("disk full");
+    rerender(
+      <BrowserChoiceSection
+        providerId="gemini"
+        cookieSource="auto"
+        usageSource="auto"
+        revision={2}
+        t={(key) => key}
+        onChanged={onChanged}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.getByText("disk full")).toBeInTheDocument();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
   it("stays hidden when no browser options are offered", async () => {
     tauriMocks.getProviderBrowserChoice.mockResolvedValue({
       selected: "",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProviderBrowserChoice } from "../../../../types/bridge";
 import type { LocaleKey } from "../../../../i18n/keys";
 import {
@@ -32,53 +32,52 @@ export function BrowserChoiceSection({
 }: Props) {
   const [choice, setChoice] = useState<ProviderBrowserChoice | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // Only the newest load may change the picker: an older one can finish later.
+  const latestLoad = useRef(0);
 
-  const load = useCallback(
-    async (signal?: { stale: boolean }) => {
-      try {
-        const next = await getProviderBrowserChoice(providerId);
-        if (signal?.stale) return;
-        setChoice(next);
-        setError(null);
-      } catch (e) {
-        if (signal?.stale) return;
-        setError(String(e));
-      }
-    },
-    [providerId],
-  );
+  const load = useCallback(async () => {
+    const request = ++latestLoad.current;
+    try {
+      const next = await getProviderBrowserChoice(providerId);
+      if (request !== latestLoad.current) return;
+      setChoice(next);
+      setLoadError(null);
+    } catch (e) {
+      if (request !== latestLoad.current) return;
+      setLoadError(String(e));
+    }
+  }, [providerId]);
 
   useEffect(() => {
     setChoice(null);
-    setError(null);
+    setLoadError(null);
+    setSaveError(null);
   }, [providerId, cookieSource, usageSource]);
 
   useEffect(() => {
-    const signal = { stale: false };
-    void load(signal);
-    return () => {
-      signal.stale = true;
-    };
+    void load();
   }, [load, cookieSource, usageSource, revision]);
 
   const handleChange = async (value: string) => {
     if (busy || !choice || value === choice.selected) return;
     setBusy(true);
-    setError(null);
+    setSaveError(null);
     try {
       await setProviderBrowser(providerId, value);
-      const next = await getProviderBrowserChoice(providerId);
-      setChoice(next);
+      await load();
       onChanged();
     } catch (e) {
-      setError(String(e));
+      setSaveError(String(e));
     } finally {
       setBusy(false);
     }
   };
 
-  if (!choice && error) {
+  const error = saveError ?? loadError;
+  const hasOptions = choice !== null && choice.options.length > 0;
+  if (!hasOptions && error) {
     return (
       <section className="provider-detail-section">
         <h4>{t("ProviderCookieBrowser")}</h4>
@@ -88,14 +87,17 @@ export function BrowserChoiceSection({
         <button
           type="button"
           className="credential-btn credential-btn--secondary"
-          onClick={() => void load()}
+          onClick={() => {
+            setSaveError(null);
+            void load();
+          }}
         >
           {t("BannerRetry")}
         </button>
       </section>
     );
   }
-  if (!choice || choice.options.length === 0) return null;
+  if (!hasOptions) return null;
 
   return (
     <section className="provider-detail-section">

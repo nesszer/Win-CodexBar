@@ -72,6 +72,8 @@ struct CacheEntry {
 pub(super) struct ValidationCache {
     ttl: Duration,
     entries: Mutex<HashMap<String, CacheEntry>>,
+    /// Session that supplied the last balance.
+    last_balance: Mutex<Option<LastGoodOwner>>,
 }
 
 impl ValidationCache {
@@ -79,7 +81,19 @@ impl ValidationCache {
         Self {
             ttl,
             entries: Mutex::new(HashMap::new()),
+            last_balance: Mutex::new(None),
         }
+    }
+
+    fn last_balance(&self) -> Option<LastGoodOwner> {
+        self.last_balance
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn record_balance(&self, owner: Option<LastGoodOwner>) {
+        *self.last_balance.lock().unwrap_or_else(|e| e.into_inner()) = owner;
     }
 
     fn lookup(&self, candidate: &TokenInfo, now: Instant) -> Lookup {
@@ -127,6 +141,7 @@ where
     }
 
     let now = Instant::now();
+    let last_balance = cache.last_balance();
     let lookups: Vec<Lookup> = candidates.iter().map(|c| cache.lookup(c, now)).collect();
     let selected_id = selection.profile_id.as_deref();
     let to_validate: Vec<usize> = (0..candidates.len())
@@ -141,8 +156,14 @@ where
     // A status that came only from the cache carries no balance. A lone
     // profile is checked even before it is chosen, so the picker never offers
     // an expired one.
-    if let Some(index) = usable_candidate(candidates, &valid, selection, &outcomes)
-        .or_else(|| (valid.len() == 1).then(|| valid[0]))
+    if let Some(index) = usable_candidate(
+        candidates,
+        &valid,
+        selection,
+        &outcomes,
+        last_balance.as_ref(),
+    )
+    .or_else(|| (valid.len() == 1).then(|| valid[0]))
         && !has_balance(&outcomes, index)
     {
         let mut refresh = run_validation(candidates, &[index], &validate).await;
@@ -186,7 +207,13 @@ where
         return Resolution::SessionRequired;
     }
 
-    let Some(selected) = usable_candidate(candidates, &valid, selection, &outcomes) else {
+    let Some(selected) = usable_candidate(
+        candidates,
+        &valid,
+        selection,
+        &outcomes,
+        last_balance.as_ref(),
+    ) else {
         let rejected = unresolved.is_some_and(|index| statuses[index] == Some(false));
         let failure = if rejected {
             None
@@ -203,10 +230,9 @@ where
 
     if let Some(balance) = take_balance(&mut outcomes, selected) {
         let candidate = &candidates[selected];
-        return Resolution::Balance {
-            balance,
-            owner: balance_owner(&candidate.id, &candidate.token),
-        };
+        let owner = balance_owner(&candidate.id, &candidate.token);
+        cache.record_balance(owner.clone());
+        return Resolution::Balance { balance, owner };
     }
     Resolution::Failed(
         take_failure(candidates, &mut outcomes, &statuses, selected)
@@ -294,23 +320,36 @@ fn selected_candidate(
 }
 
 /// `selected_candidate` among the valid sessions. Automatic selection over
-/// profiles that share one token takes the profile whose balance this round
-/// already read, so a second check cannot lose it.
+/// profiles that share one token takes a profile whose balance this round
+/// already read, so a second check cannot lose it. Among equals it stays with
+/// the profile that supplied the last balance, so an outage is attributed to
+/// the session whose balance is still shown.
 fn usable_candidate(
     candidates: &[TokenInfo],
     valid: &[usize],
     selection: &ProfileSelection,
     outcomes: &[Outcome],
+    last_balance: Option<&LastGoodOwner>,
 ) -> Option<usize> {
     let selected = selected_candidate(candidates, valid, selection)?;
     if selection.profile_id.is_some() {
         return Some(selected);
     }
-    let live = valid
+    let live: Vec<usize> = valid
         .iter()
         .copied()
-        .find(|&index| has_balance(outcomes, index));
-    Some(live.unwrap_or(selected))
+        .filter(|&index| has_balance(outcomes, index))
+        .collect();
+    let pool = if live.is_empty() { valid } else { &live };
+    let supplied_last = |index: usize| {
+        last_balance.is_some()
+            && balance_owner(&candidates[index].id, &candidates[index].token).as_ref()
+                == last_balance
+    };
+    pool.iter()
+        .copied()
+        .find(|&index| supplied_last(index))
+        .or_else(|| pool.first().copied())
 }
 
 fn has_balance(outcomes: &[Outcome], index: usize) -> bool {

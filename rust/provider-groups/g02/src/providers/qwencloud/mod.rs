@@ -758,12 +758,7 @@ fn throw_if_error_payload(value: &Value) -> Result<(), ProviderError> {
     {
         let message = find_first_string(value, &["message", "msg", "Message", "errorMessage"])
             .unwrap_or_else(|| "request failed".to_string());
-        let lower = message.to_lowercase();
-        // A bare "login" also names a failing login backend, so only these phrases count.
-        if ["unauthorized", "needlogin", "log in"]
-            .iter()
-            .any(|marker| lower.contains(marker))
-        {
+        if message.to_lowercase().contains("unauthorized") {
             return Err(ProviderError::AuthRequired);
         }
         return Err(ProviderError::Other(format!(

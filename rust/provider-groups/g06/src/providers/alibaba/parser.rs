@@ -1,6 +1,7 @@
 use chrono::{DateTime, TimeZone, Utc};
 
 use crate::core::{ProviderError, RateWindow, UsageSnapshot};
+use crate::providers::is_signed_out_message;
 
 const LOGIN_KEYS: &[&str] = &[
     "errorCode",
@@ -9,20 +10,12 @@ const LOGIN_KEYS: &[&str] = &[
     "status",
     "statusCode",
     "errorMsg",
+    "errorMessage",
     "Message",
     "message",
     "msg",
     "statusMessage",
     "status_msg",
-];
-const LOGIN_MARKERS: &[&str] = &[
-    "login",
-    "log in",
-    "tokenerror",
-    "sessionexpired",
-    "request has expired",
-    "refresh page",
-    "请求已经过期",
 ];
 
 fn embedded_json(text: &str) -> Option<serde_json::Value> {
@@ -40,8 +33,7 @@ fn requires_login(value: &serde_json::Value) -> bool {
                     && let Some(text) = nested.as_str()
                     && embedded_json(text).is_none()
                 {
-                    let lower = text.to_lowercase();
-                    LOGIN_MARKERS.iter().any(|marker| lower.contains(marker))
+                    is_signed_out_message(text)
                 } else {
                     false
                 }
@@ -778,6 +770,24 @@ mod tests {
             parse_response(&json),
             Err(ProviderError::Other(_))
         ));
+    }
+
+    #[test]
+    fn every_message_key_tells_a_sign_out_from_a_login_outage() {
+        for key in ["message", "errorMessage"] {
+            let outage = serde_json::json!({ "code": "500", key: "login backend unavailable" });
+            assert!(
+                matches!(parse_response(&outage), Err(ProviderError::Other(_))),
+                "{key}"
+            );
+            for text in ["login expired", "Please log in", "NeedLogin"] {
+                let body = serde_json::json!({ "code": "500", key: text });
+                assert!(
+                    matches!(parse_response(&body), Err(ProviderError::AuthRequired)),
+                    "{key}: {text}"
+                );
+            }
+        }
     }
 
     #[test]
