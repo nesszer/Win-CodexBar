@@ -146,14 +146,16 @@ fn first_non_blank_string(object: &serde_json::Value, keys: &[&str]) -> Option<S
 /// Ports upstream `selectedInstance`: the first instance with the highest
 /// active signal score. A later instance replaces the choice only when its
 /// score is strictly greater, so an expired sibling never wins over a
-/// non-expired one, and ties keep the earlier instance.
+/// non-expired one, and ties keep the earlier instance. Unlike upstream, the
+/// first instance starts from its own score, so an expired first plan also
+/// loses to a later one whose state is unknown.
 fn selected_instance(
     instances: &[serde_json::Value],
     now: DateTime<Utc>,
 ) -> Option<&serde_json::Value> {
     let mut best = instances.first()?;
-    let mut best_score = 0;
-    for instance in instances {
+    let mut best_score = active_signal_score(best, now);
+    for instance in &instances[1..] {
         let score = active_signal_score(instance, now);
         if score > best_score {
             best = instance;
@@ -183,7 +185,8 @@ fn active_signal_score(instance: &serde_json::Value, now: DateTime<Utc>) -> i32 
         .find_map(|key| instance.get(*key).and_then(parse_instance_date));
     match expiry {
         Some(end) if end > now => 1,
-        _ => 0,
+        Some(_) => -1,
+        None => 0,
     }
 }
 
@@ -490,6 +493,26 @@ mod tests {
         let usage = parse_response(&json).unwrap();
         assert_eq!(usage.login_method.as_deref(), Some("Coding Plan Pro"));
         assert!((usage.primary.used_percent - 10.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn unknown_instance_wins_over_expired_first_plan() {
+        let now = Utc::now();
+        let unknown = serde_json::json!({ "planName": "Later", "status": "PENDING" });
+        for expired in [
+            serde_json::json!({ "planName": "First", "status": "EXPIRED" }),
+            serde_json::json!({ "planName": "First", "endTime": "2020-04-01 17:00" }),
+        ] {
+            let instances = [expired, unknown.clone()];
+            let chosen = selected_instance(&instances, now).expect("an instance");
+            assert_eq!(chosen["planName"], "Later");
+        }
+        let ties = [unknown.clone(), unknown];
+        assert!(std::ptr::eq(
+            selected_instance(&ties, now).expect("an instance"),
+            &ties[0]
+        ));
+        assert!(selected_instance(&[], now).is_none());
     }
 
     #[test]

@@ -645,4 +645,46 @@ mod tests {
         let wonder_cost = 100.0 * 4.0 / 1e6 + 10.0 * 20.0 / 1e6;
         assert!((summary.cost_estimate.known_subtotal_usd.unwrap() - wonder_cost).abs() < 1e-12);
     }
+
+    #[test]
+    fn an_unreadable_root_is_withheld_and_a_missing_one_is_not() {
+        let cache = tempdir().unwrap();
+        let scan = |root: &Path| scan_in(root, cache.path(), "2026-08-31", "2026-08-31", None);
+        let missing = scan(&cache.path().join("absent"));
+        assert_eq!(missing.coverage, LocalHistoryCoverage::Unavailable);
+        // A NUL in the path fails the metadata read with something other than "not found".
+        let unreadable = scan(Path::new("bad\0root"));
+        assert_eq!(unreadable.coverage, LocalHistoryCoverage::Partial);
+        assert!(!unreadable.is_available());
+    }
+
+    #[test]
+    fn contradictory_event_ids_are_unavailable() {
+        let root = tempdir().unwrap();
+        let base = 1_788_177_600_000_000_u64;
+        write_log(
+            root.path(),
+            "2026/08/31",
+            "sess",
+            &[
+                token_record("e1", base),
+                record(
+                    "e1",
+                    base,
+                    "model_completed",
+                    r#"{"input_tokens":99,"output_tokens":1}"#,
+                    "muse-1",
+                ),
+            ],
+        );
+        let cache = tempdir().unwrap();
+        let report = scan_in(root.path(), cache.path(), "2026-08-31", "2026-08-31", None);
+        assert!(!report.trustworthy);
+        assert!(!report.is_available());
+        assert!(report.daily.is_empty());
+        assert_eq!(report.total_tokens, None);
+        let summary = crate::spend_contract::LocalTokenHistorySummary::from(report);
+        assert!(summary.published_tokens().is_none());
+        assert!(!summary.lower_bound);
+    }
 }

@@ -259,7 +259,8 @@ fn test_enriched_path() {
         enriched
             .iter()
             .all(|entry| !entry.as_os_str().is_empty() && entry.is_absolute()),
-        "enriched PATH has a relative or empty entry: {path}"
+        "enriched PATH has a relative or empty entry: {}",
+        path.to_string_lossy()
     );
     if let Some(current) = std::env::var_os("PATH") {
         for entry in crate::host::helper_lookup::absolute_path_entries(&current) {
@@ -270,6 +271,54 @@ fn test_enriched_path() {
             );
         }
     }
+}
+
+#[test]
+fn path_override_replaces_the_string_path() {
+    use std::ffi::{OsStr, OsString};
+    let mut env = std::collections::HashMap::new();
+    env.insert("PATH".to_string(), r"C:\unicode".to_string());
+    let custom = OsString::from(r"D:\tools");
+    assert_eq!(
+        super::resolved_child_path(&env, Some(&custom)).as_deref(),
+        Some(custom.as_os_str())
+    );
+    assert_eq!(
+        super::resolved_child_path(&env, None).as_deref(),
+        Some(OsStr::new(r"C:\unicode"))
+    );
+}
+
+/// The override is the value the child receives, not a lossy stand-in.
+#[cfg(windows)]
+#[test]
+fn non_unicode_path_override_is_kept() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    let raw = OsString::from_wide(&[u16::from(b'C'), u16::from(b':'), u16::from(b'\\'), 0xD800]);
+    let mut env = std::collections::HashMap::new();
+    env.insert("Path".to_string(), r"C:\dropped".to_string());
+    assert_eq!(
+        super::resolved_child_path(&env, Some(&raw)).as_deref(),
+        Some(raw.as_os_str())
+    );
+    assert!(super::is_path_env_key("Path"));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn non_unicode_path_override_is_kept() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let raw = OsString::from_vec(vec![b'/', b't', b'm', b'p', b'/', 0xff]);
+    let mut env = std::collections::HashMap::new();
+    env.insert("PATH".to_string(), "/dropped".to_string());
+    assert_eq!(
+        super::resolved_child_path(&env, Some(&raw)).as_deref(),
+        Some(raw.as_os_str())
+    );
+    assert!(super::is_path_env_key("PATH"));
+    assert!(!super::is_path_env_key("Path"));
 }
 
 #[test]

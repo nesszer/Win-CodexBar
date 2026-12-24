@@ -75,10 +75,16 @@ pub struct Report {
     pub top_model: Option<String>,
     pub coverage: LocalHistoryCoverage,
     pub cost_estimate: LocalCostEstimate,
+    /// False when two records share an event id but disagree. The first count
+    /// is then arbitrary, so nothing from the scan is published.
+    pub trustworthy: bool,
 }
 
 impl From<Report> for crate::spend_contract::LocalTokenHistorySummary {
     fn from(report: Report) -> Self {
+        if !report.trustworthy {
+            return Self::withheld();
+        }
         Self {
             total_tokens: report.total_tokens.unwrap_or(0),
             session_count: report.session_count,
@@ -92,7 +98,7 @@ impl From<Report> for crate::spend_contract::LocalTokenHistorySummary {
 
 impl Report {
     pub fn is_available(&self) -> bool {
-        self.coverage != LocalHistoryCoverage::Unavailable
+        self.trustworthy && self.coverage != LocalHistoryCoverage::Unavailable
     }
 
     pub fn is_complete(&self) -> bool {
@@ -453,6 +459,20 @@ pub fn scan_in(
     )
 }
 
+/// A scan that cannot vouch for its rows: known to be incomplete, no numbers.
+fn withheld_report() -> Report {
+    Report {
+        daily: Vec::new(),
+        total_tokens: None,
+        today_tokens: None,
+        session_count: 0,
+        top_model: None,
+        coverage: LocalHistoryCoverage::Partial,
+        cost_estimate: LocalCostEstimate::default(),
+        trustworthy: false,
+    }
+}
+
 fn scan_in_with_pricing(
     root: &Path,
     cache_root: &Path,
@@ -461,7 +481,17 @@ fn scan_in_with_pricing(
     cancel: Option<&AtomicBool>,
     custom_pricing: &CustomPricing,
 ) -> Report {
-    if !root.is_dir() {
+    // Only a missing root is empty; any other failure hides usage.
+    let metadata = fs::metadata(root);
+    if let Err(error) = &metadata
+        && !matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        )
+    {
+        return withheld_report();
+    }
+    if !metadata.is_ok_and(|metadata| metadata.is_dir()) {
         return Report {
             daily: Vec::new(),
             total_tokens: None,
@@ -470,6 +500,7 @@ fn scan_in_with_pricing(
             top_model: None,
             coverage: LocalHistoryCoverage::Unavailable,
             cost_estimate: LocalCostEstimate::default(),
+            trustworthy: true,
         };
     }
     let mut state = ScanState {
@@ -495,6 +526,7 @@ fn scan_in_with_pricing(
     let mut days = BTreeMap::<String, DailyUsage>::new();
     let mut report_estimate = LocalCostEstimate::default();
     let mut complete = discovery_complete;
+    let mut contradictory = false;
     let mut sessions_with_usage = 0_usize;
     for path in paths {
         let key = path.to_string_lossy().into_owned();
@@ -562,6 +594,7 @@ fn scan_in_with_pricing(
             if let Some(previous) = seen.get(&event.id) {
                 if previous != &event {
                     complete = false;
+                    contradictory = true;
                 }
                 continue;
             }
@@ -643,6 +676,10 @@ fn scan_in_with_pricing(
     }
     save_cache(cache_root, root, cache_data);
 
+    if contradictory {
+        return withheld_report();
+    }
+
     let mut daily: Vec<_> = days.into_values().collect();
     daily.sort_by(|a, b| a.day.cmp(&b.day));
     let total_tokens = daily
@@ -688,6 +725,7 @@ fn scan_in_with_pricing(
         top_model,
         coverage,
         cost_estimate: report_estimate,
+        trustworthy: true,
     }
 }
 

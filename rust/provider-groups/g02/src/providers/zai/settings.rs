@@ -18,7 +18,7 @@ use reqwest::Url;
 use super::region::{ZaiRegion, canonical_region_for_host};
 
 /// Environment variable map for testable resolution (production passes
-/// `std::env::vars().collect()`).
+/// [`process_env`]).
 pub type EnvMap = HashMap<String, String>;
 
 pub const ZAI_API_KEY_ENV: &str = "Z_AI_API_KEY";
@@ -232,7 +232,7 @@ fn env_get<'a>(env: &'a EnvMap, key: &str) -> Option<&'a str> {
 
 /// Collect the process environment into an [`EnvMap`] for production use.
 pub fn process_env() -> EnvMap {
-    std::env::vars().collect()
+    crate::process_environment::unicode_vars().collect()
 }
 
 #[cfg(test)]

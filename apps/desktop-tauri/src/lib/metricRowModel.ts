@@ -243,23 +243,27 @@ export function metricResetText(
 /**
  * A future reset without the "Resets" wording, for one-line layouts: a bare
  * countdown, or the weekday and time, or the date once it is a week or more away.
+ * `showBoth` (Countdown + Clock time) puts the clock form after the countdown.
  */
 export function metricResetShortText(
   target: number,
   relative: boolean,
   now: number,
   t: Translate,
+  showBoth = false,
 ): string {
-  if (relative) {
-    return formatCountdown((target - now) / 1000, DURATION_KEYS, t) ?? t("ProviderTextResetsNow");
-  }
+  const countdown =
+    relative || showBoth ? formatCountdown((target - now) / 1000, DURATION_KEYS, t) : null;
+  if ((relative || showBoth) && countdown === null) return t("ProviderTextResetsNow");
+  if (countdown !== null && !showBoth) return countdown;
   const withinWeek = target - now < WEEK_MINUTES * 60_000;
-  return new Intl.DateTimeFormat(
+  const clock = new Intl.DateTimeFormat(
     intlLocale(t),
     withinWeek
       ? { weekday: "short", hour: "numeric", minute: "2-digit" }
       : { month: "short", day: "numeric" },
   ).format(target);
+  return countdown === null ? clock : `${countdown} (${clock})`;
 }
 
 function paceKind(lane: MetricLane, windowMinutes: number | null, resetWindow: boolean): PaceKind | null {

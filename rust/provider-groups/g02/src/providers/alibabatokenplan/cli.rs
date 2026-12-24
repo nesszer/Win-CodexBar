@@ -42,7 +42,7 @@ const CHILD_ENV_ALLOWLIST: &[&str] = &[
 pub(super) async fn fetch_cli_usage(
     region: AlibabaTokenPlanRegion,
 ) -> Result<TokenPlanSnapshot, ProviderError> {
-    let environment = sanitized_child_environment(std::env::vars());
+    let environment = sanitized_child_environment(crate::process_environment::unicode_vars());
     let runner = environment.into_iter().fold(
         CommandRunner::new().without_inherited_env(),
         |runner, (key, value)| runner.with_env(key, value),

@@ -629,7 +629,7 @@ fn run_test(args: HooksTestArgs) -> anyhow::Result<()> {
         );
     }
 
-    let base_env = std::env::vars().collect();
+    let base_env = crate::process_environment::unicode_vars().collect();
     let mut results = Vec::new();
     for rule in rules {
         let error = HookRunner::run(rule, &event, &base_env).err();

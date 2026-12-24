@@ -201,6 +201,12 @@ impl MiMoProvider {
         store: S,
     ) -> Result<ProviderFetchResult, ProviderError> {
         if let Some(cookie) = ctx.manual_cookie_header.as_deref() {
+            if is_old_console_header(cookie) {
+                return Err(ProviderError::BrowserSignInRequired {
+                    message: OLD_CONSOLE_COOKIE.to_string(),
+                    sign_in_url: CONSOLE_URL.to_string(),
+                });
+            }
             return self.fetch_web(cookie).await;
         }
         if ctx.manual_cookie_missing {
@@ -259,6 +265,29 @@ impl MiMoProvider {
     }
 }
 
+/// Shown when the saved header holds only cookies of the console MiMo used
+/// before mimo.mi.com. It blocks the browser lane, so it must be replaced.
+const OLD_CONSOLE_COOKIE: &str = "The saved MiMo cookie is from the old console. Replace it in Settings with one from mimo.mi.com, or clear it.";
+
+const CONSOLE_URL: &str = "https://mimo.mi.com/platform/console/balance";
+
+/// A pasted header may keep its `Cookie:` name.
+fn strip_cookie_header_name(raw: &str) -> &str {
+    let raw = raw.trim();
+    match raw.split_once(':') {
+        Some((name, rest)) if name.trim().eq_ignore_ascii_case("cookie") => rest.trim(),
+        _ => raw,
+    }
+}
+
+/// Whether an unusable header carries the old console's `api-platform_*` cookies.
+fn is_old_console_header(raw: &str) -> bool {
+    normalize_cookie_header(raw).is_none()
+        && strip_cookie_header_name(raw)
+            .split(';')
+            .any(|chunk| chunk.trim().starts_with("api-platform_"))
+}
+
 fn normalize_cookie_header(raw: &str) -> Option<String> {
     const REQUIRED: [&str; 2] = ["mimo-mi-st_serviceToken", "userId"];
     const KNOWN: [&str; 4] = [
@@ -268,7 +297,7 @@ fn normalize_cookie_header(raw: &str) -> Option<String> {
         "mimo-mi-st_slh",
     ];
     let mut values: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    for chunk in raw.trim().split(';') {
+    for chunk in strip_cookie_header_name(raw).split(';') {
         let Some((name, value)) = chunk.trim().split_once('=') else {
             continue;
         };
@@ -611,6 +640,7 @@ impl Provider for MiMoProvider {
             ProviderError::Other(message) if message == token_plan::KEY_REJECTED => {
                 ProviderStateKind::ExpiredSession
             }
+            ProviderError::BrowserSignInRequired { .. } => ProviderStateKind::ExpiredSession,
             _ => error.state_kind(),
         }
     }
