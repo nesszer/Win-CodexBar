@@ -645,11 +645,24 @@
       ]
     },
     {
+      "name": "settings-perplexity-sign-in-window",
+      "query": "window=settings&tab=providers:perplexity&fixture=perplexity-org-credits&theme=dark",
+      "size": [880, 900],
+      "steps": [
+        { "expectText": ["Opens a private window and saves only the session cookie."] },
+        { "click": { "selector": "button", "label": "Sign in..." } },
+        { "expectCall": { "cmd": "start_cookie_sign_in", "args": { "providerId": "perplexity" } } },
+        { "expectText": ["Sign in..."] },
+        { "screenshot": "settings-perplexity-sign-in-window" }
+      ]
+    },
+    {
       "name": "settings-claudeplatform-cookie-source",
       "query": "window=settings&tab=providers:claudeplatform&fixture=claudeplatform&theme=dark",
       "size": [880, 620],
       "steps": [
         { "expectText": ["Claude Platform", "Cookie source", "Automatic", "Manual", "Off"] },
+        { "expectNoText": "Opens a private window" },
         { "expectSelector": "[data-provider-id=\"claudeplatform\"] .provider-icon--svg svg" },
         { "screenshot": "settings-claudeplatform" },
         { "click": { "selector": "button", "label": "Manual", "near": "Cookie source" } },
