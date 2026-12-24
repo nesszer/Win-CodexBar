@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  cancelCookieSignIn,
   getManualCookies,
   importBrowserCookies,
   listDetectedBrowsers,
   removeManualCookie,
   setManualCookie,
+  startCookieSignIn,
 } from "../../../lib/tauri";
 import { Select } from "../../../components/FormControls";
 import { useLocale } from "../../../hooks/useLocale";
@@ -16,6 +18,8 @@ import type {
 interface Props {
   providerId: string;
   cookieDomain: string | null;
+  /** Offers the private sign-in window above import and paste. */
+  signInSupported: boolean;
   /** Called after the stored cookie changes so the detail pane can refresh. */
   onChanged?: () => void;
 }
@@ -37,7 +41,12 @@ function cookiePlaceholder(
  * Per-provider browser cookie management. Renders nothing for providers
  * that do not have a cookieDomain (i.e. don't authenticate via web cookies).
  */
-export function CookieSection({ providerId, cookieDomain, onChanged }: Props) {
+export function CookieSection({
+  providerId,
+  cookieDomain,
+  signInSupported,
+  onChanged,
+}: Props) {
   const { t } = useLocale();
   const [saved, setSaved] = useState<CookieInfoBridge | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -49,6 +58,10 @@ export function CookieSection({ providerId, cookieDomain, onChanged }: Props) {
   const [browserType, setBrowserType] = useState("");
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+
+  const [signingIn, setSigningIn] = useState(false);
+  const [signInStatus, setSignInStatus] = useState<string | null>(null);
+  const [signInError, setSignInError] = useState<string | null>(null);
 
   const [pasteValue, setPasteValue] = useState("");
 
@@ -72,6 +85,8 @@ export function CookieSection({ providerId, cookieDomain, onChanged }: Props) {
     setError(null);
     setImportError(null);
     setImportStatus(null);
+    setSignInError(null);
+    setSignInStatus(null);
     setPasteValue("");
     setSaved(null);
     void reload(signal);
@@ -126,6 +141,37 @@ export function CookieSection({ providerId, cookieDomain, onChanged }: Props) {
     }
   };
 
+  const handleSignIn = async () => {
+    setBusy(true);
+    setSigningIn(true);
+    setSignInError(null);
+    setSignInStatus(null);
+    try {
+      const outcome = await startCookieSignIn(providerId);
+      if (outcome === "saved") {
+        const next = await getManualCookies();
+        setSaved(next.find((c) => c.providerId === providerId) ?? null);
+        setSignInStatus(t("CookieSignInSaved"));
+        onChanged?.();
+      } else if (outcome === "timed-out") {
+        setSignInError(t("CookieSignInTimedOut"));
+      }
+    } catch (err: unknown) {
+      setSignInError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSigningIn(false);
+      setBusy(false);
+    }
+  };
+
+  const handleCancelSignIn = async () => {
+    try {
+      await cancelCookieSignIn();
+    } catch (err: unknown) {
+      setSignInError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handlePaste = async () => {
     if (!pasteValue.trim()) return;
     setBusy(true);
@@ -177,6 +223,44 @@ export function CookieSection({ providerId, cookieDomain, onChanged }: Props) {
         </ul>
       ) : (
         <p className="credential-empty">{t("BrowserCookieNoneSaved")}</p>
+      )}
+
+      {signInSupported && (
+        <>
+          {signInError && (
+            <div className="settings-status settings-status--error">
+              {signInError}
+            </div>
+          )}
+          {signInStatus && (
+            <div className="settings-status settings-status--ok">
+              {signInStatus}
+            </div>
+          )}
+          <p className="credential-empty">
+            {signingIn ? t("CookieSignInWaiting") : t("CookieSignInHelper")}
+          </p>
+          <div className="credential-add-form">
+            {signingIn ? (
+              <button
+                type="button"
+                className="credential-btn"
+                onClick={() => void handleCancelSignIn()}
+              >
+                {t("CookieSignInCancel")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="credential-btn credential-btn--primary"
+                disabled={busy}
+                onClick={() => void handleSignIn()}
+              >
+                {t("CookieSignInButton")}
+              </button>
+            )}
+          </div>
+        </>
       )}
 
       {browsersLoaded && browsers.length === 0 && (

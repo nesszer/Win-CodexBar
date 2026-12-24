@@ -18,6 +18,7 @@ import type {
   CurrentSurfaceState,
   CurrentSurfaceStateWire,
   CookieInfoBridge,
+  CookieSignInOutcome,
   DetectedBrowserBridge,
   ErrorReportingConfigBridge,
   Language,
@@ -357,6 +358,15 @@ export function importBrowserCookies(
     providerId,
     browserType,
   });
+}
+
+/** Opens a private sign-in window and resolves when it closes. */
+export function startCookieSignIn(providerId: string): Promise<CookieSignInOutcome> {
+  return invoke<CookieSignInOutcome>(COMMANDS.start_cookie_sign_in, { providerId });
+}
+
+export function cancelCookieSignIn(): Promise<void> {
+  return invoke<void>(COMMANDS.cancel_cookie_sign_in);
 }
 
 export function getAppInfo(): Promise<AppInfoBridge> {

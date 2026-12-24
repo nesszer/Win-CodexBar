@@ -11,6 +11,8 @@ This page explains how a provider is added and fetched in Win-CodexBar, how its 
 
 Both matches are exhaustive, so a missing arm doesn't compile. A test checks that every id can be built.
 
+A cookie provider can also opt in to the sign-in window: add a `CookieSignInSpec` in `rust/src/provider_config/cookie_sign_in.rs` and `.cookie_sign_in(&...)` to its `spec.rs` row. Do this only when the session cookie's name is known. The button stays hidden while `cookie_signin::host::AVAILABLE` in the desktop shell is `false`.
+
 Provider modules live in group crates under `rust/provider-groups/<group>/` (crate `codexbar-providers-<group>`); the groups are listed in `rust/provider-groups/groups.json` and `rust/provider-groups/split.mjs` is the generator that moves providers between the facade and the groups. The `codexbar-providers` facade in `rust/providers/` keeps `dispatch`, `fetch_context_builder` and the providers that call them, and re-exports every group crate plus the shared helpers in `rust/provider-kit/` (crate `codexbar-provider-kit`), so `crate::providers::<helper>` and `codexbar::providers::<name>` paths still resolve; the shared helpers are `pub`.
 
 `ProviderId` lives in `rust/src/core/provider/id.rs`. Its names, aliases, brand color and metadata are one row in `rust/src/core/provider/spec.rs`. The factory match is **exhaustive** (a missing arm is a compile error). Tests make sure every id instantiates.

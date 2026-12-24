@@ -103,6 +103,8 @@ pub struct ProviderDetail {
     /// The provider sends a User-Agent saved with manual cookies (upstream
     /// 0.84.0 #4940); offers the User-Agent field under the Cookie header.
     pub accepts_manual_user_agent: bool,
+    /// Offers the private sign-in window in the cookie section (#988).
+    pub cookie_sign_in_supported: bool,
     /// Pace budget and chart per rate window (Settings usage details). Filled
     /// from the cached snapshot; `None` (left out of the payload) while there
     /// is no snapshot or no window has a budget or chart. ts-rs only makes
@@ -302,6 +304,7 @@ pub(crate) fn build_provider_detail(
         region: provider_region_lookup(&settings, id.cli_name()),
         manual_cookie_missing: manual_cookie_missing_for(id, &settings),
         accepts_manual_user_agent: provider.accepts_manual_user_agent(),
+        cookie_sign_in_supported: cookie_sign_in_supported(id),
         window_paces: None,
     };
 

@@ -86,6 +86,10 @@ manualCookieMissing: boolean,
  */
 acceptsManualUserAgent: boolean, 
 /**
+ * Offers the private sign-in window in the cookie section (#988).
+ */
+cookieSignInSupported: boolean, 
+/**
  * Pace budget and chart per rate window (Settings usage details). Filled
  * from the cached snapshot; `None` (left out of the payload) while there
  * is no snapshot or no window has a budget or chart. ts-rs only makes

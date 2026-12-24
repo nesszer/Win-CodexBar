@@ -169,6 +169,7 @@ export function providerDetail(
     region: null,
     manualCookieMissing: false,
     acceptsManualUserAgent: entry?.acceptsManualUserAgent ?? false,
+    cookieSignInSupported: false,
     windowPaces: proofWindowPaces(snapshot),
   };
 }

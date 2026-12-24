@@ -6,6 +6,7 @@ mod auto_refresh;
 mod auto_resume;
 mod coding_activity;
 mod commands;
+mod cookie_signin;
 mod events;
 mod floatbar;
 mod geometry_store;
@@ -115,6 +116,8 @@ macro_rules! bridge_commands {
         commands::remove_manual_cookie,
         commands::list_detected_browsers,
         commands::import_browser_cookies,
+        commands::start_cookie_sign_in,
+        commands::cancel_cookie_sign_in,
         commands::get_token_account_providers,
         commands::get_token_accounts,
         commands::add_token_account,
@@ -401,6 +404,7 @@ fn main() {
             if let Err(error) = codexbar::providers::claude::accounts::cleanup_abandoned_logins() {
                 tracing::warn!("failed to clean abandoned Claude sign-in directories: {error}");
             }
+            cookie_signin::remove_abandoned_profiles();
             if let Some(window) = app.get_webview_window("main") {
                 shell::dwm::force_dark_caption(&window);
                 window.hide()?;

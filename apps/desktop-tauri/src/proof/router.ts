@@ -47,6 +47,7 @@ const INERT_PLUGIN_PREFIXES = ["plugin:window|", "plugin:webview|", "plugin:dial
 export const INERT_ACTIONS = [
   "add_token_account",
   "apply_update",
+  "cancel_cookie_sign_in",
   "claude_account_add",
   "claude_account_cancel_login",
   "claude_account_remove",
@@ -95,6 +96,7 @@ export const INERT_ACTIONS = [
   "set_provider_region",
   "set_provider_usage_source",
   "set_vercel_access_token",
+  "start_cookie_sign_in",
   "trigger_provider_login",
   "unregister_global_shortcut",
   "write_usage_spend_export",
