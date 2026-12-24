@@ -1220,6 +1220,11 @@ impl CodexParserState {
 
     fn last_usage_delta(&mut self, raw: CodexTotals) -> (i64, i64, i64, Option<i64>) {
         let adjusted = if let Some(mut remaining) = self.remaining_inherited_totals.take() {
+            // A skipped replay row used up part of these counters, but not how
+            // much of them this row still replays.
+            if self.replay_skipped {
+                self.fork_baseline_ambiguous = true;
+            }
             let adjusted = CodexTotals {
                 input: raw.input.saturating_sub(remaining.input).max(0),
                 cached: raw.cached.saturating_sub(remaining.cached).max(0),

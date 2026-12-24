@@ -1432,6 +1432,60 @@ fn a_runnable_fork_starved_by_a_failed_replay_is_not_no_progress() {
 }
 
 #[test]
+fn a_fork_whose_parent_arrives_later_is_not_starved_by_a_failed_replay() {
+    // A's replay of a stale archived parent fails and uses the whole budget on
+    // every pass. B was cached unresolved because its own parent was missing.
+    // Once that parent is scanned, B can finish, so A must not run ahead of it
+    // and the scan must not pause before B is counted.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let write_parent = |name: &str, session: &str, totals: &[i64]| {
+        write_codex_fork_session_fixture(&codex.sessions, name, session, None, base, base, totals)
+    };
+    let parent = write_parent("rollout-parent.jsonl", "parent-session", &[100]);
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    write_parent("rollout-parent.jsonl", "parent-session", &[100, 180]);
+    archive_in_place(&parent, &codex.graveyard);
+
+    let fork_at = base + Duration::seconds(5);
+    let b = write_replaying_child(&codex.sessions, "late-parent", 0, fork_at, &[100], 20);
+    let a = write_replaying_child(
+        &codex.sessions,
+        "parent-session",
+        1,
+        fork_at,
+        &[40, 60, 80, 120, 180],
+        20,
+    );
+    let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();
+    let b_waits = (0..3).any(|_| {
+        let cache = budget_scan(&codex, a_len, false).2;
+        cache
+            .files
+            .get(&key(&b))
+            .is_some_and(|usage| usage.codex_unresolved_fork_parent)
+    });
+    assert!(
+        b_waits,
+        "B must be cached unresolved before its parent arrives"
+    );
+
+    write_parent("rollout-z-late-parent.jsonl", "late-parent", &[100]);
+    // The new rollout is taken by an explicit refresh; the rest runs in the
+    // background, where a pause would leave B uncounted for good.
+    budget_scan(&codex, a_len, true);
+    for _ in 0..4 {
+        budget_scan(&codex, a_len, false);
+    }
+    let (summary, _, cache) = budget_scan(&codex, a_len, false);
+    let b_entry = cached_file(&cache, &b);
+    assert!(!b_entry.codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(b_entry), 20);
+    assert_eq!(summary.input_tokens, 220);
+    assert!(cached_file(&cache, &a).codex_unresolved_fork_parent);
+}
+
+#[test]
 fn a_child_of_an_unresolved_fork_does_not_keep_the_scan_retrying() {
     // A's replay fails and uses the whole budget. B forks from A, so it cannot
     // finish before A does: skipping it for budget must not hide the pause, and
@@ -2005,6 +2059,39 @@ fn an_archived_rollout_decodes_once_and_keeps_its_cached_entry() {
         "the cached archive entry must not be decoded again"
     );
     assert_eq!(cached_file(&cache, &plain).codex_archived, Some(true));
+}
+
+/// An oversized cache is saved with its archived rollouts only. The save keeps
+/// the range they were read for, so a wider window decodes them again instead of
+/// taking the part an earlier, shorter window counted.
+#[test]
+fn a_reduced_cache_decodes_its_archives_again_for_a_wider_window() {
+    let codex = CodexHome::new();
+    let plain = write_archived_fixture_zst(&codex.sessions);
+    all_available_scan(&codex.dirs(), &codex.cache_root);
+
+    for pending in [false, true] {
+        let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&codex.cache_root));
+        // As a window that opened after the fixture's day would leave it.
+        cache.files.get_mut(&key(&plain)).unwrap().days.clear();
+        let since = Some((today() - Duration::days(8)).format("%Y-%m-%d").to_string());
+        let until = Some((today() + Duration::days(1)).format("%Y-%m-%d").to_string());
+        if pending {
+            (cache.scan_since_key, cache.scan_until_key) = (None, None);
+            cache.codex_pending_scan_since_key = since;
+            cache.codex_pending_scan_until_key = until;
+            cache.codex_scan_incomplete = true;
+        } else {
+            (cache.scan_since_key, cache.scan_until_key) = (since, until);
+        }
+        let mut reduced = crate::cost_scanner::reduced_codex_cache(&cache).unwrap();
+        assert!(reduced.codex_scan_incomplete);
+        JsonlScanner::save_cache(ProviderId::Codex, &mut reduced, Some(&codex.cache_root));
+
+        let (summary, stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+        assert!(stats.codex_history_read_paths.contains(&key(&plain)));
+        assert_eq!(summary.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    }
 }
 
 #[test]

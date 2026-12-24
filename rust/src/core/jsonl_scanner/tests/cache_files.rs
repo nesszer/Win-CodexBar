@@ -593,8 +593,6 @@ fn save_cache_over_load_cap_keeps_only_archived_codex_entries() {
 
     let mut expected_reduced = cache.clone();
     crate::core::keep_archived_only(&mut expected_reduced.files, &mut expected_reduced.days);
-    expected_reduced.scan_since_key = None;
-    expected_reduced.scan_until_key = None;
     expected_reduced.codex_pending_paths.clear();
     expected_reduced.codex_scan_pause_reason = None;
     expected_reduced.last_scan_unix_ms = 0;
@@ -625,8 +623,8 @@ fn save_cache_over_load_cap_keeps_only_archived_codex_entries() {
     assert_eq!(loaded.days.len(), 1);
     assert!(loaded.previous_report.is_none());
     assert_eq!(loaded.last_scan_unix_ms, 0);
-    assert!(loaded.scan_since_key.is_none());
-    assert!(loaded.scan_until_key.is_none());
+    assert_eq!(loaded.scan_since_key.as_deref(), Some("2026-01-01"));
+    assert_eq!(loaded.scan_until_key.as_deref(), Some("2026-02-28"));
     assert!(loaded.codex_pending_paths.is_empty());
     assert!(loaded.codex_scan_pause_reason.is_none());
     assert!(loaded.codex_scan_incomplete);

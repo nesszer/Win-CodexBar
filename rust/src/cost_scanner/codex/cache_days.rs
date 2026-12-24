@@ -110,7 +110,8 @@ pub fn hydrate_request_splits(cache: &mut CostUsageCache) {
 /// The part of an oversized cache that must still be saved: archived rollouts
 /// have no plain file left to read again, so dropping them would lose their cost
 /// for good. `None` when nothing is archived. The result is marked incomplete,
-/// so the next scan reads the live sessions again.
+/// so the next scan reads the live sessions again. It keeps the range the
+/// archives were read for, so a wider window decodes them again.
 pub(crate) fn archived_only_cache(cache: &CostUsageCache) -> Option<CostUsageCache> {
     let mut reduced = cache.clone();
     let _removed = crate::core::keep_archived_only(&mut reduced.files, &mut reduced.days);
@@ -128,12 +129,15 @@ pub(crate) fn archived_only_cache(cache: &CostUsageCache) -> Option<CostUsageCac
     // totals are added up again.
     rebuild_cache_days(&mut reduced);
     reduced.codex_scan_incomplete = true;
-    reduced.codex_pending_scan_since_key = None;
-    reduced.codex_pending_scan_until_key = None;
+    let pending_range = (
+        reduced.codex_pending_scan_since_key.take(),
+        reduced.codex_pending_scan_until_key.take(),
+    );
+    if reduced.scan_since_key.is_none() || reduced.scan_until_key.is_none() {
+        (reduced.scan_since_key, reduced.scan_until_key) = pending_range;
+    }
     reduced.codex_pending_scan_root_paths.clear();
     reduced.codex_pending_scan_timezone = None;
-    reduced.scan_since_key = None;
-    reduced.scan_until_key = None;
     reduced.codex_pending_paths.clear();
     reduced.codex_scan_pause_reason = None;
     reduced.last_scan_unix_ms = 0;

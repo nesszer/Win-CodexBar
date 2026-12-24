@@ -216,3 +216,38 @@ fn a_paused_fork_saved_before_the_replay_position_was_tracked_restarts() {
         "the child must be read again from byte zero"
     );
 }
+
+/// Skipping a copied cumulative row leaves the inherited counters unknown for a
+/// later row that only has last usage: 60 of the 100 may already be used up, so
+/// the child's own 20 cannot be told from replayed usage.
+#[test]
+fn a_last_usage_row_after_a_skipped_replay_leaves_the_fork_unresolved() {
+    let sessions = Sessions::new();
+    sessions.write_root(100);
+    let child = sessions.write(
+        "child.jsonl",
+        &[
+            session_meta("child", Some("root"), sessions.at(5)),
+            token_count(sessions.at(3), 40, 40),
+            last_only(sessions.at(4), 60),
+            last_only(sessions.at(6), 20),
+        ],
+    );
+    let child_key = child.to_string_lossy().to_string();
+
+    for (cache, bytes_per_refresh) in [("cache", None), ("cache-bounded", Some(1))] {
+        let scanner = sessions.scanner(cache, bytes_per_refresh);
+        // A small budget reads the fork again in pieces, so it is unresolved only
+        // on the passes that reach its end. No pass may bill it.
+        let mut unresolved = false;
+        for _ in 0..20 {
+            let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+            unresolved |= cache
+                .files
+                .get(&child_key)
+                .is_some_and(|usage| usage.codex_unresolved_fork_parent);
+            assert!(summary.input_tokens <= 100, "{bytes_per_refresh:?}");
+        }
+        assert!(unresolved, "{bytes_per_refresh:?}");
+    }
+}

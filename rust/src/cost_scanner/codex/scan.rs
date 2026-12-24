@@ -110,18 +110,24 @@ fn apply_codex_source_row_plan(
 }
 
 /// For each candidate, whether it is a cached unresolved fork or descends from one
-/// in the same queue. Running it cannot help until that fork resolves.
+/// in the same queue. Running it cannot help until that fork resolves. A cached
+/// unresolved fork whose live parent can now supply its baseline is not waiting.
 fn codex_candidates_behind_unresolved_forks(
     work_queue: &[CodexPreparedCandidate],
     cache: &CostUsageCache,
+    planner: &CodexLineagePlanner,
 ) -> Vec<bool> {
     let cached: Vec<Option<&CostUsageFileUsage>> = work_queue
         .iter()
         .map(|candidate| cache.files.get(candidate.path.to_string_lossy().as_ref()))
         .collect();
-    let mut waiting: Vec<bool> = cached
+    let mut waiting: Vec<bool> = work_queue
         .iter()
-        .map(|usage| usage.is_some_and(|usage| usage.codex_unresolved_fork_parent))
+        .zip(&cached)
+        .map(|(candidate, usage)| {
+            usage.is_some_and(|usage| usage.codex_unresolved_fork_parent)
+                && !codex_parent_is_ready(candidate, cache, planner)
+        })
         .collect();
     if !waiting.contains(&true) {
         return waiting;
@@ -162,14 +168,35 @@ fn codex_candidates_behind_unresolved_forks(
     waiting
 }
 
+/// Whether this pass can give a fork the baseline of its live, fully read parent.
+fn codex_parent_is_ready(
+    candidate: &CodexPreparedCandidate,
+    cache: &CostUsageCache,
+    planner: &CodexLineagePlanner,
+) -> bool {
+    let metadata = &candidate.session_metadata;
+    matches!(
+        planner.decision_for_scan(
+            cache,
+            metadata.lineage.uses_parent_baseline() || metadata.forked_from_id.is_some(),
+            candidate.lineage_gate,
+            metadata.forked_from_id.as_deref(),
+            metadata.fork_timestamp.as_deref(),
+            candidate.parent_owner_expected,
+        ),
+        CodexLineageDecision::ParentReady(_)
+    )
+}
+
 /// Process cached unresolved forks, and the candidates that descend from them,
 /// after everything else, so a fork that cannot resolve never uses the budget
 /// ahead of work that can finish. Stable: both groups keep their lineage order.
 fn defer_codex_unresolved_fork_candidates(
     work_queue: &mut Vec<CodexPreparedCandidate>,
     cache: &CostUsageCache,
+    planner: &CodexLineagePlanner,
 ) {
-    let waiting = codex_candidates_behind_unresolved_forks(work_queue, cache);
+    let waiting = codex_candidates_behind_unresolved_forks(work_queue, cache, planner);
     let mut deferred = Vec::new();
     let mut runnable = Vec::with_capacity(work_queue.len());
     for (candidate, waits) in work_queue.drain(..).zip(waiting) {
@@ -571,7 +598,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         planner
     };
 
-    defer_codex_unresolved_fork_candidates(&mut work_queue, &cache);
+    defer_codex_unresolved_fork_candidates(&mut work_queue, &cache, &lineage_planner);
 
     // Live files may use at most three quarters of the refresh byte budget, so
     // history keeps the rest. A live file over that cap waits for a later pass.
@@ -645,7 +672,8 @@ pub(super) fn scan_codex_detailed_with_cache(
         }
     }
     let starved_runnable = replay_bytes_this_pass > 0 && {
-        let waiting = codex_candidates_behind_unresolved_forks(&work_queue, &cache);
+        let waiting =
+            codex_candidates_behind_unresolved_forks(&work_queue, &cache, &lineage_planner);
         budget_skipped.iter().any(|index| !waiting[*index])
     };
     unprocessed.extend(deferred_paths);
