@@ -1229,6 +1229,7 @@ mod other {
     }
 }
 pub mod outside;
+declare!(pub mod providers { pub mod macro_block_ghost; });
 pub mod providers {
     #![doc = "} pub mod literal;"]
     pub mod first;
@@ -1244,6 +1245,10 @@ pub mod providers {
             pub mod deepest;
 }
     }
+    declare!(pub mod paren_ghost;);
+    declare![pub mod bracket_ghost;];
+    declare!(wrap![pub mod nested_ghost;]);
+    pub use codexbar_provider_kit::providers::*;
     pub mod second; pub mod third;
     #[cfg(windows)]
     pub mod last;

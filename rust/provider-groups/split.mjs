@@ -131,17 +131,18 @@ export function listGroupCrates(root) {
 /**
  * `pub mod <name>;` members declared directly inside a group crate's
  * top-level `pub mod providers { ... }`. Comments, literals and the contents
- * of nested blocks declare no members.
+ * of nested blocks declare no members, and neither do macro arguments:
+ * a declaration only a macro expansion would produce is not a member.
  */
 export function groupCrateMembers(libText) {
   const code = blankNonCode(libText);
-  const topLevel = blankNested(code);
+  const topLevel = blankDelimited(code);
   const block = topLevel.match(/\bpub\s+mod\s+providers\s*\{/);
   if (!block) return [];
   const start = block.index + block[0].length;
   const end = topLevel.indexOf("}", start);
   if (end < 0) return [];
-  const body = blankNested(code.slice(start, end));
+  const body = blankDelimited(code.slice(start, end));
   return [...body.matchAll(/\bpub\s+mod\s+([A-Za-z_]\w*)\s*;/g)].map((m) => m[1]);
 }
 
@@ -270,16 +271,20 @@ function blankNonCode(text) {
 }
 
 /**
- * Replace everything inside braces with spaces, keeping the outermost braces
- * and every other character's index. `code` must come from `blankNonCode`.
+ * Replace everything inside braces, parentheses or brackets with spaces,
+ * keeping the outermost delimiters and every other character's index.
+ * Macro arguments are delimited too, so a declaration a macro would expand
+ * to is not a direct declaration here. Attributes and `pub use` lists sit
+ * inside delimiters as well; masking them leaves the `pub mod <name>;`
+ * they decorate or sit beside visible. `code` must come from `blankNonCode`.
  */
-function blankNested(code) {
+function blankDelimited(code) {
   let out = "";
   let depth = 0;
   for (const c of code) {
-    if (c === "}" && depth > 0) depth--;
+    if ("})]".includes(c) && depth > 0) depth--;
     out += depth > 0 ? " ".repeat(c.length) : c;
-    if (c === "{") depth++;
+    if ("{([".includes(c)) depth++;
   }
   return out;
 }
