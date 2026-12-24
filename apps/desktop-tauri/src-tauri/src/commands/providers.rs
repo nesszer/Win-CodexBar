@@ -516,7 +516,6 @@ async fn refresh_provider(
             );
             None
         } else {
-            let settings = settings.reload_if_saved_since(save_count);
             let snapshot = preserve_last_good_transient_failure_with_policy(
                 &mut guard,
                 id,
@@ -548,6 +547,8 @@ async fn refresh_provider(
             if observe_refresh(&mut guard, id, token_account_id, fresh_snapshot, &snapshot) {
                 account_usage_to_persist = Some(snapshot_after_change(&mut guard));
             }
+            // Checked again before each notice, so a save made meanwhile applies.
+            let settings = settings.reload_if_saved_since(save_count);
             let credential_alerts = match fetch_attempt {
                 FetchAttempt::Failed(kind) if kind.needs_sign_in() => {
                     Some(codexbar::notifications::CredentialAlertPolicy::from_settings(&settings))
@@ -563,6 +564,7 @@ async fn refresh_provider(
                 &snapshot,
                 cached.as_ref(),
             );
+            let settings = settings.reload_if_saved_since(save_count);
             // Codex reset-credit expiry notices. Only a fresh, successful fetch that
             // carries credits can post one; the receipts keep repeats silent.
             if let (true, Some(observation)) = (fresh_snapshot, reset_credits.as_ref()) {
@@ -570,6 +572,7 @@ async fn refresh_provider(
                     .notification_manager
                     .observe_reset_credits(id, observation, &settings);
             }
+            let settings = settings.reload_if_saved_since(save_count);
             // Upcoming weekly-reset warnings (upstream #4849): the provider
             // attaches the observation to its fetch result; warn 24 h and 1 h
             // before the boundary while quota is unused. Only a fresh
