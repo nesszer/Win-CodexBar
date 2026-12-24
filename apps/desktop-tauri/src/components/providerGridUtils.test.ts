@@ -94,4 +94,40 @@ describe("switcherWeeklyPercent", () => {
     expect(switcherWeeklyPercent(monthly, true)).toBe(25);
     expect(switcherWeeklyPercent({ ...provider("p"), primary: lane(140, null) }, true)).toBe(100);
   });
+
+  it("draws no meter for a balance-only provider at 0 or 100 used", () => {
+    for (const used of [0, 100]) {
+      const balance = {
+        ...provider("deepseek"),
+        balanceText: "$12.00",
+        primary: { ...lane(used, null), resetsAt: null, resetDescription: "$12.00" },
+      };
+      expect(switcherWeeklyPercent(balance, true)).toBeNull();
+      expect(switcherWeeklyPercent(balance, false)).toBeNull();
+    }
+  });
+
+  it("keeps the meter when a balance provider has a real window or another lane", () => {
+    const windowed = {
+      ...provider("deepseek"),
+      balanceText: "$12.00",
+      primary: lane(25, 10080),
+    };
+    expect(switcherWeeklyPercent(windowed, true)).toBe(25);
+    expect(switcherWeeklyPercent(windowed, false)).toBe(75);
+
+    const withSecondary = {
+      ...provider("deepseek"),
+      balanceText: "$12.00",
+      primary: lane(0, null),
+      secondary: lane(40, 10080),
+    };
+    expect(switcherWeeklyPercent(withSecondary, true)).toBe(40);
+  });
+
+  it("keeps the meter for a non-balance provider at 0", () => {
+    const free = { ...provider("p"), primary: lane(0, null) };
+    expect(switcherWeeklyPercent(free, true)).toBe(0);
+    expect(switcherWeeklyPercent(free, false)).toBe(100);
+  });
 });

@@ -49,14 +49,20 @@ pub(crate) struct ShareCard {
 }
 
 /// formatSpendMetric with no known-subtotal template: "$cost · N tokens". A missing or non-finite part is left out.
-pub(crate) fn metric_text(cost: Option<f64>, tokens: Option<f64>, currency: &str) -> String {
+pub(crate) fn metric_text(
+    cost: Option<f64>,
+    tokens: Option<f64>,
+    lower_bound: bool,
+    currency: &str,
+) -> String {
+    let floor = if lower_bound { "≥" } else { "" };
     let mut parts = Vec::new();
     if let Some(c) = cost.filter(|c| c.is_finite()) {
-        parts.push(format_money(Some(c), currency));
+        parts.push(format!("{floor}{}", format_money(Some(c), currency)));
     }
     if let Some(t) = tokens.filter(|t| t.is_finite()) {
         parts.push(format!(
-            "{} tokens",
+            "{floor}{} tokens",
             group_thousands(t.max(0.0).round() as u64)
         ));
     }
@@ -67,15 +73,57 @@ pub(crate) fn metric_text(cost: Option<f64>, tokens: Option<f64>, currency: &str
     }
 }
 
+/// True when the row's flag under `key` is exactly `true`.
+fn row_flag(row: &Value, key: &str) -> bool {
+    row.get(key).and_then(|v| v.as_bool()) == Some(true)
+}
+
 /// One summary row as the six share cells. A blank currency reads as USD.
 pub(crate) fn cells_for(row: &Value) -> [String; 6] {
     let raw = string(row, "currency");
     let currency = if raw.is_empty() { "USD" } else { raw };
+    let complete_cost = num(row, "periodCost");
+    let period_cost = if complete_cost.is_none()
+        && let Some(subtotal) = super::estimate_subtotal(row, "periodEstimate")
+    {
+        super::format_spend_metric(
+            None,
+            num(row, "periodTokens"),
+            currency,
+            "tokens",
+            Some(subtotal),
+            "≥{}",
+            row_flag(row, "periodTokensLowerBound"),
+        )
+    } else {
+        metric_text(
+            complete_cost,
+            num(row, "periodTokens"),
+            row_flag(row, "periodTokensLowerBound"),
+            currency,
+        )
+    };
     [
         string(row, "displayName").to_string(),
-        metric_text(num(row, "periodCost"), num(row, "periodTokens"), currency),
-        metric_text(num(row, "sevenDay"), num(row, "sevenDayTokens"), currency),
-        metric_text(num(row, "thirtyDay"), num(row, "thirtyDayTokens"), currency),
+        period_cost,
+        super::format_spend_metric(
+            num(row, "sevenDay"),
+            num(row, "sevenDayTokens"),
+            currency,
+            "tokens",
+            super::estimate_subtotal(row, "sevenDayEstimate"),
+            "≥{} known",
+            row_flag(row, "sevenDayTokensLowerBound"),
+        ),
+        super::format_spend_metric(
+            num(row, "thirtyDay"),
+            num(row, "thirtyDayTokens"),
+            currency,
+            "tokens",
+            super::estimate_subtotal(row, "thirtyDayEstimate"),
+            "≥{} known",
+            row_flag(row, "thirtyDayTokensLowerBound"),
+        ),
         currency.to_string(),
         string(row, "source").to_string(),
     ]
@@ -610,21 +658,37 @@ mod tests {
     #[test]
     fn metric_joins_cost_and_tokens() {
         assert_eq!(
-            metric_text(Some(55.2), Some(12_360_000.0), "USD"),
+            metric_text(Some(55.2), Some(12_360_000.0), false, "USD"),
             "$55.20 · 12,360,000 tokens"
         );
     }
 
     #[test]
     fn metric_cost_only_and_unknown() {
-        assert_eq!(metric_text(Some(1.5), None, "USD"), "$1.50");
-        assert_eq!(metric_text(None, None, "USD"), "—");
-        assert_eq!(metric_text(Some(f64::NAN), None, "USD"), "—");
+        assert_eq!(metric_text(Some(1.5), None, false, "USD"), "$1.50");
+        assert_eq!(metric_text(None, None, false, "USD"), "—");
+        assert_eq!(metric_text(Some(f64::NAN), None, false, "USD"), "—");
     }
 
     #[test]
     fn metric_clamps_negative_tokens() {
-        assert_eq!(metric_text(None, Some(-5.0), "USD"), "0 tokens");
+        assert_eq!(metric_text(None, Some(-5.0), false, "USD"), "0 tokens");
+        assert_eq!(
+            metric_text(None, Some(1_200_000.0), true, "USD"),
+            "≥1,200,000 tokens"
+        );
+    }
+
+    #[test]
+    fn metric_lower_bound_prefixes_cost_and_tokens() {
+        assert_eq!(
+            metric_text(Some(1.5), Some(900.0), true, "USD"),
+            "≥$1.50 · ≥900 tokens"
+        );
+        assert_eq!(
+            metric_text(Some(1.5), Some(900.0), false, "USD"),
+            "$1.50 · 900 tokens"
+        );
     }
 
     #[test]

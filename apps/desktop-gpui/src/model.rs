@@ -78,6 +78,8 @@ pub struct Provider {
     pub name: String,
     pub plan: Option<String>,
     pub email: Option<String>,
+    /// Short balance text for a balance-only provider (bridge `balanceText`).
+    pub balance_text: Option<String>,
     pub updated_at: Option<f64>,
     pub error: Option<String>,
     /// The fetch allows pace (bridge `paceAuthoritative`, default true).
@@ -108,12 +110,16 @@ pub struct Spend {
     pub total: Option<f64>,
     pub included: usize,
     pub considered: usize,
+    /// Some row's periodCost came from a partial scan (periodTokensLowerBound), so the total is a floor.
+    pub lower_bound: bool,
 }
 
 /// Card display settings (TrayPanel's `display` prop).
 #[derive(Clone, Debug)]
 pub struct Display {
     pub reset_relative: bool,
+    /// Settings > Menu > Countdown + Clock time; the tray menu only.
+    pub reset_show_both: bool,
     pub show_reset_when_exhausted: bool,
     pub show_pace: bool,
     pub show_as_used: bool,
@@ -137,6 +143,7 @@ impl Default for Display {
     fn default() -> Self {
         Self {
             reset_relative: true,
+            reset_show_both: false,
             show_reset_when_exhausted: false,
             show_pace: true,
             show_as_used: false,
@@ -174,6 +181,7 @@ impl Display {
         }
         Self {
             reset_relative: s.reset_time_relative,
+            reset_show_both: s.reset_time_show_both,
             show_reset_when_exhausted: s.show_reset_when_exhausted,
             show_pace: s.show_pace,
             show_as_used: s.show_as_used,
@@ -337,6 +345,7 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
         id,
         plan: string(v, "planName"),
         email: string(v, "accountEmail").or_else(|| string(v, "accountLabel")),
+        balance_text: string(v, "balanceText"),
         updated_at: string(v, "updatedAt").and_then(|s| parse_rfc3339(&s)),
         error: string(v, "error"),
         pace_authoritative: v
@@ -385,6 +394,13 @@ pub struct InventoryItem {
     pub next_expires_at: Option<f64>,
 }
 
+/// One point of a display-detail chart (for example daily request counts).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisplayChartPoint {
+    pub label: String,
+    pub value: u64,
+}
+
 /// One display-detail row. Progress is (used, total) when the seed has both.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DisplayDetail {
@@ -393,6 +409,7 @@ pub struct DisplayDetail {
     pub value: Option<String>,
     pub secondary_value: Option<String>,
     pub progress: Option<(f64, f64)>,
+    pub chart: Option<Vec<DisplayChartPoint>>,
 }
 
 /// Plan dates from the seed subscription block.
@@ -607,6 +624,23 @@ fn detail_from_value(v: &Value) -> ProviderDetail {
                 progress: item
                     .get("progress")
                     .and_then(|p| Some((num(p, "used")?, num(p, "total")?))),
+                chart: item
+                    .get("chart")
+                    .and_then(|chart| chart.get("points"))
+                    .and_then(Value::as_array)
+                    .map(|points| {
+                        points
+                            .iter()
+                            .filter_map(|point| {
+                                Some(DisplayChartPoint {
+                                    label: string(point, "label")?,
+                                    value: point.get("value")?.as_u64()?,
+                                })
+                            })
+                            .take(31)
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|points| !points.is_empty()),
             })
         })
         .collect();
@@ -719,6 +753,9 @@ pub fn load_spend_from(raw: &str) -> Option<Spend> {
     let v: Value = serde_json::from_str(raw).ok()?;
     let rows = v.get("rows")?.as_array()?;
     let costs: Vec<f64> = rows.iter().filter_map(|r| num(r, "periodCost")).collect();
+    let lower_bound = rows
+        .iter()
+        .any(|r| num(r, "periodCost").is_some() && flag(r, "periodTokensLowerBound"));
     Some(Spend {
         period: string(&v, "period").unwrap_or_else(|| "30d".into()),
         total: if costs.is_empty() {
@@ -728,6 +765,7 @@ pub fn load_spend_from(raw: &str) -> Option<Spend> {
         },
         included: costs.len(),
         considered: rows.len(),
+        lower_bound,
     })
 }
 
@@ -854,18 +892,29 @@ fn countdown_or(seconds: f64, some: &str, none: &str) -> String {
     countdown(seconds).map_or_else(|| none.to_string(), |d| format!("{some} {d}"))
 }
 
-/// Local "3:45 PM", "tomorrow, 3:45 PM" or "Dec 18, 3:45 PM" (en-US Intl).
+/// Local "3:45 PM", "tomorrow, 3:45 PM", "Thu 9:00 AM" or "Dec 18, 3:45 PM" (en-US Intl).
 fn absolute_reset(
     target: chrono::DateTime<chrono::Utc>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> String {
-    use chrono::Local;
+    use chrono::{Datelike, Days, Local, Weekday};
     let (t, n) = (target.with_timezone(&Local), now.with_timezone(&Local));
     let time = t.format("%-I:%M %p").to_string();
     if t.date_naive() == n.date_naive() {
         time
     } else if n.date_naive().succ_opt() == Some(t.date_naive()) {
         format!("tomorrow, {time}")
+    } else if target > now && t.date_naive() < n.date_naive() + Days::new(7) {
+        let weekday = match t.weekday() {
+            Weekday::Mon => "Mon",
+            Weekday::Tue => "Tue",
+            Weekday::Wed => "Wed",
+            Weekday::Thu => "Thu",
+            Weekday::Fri => "Fri",
+            Weekday::Sat => "Sat",
+            Weekday::Sun => "Sun",
+        };
+        format!("{weekday} {time}")
     } else {
         format!("{}, {time}", t.format("%b %-d"))
     }
@@ -875,6 +924,7 @@ fn absolute_reset(
 pub fn reset_text(
     w: &RateWindow,
     relative: bool,
+    show_both: bool,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<String> {
     let Some(target) = w.resets_at else {
@@ -887,6 +937,13 @@ pub fn reset_text(
     let secs = (target - now).num_milliseconds() as f64 / 1000.0;
     Some(if w.regenerates {
         countdown_or(secs, "Regenerates in", "Regenerates now")
+    } else if show_both {
+        let countdown = countdown_or(secs, "Resets in", "Resets now");
+        if secs < 1.0 {
+            countdown
+        } else {
+            format!("{countdown} ({})", absolute_reset(target, now))
+        }
     } else if !relative {
         format!("Resets {}", absolute_reset(target, now))
     } else {
@@ -1019,9 +1076,14 @@ pub fn row(
         .then(|| w.reset.clone())
         .flatten();
     if w.informational {
-        let formatted = w
-            .resets_at
-            .and_then(|_| reset_text(w, d.reset_relative, now));
+        let formatted = w.resets_at.and_then(|_| {
+            if d.reset_show_both && w.extra_id.as_deref() == Some("reset-credits") {
+                // Reset-credit expiry keeps the countdown under Countdown + Clock time.
+                reset_text(w, true, false, now)
+            } else {
+                reset_text(w, d.reset_relative, d.reset_show_both, now)
+            }
+        });
         let primary = w
             .reset
             .clone()
@@ -1038,7 +1100,7 @@ pub fn row(
     };
     let shown = (if d.show_as_used { used } else { 100.0 - used }).clamp(0.0, 100.0);
     let suffix = if d.show_as_used { "used" } else { "left" };
-    let reset = reset_text(w, d.reset_relative, now);
+    let reset = reset_text(w, d.reset_relative, d.reset_show_both, now);
     let replaces_percent = d.show_reset_when_exhausted
         && w.exhausted
         && w.resets_at.is_some_and(|r| r > now)
@@ -1140,7 +1202,26 @@ pub fn row(
 }
 
 /// `switcherWeeklyPercent`: the most-used weekly lane (else primary), as remaining %.
-pub fn switcher_percent(p: &Provider) -> f64 {
+/// `None` when a balance-only provider's binary flag must not draw a meter
+/// (upstream `IconRemainingResolver.usesNeutralGlyph`).
+pub fn switcher_percent(p: &Provider) -> Option<f64> {
+    let all = || p.windows.iter().chain(p.hidden_windows.iter());
+    let primary = all()
+        .find(|(_, _, l)| matches!(l, Lane::Primary))
+        .map(|(_, w, _)| w);
+    let has_other_lane = all().any(|(_, _, l)| !matches!(l, Lane::Primary));
+    if let Some(primary) = primary
+        && p.balance_text
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|text| !text.is_empty())
+        && primary.minutes.is_none()
+        && primary.resets_at.is_none()
+        && (primary.used <= 0.0 || primary.used >= 100.0)
+        && !has_other_lane
+    {
+        return None;
+    }
     let lanes = p
         .windows
         .iter()
@@ -1149,10 +1230,12 @@ pub fn switcher_percent(p: &Provider) -> f64 {
         .clone()
         .filter(|(_, w, _)| w.minutes == Some(WEEK_MINUTES))
         .max_by(|a, b| a.1.used.total_cmp(&b.1.used));
-    weekly
-        .or_else(|| lanes.clone().next())
-        .map(|(_, w, _)| w.remaining.clamp(0.0, 100.0))
-        .unwrap_or(0.0)
+    Some(
+        weekly
+            .or_else(|| lanes.clone().next())
+            .map(|(_, w, _)| w.remaining.clamp(0.0, 100.0))
+            .unwrap_or(0.0),
+    )
 }
 
 #[cfg(test)]
@@ -1182,6 +1265,35 @@ mod tests {
     }
     fn r1(label: &str, w: &RateWindow, lane: Lane) -> Row {
         row(label, w, lane, "codex", &Display::default(), false, now())
+    }
+
+    #[test]
+    fn switcher_hides_balance_only_meter() {
+        let seed = |used: f64, minutes: Option<f64>, balance: bool| {
+            let mut v = serde_json::json!({
+                "providerId": "deepseek",
+                "displayName": "DeepSeek",
+                "primary": {
+                    "usedPercent": used,
+                    "remainingPercent": 100.0 - used,
+                    "windowMinutes": minutes,
+                    "resetsAt": null,
+                    "resetDescription": "$12.00",
+                },
+            });
+            if balance {
+                v["balanceText"] = serde_json::Value::String("$12.00".into());
+            }
+            provider_from_value(&v).expect("provider parses")
+        };
+        for used in [0.0, 100.0] {
+            assert_eq!(switcher_percent(&seed(used, None, true)), None);
+        }
+        assert_eq!(
+            switcher_percent(&seed(25.0, Some(WEEK_MINUTES), true)),
+            Some(75.0)
+        );
+        assert_eq!(switcher_percent(&seed(0.0, None, false)), Some(100.0));
     }
     fn percents(r: &Row) -> Vec<f64> {
         r.markers.iter().map(|m| m.percent).collect()
@@ -1431,22 +1543,114 @@ mod tests {
         let mut x = w(10.0, 300.0, None);
         x.resets_at = Some(now() + chrono::Duration::minutes(90));
         assert_eq!(
-            reset_text(&x, true, now()).as_deref(),
+            reset_text(&x, true, false, now()).as_deref(),
             Some("Resets in 1h 30m")
         );
         x.regenerates = true;
         assert_eq!(
-            reset_text(&x, true, now()).as_deref(),
+            reset_text(&x, true, false, now()).as_deref(),
             Some("Regenerates in 1h 30m")
         );
         x.resets_at = Some(now());
         assert_eq!(
-            reset_text(&x, true, now()).as_deref(),
+            reset_text(&x, true, false, now()).as_deref(),
             Some("Regenerates now")
         );
         x.regenerates = false;
-        assert_eq!(reset_text(&x, true, now()).as_deref(), Some("Resets now"));
-        assert!(reset_text(&x, false, now()).unwrap().starts_with("Resets "));
+        assert_eq!(
+            reset_text(&x, true, false, now()).as_deref(),
+            Some("Resets now")
+        );
+        assert!(
+            reset_text(&x, false, false, now())
+                .unwrap()
+                .starts_with("Resets ")
+        );
+    }
+
+    #[test]
+    fn reset_text_combines_countdown_and_clock_for_the_menu() {
+        let mut x = w(10.0, 300.0, None);
+        let target = now() + chrono::Duration::minutes(120);
+        x.resets_at = Some(target);
+        let expected = format!("Resets in 2h ({})", absolute_reset(target, now()));
+        assert_eq!(
+            reset_text(&x, true, true, now()).as_deref(),
+            Some(expected.as_str())
+        );
+        // A passed reset shows only the due-now wording.
+        x.resets_at = Some(now());
+        assert_eq!(
+            reset_text(&x, true, true, now()).as_deref(),
+            Some("Resets now")
+        );
+        // No resetsAt keeps the provided description.
+        x.resets_at = None;
+        assert_eq!(
+            reset_text(&x, true, true, now()).as_deref(),
+            Some("Resets in 2h 10m")
+        );
+        x.reset = None;
+        assert_eq!(reset_text(&x, true, true, now()), None);
+    }
+
+    #[test]
+    fn absolute_reset_uses_weekdays_two_to_six_days_ahead() {
+        use chrono::{Datelike, Days, TimeZone, Weekday};
+        let now = chrono::DateTime::from_timestamp(1_797_465_600, 0).unwrap();
+        let today = now.with_timezone(&chrono::Local).date_naive();
+        let at_date = |date: chrono::NaiveDate, hour: u32, minute: u32, second: u32| {
+            chrono::Local
+                .from_local_datetime(&date.and_hms_opt(hour, minute, second).unwrap())
+                .earliest()
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+        };
+        let weekday = |date: chrono::NaiveDate| match date.weekday() {
+            Weekday::Mon => "Mon",
+            Weekday::Tue => "Tue",
+            Weekday::Wed => "Wed",
+            Weekday::Thu => "Thu",
+            Weekday::Fri => "Fri",
+            Weekday::Sat => "Sat",
+            Weekday::Sun => "Sun",
+        };
+
+        let two_days_date = today + Days::new(2);
+        assert_eq!(
+            absolute_reset(at_date(two_days_date, 9, 0, 0), now),
+            format!("{} 9:00 AM", weekday(two_days_date))
+        );
+        let six_days_date = today + Days::new(6);
+        assert_eq!(
+            absolute_reset(at_date(six_days_date, 23, 59, 59), now),
+            format!("{} 11:59 PM", weekday(six_days_date))
+        );
+        let yesterday = at_date(today - Days::new(1), 9, 0, 0);
+        assert_eq!(
+            absolute_reset(yesterday, now),
+            yesterday
+                .with_timezone(&chrono::Local)
+                .format("%b %-d, 9:00 AM")
+                .to_string()
+        );
+        let seven_days = at_date(today + Days::new(7), 9, 0, 0);
+        assert_eq!(
+            absolute_reset(seven_days, now),
+            seven_days
+                .with_timezone(&chrono::Local)
+                .format("%b %-d, 9:00 AM")
+                .to_string()
+        );
+        let now_local = now.with_timezone(&chrono::Local);
+        assert_eq!(
+            absolute_reset(now, now),
+            now_local.format("%-I:%M %p").to_string()
+        );
+        assert_eq!(
+            absolute_reset(at_date(today + Days::new(1), 9, 0, 0), now),
+            "tomorrow, 9:00 AM"
+        );
     }
 }
 
@@ -1491,6 +1695,39 @@ mod detail_tests {
                 .as_ref()
                 .is_some_and(|s| s.renews_at_is_date_only)
         );
+    }
+
+    #[test]
+    fn detail_parses_chart_points() {
+        let v = json!({
+            "providerId": "ollama",
+            "displayDetails": [
+                {
+                    "title": "Daily requests (UTC)",
+                    "value": "2",
+                    "chart": {"points": [
+                        {"label": "2026-12-20", "value": 3},
+                        {"label": "2026-12-21", "value": 5}
+                    ]}
+                },
+                {"title": "Plain", "value": "1"}
+            ]
+        });
+        let d = detail_from_value(&v);
+        assert_eq!(
+            d.display_details[0].chart,
+            Some(vec![
+                DisplayChartPoint {
+                    label: "2026-12-20".to_string(),
+                    value: 3
+                },
+                DisplayChartPoint {
+                    label: "2026-12-21".to_string(),
+                    value: 5
+                }
+            ])
+        );
+        assert_eq!(d.display_details[1].chart, None);
     }
 
     #[test]
@@ -1634,5 +1871,28 @@ mod live_detail_tests {
         assert!(detail.subscription.is_none());
         set_live_details(Vec::new());
         assert!(provider_detail(id).is_none());
+    }
+
+    #[test]
+    fn spend_lower_bound_follows_partial_scan_rows() {
+        let flagged = load_spend_from(
+            r#"{"period":"30d","rows":[{"periodCost":1.5,"periodTokensLowerBound":true},{"periodCost":null}]}"#,
+        )
+        .expect("spend parses");
+        assert!(flagged.lower_bound);
+        assert_eq!(flagged.included, 1);
+        assert_eq!(flagged.considered, 2);
+
+        let unflagged = load_spend_from(
+            r#"{"period":"30d","rows":[{"periodCost":1.5,"periodTokensLowerBound":false},{"periodCost":2.0}]}"#,
+        )
+        .expect("spend parses");
+        assert!(!unflagged.lower_bound);
+
+        let flag_without_cost = load_spend_from(
+            r#"{"period":"30d","rows":[{"periodCost":null,"periodTokensLowerBound":true}]}"#,
+        )
+        .expect("spend parses");
+        assert!(!flag_without_cost.lower_bound);
     }
 }

@@ -858,11 +858,11 @@ impl Panel {
                     .child(p.name.chars().take(2).collect::<String>())
                     .into_any_element()
             };
-            let pct = model::switcher_percent(p) as f32;
+            let pct = model::switcher_percent(p).map(|pct| pct as f32);
             let mut button = Self::grid_item(pal, format!("grid-{}", p.id).into(), active)
                 .aria_label(p.name.clone())
                 .child(div().mt(px(6.5)).child(icon));
-            if !active {
+            if !active && let Some(pct) = pct {
                 button = button.child(
                     div()
                         .absolute()
@@ -890,14 +890,16 @@ impl Panel {
 
     fn spend_section(pal: crate::theme::Palette, spend: &Spend) -> Div {
         let total = match spend.total {
-            Some(t) => format!(
-                "{}${t:.2}",
-                if spend.included < spend.considered {
+            Some(t) => {
+                let prefix = if spend.lower_bound {
+                    "≥"
+                } else if spend.included < spend.considered {
                     "~"
                 } else {
                     ""
-                }
-            ),
+                };
+                format!("{prefix}${t:.2}")
+            }
             None => "—".into(),
         };
         div()

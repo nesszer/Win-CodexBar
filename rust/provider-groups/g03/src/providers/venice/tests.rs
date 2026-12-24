@@ -1021,3 +1021,38 @@ fn rate_limits_malformed_success_body_is_a_parse_error() {
         Err(ProviderError::Parse(_))
     ));
 }
+
+#[test]
+fn blank_currency_amount_is_missing_not_zero() {
+    let primary = balance_snapshot(
+        r#"{"canConsume":false,"consumptionCurrency":"USD","balances":{"usd":"  ","diem":3}}"#,
+    )
+    .primary;
+    assert_eq!(primary.used_percent, 100.0);
+    assert_eq!(primary.reset_description.as_deref(), Some("DIEM 3.00"));
+}
+
+#[test]
+fn numeric_string_currency_amount_is_a_value() {
+    let primary = balance_snapshot(
+        r#"{"canConsume":false,"consumptionCurrency":"USD","balances":{"usd":"0","diem":3}}"#,
+    )
+    .primary;
+    assert_eq!(primary.used_percent, 100.0);
+    assert_eq!(primary.reset_description.as_deref(), Some("$0.00"));
+}
+
+#[test]
+fn rate_limits_blank_diem_infers_usd_from_usd_balance() {
+    let balance = rate_limits_balance(
+        reqwest::StatusCode::OK,
+        r#"{"data":{"accessPermitted":true,"balances":{"DIEM":"  ","USD":3.5}}}"#,
+    )
+    .unwrap();
+    let primary = snapshot_from_balance(&balance).primary;
+    assert_eq!(primary.used_percent, 0.0);
+    assert_eq!(
+        primary.reset_description.as_deref(),
+        Some("$3.50 USD remaining")
+    );
+}

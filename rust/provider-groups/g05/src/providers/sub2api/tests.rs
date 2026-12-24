@@ -274,3 +274,101 @@ fn usage_request_includes_days_and_timezone() {
     assert!(query.contains_key("timezone"));
     assert!(!query.get("timezone").unwrap().is_empty());
 }
+
+fn icon_lane_percent(snapshot: &UsageSnapshot, lane: IconLane) -> Option<f64> {
+    // Mirrors the tray resolver: the primary meter is the upper lane; the lower
+    // lane falls back to the extra window that declares it.
+    match lane {
+        IconLane::Primary => Some(snapshot.primary.used_percent),
+        IconLane::Secondary => snapshot
+            .secondary
+            .as_ref()
+            .map(|window| window.used_percent)
+            .or_else(|| {
+                snapshot
+                    .extra_rate_windows
+                    .iter()
+                    .find(|extra| extra.icon_fallback == Some(lane))
+                    .map(|extra| extra.window.used_percent)
+            }),
+    }
+}
+
+#[test]
+fn rate_limit_only_key_promotes_5h_and_fills_icon_lanes() {
+    let json = r#"
+        {
+          "isValid": true,
+          "status": "active",
+          "unit": "USD",
+          "rate_limits": [
+            {"window": "1d", "limit": 10, "used": 9, "remaining": 1},
+            {"window": "7D", "limit": 200, "used": 40, "remaining": 160},
+            {"window": "5h", "limit": 20, "used": 5, "remaining": 15}
+          ]
+        }
+        "#;
+
+    let parsed = parse_usage_body(json).unwrap();
+    let result = snapshot_from_parsed(parsed);
+    let usage = &result.usage;
+
+    // The 5h window is promoted to primary and skipped in the extras.
+    assert!((usage.primary.used_percent - 25.0).abs() < f64::EPSILON);
+    assert!(usage.secondary.is_none());
+    let ids: Vec<&str> = usage
+        .extra_rate_windows
+        .iter()
+        .map(|extra| extra.id.as_str())
+        .collect();
+    assert_eq!(ids, ["1d", "7D"]);
+
+    let weekly = usage
+        .extra_rate_windows
+        .iter()
+        .find(|extra| extra.id == "7D")
+        .unwrap();
+    assert_eq!(weekly.icon_fallback, Some(IconLane::Secondary));
+    let daily = usage
+        .extra_rate_windows
+        .iter()
+        .find(|extra| extra.id == "1d")
+        .unwrap();
+    assert_eq!(daily.icon_fallback, None);
+
+    assert_eq!(icon_lane_percent(usage, IconLane::Primary), Some(25.0));
+    assert_eq!(icon_lane_percent(usage, IconLane::Secondary), Some(20.0));
+}
+
+#[test]
+fn quota_limited_key_keeps_quota_on_top_and_7d_on_bottom() {
+    let json = r#"
+        {
+          "mode": "quota_limited",
+          "isValid": true,
+          "status": "active",
+          "remaining": 75,
+          "unit": "USD",
+          "quota": {"limit": 100, "used": 25, "remaining": 75, "unit": "USD"},
+          "rate_limits": [
+            {"window": "5h", "limit": 20, "used": 5, "remaining": 15},
+            {"window": "7d", "limit": 200, "used": 40, "remaining": 160}
+          ]
+        }
+        "#;
+
+    let parsed = parse_usage_body(json).unwrap();
+    let result = snapshot_from_parsed(parsed);
+    let usage = &result.usage;
+
+    assert!((usage.primary.used_percent - 25.0).abs() < f64::EPSILON);
+    let five_hour = usage
+        .extra_rate_windows
+        .iter()
+        .find(|extra| extra.id == "5h")
+        .unwrap();
+    assert_eq!(five_hour.icon_fallback, Some(IconLane::Primary));
+
+    assert_eq!(icon_lane_percent(usage, IconLane::Primary), Some(25.0));
+    assert_eq!(icon_lane_percent(usage, IconLane::Secondary), Some(20.0));
+}

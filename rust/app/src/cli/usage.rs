@@ -1,6 +1,8 @@
 //! Usage command implementation
 
+use super::fetch_context::effective_web_timeout;
 use clap::Args;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::core::{FetchContext, ProviderId, SourceMode};
 use crate::settings::Settings;
@@ -209,7 +211,11 @@ pub async fn run(args: UsageArgs) -> anyhow::Result<()> {
         return Ok(());
     }
     let output = claude_swap::collect_usage_output(&command).await;
-    print_usage_output(output)
+    print_usage_output(output)?;
+    if command.usage_unavailable.load(Ordering::Relaxed) {
+        anyhow::bail!("Usage unavailable.");
+    }
+    Ok(())
 }
 
 struct UsageCommand {
@@ -233,6 +239,9 @@ struct UsageCommand {
     /// The app's usage cache; None under CODEXBAR_CONFIG, whose settings
     /// the app never sees, and in tests.
     app_cache_path: Option<std::path::PathBuf>,
+    /// Set when an Auto active-slot claude-swap row had no usage to show;
+    /// `run` fails after printing that output.
+    usage_unavailable: AtomicBool,
 }
 
 impl UsageCommand {
@@ -282,6 +291,7 @@ impl UsageCommand {
             ctx: build_usage_fetch_context(&args, source_mode),
             app_cache_opted_in: false,
             app_cache_path: None,
+            usage_unavailable: AtomicBool::new(false),
         })
     }
 
@@ -320,7 +330,7 @@ fn build_usage_fetch_context(args: &UsageArgs, source_mode: SourceMode) -> Fetch
     FetchContext {
         source_mode,
         include_credits: !args.no_credits,
-        web_timeout: args.web_timeout,
+        web_timeout: effective_web_timeout(args.web_timeout),
         // `codexbar usage` is a foreground read: optional enrichment (e.g. the
         // OpenCode Go Zen balance) is worth its full bounded wait (#2583).
         requires_optional_usage_completeness: true,

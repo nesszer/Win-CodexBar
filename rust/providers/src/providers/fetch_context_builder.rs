@@ -305,6 +305,7 @@ pub fn build_fetch_context(
     // credential into the route required by that account.
     let (cookie_header, api_key) = match (id, token_account_kind, usage_source) {
         (ProviderId::Kimi, Some(_), _) => (active_token_cookie.clone(), None),
+        (ProviderId::MiniMax, Some(_), _) => (active_token_cookie.clone(), None),
         (ProviderId::Doubao, Some(_), _) => (None, active_token_api_key.clone()),
         (ProviderId::OpenCodeGo, Some(crate::core::TokenAccountKind::ApiKey), SourceMode::Auto) => {
             (None, active_token_api_key.clone())

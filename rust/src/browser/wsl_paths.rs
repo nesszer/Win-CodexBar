@@ -82,6 +82,8 @@ mod tests {
         let firefox = roaming.join("Mozilla/Firefox/Profiles");
         std::fs::create_dir_all(firefox.join("abc.default-release")).unwrap();
         std::fs::create_dir_all(firefox.join("def.other")).unwrap();
+        std::fs::write(firefox.join("abc.default-release/cookies.sqlite"), "").unwrap();
+        std::fs::write(firefox.join("def.other/cookies.sqlite"), "").unwrap();
         std::fs::create_dir_all(local.join("Mozilla/Firefox/Profiles/fake.default")).unwrap();
 
         let detected =

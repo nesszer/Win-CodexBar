@@ -656,8 +656,8 @@ fn method_unavailable() -> ProviderError {
 }
 
 /// A weekly answer from `grok usage --json`, as the fallback parses it.
-fn usage_answer() -> Option<BearerBilling> {
-    Some(BearerBilling {
+fn usage_answer() -> Result<Option<BearerBilling>, ProviderError> {
+    Ok(Some(BearerBilling {
         billing: GrokBillingSnapshot {
             used_percent: Some(30.0),
             used_percent_is_wire_published: true,
@@ -668,15 +668,22 @@ fn usage_answer() -> Option<BearerBilling> {
         },
         subscription_tier: None,
         prepaid_balance_usd: None,
-    })
+    }))
+}
+
+/// The CLI's `modelEndpoint` answer: a status with no quota in it.
+fn model_endpoint_answer() -> Result<Option<BearerBilling>, ProviderError> {
+    Err(ProviderError::Other(
+        usage_command::MODEL_ENDPOINT_HINT.to_string(),
+    ))
 }
 
 /// A usage-command runner that counts how often it is asked.
 fn counting_usage(
-    answer: fn() -> Option<BearerBilling>,
+    answer: fn() -> Result<Option<BearerBilling>, ProviderError>,
 ) -> (
     Arc<AtomicUsize>,
-    impl Fn() -> Option<BearerBilling> + Send + Sync + 'static,
+    impl Fn() -> Result<Option<BearerBilling>, ProviderError> + Send + Sync + 'static,
 ) {
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&calls);
@@ -852,7 +859,7 @@ async fn missing_login_takes_the_usage_answer_when_acp_lacks_billing() {
 #[tokio::test]
 async fn missing_login_keeps_the_login_error_when_usage_has_no_answer() {
     let (calls, run) = counting_cli(|| Err(method_unavailable()));
-    let (usage_calls, usage) = counting_usage(|| None);
+    let (usage_calls, usage) = counting_usage(|| Ok(None));
     let provider = GrokProvider::new()
         .with_cli_billing_for_tests(run)
         .with_cli_usage_for_tests(usage);
@@ -868,4 +875,98 @@ async fn missing_login_keeps_the_login_error_when_usage_has_no_answer() {
         matches!(&error, ProviderError::NotInstalled(message) if message.contains("grok login")),
         "{error}"
     );
+}
+
+#[tokio::test]
+async fn cli_mode_shows_the_model_endpoint_hint() {
+    let mut server = mockito::Server::new_async().await;
+    let provider = provider_with_bearer_status(&mut server, 500).await;
+    let (_calls, run) = counting_cli(|| Err(method_unavailable()));
+    let (usage_calls, usage) = counting_usage(model_endpoint_answer);
+    let provider = provider
+        .with_cli_billing_for_tests(run)
+        .with_cli_usage_for_tests(usage);
+    let ctx = FetchContext {
+        source_mode: SourceMode::Cli,
+        ..FetchContext::default()
+    };
+
+    let error = provider
+        .fetch_bearer_or_cli_billing(
+            &GrokCredentials::from_bearer("token"),
+            GrokAuthKind::Cli,
+            &ctx,
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(usage_calls.load(Ordering::SeqCst), 1);
+    assert!(
+        matches!(&error, ProviderError::Other(message) if message == usage_command::MODEL_ENDPOINT_HINT),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn auto_mode_keeps_the_bearer_billing_error_over_the_model_endpoint_hint() {
+    let mut server = mockito::Server::new_async().await;
+    let provider = provider_with_bearer_status(&mut server, 500).await;
+    let (_calls, run) = counting_cli(|| Err(method_unavailable()));
+    let (usage_calls, usage) = counting_usage(model_endpoint_answer);
+    let provider = provider
+        .with_cli_billing_for_tests(run)
+        .with_cli_usage_for_tests(usage);
+    let ctx = FetchContext {
+        source_mode: SourceMode::Auto,
+        ..FetchContext::default()
+    };
+
+    let error = provider
+        .fetch_bearer_or_cli_billing(
+            &GrokCredentials::from_bearer("token"),
+            GrokAuthKind::Cli,
+            &ctx,
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(usage_calls.load(Ordering::SeqCst), 1);
+    assert!(
+        matches!(&error, ProviderError::Other(message) if message.contains("status 500")),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn missing_login_shows_the_model_endpoint_hint() {
+    let (calls, run) = counting_cli(|| Err(method_unavailable()));
+    let (usage_calls, usage) = counting_usage(model_endpoint_answer);
+    let provider = GrokProvider::new()
+        .with_cli_billing_for_tests(run)
+        .with_cli_usage_for_tests(usage);
+
+    let error = provider
+        .fetch_cli_acp_without_login(missing_login(), false, &FetchContext::default())
+        .await
+        .unwrap_err();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(usage_calls.load(Ordering::SeqCst), 1);
+    assert!(
+        matches!(&error, ProviderError::Other(message) if message == usage_command::MODEL_ENDPOINT_HINT),
+        "{error}"
+    );
+}
+
+#[test]
+fn rejected_credentials_drop_the_model_endpoint_hint() {
+    let mut hint = Some(ProviderError::Other(
+        usage_command::MODEL_ENDPOINT_HINT.to_string(),
+    ));
+    let result = GrokProvider::drop_hint_on_rejection(Err(ProviderError::NoCookies), &mut hint);
+    assert!(matches!(result, Err(ProviderError::NoCookies)));
+    assert!(hint.is_some());
+    let result = GrokProvider::drop_hint_on_rejection(Err(ProviderError::AuthRequired), &mut hint);
+    assert!(matches!(result, Err(ProviderError::AuthRequired)));
+    assert!(hint.is_none());
 }

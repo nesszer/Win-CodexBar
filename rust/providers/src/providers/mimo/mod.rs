@@ -10,13 +10,28 @@ use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use reqwest::Client;
 use serde::Deserialize;
 
+use crate::browser::cookies::{Cookie, CookieRequestScope};
+use crate::browser::session_scan::{
+    BrowserCookieScan, BrowserCookieStore, CookieHeaderFn, SystemCookieStore,
+};
 use crate::core::{
     ApiRegionOption, FetchContext, Provider, ProviderDisplayDetail, ProviderError,
     ProviderFetchResult, ProviderId, ProviderMetadata, ProviderStateKind, RateWindow, SourceMode,
     UsageSnapshot,
 };
 
-const MIMO_API_BASE: &str = "https://platform.xiaomimimo.com/api/v1";
+const MIMO_API_BASE: &str = "https://mimo.mi.com/api/v1";
+/// Console session cookies live on the `mi.com` parent; the scope keeps only
+/// the ones a browser sends to the console host.
+const COOKIE_SCOPE: CookieRequestScope = CookieRequestScope {
+    scan_domain: "mi.com",
+    host: "mimo.mi.com",
+};
+/// The request path the console balance call uses; a console cookie must
+/// match it by RFC 6265 path rules to be sent.
+const COOKIE_REQUEST_PATH: &str = "/api/v1/balance";
+const CONSOLE_TOKEN_NAMES: [&str; 3] =
+    ["mimo-mi-st_serviceToken", "mimo-mi-st_ph", "mimo-mi-st_slh"];
 const BALANCE_DETAIL_ID: &str = "mimo-balance";
 
 pub struct MiMoProvider {
@@ -98,7 +113,7 @@ impl MiMoProvider {
                 supports_credits: true,
                 default_enabled: false,
                 is_primary: false,
-                dashboard_url: Some("https://platform.xiaomimimo.com/#/console/balance"),
+                dashboard_url: Some("https://mimo.mi.com/platform/console/balance"),
                 status_page_url: None,
                 tertiary_label_key: None,
             },
@@ -180,15 +195,34 @@ impl MiMoProvider {
 
     /// Cookie lane for Auto without a key and for Web: the manual header,
     /// otherwise the browser session.
-    async fn fetch_cookie_lane(
+    async fn fetch_cookie_lane<S: BrowserCookieStore>(
         &self,
         ctx: &FetchContext,
+        store: S,
     ) -> Result<ProviderFetchResult, ProviderError> {
         if let Some(cookie) = ctx.manual_cookie_header.as_deref() {
             return self.fetch_web(cookie).await;
         }
-        let cookie = crate::providers::browser_cookie_header(&["platform.xiaomimimo.com"])?;
-        self.fetch_web(&cookie).await
+        if ctx.manual_cookie_missing {
+            return Err(ProviderError::NoCookies);
+        }
+        let mut scan = BrowserCookieScan::for_request_scope(COOKIE_SCOPE, store).per_profile();
+        let mut rejected = false;
+        for candidate in scan.by_ref() {
+            let Some(cookie) = console_cookie_header(&candidate.cookies) else {
+                continue;
+            };
+            match self.fetch_web(&cookie).await {
+                Err(ProviderError::AuthRequired) => rejected = true,
+                result => return result,
+            }
+        }
+        if rejected {
+            return Err(ProviderError::AuthRequired);
+        }
+        Err(crate::providers::map_browser_cookie_error(
+            scan.exhaustion_error(),
+        ))
     }
 
     async fn get_json<T: for<'de> Deserialize<'de>>(
@@ -201,11 +235,8 @@ impl MiMoProvider {
             .get(format!("{}/{path}", self.web_base))
             .header("Cookie", cookie)
             .header("Accept", "application/json, text/plain, */*")
-            .header("Origin", "https://platform.xiaomimimo.com")
-            .header(
-                "Referer",
-                "https://platform.xiaomimimo.com/#/console/balance",
-            )
+            .header("Origin", "https://mimo.mi.com")
+            .header("Referer", "https://mimo.mi.com/platform/console/balance")
             .header("x-timeZone", "UTC+01:00")
             .send()
             .await?;
@@ -229,39 +260,96 @@ impl MiMoProvider {
 }
 
 fn normalize_cookie_header(raw: &str) -> Option<String> {
-    let known = [
-        "api-platform_serviceToken",
+    const REQUIRED: [&str; 2] = ["mimo-mi-st_serviceToken", "userId"];
+    const KNOWN: [&str; 4] = [
+        "mimo-mi-st_serviceToken",
         "userId",
-        "api-platform_ph",
-        "api-platform_slh",
+        "mimo-mi-st_ph",
+        "mimo-mi-st_slh",
     ];
-    let required = ["api-platform_serviceToken", "userId"];
-    let mut pairs = Vec::new();
+    let mut values: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     for chunk in raw.trim().split(';') {
         let Some((name, value)) = chunk.trim().split_once('=') else {
             continue;
         };
         let name = name.trim();
         let value = value.trim();
-        if known.contains(&name) && !value.is_empty() {
-            pairs.push((name.to_string(), value.to_string()));
+        if !KNOWN.contains(&name) || value.is_empty() {
+            continue;
+        }
+        if let Some(existing) = values.get(name) {
+            if existing != value {
+                return None;
+            }
+            continue;
+        }
+        values.insert(name.to_string(), value.to_string());
+    }
+    if !REQUIRED
+        .iter()
+        .all(|required| values.contains_key(*required))
+    {
+        return None;
+    }
+    Some(
+        values
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; "),
+    )
+}
+
+/// Builds the console `Cookie` header from browser cookies, or `None` when the
+/// pair is incomplete. `userId` must be set on exactly `.mi.com`; the token
+/// names must be set on `mimo.mi.com` (never a sibling or a parent-only row).
+/// Per name the cookie with the longest path, then the latest expiry, wins.
+/// Expiry is not a filter: the caller's site decides whether a session is live.
+fn console_cookie_header(cookies: &[Cookie]) -> Option<String> {
+    let mut best: std::collections::BTreeMap<&str, &Cookie> = std::collections::BTreeMap::new();
+    for cookie in cookies {
+        if cookie.value.is_empty() || !cookie_path_matches(&cookie.path, COOKIE_REQUEST_PATH) {
+            continue;
+        }
+        let accepted = match cookie.name.as_str() {
+            "userId" => cookie.domain == ".mi.com",
+            name if CONSOLE_TOKEN_NAMES.contains(&name) => {
+                cookie.domain.trim_matches('.') == "mimo.mi.com"
+            }
+            _ => false,
+        };
+        if !accepted {
+            continue;
+        }
+        let rank = |c: &Cookie| (c.path.len(), c.expires.unwrap_or(0));
+        match best.get(cookie.name.as_str()) {
+            Some(current) if rank(current) >= rank(cookie) => {}
+            _ => {
+                best.insert(cookie.name.as_str(), cookie);
+            }
         }
     }
-    if required
+    let header = best
         .iter()
-        .all(|required| pairs.iter().any(|(name, _)| name == required))
-    {
-        pairs.sort_by(|a, b| a.0.cmp(&b.0));
-        Some(
-            pairs
-                .into_iter()
-                .map(|(name, value)| format!("{name}={value}"))
-                .collect::<Vec<_>>()
-                .join("; "),
-        )
+        .map(|(name, cookie)| format!("{name}={}", cookie.value))
+        .collect::<Vec<_>>()
+        .join("; ");
+    normalize_cookie_header(&header)
+}
+
+/// RFC 6265 section 5.1.4 path-match. An empty cookie path means "/".
+fn cookie_path_matches(cookie_path: &str, request_path: &str) -> bool {
+    let cookie_path = if cookie_path.is_empty() {
+        "/"
     } else {
-        None
+        cookie_path
+    };
+    if cookie_path == request_path {
+        return true;
     }
+    request_path
+        .strip_prefix(cookie_path)
+        .is_some_and(|rest| cookie_path.ends_with('/') || rest.starts_with('/'))
 }
 
 /// Mirrors upstream `MiMoUsageSnapshot.toUsageSnapshot()`: the token plan is the
@@ -476,13 +564,30 @@ impl Provider for MiMoProvider {
             // Upstream #5138: a configured key is used before any cookie.
             SourceMode::Auto => match api_key() {
                 Ok(key) => self.fetch_api(&key, region).await,
-                Err(_) => self.fetch_cookie_lane(ctx).await,
+                Err(_) => self.fetch_cookie_lane(ctx, SystemCookieStore).await,
             },
             // The API source is the key lane and never reads cookies.
             SourceMode::OAuth => self.fetch_api(&api_key()?, region).await,
-            SourceMode::Web => self.fetch_cookie_lane(ctx).await,
+            SourceMode::Web => self.fetch_cookie_lane(ctx, SystemCookieStore).await,
             SourceMode::Cli => Err(ProviderError::UnsupportedSource(ctx.source_mode)),
         }
+    }
+
+    /// The shell would import only the first browser's cookies; the provider
+    /// tries each browser so a rejected console session can move to the next.
+    fn owns_browser_cookie_resolution(&self) -> bool {
+        true
+    }
+
+    /// Settings "Import from browser" uses the same `mi.com` scope.
+    fn cookie_request_scope(&self) -> Option<CookieRequestScope> {
+        Some(COOKIE_SCOPE)
+    }
+
+    /// MiMo console cookies are valid only as a set from one profile, so a
+    /// browser import builds the header one profile at a time.
+    fn profile_cookie_header(&self) -> Option<CookieHeaderFn> {
+        Some(console_cookie_header)
     }
 
     fn available_sources(&self) -> Vec<SourceMode> {
@@ -646,8 +751,25 @@ mod tests {
 
     #[test]
     fn mimo_cookie_requires_service_token_and_user_id() {
-        assert!(normalize_cookie_header("api-platform_serviceToken=abc; userId=42").is_some());
-        assert!(normalize_cookie_header("api-platform_serviceToken=abc").is_none());
+        assert!(normalize_cookie_header("mimo-mi-st_serviceToken=abc; userId=42").is_some());
+        assert!(normalize_cookie_header("mimo-mi-st_serviceToken=abc").is_none());
+        assert_eq!(
+            normalize_cookie_header(
+                "userId=456; mimo-mi-st_serviceToken=new-token; api-platform_serviceToken=old-token; mimo-mi-st_ph=new-ph; mimo-mi-st_slh=new-slh; ignored=value"
+            )
+            .as_deref(),
+            Some("mimo-mi-st_ph=new-ph; mimo-mi-st_serviceToken=new-token; mimo-mi-st_slh=new-slh; userId=456")
+        );
+        assert_eq!(
+            normalize_cookie_header("userId=1; userId=1; mimo-mi-st_serviceToken=t").as_deref(),
+            Some("mimo-mi-st_serviceToken=t; userId=1")
+        );
+        assert!(normalize_cookie_header("api-platform_serviceToken=old; userId=123").is_none());
+        assert!(normalize_cookie_header("mimo-mi-st_serviceToken=new").is_none());
+        assert!(
+            normalize_cookie_header("userId=123; mimo-mi-st_serviceToken=new; userId=456")
+                .is_none()
+        );
     }
 
     #[test]
@@ -820,5 +942,124 @@ mod tests {
         );
         assert_eq!(primary.window_minutes, Some(28 * 24 * 60));
         assert_eq!(primary.resets_at, Some(period_end));
+    }
+}
+
+#[cfg(test)]
+mod console_cookie_tests {
+    use super::*;
+
+    fn cookie(name: &str, value: &str, domain: &str, path: &str, expires: Option<i64>) -> Cookie {
+        Cookie {
+            name: name.to_string(),
+            value: value.to_string(),
+            domain: domain.to_string(),
+            path: path.to_string(),
+            expires,
+            is_secure: true,
+            is_http_only: true,
+        }
+    }
+
+    fn token(value: &str, domain: &str, path: &str, expires: Option<i64>) -> Cookie {
+        cookie("mimo-mi-st_serviceToken", value, domain, path, expires)
+    }
+
+    fn user(value: &str, domain: &str) -> Cookie {
+        cookie("userId", value, domain, "/", None)
+    }
+
+    #[test]
+    fn host_only_and_wrong_host_cookies_are_rejected() {
+        assert_eq!(
+            console_cookie_header(&[
+                user("uid", "mi.com"),
+                token("tok", "mimo.mi.com", "/", None)
+            ]),
+            None
+        );
+        assert_eq!(
+            console_cookie_header(&[
+                user("uid", "mimo.mi.com"),
+                token("tok", "mimo.mi.com", "/", None)
+            ]),
+            None
+        );
+        assert_eq!(
+            console_cookie_header(&[
+                user("uid", ".mi.com"),
+                token("tok", "store.mi.com", "/", None)
+            ]),
+            None
+        );
+        assert_eq!(
+            console_cookie_header(&[
+                user("uid", ".mi.com"),
+                token("tok", "other.mimo.mi.com", "/", None)
+            ]),
+            None
+        );
+    }
+
+    #[test]
+    fn parent_user_id_pairs_with_console_token() {
+        let cookies = [
+            user("uid", ".mi.com"),
+            token("tok", "mimo.mi.com", "/", None),
+        ];
+        assert_eq!(
+            console_cookie_header(&cookies).as_deref(),
+            Some("mimo-mi-st_serviceToken=tok; userId=uid")
+        );
+    }
+
+    #[test]
+    fn old_xiaomimimo_user_id_never_pairs_with_new_token() {
+        let cookies = [
+            user("uid", ".xiaomimimo.com"),
+            token("tok", "mimo.mi.com", "/", None),
+        ];
+        assert_eq!(console_cookie_header(&cookies), None);
+    }
+
+    #[test]
+    fn path_must_match_balance_request() {
+        for path in ["/", "/api", "/api/"] {
+            let cookies = [
+                user("uid", ".mi.com"),
+                token("tok", "mimo.mi.com", path, Some(1)),
+            ];
+            assert!(
+                console_cookie_header(&cookies).is_some(),
+                "path {path} should match"
+            );
+        }
+        let cookies = [
+            user("uid", ".mi.com"),
+            token("tok", "mimo.mi.com", "/api/v1/bal", None),
+        ];
+        assert_eq!(console_cookie_header(&cookies), None);
+    }
+
+    #[test]
+    fn longest_path_then_latest_expiry_wins_per_name() {
+        let by_path = [
+            user("uid", ".mi.com"),
+            token("old", "mimo.mi.com", "/", None),
+            token("new", "mimo.mi.com", "/api", None),
+        ];
+        assert_eq!(
+            console_cookie_header(&by_path).as_deref(),
+            Some("mimo-mi-st_serviceToken=new; userId=uid")
+        );
+        let by_expiry = [
+            user("uid", ".mi.com"),
+            token("early", "mimo.mi.com", "/api", Some(1)),
+            token("late", "mimo.mi.com", "/api", Some(5)),
+        ];
+        assert_eq!(
+            console_cookie_header(&by_expiry).as_deref(),
+            Some("mimo-mi-st_serviceToken=late; userId=uid")
+        );
     }
 }

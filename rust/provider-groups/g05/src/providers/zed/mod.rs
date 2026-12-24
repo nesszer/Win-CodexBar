@@ -5,16 +5,26 @@ mod snapshot;
 use async_trait::async_trait;
 use reqwest::{Client, StatusCode};
 
+use crate::browser::cookies::CookieRequestScope;
+use crate::browser::session_scan::{BrowserCookieStore, SystemCookieStore};
 use crate::core::{
     FetchContext, ManualEmptyCookiePolicy, Provider, ProviderError, ProviderFetchResult,
     ProviderId, ProviderStateKind, SourceMode,
 };
-use crate::providers::{BoundedBodyError, read_bounded_response};
+use crate::providers::{
+    BoundedBodyError, browser_cookie_request_sessions_from, read_bounded_response,
+};
 
 const CREDENTIAL_TARGET: &str = "codexbar-zed";
 const DEFAULT_URL: &str = "https://cloud.zed.dev/client/users/me";
 const BILLING_URL: &str = "https://cloud.zed.dev/frontend/billing/usage";
-const COOKIE_DOMAIN: &str = "zed.dev";
+/// Automatic browser sessions are read for `zed.dev`, and only the cookies a
+/// browser sends to the cloud API host are kept. Pasted cookies and the spec
+/// cookie domain are unchanged (`ProviderId::cookie_domain`).
+const COOKIE_SCOPE: CookieRequestScope = CookieRequestScope {
+    scan_domain: "zed.dev",
+    host: "cloud.zed.dev",
+};
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const SESSION_EXPIRED: &str =
     "Zed browser session expired. Sign in to zed.dev in Chrome or update the Cookie header.";
@@ -64,7 +74,11 @@ impl ZedProvider {
 
     /// A pasted header is the only session tried. Otherwise each browser's
     /// session is tried in turn, moving on only after an expired session.
-    async fn fetch_web(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
+    async fn fetch_web<S: BrowserCookieStore>(
+        &self,
+        ctx: &FetchContext,
+        store: S,
+    ) -> Result<ProviderFetchResult, ProviderError> {
         let missing = || ProviderError::NotInstalled(MISSING_SESSION.into());
         if let Some(raw) = ctx.manual_cookie_header.as_deref() {
             let cookie = crate::providers::normalize_cookie_header(raw).ok_or_else(missing)?;
@@ -73,7 +87,7 @@ impl ZedProvider {
         if ctx.manual_cookie_missing {
             return Err(missing());
         }
-        let mut sessions = crate::providers::browser_cookie_sessions(ctx, &[COOKIE_DOMAIN]);
+        let mut sessions = browser_cookie_request_sessions_from(store, ctx, COOKIE_SCOPE);
         let mut rejected = None;
         for header in sessions.by_ref() {
             let Some(cookie) = crate::providers::normalize_cookie_header(&header) else {
@@ -120,7 +134,7 @@ impl Provider for ZedProvider {
             // The editor credential is the default lane. Browser billing is
             // opt-in (Web only) and the two lanes are never combined.
             SourceMode::Auto | SourceMode::OAuth => self.fetch_editor(ctx).await,
-            SourceMode::Web => self.fetch_web(ctx).await,
+            SourceMode::Web => self.fetch_web(ctx, SystemCookieStore).await,
             // The shell maps a disabled cookie source to `Cli`; it must not
             // import cookies or send a request.
             SourceMode::Cli => Err(ProviderError::NotInstalled(COOKIES_DISABLED.into())),
@@ -143,6 +157,10 @@ impl Provider for ZedProvider {
     /// tries each browser so an expired session can move to the next one.
     fn owns_browser_cookie_resolution(&self) -> bool {
         true
+    }
+
+    fn cookie_request_scope(&self) -> Option<CookieRequestScope> {
+        Some(COOKIE_SCOPE)
     }
 
     fn error_state_kind(&self, error: &ProviderError) -> ProviderStateKind {

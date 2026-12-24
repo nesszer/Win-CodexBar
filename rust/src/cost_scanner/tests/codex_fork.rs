@@ -339,3 +339,29 @@ fn fork_baseline_reset_fails_closed_instead_of_billing_fresh_usage() {
     assert!(child_usage.codex_unresolved_fork_parent);
     assert!(!summary.history_coverage_established);
 }
+
+#[test]
+fn unresolved_fork_publishes_measured_lower_bound_without_saved_report() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    write_codex_session_fixture_with_inputs(&sessions, "one.jsonl", &[100]);
+    let scanner = app_scanner(7, &cache_root, &sessions);
+    scanner.scan_codex_detailed_with_cache(None);
+
+    write_codex_session_fixture_with_inputs(&sessions, "two.jsonl", &[300]);
+    let ts = (Utc::now() - Duration::hours(1)).to_rfc3339();
+    let orphan = [
+        r#"{"type":"session_meta","payload":{"id":"orphan","forked_from_id":"missing-parent","timestamp":"<ts>"}}"#,
+        r#"{"type":"turn_context","payload":{"model":"gpt-5.4"}}"#,
+        r#"{"type":"event_msg","timestamp":"<ts>","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"output_tokens":10}}}}"#,
+    ]
+    .join("\n")
+    .replace("<ts>", &ts)
+        + "\n";
+    std::fs::write(sessions.join("orphan.jsonl"), orphan).unwrap();
+
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+
+    assert_eq!(summary.input_tokens, 400);
+    assert!(!summary.history_coverage_established);
+    assert!(cache.previous_report.is_none());
+}

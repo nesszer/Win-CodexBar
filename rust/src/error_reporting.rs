@@ -82,6 +82,19 @@ pub fn init(config: &ErrorReportingConfig) -> Option<sentry::ClientInitGuard> {
 
     let mut options = client_options(config);
     options.dsn = Some(dsn);
+    match crate::core::reporter_proxy() {
+        crate::core::ReporterProxy::Unchanged => {}
+        crate::core::ReporterProxy::Through(url) => {
+            options.http_proxy = Some(url.clone().into());
+            options.https_proxy = Some(url.into());
+        }
+        crate::core::ReporterProxy::Blocked => {
+            tracing::warn!(
+                "error reporting is off: the proxy setting cannot be used by the reporter"
+            );
+            return None;
+        }
+    }
     let guard = sentry::init(options);
     if guard.is_enabled() {
         ACTIVE.store(true, Relaxed);

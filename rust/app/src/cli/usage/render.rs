@@ -65,7 +65,7 @@ pub fn render_json_result(
                 .display_details()
                 .iter()
                 .map(|detail| {
-                    serde_json::json!({
+                    let mut row = serde_json::json!({
                         "id": detail.id(),
                         "title": detail.title(),
                         "value": detail.value(),
@@ -77,7 +77,20 @@ pub fn render_json_result(
                                 "total": progress.total(),
                             })
                         }),
-                    })
+                    });
+                    if let Some(chart) = detail.chart() {
+                        row["chart"] = serde_json::json!({
+                            "points": chart
+                                .points()
+                                .iter()
+                                .map(|point| serde_json::json!({
+                                    "label": point.label(),
+                                    "value": point.value(),
+                                }))
+                                .collect::<Vec<_>>(),
+                        });
+                    }
+                    row
                 })
                 .collect(),
         );
@@ -399,6 +412,16 @@ fn append_display_detail_lines(lines: &mut Vec<String>, details: &[ProviderDispl
             secondary,
             progress
         ));
+        if let Some(chart) = detail.chart() {
+            for point in chart.points() {
+                let unit = if point.value() == 1 {
+                    "request"
+                } else {
+                    "requests"
+                };
+                lines.push(format!("  {}: {} {}", point.label(), point.value(), unit));
+            }
+        }
     }
 }
 
@@ -641,6 +664,30 @@ fn render_progress_bar(percent: f64, width: usize, use_color: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_detail_chart_points_render_in_text_and_json() {
+        let result = ProviderFetchResult::new(UsageSnapshot::new(RateWindow::new(10.0)), "api")
+            .with_display_detail(
+                ProviderDisplayDetail::new("daily", "Daily requests (UTC)", "2")
+                    .and_then(|row| row.with_section_title("Daily requests (UTC)"))
+                    .and_then(|row| row.with_chart([("2026-12-20", 3), ("2026-12-21", 1)])),
+            );
+        let mut lines = Vec::new();
+        append_display_detail_lines(&mut lines, result.display_details());
+        let text = lines.join("\n");
+        assert!(text.contains("2026-12-20: 3 requests"), "{text}");
+        assert!(text.contains("2026-12-21: 1 request"), "{text}");
+        assert!(!text.contains("1 requests"), "{text}");
+
+        let json = render_json_result(ProviderId::Ollama, result, None, None);
+        assert_eq!(
+            json["details"][0]["chart"]["points"][0]["label"],
+            "2026-12-20"
+        );
+        assert_eq!(json["details"][0]["chart"]["points"][0]["value"], 3);
+        assert_eq!(json["details"][0]["chart"]["points"][1]["value"], 1);
+    }
 
     #[test]
     fn trustedrouter_unlimited_key_prints_spend_not_a_limit() {

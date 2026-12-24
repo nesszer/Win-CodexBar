@@ -23,10 +23,11 @@ pub struct DashboardArgs {
     #[arg(long, default_value = "30")]
     pub timeout: f64,
 
-    /// Account identity detail: redacted (default) or full. `full` exposes
+    /// Account identity detail: redacted or full. Defaults to redacted;
+    /// with `--all-accounts` it hides identity unless set. `full` exposes
     /// real account emails — for one-shot snapshots on trusted surfaces only.
-    #[arg(long, value_parser = ["redacted", "full"], default_value = "redacted")]
-    pub identity: String,
+    #[arg(long, value_parser = ["redacted", "full"])]
+    pub identity: Option<String>,
 
     /// Atomically write the snapshot to this file (temp sibling + fsync +
     /// rename) instead of stdout. The parent directory must already exist.
@@ -38,15 +39,18 @@ pub struct DashboardArgs {
     /// "Last 30 days (UTC)" total.
     #[arg(long = "no-cost", default_value_t = false)]
     pub no_cost: bool,
+
+    /// Fetch all visible accounts with identity hidden by default
+    #[arg(long = "all-accounts", default_value_t = false)]
+    pub all_accounts: bool,
 }
 
 pub async fn run(args: DashboardArgs) -> anyhow::Result<()> {
-    let Some(identity) = DashboardIdentity::parse(&args.identity) else {
-        anyhow::bail!("--identity must be redacted or full.");
-    };
+    let identity = resolve_identity(args.identity.as_deref(), args.all_accounts)?;
     let fetch_timeout = parse_timeout(args.timeout)?;
 
-    let producer = SnapshotProducer::new(60, Some(identity))
+    let producer = SnapshotProducer::new(60, identity)
+        .with_all_accounts(args.all_accounts)
         .with_fetch_timeout(fetch_timeout)
         .with_cost(!args.no_cost);
     let payload = producer.collect().await.map_err(anyhow::Error::msg)?;
@@ -61,6 +65,26 @@ pub async fn run(args: DashboardArgs) -> anyhow::Result<()> {
         None => println!("{body}"),
     }
     Ok(())
+}
+
+/// Identity passed to `SnapshotProducer::new`: an explicit `--identity` wins;
+/// otherwise `--all-accounts` passes `None` (the producer's `resolve_identity`
+/// then gives `DashboardIdentity::None`); ordinary snapshots stay redacted.
+fn resolve_identity(
+    explicit: Option<&str>,
+    all_accounts: bool,
+) -> anyhow::Result<Option<DashboardIdentity>> {
+    if let Some(raw) = explicit {
+        let Some(identity) = DashboardIdentity::parse(raw) else {
+            anyhow::bail!("--identity must be redacted or full.");
+        };
+        return Ok(Some(identity));
+    }
+    if all_accounts {
+        Ok(None)
+    } else {
+        Ok(Some(DashboardIdentity::Redacted))
+    }
 }
 
 /// `--timeout <seconds>`: 0 disables the (outer) fetch envelope; otherwise
@@ -113,6 +137,51 @@ mod tests {
 
         let off = DashboardCli::try_parse_from(["dashboard"]).unwrap().args;
         assert!(!off.no_cost);
+    }
+
+    #[test]
+    fn all_accounts_parses_with_no_cost() {
+        use clap::Parser;
+
+        #[derive(clap::Parser, Debug)]
+        struct DashboardCli {
+            #[command(flatten)]
+            args: DashboardArgs,
+        }
+
+        let parsed = DashboardCli::try_parse_from(["dashboard", "--all-accounts", "--no-cost"])
+            .unwrap()
+            .args;
+        assert!(parsed.all_accounts);
+        assert!(parsed.no_cost);
+        assert_eq!(parsed.identity, None);
+
+        let ordinary = DashboardCli::try_parse_from(["dashboard"]).unwrap().args;
+        assert!(!ordinary.all_accounts);
+        assert_eq!(ordinary.identity, None);
+    }
+
+    #[test]
+    fn identity_choice_explicit_wins_and_all_accounts_hides_by_default() {
+        assert!(resolve_identity(None, true).unwrap().is_none());
+        assert!(matches!(
+            resolve_identity(None, false).unwrap(),
+            Some(DashboardIdentity::Redacted)
+        ));
+        assert!(matches!(
+            resolve_identity(Some("full"), true).unwrap(),
+            Some(DashboardIdentity::Full)
+        ));
+        assert!(matches!(
+            resolve_identity(Some("redacted"), true).unwrap(),
+            Some(DashboardIdentity::Redacted)
+        ));
+        assert!(matches!(
+            resolve_identity(Some("full"), false).unwrap(),
+            Some(DashboardIdentity::Full)
+        ));
+        assert!(resolve_identity(Some("bogus"), false).is_err());
+        assert!(resolve_identity(Some("bogus"), true).is_err());
     }
 
     #[test]

@@ -1097,6 +1097,8 @@ mod tests {
             value: value.to_string(),
             secondary_value: None,
             progress: None,
+            chart: None,
+            hides_at: None,
         }
     }
 

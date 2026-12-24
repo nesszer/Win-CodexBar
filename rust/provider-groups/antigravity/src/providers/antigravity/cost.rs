@@ -15,13 +15,16 @@ const ROUTING_VARIANT_SUFFIXES: [&str; 3] = ["-tiered", "-low", "-thinking"];
 /// ccusage's Antigravity adapter maps the same IDs). Safety-routed Gemini 3.7 Flash turns record
 /// the same model enum ID as ordinary `gemini-3.7-flash` turns (upstream 0.71.0 #4124). Keys
 /// match case-insensitively.
-const PRICING_MODEL_ALIASES: [(&str, &str); 6] = [
+const PRICING_MODEL_ALIASES: [(&str, &str); 9] = [
     ("gemini-pro-default", "gemini-3.1-pro-preview"),
     ("gemini-pro-agent", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro-high", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro-low", "gemini-3.1-pro-preview"),
     ("gemini-3.7-flash-safety-le", "gemini-3.7-flash"),
+    ("claude-sonnet-5-5-medium", "claude-sonnet-5-5"),
+    ("claude-sonnet-5-5-high", "claude-sonnet-5-5"),
+    ("claude-opus-5-5-high", "claude-opus-5-5"),
 ];
 
 const EXPLICIT_CATALOG_ENTRIES: [(&str, &str, &str); 1] = [(
@@ -680,6 +683,77 @@ mod pricing_alias_tests {
             estimate_cost_usd_with(Some("gemini-pro-default"), 111, 50, 0, 37, &price),
             111e-6 + 50.0 * 0.2e-6 + 37.0 * 2e-6,
             "gemini-pro-default",
+        );
+    }
+
+    #[test]
+    fn claude_5_5_effort_aliases_price_through_their_base_model() {
+        let snapshot = ModelsDevPricingSnapshot::from_catalog_json_for_tests(
+            r#"{
+                "anthropic": {
+                    "id": "anthropic",
+                    "models": {
+                        "claude-sonnet-5-5": {
+                            "id": "claude-sonnet-5-5",
+                            "cost": {"input": 2, "output": 10, "cache_read": 0.1}
+                        },
+                        "claude-opus-5-5": {
+                            "id": "claude-opus-5-5",
+                            "cost": {"input": 4, "output": 20, "cache_read": 0.2}
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let price = snapshot_price(&snapshot);
+        let sonnet = 100.0 * 2e-6 + 50.0 * 0.1e-6 + 37.0 * 10e-6;
+
+        for model in ["claude-sonnet-5-5-medium", "claude-sonnet-5-5-high"] {
+            assert_close(
+                estimate_cost_usd_with(Some(model), 100, 50, 0, 37, &price),
+                sonnet,
+                model,
+            );
+        }
+        assert_close(
+            estimate_cost_usd_with(Some("claude-opus-5-5-high"), 100, 50, 0, 37, &price),
+            2.0 * sonnet,
+            "claude-opus-5-5-high",
+        );
+        assert_eq!(
+            estimate_cost_usd_with(Some("claude-opus-5-5-unknown"), 100, 50, 0, 37, &price),
+            None,
+            "an unlisted effort suffix stays unpriced"
+        );
+    }
+
+    #[test]
+    fn an_exact_claude_5_5_effort_price_beats_the_base_price() {
+        let snapshot = ModelsDevPricingSnapshot::from_catalog_json_for_tests(
+            r#"{
+                "anthropic": {
+                    "id": "anthropic",
+                    "models": {
+                        "claude-opus-5-5": {
+                            "id": "claude-opus-5-5",
+                            "cost": {"input": 4, "output": 20, "cache_read": 0.2}
+                        },
+                        "claude-opus-5-5-high": {
+                            "id": "claude-opus-5-5-high",
+                            "cost": {"input": 1, "output": 2, "cache_read": 0.1}
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let price = snapshot_price(&snapshot);
+
+        assert_close(
+            estimate_cost_usd_with(Some("claude-opus-5-5-high"), 100, 0, 0, 37, &price),
+            100e-6 + 37.0 * 2e-6,
+            "claude-opus-5-5-high",
         );
     }
 

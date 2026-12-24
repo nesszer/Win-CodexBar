@@ -94,9 +94,10 @@ fn claude_swap_accounts_state() -> (ClaudeSwapAccountsState, Option<PoolObservat
     match claude_swap::read_account_list(&config.executable_path, config.source) {
         Ok(list) => {
             let observation = observe_list(&list, config.source);
+            let now = chrono::Utc::now();
             let mut accounts =
                 claude_swap::project_accounts(&list, config.source, config.hide_personal_info);
-            let now = chrono::Utc::now();
+            claude_swap::expire_stale_usage(&mut accounts, now);
             claude_swap::attach_session_forecasts(&list, &mut accounts, now, |sample| {
                 claude_swap::record_and_forecast(sample, now, config.weekly_progress_work_days)
             });

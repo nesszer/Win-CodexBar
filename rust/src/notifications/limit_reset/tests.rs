@@ -698,16 +698,25 @@ fn ts(value: &str) -> DateTime<Utc> {
 /// the detector and round-trip the state through JSON every step, like the
 /// upstream test's encode/decode, so only persisted state can carry over.
 fn grok_weekly_posts(samples: &[(f64, &str, &str)], initial: Option<DetectorState>) -> Vec<String> {
+    weekly_posts_for(ProviderId::Grok, samples, initial)
+}
+
+/// Provider-generic form of `grok_weekly_posts`; a boundary of "none" is absent.
+fn weekly_posts_for(
+    provider: ProviderId,
+    samples: &[(f64, &str, &str)],
+    initial: Option<DetectorState>,
+) -> Vec<String> {
     let mut state = initial;
     let mut posts = Vec::new();
     for &(used, at, resets_at) in samples {
         let transition = detector_transition(TransitionInput {
-            provider: ProviderId::Grok,
+            provider,
             window: LimitResetWindow::Weekly,
             observation: LimitResetObservation {
                 used_percent: used,
                 observed_at: ts(at),
-                reset_boundary: Some(ts(resets_at)),
+                reset_boundary: (resets_at != "none").then(|| ts(resets_at)),
             },
             previous: state.as_ref(),
             requires_low_confirmation: false,
@@ -840,6 +849,77 @@ fn grok_weekly_reset_survives_a_restart_without_repeating() {
     observe(&mut h, 0.0, 3700, 7200);
     assert_eq!(h.resets().len(), 1);
     observe(&mut h, 0.0, 3700, 7200);
+    assert_eq!(h.resets().len(), 1);
+}
+
+/// Antigravity weekly sequence: boundary B = 2026-11-02T00:00:00Z, next = B + 7d.
+/// Only the high-to-low crossing after B elapses, with a later unannounced
+/// boundary, posts; the stale and repeated samples stay silent.
+#[test]
+fn antigravity_weekly_reset_posts_once_for_the_sequence() {
+    let samples: [(f64, &str, &str); 9] = [
+        (2.0, "2026-11-01T23:59:00Z", "2026-11-02T00:00:00Z"),
+        (0.54, "2026-11-01T23:59:10Z", "2026-11-02T00:00:00Z"),
+        (2.0, "2026-11-01T23:59:20Z", "2026-11-02T00:00:00Z"),
+        (0.54, "2026-11-01T23:59:30Z", "2026-11-02T00:00:00Z"),
+        (0.54, "2026-11-01T23:59:40Z", "none"),
+        (0.54, "2026-11-01T23:59:50Z", "2026-11-09T00:00:00Z"),
+        (0.54, "2026-11-02T00:00:01Z", "2026-11-09T00:00:00Z"),
+        (2.0, "2026-11-02T00:00:10Z", "2026-11-02T00:00:00Z"),
+        (0.54, "2026-11-02T00:00:20Z", "2026-11-09T00:00:00Z"),
+    ];
+    assert_eq!(
+        weekly_posts_for(ProviderId::Antigravity, &samples, None),
+        ["2026-11-02T00:00:01Z"]
+    );
+}
+
+#[test]
+fn antigravity_dip_before_the_adopted_boundary_stays_silent() {
+    let samples: [(f64, &str, &str); 3] = [
+        (2.0, "2026-11-01T23:59:00Z", "2026-11-02T00:00:00Z"),
+        (2.0, "2026-11-02T00:00:10Z", "2026-11-09T00:00:00Z"),
+        (0.54, "2026-11-03T00:00:00Z", "2026-11-09T00:00:00Z"),
+    ];
+    assert_eq!(
+        weekly_posts_for(ProviderId::Antigravity, &samples, None),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn antigravity_weekly_reset_celebrates_once_through_the_tracker() {
+    let mut h = Harness::new();
+    let boundary = 7200;
+    let next = boundary + 7 * 86_400;
+    let observe = |h: &mut Harness, used: f64, offset: i64, reset: Option<i64>| {
+        h.manager.observe_limit_reset(
+            LimitResetSample {
+                provider: ProviderId::Antigravity,
+                account: Some(account(EMAIL)),
+                session_transition_account: EMAIL,
+                session: None,
+                weekly: Some(LimitResetObservation {
+                    used_percent: used,
+                    observed_at: at(offset),
+                    reset_boundary: reset.map(at),
+                }),
+            },
+            &h.settings,
+        );
+        h.finish_batch(at(offset));
+    };
+    observe(&mut h, 2.0, boundary - 60, Some(boundary));
+    observe(&mut h, 0.54, boundary - 50, Some(boundary));
+    observe(&mut h, 2.0, boundary - 40, Some(boundary));
+    observe(&mut h, 0.54, boundary - 30, Some(boundary));
+    observe(&mut h, 0.54, boundary - 20, None);
+    observe(&mut h, 0.54, boundary - 10, Some(next));
+    assert!(h.resets().is_empty());
+    observe(&mut h, 0.54, boundary + 1, Some(next));
+    assert_eq!(h.resets().len(), 1);
+    observe(&mut h, 2.0, boundary + 10, Some(boundary));
+    observe(&mut h, 0.54, boundary + 20, Some(next));
     assert_eq!(h.resets().len(), 1);
 }
 

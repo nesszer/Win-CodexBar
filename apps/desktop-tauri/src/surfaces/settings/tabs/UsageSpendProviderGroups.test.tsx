@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { SpendProviderGroup } from "../../../lib/usageSpendBreakdown";
-import type { SpendModelRow } from "../../../types/bridge";
+import { buildSpendProviderRowGroups, type SpendProviderGroup } from "../../../lib/usageSpendBreakdown";
+import type { SpendContract, SpendModelRow, UsageSpendRow } from "../../../types/bridge";
 import { UsageSpendProviderGroups } from "./UsageSpendProviderGroups";
 
 const t = (key: string) => key;
@@ -128,6 +128,45 @@ describe("UsageSpendProviderGroups stale row", () => {
       />,
     );
     expect(container.querySelector('[title="Veraltet seit 2026-12-12 10:00"]')).not.toBeNull();
+  });
+});
+
+describe("UsageSpendProviderGroups partial local history", () => {
+  it("shows the known subtotal with ≥ in the Grok header", () => {
+    const row: UsageSpendRow = {
+      providerId: "grok",
+      displayName: "Grok",
+      sevenDay: null,
+      thirtyDay: null,
+      sevenDayTokens: null,
+      thirtyDayTokens: null,
+      periodCost: null,
+      periodTokens: 1000,
+      periodCostIsPartial: true,
+      periodEstimate: {
+        knownSubtotalUsd: 5,
+        coverage: { priced: 0, unpriced: 1, unmetered: 0, estimated: 1 },
+      },
+      currency: "USD",
+      source: "local Grok sessions · known API list-price subtotal",
+      includedInOverview: true,
+      daily: [],
+    };
+    const contract = {
+      providerId: "codex",
+      priceCoverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0 },
+      historyCoverageEstablished: true,
+      models: [],
+    } as unknown as SpendContract;
+    render(
+      <UsageSpendProviderGroups
+        groups={buildSpendProviderRowGroups([row], contract)}
+        caption="caption"
+        t={t}
+        showHeading={false}
+      />,
+    );
+    expect(screen.getByText(/≥\$5\.00/)).not.toBeNull();
   });
 });
 

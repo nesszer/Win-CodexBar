@@ -77,6 +77,7 @@ impl Route {
 struct Recorded {
     target: String,
     cookie: Option<String>,
+    authorization: Option<String>,
 }
 
 /// Minimal HTTP/1.1 server routing on the full request target so the
@@ -118,6 +119,10 @@ impl TestServer {
         Url::parse(&format!("http://127.0.0.1:{}/billing", self.port)).unwrap()
     }
 
+    fn api_url(&self) -> Url {
+        Url::parse(&format!("http://127.0.0.1:{}/v1/usage", self.port)).unwrap()
+    }
+
     fn requests(&self) -> Vec<Recorded> {
         self.requests.lock().unwrap().clone()
     }
@@ -154,9 +159,15 @@ async fn serve(
         name.eq_ignore_ascii_case("cookie")
             .then(|| value.trim().to_string())
     });
+    let authorization = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("authorization")
+            .then(|| value.trim().to_string())
+    });
     recorded.lock().unwrap().push(Recorded {
         target: target.clone(),
         cookie,
+        authorization,
     });
     let route = routes
         .get(&target)
@@ -184,6 +195,17 @@ fn provider_for(server: &TestServer) -> SakanaProvider {
         .build()
         .unwrap();
     SakanaProvider::new().with_billing_url(client, server.billing_url())
+}
+
+fn provider_for_api(server: &TestServer) -> SakanaProvider {
+    let client = crate::core::credentialed_http_client_builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    SakanaProvider::new()
+        .with_billing_url(client.clone(), server.billing_url())
+        .with_api_url(client, server.api_url())
 }
 
 fn context() -> FetchContext {
@@ -301,11 +323,13 @@ async fn balance_rows_ride_along_with_quota_windows() {
         vec![
             Recorded {
                 target: "/billing".into(),
-                cookie: Some("session=fixture".into())
+                cookie: Some("session=fixture".into()),
+                authorization: None,
             },
             Recorded {
                 target: PAYG_TARGET.into(),
-                cookie: Some("session=fixture".into())
+                cookie: Some("session=fixture".into()),
+                authorization: None,
             },
         ]
     );
@@ -498,4 +522,149 @@ async fn server_error_is_an_api_failure_without_the_response_body() {
         .unwrap_err();
     assert!(matches!(error, ProviderError::Other(_)));
     assert!(!error.to_string().contains("private body"));
+}
+
+const USAGE_FIXTURE: &str = r#"{"billing_mode":"subscription","window_usage":{"usage_percent":10.5,"reset_at":"2026-11-20T10:43:32Z"},"weekly_usage":{"usage_percent":32.25,"reset_at":"2026-11-23T00:00:00Z"},"pay_as_you_go":{"available_amount_micro_usd":12345678}}"#;
+
+fn api_context(source_mode: SourceMode, key: Option<&str>) -> FetchContext {
+    FetchContext {
+        source_mode,
+        api_key: key.map(str::to_string),
+        ..FetchContext::default()
+    }
+}
+
+#[tokio::test]
+async fn api_usage_reads_windows_plan_and_balance() {
+    let server = TestServer::start(vec![("/v1/usage", Route::ok(USAGE_FIXTURE))]).await;
+    let ctx = api_context(SourceMode::OAuth, Some("Bearer fixture-key"));
+    let result = provider_for_api(&server).fetch_usage(&ctx).await.unwrap();
+
+    assert_eq!(result.source_label, "api");
+    assert_eq!(result.usage.primary.used_percent, 10.5);
+    assert_eq!(result.usage.primary.window_minutes, Some(300));
+    assert_eq!(
+        result.usage.primary.resets_at.unwrap().to_rfc3339(),
+        "2026-11-20T10:43:32+00:00"
+    );
+    let secondary = result.usage.secondary.as_ref().unwrap();
+    assert_eq!(secondary.used_percent, 32.25);
+    assert_eq!(secondary.window_minutes, Some(10080));
+    assert_eq!(result.usage.login_method.as_deref(), Some("Subscription"));
+    let balance = detail(&result, "Balance").unwrap();
+    assert_eq!(balance.value(), "$12.35");
+    assert_eq!(balance.section_title(), Some("Extra usage"));
+
+    assert_eq!(
+        server.requests(),
+        vec![Recorded {
+            target: "/v1/usage".into(),
+            cookie: None,
+            authorization: Some("Bearer fixture-key".into()),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn pay_as_you_go_billing_mode_shows_no_windows() {
+    let fixture = r#"{"billing_mode":"payasyougo","window_usage":{"usage_percent":10.5},"weekly_usage":{"usage_percent":32.25}}"#;
+    let server = TestServer::start(vec![("/v1/usage", Route::ok(fixture))]).await;
+    let ctx = api_context(SourceMode::Auto, Some("fixture-key"));
+    let result = provider_for_api(&server).fetch_usage(&ctx).await.unwrap();
+
+    assert!(result.usage.primary.is_informational);
+    assert_eq!(
+        result.usage.primary.reset_description.as_deref(),
+        Some("No usage windows")
+    );
+    assert!(result.usage.primary.hidden_on_card);
+    assert!(result.usage.primary.description_is_detail);
+    assert!(result.usage.secondary.is_none());
+    assert_eq!(result.usage.login_method.as_deref(), Some("Pay-as-you-go"));
+    assert!(result.display_details().is_empty());
+}
+
+#[tokio::test]
+async fn api_errors_use_friendly_guidance_without_the_key_or_body() {
+    for (status, expected) in [
+        (401, API_KEY_REJECTED),
+        (403, API_KEY_REJECTED),
+        (429, API_RATE_LIMITED),
+        (500, "Sakana usage API is unavailable (HTTP 500)."),
+        (404, "Sakana usage API failed (HTTP 404)."),
+    ] {
+        let server =
+            TestServer::start(vec![("/v1/usage", Route::status(status, "private body"))]).await;
+        let ctx = api_context(SourceMode::OAuth, Some("fixture-secret-key"));
+        let error = provider_for_api(&server)
+            .fetch_usage(&ctx)
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(
+            matches!(error, ProviderError::Other(_)),
+            "{status}: {error:?}"
+        );
+        assert!(message.contains(expected), "{status}: {message}");
+        assert!(!message.contains("fixture-secret-key"));
+        assert!(!message.contains("private body"));
+    }
+}
+
+#[tokio::test]
+async fn oauth_with_a_cookie_present_still_uses_the_api() {
+    let server = TestServer::start(vec![
+        ("/v1/usage", Route::ok(USAGE_FIXTURE)),
+        ("/billing", Route::ok(BILLING_HTML)),
+    ])
+    .await;
+    let ctx = FetchContext {
+        source_mode: SourceMode::OAuth,
+        api_key: Some("fixture-key".into()),
+        manual_cookie_header: Some("session=fixture".into()),
+        ..FetchContext::default()
+    };
+    let result = provider_for_api(&server).fetch_usage(&ctx).await.unwrap();
+    assert_eq!(result.source_label, "api");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].target, "/v1/usage");
+    assert_eq!(requests[0].cookie, None);
+}
+
+#[tokio::test]
+async fn auto_with_a_manual_cookie_stays_on_web() {
+    let server = TestServer::start(vec![
+        ("/v1/usage", Route::ok(USAGE_FIXTURE)),
+        ("/billing", Route::ok(BILLING_HTML)),
+    ])
+    .await;
+    let ctx = FetchContext {
+        source_mode: SourceMode::Auto,
+        api_key: Some("fixture-key".into()),
+        manual_cookie_header: Some("session=fixture".into()),
+        include_credits: false,
+        ..FetchContext::default()
+    };
+    let result = provider_for_api(&server).fetch_usage(&ctx).await.unwrap();
+    assert_eq!(result.source_label, "web");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].target, "/billing");
+    assert_eq!(requests[0].cookie.as_deref(), Some("session=fixture"));
+}
+
+#[tokio::test]
+async fn auto_without_a_cookie_uses_the_api_key() {
+    let server = TestServer::start(vec![
+        ("/v1/usage", Route::ok(USAGE_FIXTURE)),
+        ("/billing", Route::ok(BILLING_HTML)),
+    ])
+    .await;
+    let ctx = api_context(SourceMode::Auto, Some("fixture-key"));
+    let result = provider_for_api(&server).fetch_usage(&ctx).await.unwrap();
+    assert_eq!(result.source_label, "api");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].target, "/v1/usage");
 }

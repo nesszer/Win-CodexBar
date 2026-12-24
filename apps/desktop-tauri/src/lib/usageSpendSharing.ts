@@ -127,7 +127,8 @@ export function formatUsd(value: number | null | undefined, currency: string): s
 /**
  * Canonical "cost · tokens" cell for spend tables and share renders.
  * `knownSubtotalTemplate` is the localized subtotal label; `{}` is the amount.
- * `tokensAreLowerBound` marks a token floor from an incomplete scan ("≥N").
+ * `isLowerBound` marks cost and tokens from an incomplete scan: both get a
+ * floor sign ("≥"), since partial-scan coverage applies to both.
  */
 export function formatSpendMetric(
   cost: number | null | undefined,
@@ -136,16 +137,16 @@ export function formatSpendMetric(
   tokenLabel: string,
   knownSubtotal?: number | null,
   knownSubtotalTemplate = "≥{} known",
-  tokensAreLowerBound = false,
+  isLowerBound = false,
 ): string {
   const parts: string[] = [];
   if (cost != null && Number.isFinite(cost)) {
-    parts.push(formatUsd(cost, currency));
+    parts.push(`${isLowerBound ? "≥" : ""}${formatUsd(cost, currency)}`);
   } else if (knownSubtotal != null && Number.isFinite(knownSubtotal)) {
     parts.push(knownSubtotalTemplate.replace("{}", formatUsd(knownSubtotal, currency)));
   }
   if (tokens != null && Number.isFinite(tokens)) {
-    parts.push(`${tokensAreLowerBound ? "≥" : ""}${Math.max(0, tokens).toLocaleString()} ${tokenLabel}`);
+    parts.push(`${isLowerBound ? "≥" : ""}${Math.max(0, tokens).toLocaleString()} ${tokenLabel}`);
   }
   return parts.length > 0 ? parts.join(" · ") : "—";
 }
@@ -172,14 +173,45 @@ export function usageSpendShareColumns(periodLabel: string): {
   return {
     headers: ["Provider", periodLabel, "7 days", "30 days", "Currency", "Source"],
     colW: [150, 130, 100, 100, 70, 130],
-    cellsFor: (row) => [
-      row.displayName,
-      formatSpendMetric(row.periodCost, row.periodTokens, row.currency, "tokens"),
-      formatSpendMetric(row.sevenDay, row.sevenDayTokens, row.currency, "tokens"),
-      formatSpendMetric(row.thirtyDay, row.thirtyDayTokens, row.currency, "tokens"),
-      row.currency || "USD",
-      row.source,
-    ],
+    cellsFor: (row) => {
+      const completeCost =
+        row.periodCost != null && Number.isFinite(row.periodCost) ? row.periodCost : null;
+      const knownSubtotal = row.periodEstimate?.knownSubtotalUsd;
+      const useSubtotal =
+        completeCost == null && knownSubtotal != null && Number.isFinite(knownSubtotal);
+      return [
+        row.displayName,
+        formatSpendMetric(
+          useSubtotal ? null : row.periodCost,
+          row.periodTokens,
+          row.currency,
+          "tokens",
+          useSubtotal ? knownSubtotal : undefined,
+          useSubtotal ? "≥{}" : undefined,
+          row.periodTokensLowerBound,
+        ),
+        formatSpendMetric(
+          row.sevenDay,
+          row.sevenDayTokens,
+          row.currency,
+          "tokens",
+          row.sevenDayEstimate?.knownSubtotalUsd,
+          undefined,
+          row.sevenDayTokensLowerBound,
+        ),
+        formatSpendMetric(
+          row.thirtyDay,
+          row.thirtyDayTokens,
+          row.currency,
+          "tokens",
+          row.thirtyDayEstimate?.knownSubtotalUsd,
+          undefined,
+          row.thirtyDayTokensLowerBound,
+        ),
+        row.currency || "USD",
+        row.source,
+      ];
+    },
   };
 }
 

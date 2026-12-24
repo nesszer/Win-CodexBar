@@ -20,7 +20,9 @@ pub struct GeminiApi {
 impl GeminiApi {
     pub fn new() -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: crate::core::apply_app_proxy(reqwest::Client::builder())
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
             home_dir: dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")),
         }
     }

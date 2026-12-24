@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { LocaleKey } from "../i18n/keys";
+import { absoluteResetDescription } from "../lib/metricRowModel";
 import { localizeDates, localizeResetCountdown } from "../lib/providerText";
 import { useLocale } from "./useLocale";
 
@@ -45,13 +46,6 @@ export function normalizeResetDescription(
   return fill(t("ResetsAtLabel"), localizeDates(body, t));
 }
 
-const absoluteResetFormatter = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
-
 /**
  * Format a provider's reset timestamp for display.
  *
@@ -59,7 +53,7 @@ const absoluteResetFormatter = new Intl.DateTimeFormat(undefined, {
  * reset wording ("Resets in …") vs expiry wording ("Next expires in …").
  *
  * When `relative` is false, returns the absolute reset time converted to
- * the user's local timezone via `Intl.DateTimeFormat`.
+ * the user's local timezone via `absoluteResetDescription`.
  *
  * Falls back to `fallback` (typically the backend's `resetDescription`) when
  * `resetsAt` is absent or unparseable.
@@ -69,6 +63,7 @@ export function useFormattedResetTime(
   fallback: string | null,
   relative: boolean,
   mode: ResetTimeFormatMode = "reset",
+  showBoth = false,
 ): string | null {
   const { t } = useLocale();
   const [now, setNow] = useState(() => Date.now());
@@ -90,7 +85,7 @@ export function useFormattedResetTime(
     return normalizedFallback;
   }
 
-  if (relative) {
+  if (relative || showBoth) {
     const diffMs = target - now;
     const dueNowKey = mode === "expires" ? "NextExpiresDueNow" : "TrayResetsDueNow";
     if (diffMs <= 0) return t(dueNowKey);
@@ -98,24 +93,30 @@ export function useFormattedResetTime(
     const days = Math.floor(totalMinutes / 1440);
     const hours = Math.floor((totalMinutes % 1440) / 60);
     const minutes = totalMinutes % 60;
+    let countdown: string;
     if (days > 0) {
       const key = mode === "expires" ? "NextExpiresInDaysHours" : "ResetsInDaysHours";
-      return t(key)
+      countdown = t(key)
         .replace("{}", String(days))
         .replace("{}", String(hours));
-    }
-    if (hours === 0) {
+    } else if (hours === 0) {
       const key = mode === "expires" ? "NextExpiresInMinutes" : "ResetsInMinutes";
-      return t(key).replace("{}", String(minutes));
+      countdown = t(key).replace("{}", String(minutes));
+    } else {
+      const key = mode === "expires" ? "NextExpiresInHoursMinutes" : "ResetsInHoursMinutes";
+      countdown = t(key)
+        .replace("{}", String(hours))
+        .replace("{}", String(minutes));
     }
-    const key = mode === "expires" ? "NextExpiresInHoursMinutes" : "ResetsInHoursMinutes";
-    return t(key)
-      .replace("{}", String(hours))
-      .replace("{}", String(minutes));
+    // Expiry wording keeps the countdown; reset wording adds the local clock.
+    if (showBoth && mode === "reset") {
+      return `${countdown} (${absoluteResetDescription(new Date(target), new Date(now), t)})`;
+    }
+    return countdown;
   }
 
   try {
-    return absoluteResetFormatter.format(new Date(target));
+    return absoluteResetDescription(new Date(target), new Date(now), t);
   } catch {
     return normalizedFallback;
   }

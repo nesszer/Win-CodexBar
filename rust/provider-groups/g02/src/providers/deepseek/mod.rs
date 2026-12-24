@@ -15,14 +15,17 @@ mod chrome_session;
 mod platform_balance;
 pub mod pricing;
 mod session_resolver;
+mod usage_wire;
 
 use crate::core::{
-    CostSnapshot, FetchContext, LastGoodFailurePolicy, Provider, ProviderDisplayDetail,
-    ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
+    CostSnapshot, EnvAuthConfig, FetchContext, LastGoodFailurePolicy, Provider,
+    ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
+    UsageSnapshot,
 };
 
 const DEEPSEEK_API_BASE: &str = "https://api.deepseek.com";
 const DEEPSEEK_CREDENTIAL_TARGET: &str = "codexbar-deepseek";
+const DEEPSEEK_API_KEY_ENVS: [&str; 2] = ["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"];
 
 /// Upper bound for importing Chrome sessions and validating them. Staying
 /// under the shell's fetch timeout keeps a slow resolution attributable: it
@@ -188,7 +191,7 @@ impl DeepSeekProvider {
             return Ok(token);
         }
 
-        for env in ["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"] {
+        for env in DEEPSEEK_API_KEY_ENVS {
             if let Ok(token) = std::env::var(env)
                 && !token.trim().is_empty()
             {
@@ -290,7 +293,7 @@ impl DeepSeekProvider {
         if let Ok(summary) = self.fetch_usage_summary(api_key).await {
             usage = Self::apply_usage_summary(usage, &summary);
             result = ProviderFetchResult::new(usage, "api");
-            if summary.month_cost > 0.0 || !summary.model_costs.is_empty() {
+            if summary.month_cost != 0.0 || !summary.model_costs.is_empty() {
                 let mut cost = CostSnapshot::new(
                     summary.month_cost,
                     &summary.currency,
@@ -310,13 +313,13 @@ impl DeepSeekProvider {
         &self,
         api_key: &str,
     ) -> Result<DeepSeekUsageSummary, ProviderError> {
-        let amount: UsageEnvelope<DeepSeekAmountData> = self
+        let amount: serde_json::Value = self
             .fetch_usage_endpoint("/api/v0/usage/amount", api_key, "amount")
             .await?;
-        let cost: UsageEnvelope<DeepSeekCostData> = self
+        let cost: serde_json::Value = self
             .fetch_usage_endpoint("/api/v0/usage/cost", api_key, "cost")
             .await?;
-        DeepSeekUsageSummary::from_payloads(amount, cost)
+        DeepSeekUsageSummary::from_wire(amount, cost)
     }
 
     async fn fetch_usage_endpoint<T: serde::de::DeserializeOwned>(
@@ -485,6 +488,24 @@ impl DeepSeekProvider {
 }
 
 impl DeepSeekUsageSummary {
+    /// Rewrites the raw wire envelopes into the shape the typed structs read,
+    /// then builds the summary.
+    fn from_wire(
+        mut amount: serde_json::Value,
+        mut cost: serde_json::Value,
+    ) -> Result<Self, ProviderError> {
+        usage_wire::rewrite_amount_envelope(&mut amount);
+        usage_wire::rewrite_cost_envelope(&mut cost);
+        let amount: UsageEnvelope<DeepSeekAmountData> =
+            serde_json::from_value(amount).map_err(|e| {
+                ProviderError::Parse(format!("Failed to parse DeepSeek usage amount: {e}"))
+            })?;
+        let cost: UsageEnvelope<DeepSeekCostData> = serde_json::from_value(cost).map_err(|e| {
+            ProviderError::Parse(format!("Failed to parse DeepSeek usage cost: {e}"))
+        })?;
+        Self::from_payloads(amount, cost)
+    }
+
     fn from_payloads(
         amount: UsageEnvelope<DeepSeekAmountData>,
         cost: UsageEnvelope<DeepSeekCostData>,
@@ -605,6 +626,19 @@ impl Provider for DeepSeekProvider {
             LastGoodFailurePolicy::Replace
         }
     }
+
+    fn env_auth_modes(
+        &self,
+        env: &std::collections::HashMap<String, String>,
+        _config: EnvAuthConfig<'_>,
+    ) -> Vec<&'static str> {
+        let has_value = |name: &str| env.get(name).is_some_and(|value| !value.trim().is_empty());
+        if DEEPSEEK_API_KEY_ENVS.iter().any(|name| has_value(name)) {
+            vec!["api_key"]
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 fn parse_money(value: &str) -> f64 {
@@ -706,7 +740,7 @@ fn sum_cost(items: &[DeepSeekCostItem]) -> f64 {
             is_known_cost_category(&item.category) && !is_request_category(&item.category)
         })
         .filter_map(|item| item.cost.map(|cost| cost.0))
-        .filter(|cost| cost.is_finite() && *cost >= 0.0)
+        .filter(|cost| cost.is_finite())
         .sum()
 }
 

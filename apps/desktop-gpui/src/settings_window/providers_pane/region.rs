@@ -6,13 +6,26 @@ use codexbar::providers::instantiate_provider;
 
 impl SettingsView {
     pub(crate) fn prov_region(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
-        let declared = instantiate_provider(id).api_region_options();
+        let provider = instantiate_provider(id);
+        if !provider.region_applies(
+            self.settings.usage_source(id),
+            self.settings.cookie_source(id),
+        ) {
+            return div().hidden();
+        }
+        let declared = provider.api_region_options();
         if declared.is_empty() {
             return div().hidden();
         }
         let options: Vec<(String, SharedString)> = declared
             .iter()
-            .map(|opt| (opt.value.to_string(), self.t(opt.label_key)))
+            .map(|opt| {
+                let label = match opt.literal_label {
+                    Some(label) => SharedString::from(label),
+                    None => self.t(opt.label_key),
+                };
+                (opt.value.to_string(), label)
+            })
             .collect();
         let saved = self.settings.api_region(id);
         let selected = if options.iter().any(|(v, _)| v == saved) {
@@ -40,7 +53,11 @@ impl SettingsView {
         );
         Self::group(
             None,
-            vec![Self::field(self.t(K::ProviderRegion), None, control)],
+            vec![Self::field(
+                self.t(provider.api_region_heading()),
+                None,
+                control,
+            )],
             None,
         )
     }

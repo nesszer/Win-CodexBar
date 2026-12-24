@@ -10,17 +10,35 @@ pub struct FileStamp {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CachedFile {
-    pub stamp: FileStamp,
+    pub stamp: Option<FileStamp>,
     pub events: Vec<Event>,
     pub complete: bool,
     pub digest: String,
+    /// A `None` bound means no recognized events were dropped on that side.
+    pub since_day: Option<String>,
+    pub until_day: Option<String>,
+}
+impl CachedFile {
+    pub fn covers(&self, since: &str, until: &str) -> bool {
+        if let Some(since_day) = &self.since_day
+            && since < since_day.as_str()
+        {
+            return false;
+        }
+        if let Some(until_day) = &self.until_day
+            && until > until_day.as_str()
+        {
+            return false;
+        }
+        true
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Cache {
     pub version: u32,
     pub sessions_root: String,
-    pub since_day: String,
-    pub until_day: String,
+    #[serde(default)]
+    pub line_byte_limit: Option<usize>,
     pub timezone: String,
     pub files: BTreeMap<String, CachedFile>,
 }
@@ -98,7 +116,7 @@ pub fn digest_bytes(path: &Path, stamp: &FileStamp, state: &mut ScanState) -> Op
 pub fn cache_path(root: &Path) -> PathBuf {
     root.join("cost-usage").join(CACHE_FILE)
 }
-pub fn load_cache(root: &Path, sessions: &Path, since: &str, until: &str) -> Cache {
+pub fn load_cache(root: &Path, sessions: &Path) -> Cache {
     let path = cache_path(root);
     let Ok(metadata) = fs::metadata(&path) else {
         return Cache::default();
@@ -114,8 +132,6 @@ pub fn load_cache(root: &Path, sessions: &Path, since: &str, until: &str) -> Cac
     };
     if cache.version == CACHE_VERSION
         && cache.sessions_root == sessions.to_string_lossy()
-        && cache.since_day == since
-        && cache.until_day == until
         && cache.timezone == crate::cost_reporting_period::cost_bucket_zone().identifier()
     {
         cache
@@ -123,11 +139,9 @@ pub fn load_cache(root: &Path, sessions: &Path, since: &str, until: &str) -> Cac
         Cache::default()
     }
 }
-pub fn save_cache(root: &Path, sessions: &Path, since: &str, until: &str, mut cache: Cache) {
+pub fn save_cache(root: &Path, sessions: &Path, mut cache: Cache) {
     cache.version = CACHE_VERSION;
     cache.sessions_root = sessions.to_string_lossy().into_owned();
-    cache.since_day = since.to_string();
-    cache.until_day = until.to_string();
     cache.timezone = crate::cost_reporting_period::cost_bucket_zone().identifier();
     let Ok(bytes) = serde_json::to_vec(&cache) else {
         return;

@@ -1,9 +1,10 @@
 //! Kimi Code API path (api-key + Kimi Code CLI credential), including the
 //! upstream 0.48.0 enrichment (#2622): Code API / CLI usage snapshots are
 //! merged with the monthly membership pool + Code 7-day limit when a
-//! `kimi.com` web token is available (manual cookie → Kimi Desktop session →
-//! browser import; gated by Cookie Source Off). A Desktop session is checked
-//! again before each enrichment request (upstream #4416).
+//! `kimi.com` web token is available (manual cookie or env token → Kimi
+//! Desktop session → browser import; Cookie Source Off disables all of them
+//! for this enrichment). A Desktop session is checked again before each
+//! enrichment request (upstream #4416).
 
 use reqwest::Url;
 use std::path::{Path, PathBuf};

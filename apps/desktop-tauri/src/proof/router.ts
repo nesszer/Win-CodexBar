@@ -379,7 +379,7 @@ export function createProofRouter(
       const swap = scenario.claudeSwapAccounts;
       const source = settings.claudeSwapSource ?? "claude-swap";
       if (!settings.claudeSwapEnabled || !swap || (swap.source ?? "claude-swap") !== source) {
-        return { accounts: [], usage: {} };
+        return { accounts: [], usage: {}, showCurrentLogin: false };
       }
       return {
         accounts: swap.accounts.map((account) => ({
@@ -388,6 +388,7 @@ export function createProofRouter(
           label: account.label,
         })),
         usage: scenario.claudeSwapOverviewUsage ?? {},
+        showCurrentLogin: false,
       };
     },
     set_token_account_claude_config_dir: (args) => {

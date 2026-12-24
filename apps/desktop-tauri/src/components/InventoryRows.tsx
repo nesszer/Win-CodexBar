@@ -12,11 +12,13 @@ import { localizeProviderLabel } from "../lib/windowLabels";
 export function InventoryItemRow({
   item,
   resetTimeRelative,
+  resetTimeShowBoth = false,
   lineClassName,
   expiryClassName,
 }: {
   item: ProviderInventoryItemSnapshot;
   resetTimeRelative: boolean;
+  resetTimeShowBoth?: boolean;
   lineClassName: string;
   expiryClassName?: string;
 }) {
@@ -26,6 +28,7 @@ export function InventoryItemRow({
     null,
     resetTimeRelative,
     "expires",
+    resetTimeShowBoth,
   );
 
   return (

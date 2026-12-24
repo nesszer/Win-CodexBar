@@ -540,6 +540,38 @@ describe("TrayPanel provider grid", () => {
     expect(screen.queryByRole("button", { name: "UsageSpendShare" })).not.toBeInTheDocument();
   });
 
+  it("floors the Overview spend total with ≥ when a row's period tokens are a lower bound", async () => {
+    tauriMocks.getUsageSpendSummary.mockResolvedValue({
+      contract: {},
+      reportingPeriod: "rolling:30",
+      reportingDay: "2026-09-19",
+      dashboardTimezone: "UTC",
+      rows: [{
+        providerId: "codex",
+        displayName: "Codex",
+        sevenDay: 1,
+        thirtyDay: 2,
+        periodCost: 2,
+        periodTokens: 900,
+        periodTokensLowerBound: true,
+        currency: "USD",
+        source: "local",
+        includedInOverview: true,
+      }],
+    });
+
+    renderTrayPanel([provider("codex", "Codex", 35)]);
+
+    const expectedTotal = `≥${new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 2,
+    }).format(2)}`;
+    expect(await screen.findByText((_, element) =>
+      element?.tagName === "STRONG" && element.textContent === expectedTotal,
+    )).toBeInTheDocument();
+  });
+
   it("hides overview spend when Track costs is off", async () => {
     tauriMocks.getUsageSpendSummary.mockResolvedValue({
       contract: {},

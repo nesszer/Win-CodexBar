@@ -14,6 +14,9 @@
 
 use crate::core::ProviderFetchResult;
 
+/// Upper bound for points in one display chart (upstream #5667).
+pub const MAX_DISPLAY_CHART_POINTS: usize = 31;
+
 /// One transient provider detail row for display surfaces.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderDisplayDetail {
@@ -23,12 +26,27 @@ pub struct ProviderDisplayDetail {
     value: String,
     secondary_value: Option<String>,
     progress: Option<ProviderDisplayProgress>,
+    chart: Option<ProviderDisplayChart>,
+    hides_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProviderDisplayProgress {
     used: f64,
     total: f64,
+}
+
+/// One point of a display chart (for example daily request counts).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderDisplayChartPoint {
+    label: String,
+    value: u64,
+}
+
+/// Optional chart carried by a display detail row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderDisplayChart {
+    points: Vec<ProviderDisplayChartPoint>,
 }
 
 impl ProviderDisplayDetail {
@@ -46,6 +64,8 @@ impl ProviderDisplayDetail {
             value: value.into(),
             secondary_value: None,
             progress: None,
+            chart: None,
+            hides_at: None,
         };
         let valid = is_display_shape(&row.id, 64)
             && Self::is_valid_title(&row.title)
@@ -88,6 +108,41 @@ impl ProviderDisplayDetail {
         Some(self)
     }
 
+    /// Attach an optional chart (at most 31 points); rejects invalid labels
+    /// or too many points.
+    pub fn with_chart<S, I>(mut self, points: I) -> Option<Self>
+    where
+        S: Into<String>,
+        I: IntoIterator<Item = (S, u64)>,
+    {
+        let points: Vec<ProviderDisplayChartPoint> = points
+            .into_iter()
+            .map(|(label, value)| ProviderDisplayChartPoint {
+                label: label.into(),
+                value,
+            })
+            .collect();
+        if points.len() > MAX_DISPLAY_CHART_POINTS
+            || !points
+                .iter()
+                .all(|point| is_display_shape(&point.label, 64))
+        {
+            return None;
+        }
+        self.chart = Some(ProviderDisplayChart { points });
+        Some(self)
+    }
+
+    /// Hide this row at `at`, once its deadline passes.
+    pub fn with_hides_at(mut self, at: chrono::DateTime<chrono::Utc>) -> Self {
+        self.hides_at = Some(at);
+        self
+    }
+
+    pub fn hides_at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.hides_at
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -111,6 +166,10 @@ impl ProviderDisplayDetail {
     pub fn progress(&self) -> Option<ProviderDisplayProgress> {
         self.progress
     }
+
+    pub fn chart(&self) -> Option<&ProviderDisplayChart> {
+        self.chart.as_ref()
+    }
 }
 
 impl ProviderDisplayProgress {
@@ -120,6 +179,22 @@ impl ProviderDisplayProgress {
 
     pub fn total(&self) -> f64 {
         self.total
+    }
+}
+
+impl ProviderDisplayChart {
+    pub fn points(&self) -> &[ProviderDisplayChartPoint] {
+        &self.points
+    }
+}
+
+impl ProviderDisplayChartPoint {
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn value(&self) -> u64 {
+        self.value
     }
 }
 
@@ -152,5 +227,45 @@ impl ProviderFetchResult {
 
     pub fn display_details(&self) -> &[ProviderDisplayDetail] {
         &self.display_details
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chart_accepts_up_to_31_points() {
+        let row = ProviderDisplayDetail::new("daily", "Daily requests", "2")
+            .and_then(|row| {
+                row.with_chart((0..MAX_DISPLAY_CHART_POINTS).map(|day| {
+                    (
+                        format!("2026-10-{:02}", day + 1),
+                        u64::try_from(day).unwrap_or(0),
+                    )
+                }))
+            })
+            .expect("31 points are valid");
+        let chart = row.chart().expect("chart attached");
+        assert_eq!(chart.points().len(), MAX_DISPLAY_CHART_POINTS);
+        assert_eq!(chart.points()[0].label(), "2026-10-01");
+        assert_eq!(chart.points()[0].value(), 0);
+
+        let too_many = ProviderDisplayDetail::new("daily", "Daily requests", "2").and_then(|row| {
+            row.with_chart((0..=MAX_DISPLAY_CHART_POINTS).map(|day| ("x", day as u64)))
+        });
+        assert!(too_many.is_none());
+    }
+
+    #[test]
+    fn chart_rejects_invalid_labels_and_rows_without_chart_report_none() {
+        let row = ProviderDisplayDetail::new("daily", "Daily requests", "2").expect("valid row");
+        assert!(row.chart().is_none());
+        assert!(row.clone().with_chart([("", 1)]).is_none());
+        assert!(row.clone().with_chart([("bad\nlabel", 1)]).is_none());
+        assert!(
+            row.with_chart([("2026-12-20", 3), ("2026-12-21", 5)])
+                .is_some()
+        );
     }
 }

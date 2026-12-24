@@ -62,10 +62,11 @@ pub(super) async fn fetch_cli_usage(
         return Err(ProviderError::Timeout);
     }
     if result.exit_code != Some(0) {
-        return Err(ProviderError::Other(
-            "Bailian CLI could not load Token Plan usage. Sign in with 'bl' and try again."
-                .to_string(),
-        ));
+        return Err(ProviderError::Other(cli_failure_message(
+            region,
+            result.exit_code,
+            &result.stderr,
+        )));
     }
     if result.text.len() > MAX_OUTPUT_BYTES {
         return Err(ProviderError::Parse(
@@ -75,16 +76,57 @@ pub(super) async fn fetch_cli_usage(
     parse_cli_usage(&result.text)
 }
 
+const CLI_FAILURE_MESSAGE: &str =
+    "Bailian CLI could not load Token Plan usage. Sign in with 'bl' and try again.";
+
+/// Maps a non-zero `bl` exit to the user-facing message. Only the Personal/Solo
+/// session-expired case (exit 3 with a `bl auth login` hint) gets a login command;
+/// stderr text is never copied into the error.
+fn cli_failure_message(
+    region: AlibabaTokenPlanRegion,
+    exit_code: Option<i32>,
+    stderr: &str,
+) -> String {
+    let personal_login = (exit_code == Some(3) && region.uses_personal_api())
+        .then(|| personal_login_message(region, stderr))
+        .flatten();
+    personal_login.unwrap_or_else(|| CLI_FAILURE_MESSAGE.to_string())
+}
+
+fn personal_login_message(region: AlibabaTokenPlanRegion, stderr: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(stderr).ok()?;
+    let detail = value.get("error")?;
+    if detail.get("code")?.as_i64() != Some(3) {
+        return None;
+    }
+    let hint = detail.get("hint")?.as_str()?;
+    if !(hint.contains("bl auth login --oauth") || hint.contains("bl auth login --console")) {
+        return None;
+    }
+    let mode = if hint.contains("--oauth") {
+        "--oauth"
+    } else {
+        "--console"
+    };
+    let site = if region == AlibabaTokenPlanRegion::IntlPersonal {
+        " --console-site international"
+    } else {
+        ""
+    };
+    Some(format!(
+        "Sign in to Bailian with 'bl auth login {mode}{site}' and try again."
+    ))
+}
+
 fn map_command_error(error: CommandError) -> ProviderError {
     match error {
         CommandError::BinaryNotFound(_) => ProviderError::NotInstalled(
             "Bailian CLI 'bl' is not installed or not on PATH.".to_string(),
         ),
         CommandError::TimedOut => ProviderError::Timeout,
-        CommandError::LaunchFailed(_) | CommandError::IoError(_) => ProviderError::Other(
-            "Bailian CLI could not load Token Plan usage. Sign in with 'bl' and try again."
-                .to_string(),
-        ),
+        CommandError::LaunchFailed(_) | CommandError::IoError(_) => {
+            ProviderError::Other(CLI_FAILURE_MESSAGE.to_string())
+        }
     }
 }
 
@@ -219,6 +261,78 @@ mod tests {
             ]);
             assert_eq!(cli_arguments(region), expected, "{region:?}");
         }
+    }
+
+    fn personal_failure(hint: &str) -> String {
+        format!(r#"{{"error":{{"code":3,"message":"Not signed in.","hint":"{hint}"}}}}"#)
+    }
+
+    #[test]
+    fn personal_login_hint_names_the_matching_login_command() {
+        use AlibabaTokenPlanRegion::*;
+        const OAUTH_HINT: &str =
+            "Run 'bl auth login --oauth' to sign in or refresh your console session.";
+        const CONSOLE_HINT: &str = "Run `bl auth login --console`.";
+        let cases = [
+            (
+                CnPersonal,
+                OAUTH_HINT,
+                "Sign in to Bailian with 'bl auth login --oauth' and try again.",
+            ),
+            (
+                CnPersonal,
+                CONSOLE_HINT,
+                "Sign in to Bailian with 'bl auth login --console' and try again.",
+            ),
+            (
+                IntlPersonal,
+                OAUTH_HINT,
+                "Sign in to Bailian with 'bl auth login --oauth --console-site international' and try again.",
+            ),
+            (
+                IntlPersonal,
+                CONSOLE_HINT,
+                "Sign in to Bailian with 'bl auth login --console --console-site international' and try again.",
+            ),
+        ];
+        for (region, hint, expected) in cases {
+            assert_eq!(
+                cli_failure_message(region, Some(3), &personal_failure(hint)),
+                expected,
+                "{region:?} {hint}"
+            );
+        }
+    }
+
+    #[test]
+    fn team_regions_and_other_failures_keep_the_generic_message() {
+        use AlibabaTokenPlanRegion::*;
+        const OAUTH_HINT: &str =
+            "Run 'bl auth login --oauth' to sign in or refresh your console session.";
+        for region in [Cn, Intl] {
+            assert_eq!(
+                cli_failure_message(region, Some(3), &personal_failure(OAUTH_HINT)),
+                CLI_FAILURE_MESSAGE,
+                "{region:?}"
+            );
+        }
+        let expired = r#"{"error":{"code":1,"message":"Token Plan subscription has expired."}}"#;
+        assert_eq!(
+            cli_failure_message(CnPersonal, Some(3), expired),
+            CLI_FAILURE_MESSAGE
+        );
+        assert_eq!(
+            cli_failure_message(IntlPersonal, Some(1), &personal_failure(OAUTH_HINT)),
+            CLI_FAILURE_MESSAGE
+        );
+        assert_eq!(
+            cli_failure_message(CnPersonal, Some(3), "not json"),
+            CLI_FAILURE_MESSAGE
+        );
+        assert_eq!(
+            cli_failure_message(CnPersonal, None, &personal_failure(OAUTH_HINT)),
+            CLI_FAILURE_MESSAGE
+        );
     }
 
     #[test]

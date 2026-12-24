@@ -489,7 +489,7 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             name: "StepFun",
             api_key_env_var: Some("STEPFUN_OASIS_TOKEN"),
             api_key_help: Some("Paste an existing Oasis-Token from StepFun login."),
-            dashboard_url: Some("https://platform.stepfun.com/dashboard"),
+            dashboard_url: Some("https://platform.stepfun.com/plan-usage"),
         },
         ProviderConfigInfo {
             id: ProviderId::Venice,
@@ -846,6 +846,13 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             dashboard_url: Some("https://developers.tripo3d.ai/en/keys"),
         },
         ProviderConfigInfo {
+            id: ProviderId::Meshy,
+            name: "Meshy",
+            api_key_env_var: Some("MESHY_API_KEY"),
+            api_key_help: Some("API key from meshy.ai developer settings. Or set MESHY_API_KEY."),
+            dashboard_url: Some("https://www.meshy.ai/developers/keys"),
+        },
+        ProviderConfigInfo {
             id: ProviderId::Cosmic,
             name: "Cosmic AI",
             api_key_env_var: Some("COSMIC_TOKEN"),
@@ -853,6 +860,13 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
                 "Get a Personal Access Token from Cosmic AI. Also set COSMIC_PROJECT_ID or the project ID in Settings.",
             ),
             dashboard_url: Some("https://app.cosmicjs.com"),
+        },
+        ProviderConfigInfo {
+            id: ProviderId::Sakana,
+            name: "Sakana AI",
+            api_key_env_var: Some("CODEXBAR_SAKANA_API_KEY"),
+            api_key_help: Some("API key from the Sakana console. Or set CODEXBAR_SAKANA_API_KEY."),
+            dashboard_url: Some("https://console.sakana.ai/api-keys"),
         },
     ]
 }

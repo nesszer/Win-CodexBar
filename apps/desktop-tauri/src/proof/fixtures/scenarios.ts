@@ -1672,7 +1672,7 @@ function mimoTokenPlanKeyScenario(now: Date): ProofScenario {
       {
         id: "mimo",
         displayName: "Xiaomi MiMo",
-        cookieDomain: "platform.xiaomimimo.com",
+        cookieDomain: "mimo.mi.com",
         cliAliases: [],
       },
     ],

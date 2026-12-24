@@ -54,8 +54,9 @@
   color: var(--provider-row-text-secondary);
 }
 
-/* Tokens chart "Refreshing" marker while local history backfill is
-   incomplete (upstream 0.50.0 #2930). */
+/* Title note: the Tokens chart's "Refreshing" marker while local history
+   backfill is incomplete (upstream 0.50.0 #2930), and the Cost chart's
+   "Partial estimate". */
 .provider-detail-chart__refreshing {
   margin-left: 8px;
   font-size: 0.68rem;

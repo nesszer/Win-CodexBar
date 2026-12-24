@@ -155,6 +155,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
           display={{
             hideEmail,
             resetTimeRelative: settings.resetTimeRelative,
+            resetTimeShowBoth: settings.resetTimeShowBoth,
             showResetWhenExhausted: settings.showResetWhenExhausted,
             showPace: settings.showPace ?? true,
             showAsUsed: settings.showAsUsed,
@@ -189,6 +190,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
             hidePersonalInfo: settings.hidePersonalInfo,
             accountWord: t("Account"),
             unavailableText: t("CodexAccountsUsageUnavailable"),
+            currentWord: t("ClaudeSwapCurrentLogin"),
           },
           claudeTokenAccounts.loaded ? claudeTokenAccounts : null,
           claudeSwapAccounts.loaded ? claudeSwapAccounts : null,
@@ -410,6 +412,8 @@ function OverviewSpendSummary({
   );
   if (aggregate.total == null && aggregate.considered === 0) return null;
   const partial = aggregate.included < aggregate.considered;
+  // A row whose period tokens are a lower bound (partial scan) floors the total too.
+  const floor = rows.some((row) => row.periodCost != null && row.periodTokensLowerBound === true);
 
   const { heading, detail } = splitSpendTitle(
     t("OverviewSpendPeriodTitle"),
@@ -418,7 +422,7 @@ function OverviewSpendSummary({
   const total =
     aggregate.total == null
       ? "—"
-      : `${partial ? "~" : ""}${new Intl.NumberFormat(undefined, { style: "currency", currency: target === "AUTO" ? "USD" : target, maximumFractionDigits: 2 }).format(aggregate.total)}`;
+      : `${floor ? "≥" : partial ? "~" : ""}${new Intl.NumberFormat(undefined, { style: "currency", currency: target === "AUTO" ? "USD" : target, maximumFractionDigits: 2 }).format(aggregate.total)}`;
 
   // Upstream `OverviewSpendSummaryView`: headline, the title2 total, then captions.
   return (

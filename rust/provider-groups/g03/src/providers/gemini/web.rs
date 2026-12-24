@@ -46,6 +46,7 @@ pub const SESSION_EXPIRED: &str = "Sign in again at gemini.google.com/usage.";
 pub const QUERY_CHANGED: &str =
     "Gemini app usage response changed. Update CodexBar or report this.";
 pub const NO_WINDOWS: &str = "This Google account reports no Gemini app usage windows.";
+const ACCOUNT_CHOICE_ERROR: &str = "Choose a Gemini account from /u/0 to /u/9.";
 const RATE_LIMITED: &str = "Gemini app usage is rate limited.";
 const UNAVAILABLE: &str = "Gemini app usage is temporarily unavailable.";
 
@@ -83,9 +84,10 @@ impl GeminiWeb {
     /// A pasted header is the only session tried. Otherwise each browser's
     /// session is tried in turn, moving on only after a rejected session.
     pub async fn fetch(&self, ctx: &FetchContext) -> Result<UsageSnapshot, ProviderError> {
+        let path = account_path(ctx)?;
         if let Some(raw) = ctx.manual_cookie_header.as_deref() {
             let cookie = normalize_cookie_header(raw).ok_or_else(missing_session)?;
-            return match self.fetch_session(&cookie).await? {
+            return match self.fetch_session(&path, &cookie).await? {
                 SessionOutcome::Usage(usage) => Ok(*usage),
                 SessionOutcome::Rejected => Err(session_expired()),
             };
@@ -97,13 +99,14 @@ impl GeminiWeb {
             });
         }
         let sessions = browser_cookie_request_sessions_from(SystemCookieStore, ctx, COOKIE_SCOPE);
-        self.fetch_sessions(sessions).await
+        self.fetch_sessions(&path, sessions).await
     }
 
     /// The first validated account ends the search, even when it reports no
     /// usage window; only a rejected session moves on.
     pub async fn fetch_sessions<S: BrowserCookieStore>(
         &self,
+        path: &str,
         mut sessions: BrowserCookieSessions<S>,
     ) -> Result<UsageSnapshot, ProviderError> {
         let mut rejected = false;
@@ -111,7 +114,7 @@ impl GeminiWeb {
             let Some(cookie) = normalize_cookie_header(&header) else {
                 continue;
             };
-            match self.fetch_session(&cookie).await? {
+            match self.fetch_session(path, &cookie).await? {
                 SessionOutcome::Usage(usage) => return Ok(*usage),
                 SessionOutcome::Rejected => rejected = true,
             }
@@ -125,10 +128,15 @@ impl GeminiWeb {
         })
     }
 
-    async fn fetch_session(&self, cookie: &str) -> Result<SessionOutcome, ProviderError> {
+    /// `path` is the account slot from `account_path`: "" or "/u/N".
+    async fn fetch_session(
+        &self,
+        path: &str,
+        cookie: &str,
+    ) -> Result<SessionOutcome, ProviderError> {
         let response = self
             .client
-            .get(format!("{}{QUERY_PATH}", self.base_url))
+            .get(format!("{}{path}{QUERY_PATH}", self.base_url))
             .query(&[
                 ("query_signature", QUERY_SIGNATURE),
                 ("variables", QUERY_VARIABLES),
@@ -186,6 +194,19 @@ fn session_expired() -> ProviderError {
 
 fn query_changed() -> ProviderError {
     ProviderError::Parse(QUERY_CHANGED.into())
+}
+
+/// The Google account slot from `ctx.api_region`. "auto", "" or unset keeps
+/// the default path; a single digit N pins `/u/N` with no fallback to another
+/// slot. Anything else is refused before any cookie is read.
+fn account_path(ctx: &FetchContext) -> Result<String, ProviderError> {
+    match ctx.api_region.as_deref() {
+        None | Some("") | Some("auto") => Ok(String::new()),
+        Some(choice) if choice.len() == 1 && choice.as_bytes()[0].is_ascii_digit() => {
+            Ok(format!("/u/{choice}"))
+        }
+        Some(_) => Err(ProviderError::Other(ACCOUNT_CHOICE_ERROR.into())),
+    }
 }
 
 /// Where the usage object sits under `viewer`.

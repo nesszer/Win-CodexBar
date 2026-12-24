@@ -532,24 +532,37 @@ fn current_china_console_percent_strings_map_to_used_over_total() {
 
 #[test]
 fn current_china_console_unlimited_status_marks_both_windows() {
-    let rows = remains_rows(serde_json::json!({
-        "base_resp": {"status_code": 0},
-        "model_remains": [{
-            "model_name": "general",
-            "current_interval_used_percent": "0%",
-            "current_interval_total_percent": "0%",
-            "current_interval_status": 3,
-            "current_weekly_used_percent": "0%",
-            "current_weekly_total_percent": "100%",
-            "current_weekly_status": 3
-        }]
-    }));
-    assert_eq!(rows.len(), 2);
-    assert!(rows.iter().all(|row| row.is_unlimited), "{rows:?}");
-    assert!(
-        rows.iter()
-            .all(|row| row.reset_description.as_deref() == Some("Unlimited"))
-    );
+    for include_timestamps in [false, true] {
+        let mut json = serde_json::json!({
+            "base_resp": {"status_code": 0},
+            "model_remains": [{
+                "model_name": "general",
+                "current_interval_used_percent": "0%",
+                "current_interval_total_percent": "0%",
+                "current_interval_status": 3,
+                "current_weekly_used_percent": "0%",
+                "current_weekly_total_percent": "100%",
+                "current_weekly_status": 3
+            }]
+        });
+        if include_timestamps {
+            json["model_remains"][0]["start_time"] = serde_json::json!(1_780_282_340_000_i64);
+            json["model_remains"][0]["end_time"] = serde_json::json!(1_780_300_340_000_i64);
+        }
+        let rows = remains_rows(json);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.window_type.as_str())
+                .collect::<Vec<_>>(),
+            ["5 hours", "Weekly"]
+        );
+        assert!(rows.iter().all(|row| row.is_unlimited), "{rows:?}");
+        assert!(
+            rows.iter()
+                .all(|row| row.reset_description.as_deref() == Some("Unlimited"))
+        );
+    }
 }
 
 /// Bug #1287: `remaining` comes straight from the MiniMax API; an extreme

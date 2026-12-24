@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClaudeSwapOverviewAccountsBridge } from "../types/bridge";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 const tauriMocks = vi.hoisted(() => ({
   getClaudeSwapOverviewAccounts: vi.fn(),
@@ -19,6 +20,7 @@ function view(ids: string[]): ClaudeSwapOverviewAccountsBridge {
   return {
     accounts: ids.map((id, index) => ({ id, slot: index + 1, label: `${id}@example.com` })),
     usage: {},
+    showCurrentLogin: false,
   };
 }
 
@@ -34,6 +36,32 @@ describe("useClaudeSwapOverviewAccounts", () => {
     await waitFor(() => expect(result.current.loaded).toBe(true));
     expect(result.current.accounts.map((account) => account.id)).toEqual(["claude-swap:1"]);
     expect(tauriMocks.getClaudeSwapOverviewAccounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads on a Claude provider update and on refresh complete, not other providers", async () => {
+    tauriMocks.getClaudeSwapOverviewAccounts.mockResolvedValue(view(["claude-swap:1"]));
+    const { result } = renderHook(() => useClaudeSwapOverviewAccounts());
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+
+    const handlerFor = (name: string) =>
+      eventMocks.listen.mock.calls.find(([eventName]) => eventName === name)?.[1] as
+        | ((event: unknown) => void)
+        | undefined;
+    const fire = async (name: string, payload?: unknown) => {
+      await act(async () => {
+        handlerFor(name)?.({ payload });
+      });
+    };
+
+    await fire(EVENTS.REFRESH_COMPLETE);
+    await waitFor(() => expect(tauriMocks.getClaudeSwapOverviewAccounts).toHaveBeenCalledTimes(2));
+
+    await fire(EVENTS.PROVIDER_UPDATED, { providerId: "claude" });
+    await waitFor(() => expect(tauriMocks.getClaudeSwapOverviewAccounts).toHaveBeenCalledTimes(3));
+
+    await fire(EVENTS.PROVIDER_UPDATED, { providerId: "codex" });
+    await act(async () => {});
+    expect(tauriMocks.getClaudeSwapOverviewAccounts).toHaveBeenCalledTimes(3);
   });
 
   it("never reads the cache while disabled", async () => {

@@ -37,7 +37,7 @@ pub use parser::parse_account_list;
 pub use projection::{
     ClaudeSwapAccount, ClaudeSwapAccountAction, ClaudeSwapHistoricalUsageDto,
     ClaudeSwapScopedWindowDto, ClaudeSwapSpendWindowDto, ClaudeSwapUsageWindowDto,
-    action_for_account, project_accounts,
+    action_for_account, expire_stale_usage, project_accounts,
 };
 pub use runner::{read_account_list, switch_account};
 pub use source::ClaudeSwapAccountSource;

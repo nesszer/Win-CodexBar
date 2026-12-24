@@ -51,6 +51,7 @@ export function makeSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     showAllTokenAccountsInMenu: false,
     enableAnimations: true,
     resetTimeRelative: true,
+    resetTimeShowBoth: false,
     showResetWhenExhausted: false,
     menuBarDisplayMode: "detailed",
     overviewLayout: "detailed",

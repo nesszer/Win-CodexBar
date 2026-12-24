@@ -209,6 +209,7 @@ pub(super) struct RawSettings {
     show_as_used: bool,
     enable_animations: bool,
     reset_time_relative: bool,
+    reset_time_show_both: bool,
     show_reset_when_exhausted: bool,
     predictive_pace_warning_enabled: bool,
     #[serde(default)]
@@ -447,6 +448,7 @@ impl Default for RawSettings {
             show_as_used: s.show_as_used,
             enable_animations: s.enable_animations,
             reset_time_relative: s.reset_time_relative,
+            reset_time_show_both: s.reset_time_show_both,
             show_reset_when_exhausted: s.show_reset_when_exhausted,
             predictive_pace_warning_enabled: s.predictive_pace_warning_enabled,
             predictive_pace_warning_lead_hours: s.predictive_pace_warning_lead_hours,
@@ -848,6 +850,7 @@ impl From<RawSettings> for Settings {
             show_as_used: raw.show_as_used,
             enable_animations: raw.enable_animations,
             reset_time_relative: raw.reset_time_relative,
+            reset_time_show_both: raw.reset_time_show_both,
             show_reset_when_exhausted: raw.show_reset_when_exhausted,
             predictive_pace_warning_enabled: raw.predictive_pace_warning_enabled,
             predictive_pace_warning_lead_hours: clamp_predictive_pace_warning_lead_hours(
@@ -963,4 +966,36 @@ fn sanitize_switcher_shortcuts(stored: BTreeMap<String, String>) -> BTreeMap<Str
         tracing::warn!("Ignoring invalid switcher shortcuts in settings: {error}");
         BTreeMap::new()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_time_show_both_round_trips_through_raw_settings() {
+        let settings = Settings {
+            reset_time_relative: false,
+            reset_time_show_both: true,
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&settings).expect("serialize settings");
+        let loaded: Settings = serde_json::from_str(&json).expect("load settings");
+        assert!(!loaded.reset_time_relative);
+        assert!(loaded.reset_time_show_both);
+
+        let document = PreferencesDocument::from_settings(&settings).expect("export preferences");
+        let mut target = Settings::default();
+        document.apply_to(&mut target).expect("import preferences");
+        assert!(target.reset_time_show_both);
+        assert!(!target.reset_time_relative);
+    }
+
+    #[test]
+    fn reset_time_show_both_defaults_off_for_existing_settings_files() {
+        let loaded: Settings =
+            serde_json::from_str(r#"{"reset_time_relative": false}"#).expect("load settings");
+        assert!(!loaded.reset_time_relative);
+        assert!(!loaded.reset_time_show_both);
+    }
 }

@@ -3,6 +3,7 @@
 //! Fetches usage data by scraping the Ollama settings page
 //! Uses session cookies from browser or manual input
 
+mod activity;
 mod cookies;
 
 use cookies::*;
@@ -98,20 +99,43 @@ impl OllamaProvider {
 
         let balance_url =
             Url::parse(OLLAMA_BALANCE_URL).map_err(|e| ProviderError::Other(e.to_string()))?;
-        Self::fetch_usage_api_at(&client, &api_key, balance_url).await
+        Self::fetch_usage_api_at(&client, &api_key, balance_url, ctx.include_credits).await
     }
 
-    /// One bearer-authenticated GET to `/api/balance`. No cookies are sent and
-    /// no other endpoint is probed during refresh.
+    /// Balance plus optional model activity (upstream #5667). Activity is only
+    /// requested when the optional-details switch is on; every activity failure
+    /// is ignored so balance still works.
     async fn fetch_usage_api_at(
         client: &reqwest::Client,
         api_key: &str,
         balance_url: Url,
+        include_credits: bool,
     ) -> Result<ProviderFetchResult, ProviderError> {
         let api_key = clean_secret(Some(api_key)).ok_or(ProviderError::AuthRequired)?;
+        let (balance_result, activity_details) = tokio::join!(
+            Self::fetch_api_balance(client, &api_key, &balance_url),
+            async {
+                if include_credits {
+                    activity::fetch_activity(client, &api_key, &balance_url).await
+                } else {
+                    Vec::new()
+                }
+            }
+        );
+        let mut result = balance_result?;
+        result = result.with_display_details(activity_details);
+        Ok(result)
+    }
+
+    /// One bearer-authenticated GET to `/api/balance`. No cookies are sent.
+    async fn fetch_api_balance(
+        client: &reqwest::Client,
+        api_key: &str,
+        balance_url: &Url,
+    ) -> Result<ProviderFetchResult, ProviderError> {
         let response = client
-            .get(balance_url)
-            .bearer_auth(&api_key)
+            .get(balance_url.clone())
+            .bearer_auth(api_key)
             .header("Accept", "application/json")
             .header("User-Agent", "CodexBar/1.0")
             .send()
@@ -885,11 +909,150 @@ mod tests {
             &client,
             "  ollama-key  ",
             Url::parse(&format!("{}/api/balance", server.url())).unwrap(),
+            false,
         )
         .await;
 
         mock.assert_async().await;
         result
+    }
+
+    const API_24H_ACTIVITY_FIXTURE: &str = r#"{"totals":{"groups":[{"model":"fixture-model","request_count":2,"usage_usd":0.125,
+        "input_tokens":55137620,"cached_input_tokens":52061312,"output_tokens":397487}]}}"#;
+
+    async fn run_api_activity(
+        include_credits: bool,
+        status_24h: usize,
+        body_24h: &str,
+        status_30d: usize,
+        body_30d: &str,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let mut server = mockito::Server::new_async().await;
+        let balance = server
+            .mock("GET", "/api/balance")
+            .match_header("authorization", "Bearer ollama-key")
+            .expect(1)
+            .with_status(200)
+            .with_body(API_BALANCE_FIXTURE)
+            .create_async()
+            .await;
+        let recent = server
+            .mock("GET", "/api/usage")
+            .match_header("authorization", "Bearer ollama-key")
+            .match_query(mockito::Matcher::Exact(
+                "range=24h&group_by=model".to_string(),
+            ))
+            .expect(1)
+            .with_status(status_24h)
+            .with_body(body_24h)
+            .create_async()
+            .await;
+        let month = server
+            .mock("GET", "/api/usage")
+            .match_header("authorization", "Bearer ollama-key")
+            .match_query(mockito::Matcher::Exact(
+                "range=30d&group_by=model".to_string(),
+            ))
+            .expect(1)
+            .with_status(status_30d)
+            .with_body(body_30d)
+            .create_async()
+            .await;
+        let client = reqwest::Client::new();
+        let result = OllamaProvider::fetch_usage_api_at(
+            &client,
+            "  ollama-key  ",
+            Url::parse(&format!("{}/api/balance", server.url())).unwrap(),
+            include_credits,
+        )
+        .await;
+        balance.assert_async().await;
+        if include_credits {
+            recent.assert_async().await;
+            month.assert_async().await;
+        }
+        result
+    }
+
+    #[tokio::test]
+    async fn api_activity_disabled_requests_only_balance() {
+        let mut server = mockito::Server::new_async().await;
+        let balance = server
+            .mock("GET", "/api/balance")
+            .match_header("authorization", "Bearer ollama-key")
+            .expect(1)
+            .with_status(200)
+            .with_body(API_BALANCE_FIXTURE)
+            .create_async()
+            .await;
+        let usage = server
+            .mock("GET", "/api/usage")
+            .match_query(mockito::Matcher::Any)
+            .expect(0)
+            .with_status(200)
+            .with_body(API_24H_ACTIVITY_FIXTURE)
+            .create_async()
+            .await;
+        let client = reqwest::Client::new();
+        let result = OllamaProvider::fetch_usage_api_at(
+            &client,
+            "  ollama-key  ",
+            Url::parse(&format!("{}/api/balance", server.url())).unwrap(),
+            false,
+        )
+        .await
+        .expect("balance still works");
+        assert_eq!(result.usage.primary.used_percent, 12.5);
+        assert!(result.display_details().is_empty());
+        balance.assert_async().await;
+        usage.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn api_activity_enabled_adds_models_and_daily_chart() {
+        let buckets = (1..=31)
+            .map(|day| {
+                format!(
+                    r#"{{"from":"2026-10-{day:02}T00:00:00Z","request_count":{}}}"#,
+                    day % 7
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let body_30d = format!(
+            r#"{{"range":"30d","scope":"self","group_by":"model","totals":{{"groups":[{{"model":"fixture-model","request_count":90}}]}},"buckets":[{buckets}]}}"#
+        );
+        let result = run_api_activity(true, 200, API_24H_ACTIVITY_FIXTURE, 200, &body_30d)
+            .await
+            .expect("balance and activity");
+        assert_eq!(result.usage.primary.used_percent, 12.5);
+        assert_eq!(
+            result.cost.as_ref().and_then(|cost| cost.balance),
+            Some(18.25)
+        );
+        let details = result.display_details();
+        assert_eq!(details.len(), 3);
+        assert_eq!(details[0].section_title(), Some("Models (last 24 hours)"));
+        assert_eq!(details[0].value(), "2 requests · $0.13");
+        assert_eq!(
+            details[0].secondary_value(),
+            Some("55.1M in · 52.1M cached · 397.5K out")
+        );
+        assert_eq!(details[1].section_title(), Some("Models (last 30 days)"));
+        assert_eq!(details[2].section_title(), Some("Daily requests (UTC)"));
+        assert_eq!(
+            details[2].chart().map(|chart| chart.points().len()),
+            Some(31)
+        );
+    }
+
+    #[tokio::test]
+    async fn api_activity_failures_are_ignored() {
+        let result = run_api_activity(true, 500, "{}", 200, "not json")
+            .await
+            .expect("balance survives failed activity");
+        assert_eq!(result.usage.primary.used_percent, 12.5);
+        assert!(result.display_details().is_empty());
     }
 
     #[tokio::test]

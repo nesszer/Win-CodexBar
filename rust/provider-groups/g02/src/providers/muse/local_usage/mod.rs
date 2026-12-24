@@ -7,9 +7,10 @@
 
 mod cache;
 mod parse;
+mod pricing;
 
 use cache::{CachedFile, FileStamp, digest_bytes, file_stamp, load_cache, save_cache};
-use parse::{parse_line, read_bounded_line};
+use parse::{parse_line, read_bounded_line_hashed};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
@@ -23,9 +24,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::spend_contract::LocalHistoryCoverage;
+use crate::spend_contract::{CustomPricing, LocalCostEstimate, LocalHistoryCoverage};
 
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 const CACHE_FILE: &str = "muse-sessions-v1.json";
 const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_FILES: usize = 20_000;
@@ -35,7 +36,22 @@ const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RETAINED_EVENT_BYTES: usize = 16 * 1024 * 1024;
 const SCAN_BUDGET: Duration = Duration::from_secs(30);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(test)]
+thread_local! {
+    static PARSE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn reset_parse_calls() {
+    PARSE_CALLS.with(|calls| calls.set(0));
+}
+
+#[cfg(test)]
+fn parse_calls() -> usize {
+    PARSE_CALLS.with(std::cell::Cell::get)
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct DailyUsage {
     pub day: String,
     pub input_tokens: u64,
@@ -46,6 +62,8 @@ pub struct DailyUsage {
     pub total_tokens: u64,
     pub request_count: u32,
     pub models: Vec<(String, u64)>,
+    pub cost_usd: Option<f64>,
+    pub unpriced_count: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -56,6 +74,7 @@ pub struct Report {
     pub session_count: usize,
     pub top_model: Option<String>,
     pub coverage: LocalHistoryCoverage,
+    pub cost_estimate: LocalCostEstimate,
 }
 
 impl From<Report> for crate::spend_contract::LocalTokenHistorySummary {
@@ -64,9 +83,10 @@ impl From<Report> for crate::spend_contract::LocalTokenHistorySummary {
             total_tokens: report.total_tokens.unwrap_or(0),
             session_count: report.session_count,
             coverage: report.coverage,
-            cost_estimate: Default::default(),
+            cost_estimate: report.cost_estimate,
             ..Default::default()
         }
+        .with_lower_bound_if_partial()
     }
 }
 
@@ -91,6 +111,16 @@ struct Event {
     cache_write_tokens: u64,
     reasoning_tokens: u64,
     total_tokens: u64,
+}
+impl Event {
+    fn is_valid(&self) -> bool {
+        !self.id.is_empty()
+            && !self.model.is_empty()
+            && self.cache_read_tokens <= self.input_tokens
+            && self.cache_write_tokens <= self.input_tokens
+            && self.reasoning_tokens <= self.output_tokens
+            && self.input_tokens.checked_add(self.output_tokens) == Some(self.total_tokens)
+    }
 }
 
 struct ScanState<'a> {
@@ -301,18 +331,35 @@ fn discover(root: &Path, state: &mut ScanState) -> (Vec<PathBuf>, bool) {
     (files, complete)
 }
 
+struct ParsedFile {
+    events: Vec<Event>,
+    complete: bool,
+    digest: Option<String>,
+    since_day: Option<String>,
+    until_day: Option<String>,
+}
+
 fn parse_file(
     path: &Path,
     stamp: &FileStamp,
     state: &mut ScanState,
     since: &str,
     until: &str,
-) -> (Vec<Event>, bool, Option<String>) {
+) -> ParsedFile {
+    #[cfg(test)]
+    PARSE_CALLS.with(|calls| calls.set(calls.get() + 1));
+    let incomplete = |events: Vec<Event>, since_day, until_day| ParsedFile {
+        events,
+        complete: false,
+        digest: None,
+        since_day,
+        until_day,
+    };
     if stamp.length > MAX_FILE_BYTES || !state.charge_file(stamp.length) {
-        return (Vec::new(), false, None);
+        return incomplete(Vec::new(), None, None);
     }
     let Ok(file) = fs::File::open(path) else {
-        return (Vec::new(), false, None);
+        return incomplete(Vec::new(), None, None);
     };
     let mut reader = BufReader::new(file);
     let mut events = Vec::new();
@@ -320,25 +367,34 @@ fn parse_file(
     let mut complete = true;
     let mut saw_in_window_event = false;
     let mut saw_invalid_line = false;
+    let mut since_day = None;
+    let mut until_day = None;
     loop {
-        let line = match read_bounded_line(&mut reader, MAX_LINE_BYTES) {
+        let line = match read_bounded_line_hashed(&mut reader, MAX_LINE_BYTES, &mut hasher) {
             Ok(Some(line)) => line,
             Ok(None) => break,
-            Err(_) => return (events, false, None),
+            Err(_) => return incomplete(events, since_day, until_day),
         };
         if line.is_empty() {
             complete = false;
-            break;
+            if state.check() {
+                return incomplete(events, since_day, until_day);
+            }
+            continue;
         }
-        hasher.update(&line);
         match parse_line(&line) {
             Ok(Some(event)) => {
-                if event.day.as_str() < since || event.day.as_str() > until {
+                if event.day.as_str() < since {
+                    since_day = Some(since.to_string());
+                    continue;
+                }
+                if event.day.as_str() > until {
+                    until_day = Some(until.to_string());
                     continue;
                 }
                 saw_in_window_event = true;
                 if !state.charge_event(&event) {
-                    return (events, false, None);
+                    return incomplete(events, since_day, until_day);
                 }
                 events.push(event);
             }
@@ -346,15 +402,21 @@ fn parse_file(
             Err(()) => saw_invalid_line = true,
         }
         if state.check() {
-            return (events, false, None);
+            return incomplete(events, since_day, until_day);
         }
     }
     if saw_invalid_line && saw_in_window_event {
         complete = false;
     }
-    let stable = complete && file_stamp(path).as_ref() == Some(stamp);
+    let stable = file_stamp(path).as_ref() == Some(stamp);
     let digest = stable.then(|| format!("{:x}", hasher.finalize()));
-    (events, stable && digest.is_some(), digest)
+    ParsedFile {
+        events,
+        complete,
+        digest,
+        since_day,
+        until_day,
+    }
 }
 
 fn add_checked(target: &mut u64, value: u64) -> bool {
@@ -370,7 +432,8 @@ pub fn scan(days: u32, cancel: Option<&AtomicBool>) -> Report {
     let (since, until) = day_window(days);
     let root = sessions_root();
     let cache = cache_root();
-    scan_in(&root, &cache, &since, &until, cancel)
+    let custom_pricing = CustomPricing::load();
+    scan_in_with_pricing(&root, &cache, &since, &until, cancel, &custom_pricing)
 }
 
 pub fn scan_in(
@@ -380,6 +443,24 @@ pub fn scan_in(
     until: &str,
     cancel: Option<&AtomicBool>,
 ) -> Report {
+    scan_in_with_pricing(
+        root,
+        cache_root,
+        since,
+        until,
+        cancel,
+        &CustomPricing::default(),
+    )
+}
+
+fn scan_in_with_pricing(
+    root: &Path,
+    cache_root: &Path,
+    since: &str,
+    until: &str,
+    cancel: Option<&AtomicBool>,
+    custom_pricing: &CustomPricing,
+) -> Report {
     if !root.is_dir() {
         return Report {
             daily: Vec::new(),
@@ -388,6 +469,7 @@ pub fn scan_in(
             session_count: 0,
             top_model: None,
             coverage: LocalHistoryCoverage::Unavailable,
+            cost_estimate: LocalCostEstimate::default(),
         };
     }
     let mut state = ScanState {
@@ -397,41 +479,80 @@ pub fn scan_in(
         retained_event_bytes: 0,
         cancelled: cancel,
     };
-    let mut cache_data = load_cache(cache_root, root, since, until);
+    let mut cache_data = load_cache(cache_root, root);
+    // A different line limit can change which records the parser sees, even at the same stamp.
+    if cache_data.line_byte_limit != Some(MAX_LINE_BYTES) {
+        cache_data.files.clear();
+    }
+    cache_data.line_byte_limit = Some(MAX_LINE_BYTES);
     let (paths, discovery_complete) = discover(root, &mut state);
     let paths_discovered = paths.len();
+    let discovered: HashSet<String> = paths
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
     let mut seen = HashMap::<String, Event>::new();
     let mut days = BTreeMap::<String, DailyUsage>::new();
+    let mut report_estimate = LocalCostEstimate::default();
     let mut complete = discovery_complete;
-    let mut scanned = HashSet::new();
     let mut sessions_with_usage = 0_usize;
     for path in paths {
         let key = path.to_string_lossy().into_owned();
-        scanned.insert(key.clone());
         let Some(stamp) = file_stamp(&path) else {
             complete = false;
+            cache_data.files.insert(
+                key,
+                CachedFile {
+                    stamp: None,
+                    events: Vec::new(),
+                    complete: false,
+                    digest: String::new(),
+                    since_day: None,
+                    until_day: None,
+                },
+            );
             continue;
         };
         let cached = cache_data
             .files
             .get(&key)
-            .filter(|entry| entry.stamp == stamp && entry.complete)
+            .filter(|entry| entry.stamp.as_ref() == Some(&stamp) && entry.covers(since, until))
+            .filter(|entry| entry.events.iter().all(Event::is_valid))
+            .filter(|entry| {
+                digest_bytes(&path, &stamp, &mut state).as_deref() == Some(entry.digest.as_str())
+            })
             .cloned();
-        let cached = cached.filter(|entry| {
-            digest_bytes(&path, &stamp, &mut state).as_deref() == Some(entry.digest.as_str())
-        });
-        let (events, file_complete, digest) = cached
-            .map(|entry| (entry.events, true, Some(entry.digest)))
-            .unwrap_or_else(|| parse_file(&path, &stamp, &mut state, since, until));
-        cache_data.files.insert(
-            key,
-            CachedFile {
-                stamp,
-                events: events.clone(),
+        let (events, file_complete) = if let Some(entry) = cached {
+            (entry.events, entry.complete)
+        } else {
+            let ParsedFile {
+                events,
                 complete: file_complete,
-                digest: digest.unwrap_or_default(),
-            },
-        );
+                digest,
+                since_day,
+                until_day,
+            } = parse_file(&path, &stamp, &mut state, since, until);
+            let entry = match digest {
+                Some(digest) => CachedFile {
+                    stamp: Some(stamp.clone()),
+                    events: events.clone(),
+                    complete: file_complete,
+                    digest,
+                    since_day,
+                    until_day,
+                },
+                None => CachedFile {
+                    stamp: None,
+                    events: Vec::new(),
+                    complete: false,
+                    digest: String::new(),
+                    since_day: None,
+                    until_day: None,
+                },
+            };
+            cache_data.files.insert(key, entry);
+            (events, file_complete)
+        };
         complete &= file_complete;
         let mut file_had_usage = false;
         for event in events
@@ -456,6 +577,8 @@ pub fn scan_in(
                 total_tokens: 0,
                 request_count: 0,
                 models: Vec::new(),
+                cost_usd: None,
+                unpriced_count: 0,
             });
             let model_idx = day
                 .models
@@ -488,6 +611,21 @@ pub fn scan_in(
                     })
                     .unwrap_or(false);
             complete &= valid;
+            let cost = pricing::estimate(&event, custom_pricing);
+            report_estimate.record_list_price(Some(&event.model), cost);
+            let mut priced = false;
+            if let Some(cost) = cost {
+                let subtotal = day.cost_usd.unwrap_or(0.0) + cost;
+                if subtotal.is_finite() {
+                    day.cost_usd = Some(subtotal);
+                    priced = true;
+                } else {
+                    complete = false;
+                }
+            }
+            if !priced {
+                day.unpriced_count = day.unpriced_count.saturating_add(1);
+            }
         }
         if file_had_usage {
             sessions_with_usage = sessions_with_usage.saturating_add(1);
@@ -497,10 +635,13 @@ pub fn scan_in(
             break;
         }
     }
-    if complete {
-        cache_data.files.retain(|path, _| scanned.contains(path));
+    // A finished directory walk tells us which files disappeared even when coverage
+    // stays partial or the scan later stops on its budget; unvisited paths are still
+    // in `discovered`, so they are kept.
+    if discovery_complete {
+        cache_data.files.retain(|path, _| discovered.contains(path));
     }
-    save_cache(cache_root, root, since, until, cache_data);
+    save_cache(cache_root, root, cache_data);
 
     let mut daily: Vec<_> = days.into_values().collect();
     daily.sort_by(|a, b| a.day.cmp(&b.day));
@@ -546,6 +687,7 @@ pub fn scan_in(
         session_count: sessions_with_usage,
         top_model,
         coverage,
+        cost_estimate: report_estimate,
     }
 }
 
@@ -564,6 +706,8 @@ mod slot_tests {
             total_tokens,
             request_count: 1,
             models: Vec::new(),
+            cost_usd: None,
+            unpriced_count: 0,
         }
     }
 
@@ -611,3 +755,6 @@ mod slot_tests {
         );
     }
 }
+
+#[cfg(test)]
+include!("tests.rs");

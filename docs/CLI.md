@@ -33,6 +33,8 @@ codexbar config dump
 
 To use a different settings file, set `CODEXBAR_CONFIG`. See [Separate config file](#separate-config-file-codexbar_config).
 
+When the network proxy setting is off, the CLI honors `http_proxy`, `https_proxy`, `all_proxy` and `no_proxy` (lowercase first, then uppercase), else the Windows system proxy.
+
 ## Check usage
 
 ```powershell
@@ -339,9 +341,12 @@ The metrics leave out unknown, informational, non-finite and dynamic additional-
 codexbar dashboard --pretty
 codexbar dashboard --output C:\temp\codexbar-snapshot.json
 codexbar dashboard --no-cost --pretty
+codexbar dashboard --all-accounts --no-cost
 ```
 
 `dashboard` prints one dashboard-v1 snapshot. `--output` writes it atomically to a file whose folder must already exist. `--timeout` defaults to 30 seconds, and 0 turns it off. `--identity` defaults to `redacted`. `full` shows real account emails, so use it only where the output stays private.
+
+`--all-accounts` fetches live rows for every visible account, the same live expansion `serve --all-accounts` uses. It hides identity and uses numbered labels (`Account 1`, `Account 2`) by default; an explicit `--identity full` or `--identity redacted` wins. Match rows by `id`, even after a rename or reorder. This runs live collection, including with `--no-cost`.
 
 `--no-cost` skips the local cost scan for quota-only consumers. Usage windows and accounts keep their normal behavior, and the local cost fields are absent. Spend that the provider's usage fetch reports still appears when it is a USD "Last 30 days (UTC)" total. Without the flag, the cost scan and `--timeout` behave as before.
 

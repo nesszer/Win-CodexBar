@@ -5,6 +5,7 @@
 //! (`<source>:<slot>`), never email or credential-derived values, and
 //! personal information collapses to `Account N` ordinals when hidden.
 
+use chrono::{Datelike, TimeZone, Utc};
 use serde::Serialize;
 
 use super::{
@@ -213,7 +214,7 @@ fn error_text_for(row: &ClaudeSwapAccountRow, source: ClaudeSwapAccountSource) -
             "{tool} could not read the active account's Keychain entry."
         )),
         ClaudeSwapUsageStatus::NoCredentials => {
-            Some("No stored credentials for this account slot.".to_string())
+            Some(format!("No stored credentials. Sign in again with {tool}."))
         }
         ClaudeSwapUsageStatus::ForeignCredential => Some(format!(
             "{tool} reports the live credential belongs to a different account. Re-authenticate this account in {tool} to restore its saved login."
@@ -353,6 +354,158 @@ pub fn project_accounts(
             }
         })
         .collect()
+}
+
+const FIVE_HOUR_MINUTES: i64 = 300;
+const SEVEN_DAY_MINUTES: i64 = 10080;
+
+/// Retire usage that no longer describes the account's current window, in
+/// place. Run it right after [`project_accounts`]; the raw list is untouched.
+///
+/// `ok` keeps its live values. `unavailable` keeps only windows that still
+/// reset in the future while one of them is exhausted; otherwise its last good
+/// numbers move to `historical_usage`. Other statuses drop their live values.
+/// Historical windows then expire at their reset, or by age when the source
+/// gave no reset.
+pub fn expire_stale_usage(accounts: &mut [ClaudeSwapAccount], now: chrono::DateTime<chrono::Utc>) {
+    for account in accounts.iter_mut() {
+        if account.status == ClaudeSwapUsageStatus::Unavailable.as_label() {
+            retire_unavailable(account, now);
+        } else if account.status != ClaudeSwapUsageStatus::Ok.as_label() {
+            clear_live(account);
+        }
+        expire_historical(account, now);
+    }
+}
+
+fn retire_unavailable(account: &mut ClaudeSwapAccount, now: chrono::DateTime<chrono::Utc>) {
+    if is_exhausted(account, now) {
+        account.five_hour = account
+            .five_hour
+            .take()
+            .filter(|window| is_future_reset(window.resets_at, now));
+        account.seven_day = account
+            .seven_day
+            .take()
+            .filter(|window| is_future_reset(window.resets_at, now));
+        account
+            .scoped
+            .retain(|window| is_future_reset(window.resets_at, now));
+        account.spend = match account.usage_fetched_at {
+            Some(_) => account
+                .spend
+                .take()
+                .filter(|spend| is_future_reset(spend.resets_at, now)),
+            None => None,
+        };
+        account.historical_usage = None;
+    } else if account.historical_usage.is_some() {
+        clear_live(account);
+    } else if let Some(fetched_at) = account.usage_fetched_at {
+        account.historical_usage = Some(ClaudeSwapHistoricalUsageDto {
+            five_hour: account.five_hour.take(),
+            seven_day: account.seven_day.take(),
+            scoped: std::mem::take(&mut account.scoped),
+            spend: account.spend.take(),
+            fetched_at,
+            provenance: HISTORICAL_USAGE_PROVENANCE,
+        });
+        clear_live(account);
+    } else {
+        clear_live(account);
+    }
+}
+
+fn is_exhausted(account: &ClaudeSwapAccount, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let exhausted = |used_percent: f64, resets_at: Option<chrono::DateTime<chrono::Utc>>| {
+        used_percent >= 100.0 && is_future_reset(resets_at, now)
+    };
+    account
+        .five_hour
+        .as_ref()
+        .is_some_and(|window| exhausted(window.used_percent, window.resets_at))
+        || account
+            .seven_day
+            .as_ref()
+            .is_some_and(|window| exhausted(window.used_percent, window.resets_at))
+        || account
+            .scoped
+            .iter()
+            .any(|window| exhausted(window.used_percent, window.resets_at))
+}
+
+fn clear_live(account: &mut ClaudeSwapAccount) {
+    account.five_hour = None;
+    account.seven_day = None;
+    account.scoped.clear();
+    account.spend = None;
+}
+
+fn expire_historical(account: &mut ClaudeSwapAccount, now: chrono::DateTime<chrono::Utc>) {
+    let Some(historical) = account.historical_usage.as_mut() else {
+        return;
+    };
+    let fetched_at = historical.fetched_at;
+    historical.five_hour = historical
+        .five_hour
+        .take()
+        .filter(|window| window_is_live(window.resets_at, fetched_at, now, FIVE_HOUR_MINUTES));
+    historical.seven_day = historical
+        .seven_day
+        .take()
+        .filter(|window| window_is_live(window.resets_at, fetched_at, now, SEVEN_DAY_MINUTES));
+    historical
+        .scoped
+        .retain(|window| window_is_live(window.resets_at, fetched_at, now, SEVEN_DAY_MINUTES));
+    historical.spend = historical
+        .spend
+        .take()
+        .filter(|spend| spend_is_live(spend.resets_at, fetched_at, now));
+}
+
+fn is_future_reset(
+    resets_at: Option<chrono::DateTime<chrono::Utc>>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    resets_at.is_some_and(|resets_at| resets_at > now)
+}
+
+/// A window with a reset is live until it; one without lives for its length
+/// from when it was fetched.
+fn window_is_live(
+    resets_at: Option<chrono::DateTime<chrono::Utc>>,
+    fetched_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+    minutes: i64,
+) -> bool {
+    match resets_at {
+        Some(resets_at) => resets_at > now,
+        None => now - fetched_at < chrono::Duration::minutes(minutes),
+    }
+}
+
+/// A spend window with a reset is live until it; one without lives until the
+/// start of the UTC month after it was fetched.
+fn spend_is_live(
+    resets_at: Option<chrono::DateTime<chrono::Utc>>,
+    fetched_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    match resets_at {
+        Some(resets_at) => resets_at > now,
+        None => now < next_month_start(fetched_at),
+    }
+}
+
+fn next_month_start(at: chrono::DateTime<chrono::Utc>) -> chrono::DateTime<chrono::Utc> {
+    let (year, month) = if at.month() == 12 {
+        (at.year() + 1, 1)
+    } else {
+        (at.year(), at.month() + 1)
+    };
+    Utc.with_ymd_and_hms(year, month, 1, 0, 0, 0)
+        .single()
+        .unwrap_or(at)
 }
 
 #[cfg(test)]
@@ -643,6 +796,343 @@ mod tests {
         assert_eq!(
             accounts[4].error.as_deref(),
             Some("Re-login required. Re-authenticate this account in claude-swap.")
+        );
+    }
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::super::parse_account_list;
+    use super::*;
+    use serde_json::json;
+
+    fn now() -> chrono::DateTime<Utc> {
+        at(10, 20, 12, 0)
+    }
+
+    fn at(month: u32, day: u32, hour: u32, minute: u32) -> chrono::DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, month, day, hour, minute, 0)
+            .unwrap()
+    }
+
+    fn account(status: &str) -> ClaudeSwapAccount {
+        ClaudeSwapAccount {
+            id: "claude-swap:1".to_string(),
+            source: ClaudeSwapAccountSource::ClaudeSwap,
+            slot: 1,
+            label: "Account 1".to_string(),
+            email: None,
+            organization: None,
+            alias: None,
+            is_active: false,
+            action: None,
+            is_disabled: false,
+            status: status.to_string(),
+            error: None,
+            five_hour: None,
+            seven_day: None,
+            scoped: Vec::new(),
+            spend: None,
+            usage_fetched_at: None,
+            historical_usage: None,
+            session_equivalent_forecast: None,
+        }
+    }
+
+    fn window(
+        used_percent: f64,
+        resets_at: Option<chrono::DateTime<Utc>>,
+    ) -> ClaudeSwapUsageWindowDto {
+        ClaudeSwapUsageWindowDto {
+            used_percent,
+            resets_at,
+        }
+    }
+
+    fn spend(resets_at: Option<chrono::DateTime<Utc>>) -> ClaudeSwapSpendWindowDto {
+        ClaudeSwapSpendWindowDto {
+            used: 5.0,
+            limit: 20.0,
+            used_percent: 25.0,
+            currency_code: Some("USD".to_string()),
+            resets_at,
+        }
+    }
+
+    fn history(
+        fetched_at: chrono::DateTime<Utc>,
+        five_hour: Option<ClaudeSwapUsageWindowDto>,
+        seven_day: Option<ClaudeSwapUsageWindowDto>,
+    ) -> ClaudeSwapHistoricalUsageDto {
+        ClaudeSwapHistoricalUsageDto {
+            five_hour,
+            seven_day,
+            scoped: Vec::new(),
+            spend: None,
+            fetched_at,
+            provenance: HISTORICAL_USAGE_PROVENANCE,
+        }
+    }
+
+    #[test]
+    fn ok_status_keeps_live_values_and_adds_no_history() {
+        let mut a = account("ok");
+        a.usage_fetched_at = Some(at(10, 20, 11, 58));
+        a.five_hour = Some(window(40.0, Some(at(10, 20, 14, 0))));
+        let mut accounts = vec![a];
+        expire_stale_usage(&mut accounts, now());
+        assert_eq!(
+            accounts[0].five_hour.as_ref().map(|w| w.used_percent),
+            Some(40.0)
+        );
+        assert!(accounts[0].historical_usage.is_none());
+    }
+
+    #[test]
+    fn exhausted_unavailable_keeps_only_windows_that_still_reset() {
+        let mut a = account("unavailable");
+        a.usage_fetched_at = Some(at(10, 20, 11, 58));
+        a.five_hour = Some(window(100.0, Some(at(10, 20, 14, 0))));
+        a.seven_day = Some(window(20.0, None));
+        a.scoped = vec![
+            ClaudeSwapScopedWindowDto {
+                name: "Opus".to_string(),
+                used_percent: 30.0,
+                resets_at: Some(at(10, 20, 10, 0)),
+            },
+            ClaudeSwapScopedWindowDto {
+                name: "Sonnet".to_string(),
+                used_percent: 10.0,
+                resets_at: Some(at(10, 21, 0, 0)),
+            },
+        ];
+        a.spend = Some(spend(Some(at(11, 1, 0, 0))));
+        a.historical_usage = Some(history(at(10, 20, 9, 0), None, None));
+        let mut accounts = vec![a];
+        expire_stale_usage(&mut accounts, now());
+        let a = &accounts[0];
+        assert_eq!(a.five_hour.as_ref().map(|w| w.used_percent), Some(100.0));
+        assert!(a.seven_day.is_none());
+        let names: Vec<&str> = a.scoped.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, vec!["Sonnet"]);
+        assert!(a.spend.is_some());
+        assert!(a.historical_usage.is_none());
+    }
+
+    #[test]
+    fn exhausted_unavailable_without_fetch_time_drops_spend() {
+        let mut a = account("unavailable");
+        a.five_hour = Some(window(100.0, Some(at(10, 20, 14, 0))));
+        a.spend = Some(spend(Some(at(11, 1, 0, 0))));
+        let mut accounts = vec![a];
+        expire_stale_usage(&mut accounts, now());
+        assert!(accounts[0].five_hour.is_some());
+        assert!(accounts[0].spend.is_none());
+    }
+
+    #[test]
+    fn unavailable_without_exhaustion_moves_last_good_values_to_history() {
+        let mut a = account("unavailable");
+        a.usage_fetched_at = Some(at(10, 20, 11, 50));
+        a.five_hour = Some(window(55.0, Some(at(10, 20, 14, 0))));
+        a.spend = Some(spend(None));
+        let mut accounts = vec![a];
+        expire_stale_usage(&mut accounts, now());
+        let a = &accounts[0];
+        assert!(a.five_hour.is_none());
+        assert!(a.spend.is_none());
+        let historical = a.historical_usage.as_ref().expect("last good values kept");
+        assert_eq!(historical.fetched_at, at(10, 20, 11, 50));
+        assert_eq!(historical.provenance, HISTORICAL_USAGE_PROVENANCE);
+        assert_eq!(
+            historical.five_hour.as_ref().map(|w| w.used_percent),
+            Some(55.0)
+        );
+        assert!(historical.spend.is_some());
+    }
+
+    #[test]
+    fn unavailable_without_fetch_time_or_history_clears_live_values() {
+        let mut a = account("unavailable");
+        a.five_hour = Some(window(55.0, Some(at(10, 20, 14, 0))));
+        let mut accounts = vec![a];
+        expire_stale_usage(&mut accounts, now());
+        assert!(accounts[0].five_hour.is_none());
+        assert!(accounts[0].historical_usage.is_none());
+    }
+
+    #[test]
+    fn unavailable_with_history_clears_live_values_and_keeps_history() {
+        let mut a = account("unavailable");
+        a.usage_fetched_at = Some(at(10, 20, 11, 58));
+        a.five_hour = Some(window(55.0, Some(at(10, 20, 14, 0))));
+        a.historical_usage = Some(history(
+            at(10, 20, 10, 0),
+            Some(window(30.0, Some(at(10, 20, 13, 0)))),
+            None,
+        ));
+        let mut accounts = vec![a];
+        expire_stale_usage(&mut accounts, now());
+        assert!(accounts[0].five_hour.is_none());
+        assert_eq!(
+            accounts[0]
+                .historical_usage
+                .as_ref()
+                .and_then(|h| h.five_hour.as_ref())
+                .map(|w| w.used_percent),
+            Some(30.0)
+        );
+    }
+
+    #[test]
+    fn other_statuses_clear_live_values_but_keep_history() {
+        let mut a = account("relogin_required");
+        a.usage_fetched_at = Some(at(10, 20, 11, 58));
+        a.five_hour = Some(window(10.0, Some(at(10, 20, 14, 0))));
+        a.seven_day = Some(window(10.0, None));
+        a.spend = Some(spend(None));
+        a.historical_usage = Some(history(
+            at(10, 20, 10, 0),
+            Some(window(30.0, Some(at(10, 20, 13, 0)))),
+            None,
+        ));
+        let mut accounts = vec![a];
+        expire_stale_usage(&mut accounts, now());
+        let a = &accounts[0];
+        assert!(a.five_hour.is_none());
+        assert!(a.seven_day.is_none());
+        assert!(a.scoped.is_empty());
+        assert!(a.spend.is_none());
+        assert!(a.historical_usage.as_ref().unwrap().five_hour.is_some());
+    }
+
+    #[test]
+    fn historical_windows_without_reset_expire_by_age() {
+        // Age is from fetched_at: five-hour lasts 300 minutes, seven-day 10080.
+        let fetched = [299, 300, 10079, 10080];
+        let mut accounts: Vec<ClaudeSwapAccount> = fetched
+            .iter()
+            .map(|minutes_ago| {
+                let mut a = account("token_expired");
+                a.historical_usage = Some(history(
+                    now() - chrono::Duration::minutes(*minutes_ago),
+                    Some(window(30.0, None)),
+                    Some(window(30.0, None)),
+                ));
+                a
+            })
+            .collect();
+        expire_stale_usage(&mut accounts, now());
+        let live: Vec<(bool, bool)> = accounts
+            .iter()
+            .map(|a| {
+                let h = a.historical_usage.as_ref().unwrap();
+                (h.five_hour.is_some(), h.seven_day.is_some())
+            })
+            .collect();
+        assert_eq!(
+            live,
+            vec![(true, true), (false, true), (false, true), (false, false)]
+        );
+    }
+
+    #[test]
+    fn historical_window_with_a_past_reset_expires_even_when_fetched_recently() {
+        let mut a = account("token_expired");
+        a.historical_usage = Some(history(
+            now() - chrono::Duration::minutes(5),
+            Some(window(30.0, Some(now() - chrono::Duration::minutes(1)))),
+            None,
+        ));
+        let mut accounts = vec![a];
+        expire_stale_usage(&mut accounts, now());
+        assert!(
+            accounts[0]
+                .historical_usage
+                .as_ref()
+                .unwrap()
+                .five_hour
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn undated_historical_spend_expires_at_the_utc_month_end() {
+        let fetched = at(10, 31, 23, 0);
+        let history_with_spend = |resets_at| ClaudeSwapHistoricalUsageDto {
+            five_hour: None,
+            seven_day: None,
+            scoped: Vec::new(),
+            spend: Some(spend(resets_at)),
+            fetched_at: fetched,
+            provenance: HISTORICAL_USAGE_PROVENANCE,
+        };
+        let build = || {
+            let mut undated = account("token_expired");
+            undated.historical_usage = Some(history_with_spend(None));
+            let mut dated = account("token_expired");
+            dated.historical_usage = Some(history_with_spend(Some(at(11, 5, 0, 0))));
+            vec![undated, dated]
+        };
+
+        let mut before_month_end = build();
+        expire_stale_usage(&mut before_month_end, at(10, 31, 23, 30));
+        assert!(
+            before_month_end[0]
+                .historical_usage
+                .as_ref()
+                .unwrap()
+                .spend
+                .is_some()
+        );
+
+        let mut after_month_end = build();
+        expire_stale_usage(&mut after_month_end, at(11, 1, 0, 30));
+        assert!(
+            after_month_end[0]
+                .historical_usage
+                .as_ref()
+                .unwrap()
+                .spend
+                .is_none()
+        );
+        assert!(
+            after_month_end[1]
+                .historical_usage
+                .as_ref()
+                .unwrap()
+                .spend
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn no_credentials_error_names_the_tool_and_the_next_step() {
+        let raw = json!({
+            "schemaVersion": 1,
+            "activeAccountNumber": 2,
+            "accounts": [
+                {
+                    "number": 1,
+                    "email": "a@example.com",
+                    "active": false,
+                    "usageStatus": "no_credentials"
+                },
+                {
+                    "number": 2,
+                    "email": "b@example.com",
+                    "active": true,
+                    "usageStatus": "ok",
+                    "usage": { "fiveHour": { "pct": 10.0 } }
+                }
+            ]
+        });
+        let list = parse_account_list(&raw.to_string()).unwrap();
+        let accounts = project_accounts(&list, ClaudeSwapAccountSource::ClaudeSwap, false);
+        let slot1 = accounts.iter().find(|a| a.slot == 1).unwrap();
+        assert_eq!(
+            slot1.error.as_deref(),
+            Some("No stored credentials. Sign in again with claude-swap.")
         );
     }
 }

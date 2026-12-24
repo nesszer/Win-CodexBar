@@ -18,11 +18,13 @@ use regex_lite::Regex;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use crate::browser::cookies::{Cookie, CookieExtractor, CookieRequestScope};
+use crate::browser::session_scan::{BrowserCookieStore, SystemCookieStore};
 use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
     UsageSnapshot,
 };
-use crate::providers::{browser_cookie_header, strip_cookie_prefix};
+use crate::providers::{cookie_is_unexpired, first_browser_session, strip_cookie_prefix};
 use fields::{
     PLAN_NAME_KEYS, REMAINING_QUOTA_KEYS, RESET_DATE_KEYS, TOTAL_QUOTA_KEYS, USED_QUOTA_KEYS,
     date_field, expand_json_strings, find_first_bool, find_first_date, find_first_f64,
@@ -45,17 +47,16 @@ const LANGUAGE: &str = "en-US";
 const USER_INFO_PATH: &str = "/tool/user/info.json";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 
-const COOKIE_DOMAINS: &[&str] = &[
-    "qwencloud.com",
-    "home.qwencloud.com",
-    "account.qwencloud.com",
-    "signin.qwencloud.com",
-    "www.qwencloud.com",
-    "cs-data.qwencloud.com",
-    "alibabacloud.com",
-    "account.alibabacloud.com",
-    "aliyun.com",
-    "console.aliyun.com",
+/// Cookie family the Qwen Cloud session lives under. `CookieRequestScope`
+/// narrows it to each request host.
+const COOKIE_DOMAIN: &str = "qwencloud.com";
+const HOME_HOST: &str = "home.qwencloud.com";
+const DATA_HOST: &str = "cs-data.qwencloud.com";
+/// Login ticket cookies that mark a signed-in Qwen Cloud session.
+const LOGIN_TICKET_NAMES: &[&str] = &[
+    "login_aliyunid_ticket",
+    "login_qwencloud_ticket",
+    "qwen_sso_ticket",
 ];
 
 const FIVE_HOUR_MINUTES: u32 = 5 * 60;
@@ -108,10 +109,9 @@ impl QwenCloudProvider {
         &self,
         ctx: &FetchContext,
     ) -> Result<ProviderFetchResult, ProviderError> {
-        let cookie_header = Self::resolve_cookie_header(ctx)?;
+        let (home_cookie, data_cookie) = Self::resolve_cookie_headers(ctx)?;
         let client = crate::core::credentialed_http_client_builder()
             .timeout(std::time::Duration::from_secs(ctx.web_timeout.max(1)))
-            .redirect(reqwest::redirect::Policy::limited(5))
             .build()
             .map_err(|e| ProviderError::Other(e.to_string()))?;
 
@@ -120,7 +120,7 @@ impl QwenCloudProvider {
         let team_error = match team::fetch(
             &client,
             team::BASE_URL,
-            &cookie_header,
+            &home_cookie,
             team_timeout,
             Utc::now().timestamp_millis(),
         )
@@ -132,7 +132,7 @@ impl QwenCloudProvider {
         };
 
         let individual = self
-            .fetch_individual(&client, &cookie_header, ctx)
+            .fetch_individual(&client, &home_cookie, &data_cookie, ctx)
             .await
             .map(|usage| ProviderFetchResult::new(usage, "web"));
         team::choose_result(team_error, individual)
@@ -141,22 +141,16 @@ impl QwenCloudProvider {
     async fn fetch_individual(
         &self,
         client: &reqwest::Client,
-        cookie_header: &str,
+        home_cookie: &str,
+        data_cookie: &str,
         ctx: &FetchContext,
     ) -> Result<UsageSnapshot, ProviderError> {
-        let sec_token = Self::resolve_sec_token(client, cookie_header, ctx)
+        let sec_token = Self::resolve_sec_token(client, home_cookie, data_cookie, ctx)
             .await
             .ok_or(ProviderError::AuthRequired)?;
 
-        let usage_body = Self::post_api(
-            client,
-            USAGE_API,
-            Map::new(),
-            &sec_token,
-            cookie_header,
-            ctx,
-        )
-        .await?;
+        let usage_body =
+            Self::post_api(client, USAGE_API, Map::new(), &sec_token, data_cookie, ctx).await?;
 
         let subscription_body = Self::post_api_optional(
             client,
@@ -170,7 +164,7 @@ impl QwenCloudProvider {
                 data
             },
             &sec_token,
-            cookie_header,
+            data_cookie,
             ctx,
         )
         .await;
@@ -180,7 +174,7 @@ impl QwenCloudProvider {
             QUOTA_CONFIG_API,
             Map::new(),
             &sec_token,
-            cookie_header,
+            data_cookie,
             ctx,
         )
         .await;
@@ -193,28 +187,30 @@ impl QwenCloudProvider {
         self.snapshot_to_usage(snapshot)
     }
 
-    fn resolve_cookie_header(ctx: &FetchContext) -> Result<String, ProviderError> {
-        if let Some(raw) = ctx
+    /// Home and data cookie headers. Manual and env headers serve both hosts;
+    /// otherwise the browser profile supplies one header per host.
+    fn resolve_cookie_headers(ctx: &FetchContext) -> Result<SessionHeaders, ProviderError> {
+        if let Some(header) = ctx
             .manual_cookie_header
             .as_deref()
             .and_then(normalize_cookie_header)
         {
-            return Ok(raw);
+            return Ok((header.clone(), header));
         }
         for env_name in ["QWEN_CLOUD_COOKIE", "QWEN_CLOUD_COOKIE_HEADER"] {
             if let Ok(raw) = std::env::var(env_name)
                 && let Some(header) = normalize_cookie_header(&raw)
             {
-                return Ok(header);
+                return Ok((header.clone(), header));
             }
         }
-        browser_cookie_header(COOKIE_DOMAINS)
-            .and_then(|header| normalize_cookie_header(&header).ok_or(ProviderError::NoCookies))
+        browser_cookie_headers(SystemCookieStore)
     }
 
     async fn resolve_sec_token(
         client: &reqwest::Client,
-        cookie_header: &str,
+        home_cookie: &str,
+        data_cookie: &str,
         ctx: &FetchContext,
     ) -> Option<String> {
         let timeout = std::time::Duration::from_secs(ctx.web_timeout.clamp(1, 20));
@@ -223,7 +219,7 @@ impl QwenCloudProvider {
         if let Ok(response) = client
             .get(DASHBOARD_URL)
             .timeout(timeout)
-            .header("Cookie", cookie_header)
+            .header("Cookie", home_cookie)
             .header(
                 "Accept",
                 "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -243,7 +239,7 @@ impl QwenCloudProvider {
         }
 
         // 2. Cookie fallback.
-        if let Some(token) = cookie_value("sec_token", cookie_header) {
+        if let Some(token) = sec_token_cookie(home_cookie, data_cookie) {
             return Some(token);
         }
 
@@ -252,7 +248,7 @@ impl QwenCloudProvider {
         if let Ok(response) = client
             .get(&user_info_url)
             .timeout(timeout)
-            .header("Cookie", cookie_header)
+            .header("Cookie", home_cookie)
             .header("Accept", "application/json, text/plain, */*")
             .header("User-Agent", USER_AGENT)
             .send()
@@ -315,9 +311,7 @@ impl QwenCloudProvider {
         let status = response.status();
         let body = response.bytes().await?;
         if !status.is_success() {
-            if status == reqwest::StatusCode::UNAUTHORIZED
-                || status == reqwest::StatusCode::FORBIDDEN
-            {
+            if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308 | 401 | 403) {
                 return Err(ProviderError::AuthRequired);
             }
             return Err(ProviderError::Other(format!(
@@ -469,6 +463,10 @@ impl Provider for QwenCloudProvider {
         }
     }
 
+    fn owns_browser_cookie_resolution(&self) -> bool {
+        true
+    }
+
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::Web]
     }
@@ -480,6 +478,61 @@ impl Provider for QwenCloudProvider {
             error.state_kind()
         }
     }
+}
+
+/// Home and data cookie headers, in that order.
+type SessionHeaders = (String, String);
+
+/// Home and data headers for one browser profile, or `None` when the profile
+/// has no signed-in Qwen Cloud session. Each header keeps only the non-empty,
+/// unexpired cookies its host receives; both must be non-empty and one must
+/// carry a login ticket.
+fn session_headers(cookies: &[Cookie], now: i64) -> Option<SessionHeaders> {
+    let scoped_for = |host: &'static str| -> Vec<Cookie> {
+        let scope = CookieRequestScope {
+            scan_domain: COOKIE_DOMAIN,
+            host,
+        };
+        cookies
+            .iter()
+            .filter(|cookie| {
+                !cookie.value.is_empty()
+                    && cookie_is_unexpired(cookie.expires, now)
+                    && scope.applies_to(&cookie.domain)
+            })
+            .cloned()
+            .collect()
+    };
+    let home = scoped_for(HOME_HOST);
+    let data = scoped_for(DATA_HOST);
+    let has_ticket = |scoped: &[Cookie]| {
+        scoped
+            .iter()
+            .any(|cookie| LOGIN_TICKET_NAMES.contains(&cookie.name.as_str()))
+    };
+    if home.is_empty() || data.is_empty() || !(has_ticket(&home) || has_ticket(&data)) {
+        return None;
+    }
+    Some((
+        CookieExtractor::build_cookie_header(&home),
+        CookieExtractor::build_cookie_header(&data),
+    ))
+}
+
+/// Home and data headers read through `store` one browser profile at a time;
+/// the first profile with a signed-in session wins.
+fn browser_cookie_headers<S: BrowserCookieStore>(
+    store: S,
+) -> Result<SessionHeaders, ProviderError> {
+    let now = chrono::Utc::now().timestamp();
+    first_browser_session(store, COOKIE_DOMAIN, |cookies| {
+        session_headers(cookies, now)
+    })
+}
+
+/// The `sec_token` cookie: the home header first, then the data header.
+fn sec_token_cookie(home_cookie: &str, data_cookie: &str) -> Option<String> {
+    cookie_value("sec_token", home_cookie).or_else(|| cookie_value("sec_token", data_cookie))
 }
 
 fn api_url(api: &str) -> String {
@@ -835,3 +888,134 @@ fn format_count_decimal(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod browser_session_tests {
+    use super::*;
+    use crate::browser::detection::BrowserType;
+    use crate::browser::session_scan::test_support::FakeCookieStore;
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn cookie(domain: &str, name: &str, value: &str, expires: Option<i64>) -> Cookie {
+        Cookie {
+            name: name.to_string(),
+            value: value.to_string(),
+            domain: domain.to_string(),
+            path: "/".to_string(),
+            expires,
+            is_secure: true,
+            is_http_only: true,
+        }
+    }
+
+    #[test]
+    fn owns_browser_cookie_resolution_is_true() {
+        assert!(QwenCloudProvider::new().owns_browser_cookie_resolution());
+    }
+
+    #[test]
+    fn alibabacloud_and_aliyun_tickets_are_rejected() {
+        let store = FakeCookieStore::default()
+            .host_cookies(
+                BrowserType::Chrome,
+                "alibabacloud.com",
+                &[
+                    (
+                        ".alibabacloud.com",
+                        "login_aliyunid_ticket",
+                        "synthetic-ticket",
+                    ),
+                    (".alibabacloud.com", "cna", "synthetic-cna"),
+                ],
+            )
+            .host_cookies(
+                BrowserType::Edge,
+                "aliyun.com",
+                &[
+                    (".aliyun.com", "login_aliyunid_ticket", "synthetic-ticket"),
+                    (".aliyun.com", "cna", "synthetic-cna"),
+                ],
+            );
+        assert!(browser_cookie_headers(&store).is_err());
+    }
+
+    #[test]
+    fn host_only_home_ticket_with_a_data_cookie_is_accepted() {
+        let store = FakeCookieStore::default().host_cookies(
+            BrowserType::Chrome,
+            "qwencloud.com",
+            &[
+                (
+                    "home.qwencloud.com",
+                    "login_qwencloud_ticket",
+                    "synthetic-ticket",
+                ),
+                ("cs-data.qwencloud.com", "cna", "synthetic-cna"),
+            ],
+        );
+        let (home, data) = browser_cookie_headers(&store).expect("session accepted");
+        assert!(home.contains("login_qwencloud_ticket=synthetic-ticket"));
+        assert!(data.contains("cna=synthetic-cna"));
+    }
+
+    #[test]
+    fn foreign_lookalike_expired_and_empty_cookies_are_rejected() {
+        let foreign = vec![
+            cookie(
+                ".alibabacloud.com",
+                "login_aliyunid_ticket",
+                "synthetic-ticket",
+                None,
+            ),
+            cookie(
+                ".aliyun.com",
+                "login_aliyunid_ticket",
+                "synthetic-ticket",
+                None,
+            ),
+            cookie(
+                ".notqwencloud.com",
+                "login_qwencloud_ticket",
+                "synthetic-ticket",
+                None,
+            ),
+            cookie(".notqwencloud.com", "cna", "synthetic-cna", None),
+        ];
+        assert!(session_headers(&foreign, NOW).is_none());
+
+        let expired = vec![
+            cookie(
+                ".qwencloud.com",
+                "login_qwencloud_ticket",
+                "synthetic-ticket",
+                Some(NOW - 60),
+            ),
+            cookie(".qwencloud.com", "cna", "synthetic-cna", None),
+        ];
+        assert!(session_headers(&expired, NOW).is_none());
+
+        let empty = vec![
+            cookie(".qwencloud.com", "qwen_sso_ticket", "", None),
+            cookie(".qwencloud.com", "cna", "synthetic-cna", None),
+        ];
+        assert!(session_headers(&empty, NOW).is_none());
+    }
+
+    #[test]
+    fn a_profile_needs_a_cookie_for_both_hosts_and_a_ticket() {
+        let home_only = vec![cookie(
+            "home.qwencloud.com",
+            "login_qwencloud_ticket",
+            "synthetic-ticket",
+            None,
+        )];
+        assert!(session_headers(&home_only, NOW).is_none());
+
+        let no_ticket = vec![
+            cookie(".qwencloud.com", "cna", "synthetic-cna", None),
+            cookie(".qwencloud.com", "csrf", "synthetic-csrf", None),
+        ];
+        assert!(session_headers(&no_ticket, NOW).is_none());
+    }
+}

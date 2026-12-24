@@ -18,8 +18,8 @@ use reqwest::Url;
 use serde::Deserialize;
 
 use crate::core::{
-    FetchContext, Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
-    RateWindow, SourceMode, UsageSnapshot,
+    EnvAuthConfig, FetchContext, Provider, ProviderDisplayDetail, ProviderError,
+    ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
 
 use reset_plausibility::is_plausible_five_hour_reset;
@@ -728,6 +728,30 @@ impl Provider for ZaiProvider {
 
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::OAuth]
+    }
+
+    fn env_auth_modes(
+        &self,
+        env: &std::collections::HashMap<String, String>,
+        config: EnvAuthConfig<'_>,
+    ) -> Vec<&'static str> {
+        let region = match config
+            .api_region
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty())
+        {
+            Some(raw) => ZaiRegion::from_settings_value(Some(raw)),
+            None => ZaiSettingsReader::inferred_region(env),
+        };
+        let home_value = ["USERPROFILE", "HOME"]
+            .iter()
+            .find_map(|name| env.get(*name).filter(|value| !value.trim().is_empty()));
+        let home = home_value.map(std::path::PathBuf::from).unwrap_or_default();
+        if ZaiSettingsReader::api_token(env, &home, region).is_some() {
+            vec!["api_key"]
+        } else {
+            Vec::new()
+        }
     }
 }
 

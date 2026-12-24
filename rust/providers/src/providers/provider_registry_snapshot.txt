@@ -158,9 +158,9 @@ Manus cli=manus display="Manus" cookie=Some("manus.im") color=#34322D deprecated
   map=["manus"]
   metadata=ProviderMetadata { id: Manus, display_name: "Manus", session_label: "Credits", weekly_label: "Refresh", supports_opus: false, supports_credits: true, default_enabled: false, is_primary: false, dashboard_url: Some("https://manus.im"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, Web] oauth=false web=true cli=false
-MiMo cli=mimo display="Xiaomi MiMo" cookie=Some("platform.xiaomimimo.com") color=#FF6900 deprecated=false blocking=None
+MiMo cli=mimo display="Xiaomi MiMo" cookie=Some("mimo.mi.com") color=#FF6900 deprecated=false blocking=None
   map=["mimo", "xiaomi-mimo", "xiaomimimo"]
-  metadata=ProviderMetadata { id: MiMo, display_name: "Xiaomi MiMo", session_label: "Credits", weekly_label: "Window", supports_opus: false, supports_credits: true, default_enabled: false, is_primary: false, dashboard_url: Some("https://platform.xiaomimimo.com/#/console/balance"), status_page_url: None, tertiary_label_key: None }
+  metadata=ProviderMetadata { id: MiMo, display_name: "Xiaomi MiMo", session_label: "Credits", weekly_label: "Window", supports_opus: false, supports_credits: true, default_enabled: false, is_primary: false, dashboard_url: Some("https://mimo.mi.com/platform/console/balance"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, OAuth, Web] oauth=false web=true cli=false
 Doubao cli=doubao display="Doubao" cookie=None color=#3370FF deprecated=false blocking=None
   map=["ark", "doubao", "volcengine"]
@@ -172,7 +172,7 @@ CommandCode cli=commandcode display="Command Code" cookie=Some("commandcode.ai")
   sources=[Auto, OAuth, Web] oauth=false web=true cli=false
 StepFun cli=stepfun display="StepFun" cookie=None color=#2196F2 deprecated=false blocking=None
   map=["step-fun", "stepfun"]
-  metadata=ProviderMetadata { id: StepFun, display_name: "StepFun", session_label: "5-hour", weekly_label: "Weekly", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://platform.stepfun.com/dashboard"), status_page_url: None, tertiary_label_key: None }
+  metadata=ProviderMetadata { id: StepFun, display_name: "StepFun", session_label: "5-hour", weekly_label: "Weekly", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://platform.stepfun.com/plan-usage"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, OAuth] oauth=false web=false cli=false
 Venice cli=venice display="Venice" cookie=Some("venice.ai") color=#3C8FDD deprecated=false blocking=None
   map=["venice"]
@@ -257,7 +257,7 @@ CodeBuddy cli=codebuddy display="CodeBuddy" cookie=Some("codebuddy.cn") color=#0
 Sakana cli=sakana display="Sakana AI" cookie=Some("console.sakana.ai") color=#2975DB deprecated=false blocking=None
   map=["sakana", "sakana-ai"]
   metadata=ProviderMetadata { id: Sakana, display_name: "Sakana AI", session_label: "5-hour", weekly_label: "Weekly", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://console.sakana.ai/billing"), status_page_url: None, tertiary_label_key: None }
-  sources=[Auto, Web] oauth=false web=true cli=false
+  sources=[Auto, OAuth, Web] oauth=false web=true cli=false
 Sofya cli=sofya display="Sofya" cookie=None color=#B0B820 deprecated=false blocking=None
   map=["sofya"]
   metadata=ProviderMetadata { id: Sofya, display_name: "Sofya", session_label: "Credits", weekly_label: "Credits", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://sofya.co/dashboard"), status_page_url: None, tertiary_label_key: None }
@@ -478,3 +478,11 @@ GoogleDeveloper cli=googledeveloper display="Google Developer Program" cookie=So
   map=["google-developer", "googledeveloper"]
   metadata=ProviderMetadata { id: GoogleDeveloper, display_name: "Google Developer Program", session_label: "Cloud credits", weekly_label: "Balance", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://me.developers.google.com/benefits"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, Web] oauth=false web=true cli=false
+Meshy cli=meshy display="Meshy" cookie=None color=#B3F12A deprecated=false blocking=None
+  map=["meshy"]
+  metadata=ProviderMetadata { id: Meshy, display_name: "Meshy", session_label: "Credits", weekly_label: "Credits", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://www.meshy.ai/developers/keys"), status_page_url: None, tertiary_label_key: None }
+  sources=[Auto, OAuth] oauth=false web=false cli=false
+Higgsfield cli=higgsfield display="Higgsfield" cookie=None color=#C4FF38 deprecated=false blocking=None
+  map=["higgsfield"]
+  metadata=ProviderMetadata { id: Higgsfield, display_name: "Higgsfield", session_label: "Credits", weekly_label: "Credits", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://higgsfield.ai/me/settings"), status_page_url: None, tertiary_label_key: None }
+  sources=[Auto, OAuth] oauth=false web=false cli=false

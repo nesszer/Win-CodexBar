@@ -14,6 +14,8 @@ interface Props {
   loginProgress?: LoginProgress | null;
   /** Records a manual Copy code for the progress above. */
   onCodeCopied?: (code: string) => void;
+  /** Antigravity with automatic usage: adds the "Login with Google" row. */
+  showAgyLogin?: boolean;
   t: (key: LocaleKey) => string;
 }
 
@@ -31,6 +33,7 @@ export function QuickActionsSection({
   onBuyCredits,
   loginProgress = null,
   onCodeCopied,
+  showAgyLogin = false,
   t,
 }: Props) {
   const links: { key: string; label: LocaleKey; onClick: () => void; disabled?: boolean }[] = [];
@@ -43,6 +46,9 @@ export function QuickActionsSection({
   }
   if (provider.buyCreditsUrl) {
     links.push({ key: "credits", label: "ActionBuyCredits", onClick: onBuyCredits });
+  }
+  if (showAgyLogin) {
+    links.push({ key: "agy-login", label: "ActionLoginWithGoogle", onClick: onSwitchAccount, disabled: busy });
   }
   if (links.length === 0) return null;
 
@@ -61,6 +67,7 @@ export function QuickActionsSection({
           </button>
         ))}
       </div>
+      {showAgyLogin && <p className="provider-detail-helper">{t("AntigravityLoginHint")}</p>}
       {/* Upstream shows the progress as the "Switch account" subtitle. */}
       {loginProgress && (
         <LoginProgressNotice

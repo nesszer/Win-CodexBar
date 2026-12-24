@@ -2,7 +2,7 @@ import { Fragment } from "react";
 import type { ProviderDisplayDetailSnapshot, ProviderInventoryItemSnapshot } from "../../types/bridge";
 import { useLocale } from "../../hooks/useLocale";
 import { useFormattedResetTime } from "../../hooks/useFormattedResetTime";
-import { groupProviderDisplayDetails } from "../ProviderDisplayRow";
+import { groupProviderDisplayDetails, ProviderDetailChart } from "../ProviderDisplayRow";
 import { localizeProviderText } from "../../lib/providerText";
 import { localizeProviderLabel } from "../../lib/windowLabels";
 import { isDetailSectionVisible } from "../../lib/usageItemVisibility";
@@ -59,12 +59,20 @@ function KeyValueRow({
 function InventoryRow({
   item,
   resetTimeRelative,
+  resetTimeShowBoth,
 }: {
   item: ProviderInventoryItemSnapshot;
   resetTimeRelative: boolean;
+  resetTimeShowBoth: boolean;
 }) {
   const { t } = useLocale();
-  const expiry = useFormattedResetTime(item.nextExpiresAt, null, resetTimeRelative, "expires");
+  const expiry = useFormattedResetTime(
+    item.nextExpiresAt,
+    null,
+    resetTimeRelative,
+    "expires",
+    resetTimeShowBoth,
+  );
   return (
     <KeyValueRow
       label={localizeProviderLabel(item.title, t)}
@@ -85,11 +93,13 @@ export default function DetailSections({
   inventory,
   hiddenUsageItemIds,
   resetTimeRelative,
+  resetTimeShowBoth = false,
 }: {
   details: ProviderDisplayDetailSnapshot[];
   inventory: ProviderInventoryItemSnapshot[];
   hiddenUsageItemIds: string[] | null | undefined;
   resetTimeRelative: boolean;
+  resetTimeShowBoth?: boolean;
 }) {
   const { t } = useLocale();
   const groups = groupProviderDisplayDetails(details)
@@ -105,7 +115,12 @@ export default function DetailSections({
       {inventory.length > 0 && (
         <section className="card-kv__section">
           {inventory.map((item) => (
-            <InventoryRow key={item.id} item={item} resetTimeRelative={resetTimeRelative} />
+            <InventoryRow
+              key={item.id}
+              item={item}
+              resetTimeRelative={resetTimeRelative}
+              resetTimeShowBoth={resetTimeShowBoth}
+            />
           ))}
         </section>
       )}
@@ -118,17 +133,28 @@ export default function DetailSections({
                 {localizeProviderLabel(group.title, t)}
               </div>
             )}
-            {group.rows.map((detail, rowIndex) => (
-              <KeyValueRow
-                key={`${detail.id}-${rowIndex}`}
-                label={localizeProviderLabel(detail.title, t)}
-                value={localizeProviderText(detail.value, t)}
-                secondary={
-                  detail.secondaryValue ? localizeProviderText(detail.secondaryValue, t) : null
-                }
-                percent={progressPercent(detail)}
-              />
-            ))}
+            {group.rows.map((detail, rowIndex) => {
+              const label = localizeProviderLabel(detail.title, t);
+              return (
+                <Fragment key={`${detail.id}-${rowIndex}`}>
+                  <KeyValueRow
+                    label={label}
+                    value={localizeProviderText(detail.value, t)}
+                    secondary={
+                      detail.secondaryValue
+                        ? localizeProviderText(detail.secondaryValue, t)
+                        : null
+                    }
+                    percent={progressPercent(detail)}
+                  />
+                  {detail.chart && detail.chart.points.length > 0 && (
+                    <div className="card-kv__chart">
+                      <ProviderDetailChart detail={detail} ariaLabel={label} />
+                    </div>
+                  )}
+                </Fragment>
+              );
+            })}
           </section>
         </Fragment>
       ))}
