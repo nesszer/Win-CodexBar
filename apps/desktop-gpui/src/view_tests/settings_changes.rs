@@ -722,6 +722,32 @@ fn a_rename_while_claude_waits_for_a_refresh_keeps_its_rows_cleared() {
 }
 
 #[test]
+fn an_account_can_be_activated_again_after_a_failed_save() {
+    use codexbar::core::{ProviderId, TokenAccount};
+    let mut cx = super::test_cx();
+    let _guard = super::save_lock();
+    let _settings = set_enabled(&[]);
+    let id = ProviderId::Cursor;
+    let account = TokenAccount::new("Work", "WorkosCursorSessionToken=test");
+    Settings::update(|s| s.set_cookie_source(id, "auto")).expect("settings save");
+    let window = open(&mut cx, Pane::General);
+    window
+        .update(&mut cx, |view, _, cx| {
+            view.update_with(
+                cx,
+                |_| Err(std::io::Error::other("disk full").into()),
+                |s| {
+                    s.activate_token_account(id, &account);
+                },
+            );
+            assert!(Settings::load().token_account_is_inactive(id, &account));
+            view.tok_activate(id, &account, cx);
+            assert!(!Settings::load().token_account_is_inactive(id, &account));
+        })
+        .expect("settings window");
+}
+
+#[test]
 fn changing_a_fetch_setting_invalidates_only_that_provider() {
     let mut cx = super::test_cx();
     let _guard = super::save_lock();

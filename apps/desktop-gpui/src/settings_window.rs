@@ -673,7 +673,7 @@ impl SettingsView {
         });
     }
 
-    fn update_with(
+    pub(crate) fn update_with(
         &mut self,
         cx: &mut Context<Self>,
         save: fn(&Settings) -> gpui::Result<()>,

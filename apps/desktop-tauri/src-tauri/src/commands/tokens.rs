@@ -140,6 +140,31 @@ fn activate_saved_account(id: ProviderId, account: &TokenAccount) -> Result<bool
     Ok(true)
 }
 
+/// Save `account` as a new entry. The first account also becomes active, and if
+/// `activate` then fails the entry is taken out again, so a retry can't add the
+/// same account twice. Returns whether activating changed the settings.
+fn save_new_account(
+    store: &TokenAccountStore,
+    id: ProviderId,
+    data: &mut ProviderAccountData,
+    account: TokenAccount,
+    activate: impl FnOnce(&TokenAccount) -> Result<bool, String>,
+) -> Result<bool, String> {
+    let first = data.accounts.is_empty();
+    data.add_account(account.clone());
+    store.save_provider(id, data).map_err(|e| e.to_string())?;
+    if !first {
+        return Ok(false);
+    }
+    activate(&account).map_err(|error| {
+        data.remove_account(account.id);
+        match store.save_provider(id, data) {
+            Ok(()) => error,
+            Err(undo) => format!("{error}; the account stays saved: {undo}"),
+        }
+    })
+}
+
 /// Add a token account for a provider.
 #[tauri::command]
 pub fn add_token_account(
@@ -157,17 +182,10 @@ pub fn add_token_account(
     let store = TokenAccountStore::new();
     let mut data = store.load_provider(id).map_err(|e| e.to_string())?;
     let before = active_credentials(&data);
-    let was_empty = data.accounts.is_empty();
-    data.add_account(TokenAccount::new(label, token.trim()));
-    store.save_provider(id, &data).map_err(|e| e.to_string())?;
-    let activated = if was_empty {
-        match data.active_account() {
-            Some(account) => activate_saved_account(id, account)?,
-            None => false,
-        }
-    } else {
-        false
-    };
+    let account = TokenAccount::new(label, token.trim());
+    let activated = save_new_account(&store, id, &mut data, account, |account| {
+        activate_saved_account(id, account)
+    })?;
     if activated || active_credentials(&data) != before {
         super::provider_refresh::credentials_changed(&app, id);
     }
@@ -226,10 +244,11 @@ pub fn set_active_token_account(
     let mut data = store.load_provider(id).map_err(|e| e.to_string())?;
     let before = mapped_cost_directory(id, &data);
     let active_before = active_credentials(&data);
-    data.set_active_by_id(uuid);
+    let found = data.set_active_by_id(uuid);
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
     clear_costs_if_mapping_changed(id, before, &data);
-    let activated = match data.active_account() {
+    // An account removed meanwhile must not switch the cookie source for another one.
+    let activated = match data.active_account().filter(|_| found) {
         Some(account) => activate_saved_account(id, account)?,
         None => false,
     };
@@ -381,6 +400,35 @@ pub fn set_token_account_claude_config_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_account_that_cannot_be_activated_is_not_kept() {
+        let dir = std::env::temp_dir().join(format!("codexbar-tokens-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let store = TokenAccountStore::with_path(dir.join("token-accounts.json"));
+        let id = ProviderId::Kimi;
+        let saved = |store: &TokenAccountStore| store.load_provider(id).unwrap().accounts.len();
+        let account = || TokenAccount::new("Work", "kimi-auth=fixture");
+        let mut data = store.load_provider(id).unwrap();
+
+        let error = save_new_account(&store, id, &mut data, account(), |_| {
+            Err("settings are read-only".to_string())
+        });
+        assert_eq!(error, Err("settings are read-only".to_string()));
+        assert_eq!(saved(&store), 0);
+
+        let retried = save_new_account(&store, id, &mut data, account(), |_| Ok(true));
+        assert_eq!(retried, Ok(true));
+        assert_eq!(saved(&store), 1);
+
+        // Later accounts don't become active, so nothing is activated.
+        let second = save_new_account(&store, id, &mut data, account(), |_| {
+            panic!("only the first account is activated")
+        });
+        assert_eq!(second, Ok(false));
+        assert_eq!(saved(&store), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn only_a_change_to_the_active_account_credentials_counts() {

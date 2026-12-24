@@ -117,6 +117,15 @@ fn clear_cli_result_cache() {
     }
 }
 
+/// A confirmed sign-out ends the retained reading: it belongs to a login that is
+/// gone. Unconfirmed failures keep it.
+fn drop_cli_result_after_sign_out(error: ProviderError) -> ProviderError {
+    if matches!(error, ProviderError::SignInRequired(_)) {
+        clear_cli_result_cache();
+    }
+    error
+}
+
 /// Return a cached CLI result if it is still within the TTL. Used when
 /// revoked OAuth prevents a live fetch and the CLI should not be re-probed.
 fn cached_cli_result() -> Option<ProviderFetchResult> {
@@ -687,7 +696,10 @@ impl ClaudeProvider {
         let claude_path = resolve_claude_cli_path()?;
         match self.probe_cli_usage(&claude_path, started).await {
             Ok(result) => Ok(result),
-            Err(error) => Err(self.explain_cli_failure(&claude_path, started, error).await),
+            Err(error) => {
+                let explained = self.explain_cli_failure(&claude_path, started, error).await;
+                Err(drop_cli_result_after_sign_out(explained))
+            }
         }
     }
 

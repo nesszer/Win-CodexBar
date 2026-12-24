@@ -450,8 +450,16 @@ fn stacked_pair<'a>(
 }
 
 /// compact_tray_status_label for the selected window: "58% left • Resets in 2h 10m".
+/// A balance-only provider shows its balance instead of the headline percentage.
 pub fn metric_label(p: &Provider, s: &Settings, lang: Language) -> String {
-    let Some((title, w)) = selected_titled(p, s) else {
+    let selected = selected_titled(p, s);
+    let headline = lane_window(p, Lane::Primary);
+    if let Some(balance) = p.balance()
+        && selected.is_none_or(|(_, w)| headline.is_some_and(|h| std::ptr::eq(h, w)))
+    {
+        return balance.to_string();
+    }
+    let Some((title, w)) = selected else {
         return get_text(lang, LocaleKey::ProviderTextUnavailable);
     };
     let suffix = get_text(
@@ -625,6 +633,36 @@ mod tests {
         let mut other = provider("kimi", 0.0, 0.0);
         other.windows = vec![extra("something-else", 35.0, future)];
         assert!(selected_titled(&other, &s).is_none());
+    }
+
+    #[test]
+    fn a_balance_replaces_only_the_headline_percentage() {
+        let s = settings();
+        let lang = Language::English;
+        let mut lumo = provider("lumo", 0.0, 0.0);
+        lumo.hidden_windows = vec![lumo.windows.remove(0)];
+        lumo.windows.clear();
+        let unavailable = get_text(lang, LocaleKey::ProviderTextUnavailable);
+        assert_eq!(metric_label(&lumo, &s, lang), unavailable);
+        lumo.balance_text = Some("$12.34".into());
+        assert_eq!(metric_label(&lumo, &s, lang), "$12.34");
+        let row = crate::model::balance_row(&lumo, &crate::model::Display::default());
+        assert_eq!(
+            row.map(|r| (r.label, r.kind)),
+            Some((
+                "Session".into(),
+                crate::model::RowKind::Info {
+                    primary: "$12.34".into(),
+                    secondary: None
+                }
+            ))
+        );
+
+        let mut other = provider("deepseek", 10.0, 90.0);
+        other.balance_text = Some("$1.00".into());
+        assert!(crate::model::balance_row(&other, &crate::model::Display::default()).is_none());
+        other.windows.remove(0);
+        assert_ne!(metric_label(&other, &s, lang), "$1.00");
     }
 
     #[test]

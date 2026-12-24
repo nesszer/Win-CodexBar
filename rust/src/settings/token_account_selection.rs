@@ -2,8 +2,9 @@
 //!
 //! An explicitly selected Automatic cookie source leaves saved cookie accounts
 //! inactive. Omitting the source in configuration keeps the provider default,
-//! which still preserves the selected account. API keys, OAuth tokens and
-//! Claude config directories stay independent of the cookie source.
+//! which still preserves the selected account. API keys and OAuth tokens stay
+//! independent of the cookie source. A mapped Claude config directory only names
+//! local cost history, so it does not keep a cookie account active.
 
 use super::*;
 use crate::core::{
@@ -36,13 +37,6 @@ impl Settings {
             return false;
         }
         if TokenAccountSupport::env_override(id, &account.token).is_some() {
-            return false;
-        }
-        if account
-            .claude_config_directory
-            .as_deref()
-            .is_some_and(|directory| !directory.trim().is_empty())
-        {
             return false;
         }
         true
@@ -135,23 +129,26 @@ mod tests {
     }
 
     #[test]
+    fn a_mapped_cost_folder_does_not_keep_a_cookie_account_active() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Claude, "auto");
+        let mut account = TokenAccount::new("Saved", "sessionKey=fixture");
+        account.claude_config_directory = Some("/synthetic/claude".to_string());
+
+        assert!(settings.token_account_is_inactive(ProviderId::Claude, &account));
+    }
+
+    #[test]
     fn automatic_preserves_non_cookie_credentials() {
         let cases = [
-            (ProviderId::Claude, "sk-ant-oat-fixture", None),
-            (
-                ProviderId::Claude,
-                "sessionKey=fixture",
-                Some("/synthetic/claude"),
-            ),
-            (ProviderId::OpenCodeGo, "fixture-api-key", None),
-            (ProviderId::Zai, "fixture-api-key", None),
+            (ProviderId::Claude, "sk-ant-oat-fixture"),
+            (ProviderId::OpenCodeGo, "fixture-api-key"),
+            (ProviderId::Zai, "fixture-api-key"),
         ];
-        for (provider, token, config_directory) in cases {
+        for (provider, token) in cases {
             let mut settings = Settings::default();
             settings.set_cookie_source(provider, "auto");
-            let mut account = TokenAccount::new("Active", token);
-            account.claude_config_directory = config_directory.map(str::to_string);
-            let data = data_with(account);
+            let data = data_with(TokenAccount::new("Active", token));
 
             assert!(
                 !settings.token_account_is_inactive(

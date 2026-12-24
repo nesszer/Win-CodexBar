@@ -146,10 +146,11 @@ pub(super) async fn usage_response(
     let providers = selection.as_list();
     let active_accounts: HashMap<ProviderId, Option<String>> = tokio::task::spawn_blocking({
         let providers = providers.clone();
+        let settings = settings.clone();
         move || {
             providers
                 .into_iter()
-                .map(|provider_id| (provider_id, active_token_account_id(provider_id)))
+                .map(|provider_id| (provider_id, active_token_account_id(provider_id, &settings)))
                 .collect()
         }
     })
@@ -345,16 +346,15 @@ fn usage_operation_key(
 }
 
 /// The id of the provider's active token account, which a plain fetch runs
-/// with. `None` when the provider has no token accounts or the store is
-/// unreadable (the fetch then keys on the provider alone).
-fn active_token_account_id(provider_id: ProviderId) -> Option<String> {
+/// with under the request's `settings`. `None` when the provider has no token
+/// accounts or the store is unreadable (the fetch then keys on the provider alone).
+fn active_token_account_id(provider_id: ProviderId, settings: &Settings) -> Option<String> {
     if !crate::core::TokenAccountSupport::is_supported(provider_id) {
         return None;
     }
     let data = crate::core::TokenAccountStore::new()
         .load_provider(provider_id)
         .ok()?;
-    let settings = Settings::load();
     settings
         .selected_token_account(provider_id, Some(&data))
         .map(|account| account.id.to_string())

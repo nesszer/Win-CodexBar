@@ -1083,6 +1083,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("Balance", "Balance")
         .cookie("lumo.proton.me")
         .dashboard("https://lumo.proton.me/docs/api#api-usage")
+        .balance_only()
         .balance_details(&["balance"])
         .aliases(&["proton-lumo", "lumo-code"])
         .parse_aliases(&["proton lumo"]),

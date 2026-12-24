@@ -645,6 +645,37 @@ fn fetch_context_resolves_each_case() {
             },
         ),
         (
+            "fetch_context_claude_active_cookie_account_beats_stored_manual_cookie",
+            ProviderId::Claude,
+            CtxInput {
+                cookie_source: Some("manual"),
+                usage_source: Some("auto"),
+                manual_cookie: Some("sessionKey=manual-session"),
+                accounts: &[("Claude Web", "sessionKey=account-session")],
+                ..Default::default()
+            },
+            Expect {
+                source: Some(Web),
+                cookie: Some(Some("sessionKey=account-session")),
+                ..Default::default()
+            },
+        ),
+        (
+            "fetch_context_replicate_active_cookie_account_beats_stored_manual_cookie",
+            ProviderId::Replicate,
+            CtxInput {
+                cookie_source: Some("manual"),
+                manual_cookie: Some("sessionid=manual-session"),
+                accounts: &[("Work", "sessionid=account-session")],
+                ..Default::default()
+            },
+            Expect {
+                source: Some(Web),
+                cookie: Some(Some("sessionid=account-session")),
+                ..Default::default()
+            },
+        ),
+        (
             "fetch_context_claude_oauth_token_account_uses_oauth",
             ProviderId::Claude,
             CtxInput {

@@ -111,7 +111,7 @@ organization.
 
 Providers that read a web dashboard use cookies from a browser profile, or a cookie header you paste. Choose the browser for each provider in **Settings > Providers > (provider)**, then import. A pasted header is the fallback, and the only option under WSL. [COOKIES.md](./COOKIES.md#supported-browsers) lists the supported browsers.
 
-An explicitly selected Automatic cookie source leaves saved cookie accounts inactive in the app and CLI. Omitting the source in configuration preserves the selected account. Selecting an account in Settings or requesting it explicitly in the CLI still uses that account. API keys, OAuth and config folders are independent.
+An explicitly selected Automatic cookie source leaves saved cookie accounts inactive in the app and CLI. Omitting the source in configuration preserves the selected account. Selecting an account in Settings or requesting it explicitly in the CLI still uses that account. API keys and OAuth tokens are independent of the cookie source. A mapped Claude config folder only sets where cost history is read, so it does not keep a cookie account active. Saved Grok cookie accounts stay active under Automatic, as upstream.
 
 
 ### Venice web session
@@ -321,7 +321,7 @@ Proton Lumo is disabled by default. It shows the remaining Lumo API credit balan
 
 CodexBar uses the first of these:
 
-1. **Manual cookie.** The single `AUTH-<UID>=<value>` cookie from `lumo.proton.me`: paste it or import it from a browser in Settings → Providers → Proton Lumo, save it with `codexbar config set-cookie -p lumo --stdin`, or set `LUMO_COOKIE`. A saved cookie wins over the variable. Import from Browser saves only the `AUTH` cookie and runs only when you click it. It finds nothing if a browser profile holds two Lumo sessions, so paste one then. A malformed value, or one with other cookies beside it, stops the refresh and never falls back to the file login.
+1. **Manual cookie.** The single `AUTH-<UID>=<value>` cookie from `lumo.proton.me`: paste it or import it from a browser in Settings → Providers → Proton Lumo, save it with `codexbar config set-cookie -p lumo --stdin`, or set `LUMO_COOKIE`. A saved cookie wins over the variable. `codexbar serve` doesn't read saved cookies, so set the variable or use the file login there. Import from Browser saves only the `AUTH` cookie and runs only when you click it. It finds nothing if a browser profile holds two Lumo sessions, so paste one then. A malformed value, or one with other cookies beside it, stops the refresh and never falls back to the file login.
 2. **Lumo Code file login.** `account.json` and `credentials.json` in `LUMO_HOME` (an absolute path) or `~/.lumo` (`%USERPROFILE%\.lumo` on Windows). CodexBar reads only the session UID and access token, never writes these files, and never uses the refresh token, API key or master key.
 
 Each refresh sends `GET https://lumo.proton.me/api/payments/v5/products/lumo-credit`. Redirects are not followed and the response is limited to 64 KiB. For a 429 asking for up to ten seconds CodexBar retries once. If the session expired, run `lumo keys` or `lumo login`, or replace the cookie. Proton code 5003 or HTTP 505 means the client version was retired: update CodexBar. Not verified against a live Proton account.

@@ -1005,12 +1005,10 @@ mod tests {
     }
 
     #[test]
-    fn only_deepseek_is_balance_only() {
-        assert!(ProviderId::DeepSeek.is_balance_only());
+    fn only_deepseek_and_lumo_are_balance_only() {
         for &id in ProviderId::all() {
-            if id != ProviderId::DeepSeek {
-                assert!(!id.is_balance_only(), "{id:?}");
-            }
+            let expected = matches!(id, ProviderId::DeepSeek | ProviderId::Lumo);
+            assert_eq!(id.is_balance_only(), expected, "{id:?}");
         }
     }
 

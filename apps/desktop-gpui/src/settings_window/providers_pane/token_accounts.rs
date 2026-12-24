@@ -366,6 +366,22 @@ impl SettingsView {
         self.prov_field_clear(&tok_box_key(id, "edit-token"), cx);
     }
 
+    /// Makes `account` the active login. The saved settings decide, because
+    /// after a failed save `self.settings` can hold a choice that never
+    /// reached the file.
+    pub(crate) fn tok_activate(
+        &mut self,
+        id: ProviderId,
+        account: &TokenAccount,
+        cx: &mut Context<Self>,
+    ) {
+        if Settings::load().token_account_is_inactive(id, account) {
+            self.update(cx, |s| {
+                s.activate_token_account(id, account);
+            });
+        }
+    }
+
     fn tok_run(
         &mut self,
         id: ProviderId,
@@ -445,13 +461,8 @@ impl SettingsView {
                     }) {
                         self.prov_field_clear(&tok_box_key(id, "add-label"), cx);
                         self.prov_field_clear(&tok_box_key(id, "add-token"), cx);
-                        if first
-                            && let Some(account) = added
-                            && self.settings.token_account_is_inactive(id, &account)
-                        {
-                            self.update(cx, |s| {
-                                s.activate_token_account(id, &account);
-                            });
+                        if first && let Some(account) = added {
+                            self.tok_activate(id, &account, cx);
                         }
                     }
                 }
@@ -466,11 +477,8 @@ impl SettingsView {
                     }
                 }) && let Ok(data) = tok_load(id)
                     && let Some(account) = data.active_account()
-                    && self.settings.token_account_is_inactive(id, account)
                 {
-                    self.update(cx, |s| {
-                        s.activate_token_account(id, account);
-                    });
+                    self.tok_activate(id, account, cx);
                 }
             }
             Act::Move(from, to) => {
@@ -568,13 +576,16 @@ impl SettingsView {
             );
         }
         let active_index = data.clamped_active_index();
+        // After a failed save the window holds a choice the file does not.
+        let saved = self.save_error.is_some().then(Settings::load);
+        let settings = saved.as_ref().unwrap_or(&self.settings);
         let last = data.accounts.len().saturating_sub(1);
         for (i, acc) in data.accounts.iter().enumerate() {
             fields.push(self.tok_account_row(
                 id,
                 i,
                 acc,
-                i == active_index && !self.settings.token_account_is_inactive(id, acc),
+                i == active_index && !settings.token_account_is_inactive(id, acc),
                 i == last,
                 &drafts,
                 cx,

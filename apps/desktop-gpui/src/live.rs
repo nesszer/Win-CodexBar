@@ -137,7 +137,7 @@ fn window(
     }
 }
 
-fn to_provider(
+pub(crate) fn to_provider(
     id: ProviderId,
     result: Result<ProviderFetchResult, (String, ProviderStateKind)>,
     work_days: Option<u8>,

@@ -1707,6 +1707,25 @@ fn revoked_oauth_failure_keeps_retained_cli_result() {
     clear_cli_result_cache();
 }
 
+#[test]
+fn only_a_confirmed_sign_out_drops_the_retained_cli_result() {
+    let _guard = CLI_CACHE_TEST_LOCK.blocking_lock();
+    cache_cli_result(ProviderFetchResult::new(
+        UsageSnapshot::new(RateWindow::new(42.0)),
+        "cli",
+    ));
+
+    drop_cli_result_after_sign_out(ProviderError::Parse("loading".to_string()));
+    drop_cli_result_after_sign_out(ProviderError::Timeout);
+    assert!(cached_cli_result().is_some());
+
+    let error = drop_cli_result_after_sign_out(ProviderError::SignInRequired(
+        CLAUDE_SIGNED_OUT_MESSAGE.to_string(),
+    ));
+    assert!(matches!(error, ProviderError::SignInRequired(_)));
+    assert!(cached_cli_result().is_none());
+}
+
 #[tokio::test]
 async fn cli_probe_timeout_without_cache_still_propagates() {
     let _guard = CLI_CACHE_TEST_LOCK.lock().await;

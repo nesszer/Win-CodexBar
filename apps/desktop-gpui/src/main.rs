@@ -820,6 +820,7 @@ fn rows_of(p: &Provider, look: &Look) -> Vec<Row> {
                 look.now,
             )
         })
+        .chain(model::balance_row(p, &look.display))
         .collect()
 }
 
