@@ -62,6 +62,7 @@ fn build_provider_token_accounts(
     accounts: Vec<TokenAccount>,
     active_index: usize,
 ) -> ProviderTokenAccountsBridge {
+    let settings = codexbar::settings::Settings::load();
     let support_bridge = TokenAccountSupportBridge {
         provider_id: provider_id.cli_name().to_string(),
         display_name: provider_id.display_name().to_string(),
@@ -77,7 +78,7 @@ fn build_provider_token_accounts(
             label: a.label.clone(),
             added_at: format_token_account_date(a.added_at),
             last_used: a.last_used.map(format_token_account_date),
-            is_active: i == active_index,
+            is_active: i == active_index && !settings.token_account_is_inactive(provider_id, a),
             claude_config_directory: a.claude_config_directory.clone(),
             claude_config_directory_available: a
                 .claude_config_directory
@@ -127,6 +128,18 @@ pub fn get_token_accounts(provider_id: String) -> Result<ProviderTokenAccountsBr
     ))
 }
 
+/// Selecting an account that Automatic leaves inactive switches its cookie
+/// source back to Manual. Returns whether the setting changed.
+fn activate_saved_account(id: ProviderId, account: &TokenAccount) -> Result<bool, String> {
+    let _write_guard = codexbar::settings::Settings::lock_writes();
+    let mut settings = codexbar::settings::Settings::load();
+    if !settings.activate_token_account(id, account) {
+        return Ok(false);
+    }
+    settings.save().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 /// Add a token account for a provider.
 #[tauri::command]
 pub fn add_token_account(
@@ -144,9 +157,18 @@ pub fn add_token_account(
     let store = TokenAccountStore::new();
     let mut data = store.load_provider(id).map_err(|e| e.to_string())?;
     let before = active_credentials(&data);
+    let was_empty = data.accounts.is_empty();
     data.add_account(TokenAccount::new(label, token.trim()));
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
-    if active_credentials(&data) != before {
+    let activated = if was_empty {
+        match data.active_account() {
+            Some(account) => activate_saved_account(id, account)?,
+            None => false,
+        }
+    } else {
+        false
+    };
+    if activated || active_credentials(&data) != before {
         super::provider_refresh::credentials_changed(&app, id);
     }
     let active = data.clamped_active_index();
@@ -207,7 +229,11 @@ pub fn set_active_token_account(
     data.set_active_by_id(uuid);
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
     clear_costs_if_mapping_changed(id, before, &data);
-    if active_credentials(&data) != active_before {
+    let activated = match data.active_account() {
+        Some(account) => activate_saved_account(id, account)?,
+        None => false,
+    };
+    if activated || active_credentials(&data) != active_before {
         super::provider_refresh::credentials_changed(&app, id);
     }
     let active = data.clamped_active_index();

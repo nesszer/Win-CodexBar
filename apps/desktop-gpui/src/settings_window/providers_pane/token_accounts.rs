@@ -417,26 +417,45 @@ impl SettingsView {
                     .prov_field_text(&tok_box_key(id, "add-token"), cx)
                     .trim()
                     .to_string();
-                if !label.is_empty()
-                    && !token.is_empty()
-                    && tok_persist(id, cx, move |data| {
-                        data.add_account(TokenAccount::new(label, token));
+                if !label.is_empty() && !token.is_empty() {
+                    let mut added: Option<TokenAccount> = None;
+                    let mut first = false;
+                    if tok_persist(id, cx, |data| {
+                        first = data.accounts.is_empty();
+                        let account = TokenAccount::new(label, token);
+                        data.add_account(account.clone());
+                        added = Some(account);
                         Ok(())
-                    })
-                {
-                    self.prov_field_clear(&tok_box_key(id, "add-label"), cx);
-                    self.prov_field_clear(&tok_box_key(id, "add-token"), cx);
+                    }) {
+                        self.prov_field_clear(&tok_box_key(id, "add-label"), cx);
+                        self.prov_field_clear(&tok_box_key(id, "add-token"), cx);
+                        if first
+                            && let Some(account) = added
+                            && self.settings.token_account_is_inactive(id, &account)
+                        {
+                            self.update(cx, |s| {
+                                s.activate_token_account(id, &account);
+                            });
+                        }
+                    }
                 }
             }
             Act::SetActive(i) => {
-                tok_persist(id, cx, move |data| {
+                if tok_persist(id, cx, move |data| {
                     if i < data.accounts.len() {
                         data.set_active(i);
                         Ok(())
                     } else {
                         Err(TokenAccountEditError::OutOfRange.to_string())
                     }
-                });
+                }) && let Ok(data) = tok_load(id)
+                    && let Some(account) = data.active_account()
+                    && self.settings.token_account_is_inactive(id, account)
+                {
+                    self.update(cx, |s| {
+                        s.activate_token_account(id, account);
+                    });
+                }
             }
             Act::Move(from, to) => {
                 tok_persist(id, cx, move |data| {
@@ -539,7 +558,7 @@ impl SettingsView {
                 id,
                 i,
                 acc,
-                i == active_index,
+                i == active_index && !self.settings.token_account_is_inactive(id, acc),
                 i == last,
                 &drafts,
                 cx,

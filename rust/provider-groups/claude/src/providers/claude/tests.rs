@@ -1106,6 +1106,67 @@ fn cli_auth_error_does_not_fallback_to_oauth() {
     ));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn cli_source_keeps_definitive_logged_out_guard() {
+    let _serial = super::auth_status::TEST_SERIAL.lock().await;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("invocations.log");
+    let script = dir.path().join("claude");
+    let write_script = |body: &str| {
+        std::fs::write(&script, body).unwrap();
+        let mut permissions = std::fs::metadata(&script).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&script, permissions).unwrap();
+    };
+    write_script(&format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nprintf '%s\\n' '{{\"loggedIn\":false}}'\nexit 1\n",
+        log.display()
+    ));
+    let provider = ClaudeProvider::new();
+    let started = Instant::now();
+    let parse_error = || ProviderError::Parse("Claude CLI did not return usage data".to_string());
+    let explained = provider
+        .explain_cli_failure(&script, started, parse_error())
+        .await;
+    let ProviderError::SignInRequired(message) = &explained else {
+        panic!("expected SignInRequired, got {explained:?}");
+    };
+    assert_eq!(message.as_str(), CLAUDE_SIGNED_OUT_MESSAGE);
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "auth status --json\n"
+    );
+
+    // A logged-in status leaves the original probe error alone.
+    write_script("#!/bin/sh\nprintf '%s\\n' '{\"loggedIn\":true}'\n");
+    let explained = provider
+        .explain_cli_failure(&script, started, parse_error())
+        .await;
+    assert!(
+        matches!(explained, ProviderError::Parse(_)),
+        "{explained:?}"
+    );
+}
+
+#[test]
+fn cli_auto_reports_a_confirmed_sign_out_after_missing_browser_cookies() {
+    let err = claude_auto_fetch_error(vec![
+        ("Web", ProviderError::NoCookies),
+        (
+            "CLI",
+            ProviderError::SignInRequired(CLAUDE_SIGNED_OUT_MESSAGE.to_string()),
+        ),
+    ]);
+    match err {
+        ProviderError::SignInRequired(message) => {
+            assert_eq!(message, CLAUDE_SIGNED_OUT_MESSAGE)
+        }
+        other => panic!("expected SignInRequired, got {other:?}"),
+    }
+}
+
 #[test]
 fn auto_fetch_error_keeps_all_source_failures() {
     let err = claude_auto_fetch_error(vec![
@@ -1550,6 +1611,11 @@ fn cli_retry_timeout_is_capped_by_the_fetch_budget() {
     let elapsed = Duration::from_secs(26);
     let retry = cli_retry_timeout(elapsed).expect("retry fits");
     assert!(elapsed + retry + CLAUDE_FETCH_BUDGET_MARGIN <= CLAUDE_FETCH_BUDGET);
+}
+
+#[test]
+fn cli_exit_wait_fits_inside_the_fetch_budget_margin() {
+    assert!(CLAUDE_CLI_EXIT_WAIT + Duration::from_millis(150) < CLAUDE_FETCH_BUDGET_MARGIN);
 }
 
 #[tokio::test]

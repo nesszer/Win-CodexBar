@@ -33,7 +33,7 @@ impl TtyCommandResult {
 }
 
 mod options;
-pub use options::TtyCommandOptions;
+pub use options::{GracefulExit, TtyCommandOptions};
 
 /// Errors from TTY command execution
 #[derive(Debug, Error)]
@@ -148,7 +148,7 @@ impl TtyCommandRunner {
         &self,
         master: Box<dyn portable_pty::MasterPty + Send>,
         child: &mut Box<dyn portable_pty::Child + Send + Sync>,
-        session_tree: SessionTree,
+        mut session_tree: SessionTree,
         script: &str,
         options: &TtyCommandOptions,
     ) -> Result<TtyCommandResult, TtyCommandError> {
@@ -411,7 +411,37 @@ impl TtyCommandRunner {
             }
         }
 
-        if child.try_wait().ok().flatten().is_none() {
+        let mut running = child.try_wait().ok().flatten().is_none();
+        if running && let Some(graceful) = options.graceful_exit {
+            tracing::trace!(
+                elapsed_ms = elapsed_ms(start),
+                command = graceful.command,
+                "tty session: asking child to exit gracefully"
+            );
+            // On Windows ConPTY reads ESC followed at once by text as Alt, so
+            // send the ESC alone and pause before the command.
+            let _esc_written = write!(writer, "\x1b");
+            let _esc_flushed = writer.flush();
+            std::thread::sleep(Duration::from_millis(150));
+            let _command_written = write!(writer, "{}\r", graceful.command);
+            let _command_flushed = writer.flush();
+            let deadline = Instant::now() + graceful.wait;
+            loop {
+                while let Ok(chunk) = rx.try_recv() {
+                    answer_cursor_query(&chunk, &mut writer);
+                }
+                running = child.try_wait().ok().flatten().is_none();
+                if !running || Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            // The launcher may have exited while a grandchild still holds the
+            // session; tear down the whole tree even after a clean exit.
+            session_tree.terminate();
+            running = child.try_wait().ok().flatten().is_none();
+        }
+        if running {
             tracing::trace!(
                 elapsed_ms = elapsed_ms(start),
                 "tty session: killing child tree"
@@ -588,9 +618,9 @@ impl SessionTree {
     }
 
     /// Terminate every contained process (closing the kill-on-close job).
-    fn terminate(self) {
+    fn terminate(&mut self) {
         #[cfg(windows)]
-        drop(self.job);
+        drop(self.job.take());
     }
 }
 

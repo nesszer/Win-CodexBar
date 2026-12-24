@@ -49,6 +49,7 @@ mod serve_args;
 mod spend_dashboard;
 mod start_at_login;
 mod system_language;
+mod token_account_selection;
 mod types;
 
 pub use api_keys::*;

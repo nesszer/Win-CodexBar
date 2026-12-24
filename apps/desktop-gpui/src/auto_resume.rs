@@ -297,7 +297,9 @@ fn lane_flags(store: &TokenAccountStore, provider: ProviderId) -> (bool, bool) {
     store
         .load_provider(provider)
         .map(|data| {
-            let managed = data.active_account().is_some();
+            let managed = Settings::load()
+                .selected_token_account(provider, Some(&data))
+                .is_some();
             (managed, !managed)
         })
         .unwrap_or((false, false))

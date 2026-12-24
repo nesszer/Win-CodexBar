@@ -10,9 +10,7 @@ pub(crate) fn build_fetch_context(
     api_keys: &ApiKeys,
     token_accounts: &HashMap<ProviderId, ProviderAccountData>,
 ) -> FetchContext {
-    let active_account = token_accounts
-        .get(&id)
-        .and_then(|data| data.active_account());
+    let active_account = settings.selected_token_account(id, token_accounts.get(&id));
     codexbar::providers::build_fetch_context(id, settings, cookies, api_keys, active_account)
 }
 

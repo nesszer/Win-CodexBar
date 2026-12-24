@@ -158,7 +158,7 @@ impl Drop for ClaudeProbeLock {
     }
 }
 
-fn claude_usage_probe_dir() -> Result<std::path::PathBuf, ProviderError> {
+pub(super) fn claude_usage_probe_dir() -> Result<std::path::PathBuf, ProviderError> {
     let base = dirs::data_local_dir()
         .or_else(dirs::home_dir)
         .ok_or_else(|| {
@@ -525,7 +525,8 @@ async fn run_claude_pty_probe(
                 .with_script_char_delay(probe.script_char_delay_secs)
                 .with_script_line_delay(probe.script_line_delay_secs)
                 .with_working_directory(working_directory.clone())
-                .with_extra_args(claude_probe_launch_args(&session_id));
+                .with_extra_args(claude_probe_launch_args(&session_id))
+                .with_graceful_exit("/exit", super::CLAUDE_CLI_EXIT_WAIT);
             // Match the replay screen: rows scrolled off a shorter PTY are
             // missing from the replayed panel (see `cli_screen::ROWS`).
             options.rows = u16::try_from(cli_screen::ROWS).expect("Claude PTY rows fit in u16");

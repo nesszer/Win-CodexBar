@@ -374,9 +374,8 @@ pub fn fetch_all() -> Vec<Provider> {
     let account_ids: Vec<Option<String>> = ids
         .iter()
         .map(|id| {
-            accounts
-                .get(id)
-                .and_then(|a| a.active_account())
+            settings
+                .selected_token_account(*id, accounts.get(id))
                 .map(|a| a.id.to_string())
         })
         .collect();
@@ -384,7 +383,7 @@ pub fn fetch_all() -> Vec<Provider> {
     let tasks: Vec<_> = ids
         .iter()
         .map(|&id| {
-            let account = accounts.get(&id).and_then(|a| a.active_account());
+            let account = settings.selected_token_account(id, accounts.get(&id));
             let ctx = build_fetch_context(id, &settings, &cookies, &keys, account);
             let permits = permits.clone();
             rt.spawn(async move {

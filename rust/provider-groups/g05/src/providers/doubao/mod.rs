@@ -102,14 +102,8 @@ impl DoubaoProvider {
 
         let status = response.status();
         let bytes = response.bytes().await?;
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(ProviderError::AuthRequired);
-        }
-        if !status.is_success() {
-            return Err(ProviderError::Other(format!(
-                "Doubao Coding Plan API returned {status}: {}",
-                sanitized_body(&String::from_utf8_lossy(&bytes))
-            )));
+        if let Some(error) = coding_plan_status_error(status, &String::from_utf8_lossy(&bytes)) {
+            return Err(error);
         }
 
         Ok(coding_plan_snapshot(decode_coding_plan_usage(&bytes)?))
@@ -664,6 +658,19 @@ fn percent_encode(value: &str, encode_slash: bool) -> String {
             }
         })
         .collect()
+}
+
+fn coding_plan_status_error(status: reqwest::StatusCode, body: &str) -> Option<ProviderError> {
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Some(ProviderError::AuthRequired);
+    }
+    if !status.is_success() {
+        return Some(ProviderError::Other(format!(
+            "Doubao Coding Plan API returned {status}: {}",
+            sanitized_body(body)
+        )));
+    }
+    None
 }
 
 fn sanitized_body(body: &str) -> String {

@@ -111,6 +111,8 @@ organization.
 
 Providers that read a web dashboard use cookies from a browser profile, or a cookie header you paste. Choose the browser for each provider in **Settings > Providers > (provider)**, then import. A pasted header is the fallback, and the only option under WSL. [COOKIES.md](./COOKIES.md#supported-browsers) lists the supported browsers.
 
+An explicitly selected Automatic cookie source leaves saved cookie accounts inactive in the app and CLI. Omitting the source in configuration preserves the selected account. Selecting an account in Settings or requesting it explicitly in the CLI still uses that account. API keys, OAuth and config folders are independent.
+
 
 ### Venice web session
 

@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use crate::core::{
     ProviderAccountData, ProviderId, TokenAccount, TokenAccountStore, TokenAccountSupport,
 };
+use crate::settings::Settings;
 
 /// Arguments for the account command
 #[derive(Parser, Debug)]
@@ -103,12 +104,9 @@ async fn list_accounts(provider_name: &str) -> anyhow::Result<()> {
     }
 
     println!("{} accounts:", provider.display_name());
+    let settings = Settings::load();
     for (i, account) in data.accounts.iter().enumerate() {
-        let active = if i == data.clamped_active_index() {
-            " (active)"
-        } else {
-            ""
-        };
+        let active = active_marker(&settings, provider, &data, i);
         let masked_token = mask_token(&account.token);
         println!("  {}. {}{}", i + 1, account.label, active);
         println!("     Token: {}", masked_token);
@@ -122,6 +120,22 @@ async fn list_accounts(provider_name: &str) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// " (active)" for the selected account, unless Automatic leaves it inactive.
+fn active_marker(
+    settings: &Settings,
+    provider: ProviderId,
+    data: &ProviderAccountData,
+    index: usize,
+) -> &'static str {
+    if index == data.clamped_active_index()
+        && !settings.token_account_is_inactive(provider, &data.accounts[index])
+    {
+        " (active)"
+    } else {
+        ""
+    }
 }
 
 /// Add a new account
@@ -140,6 +154,11 @@ async fn add_account(provider_name: &str, label: &str, token: &str) -> anyhow::R
     let account = TokenAccount::new(label, token);
     data.add_account(account);
     store.save_provider(provider, &data)?;
+    if data.accounts.len() == 1
+        && let Some(active) = data.active_account()
+    {
+        activate_saved_token_account(provider, active)?;
+    }
 
     println!("Added account '{}' for {}.", label, provider.display_name());
     Ok(())
@@ -206,12 +225,28 @@ async fn switch_account(provider_name: &str, account_ref: &str) -> anyhow::Resul
 
     data.set_active_by_id(id);
     store.save_provider(provider, &data)?;
+    if let Some(active) = data.active_account() {
+        activate_saved_token_account(provider, active)?;
+    }
 
     println!(
         "Switched to account '{}' for {}.",
         label,
         provider.display_name()
     );
+    Ok(())
+}
+
+/// Selecting an inactive cookie account switches its cookie source back to Manual.
+fn activate_saved_token_account(
+    provider: ProviderId,
+    account: &TokenAccount,
+) -> anyhow::Result<()> {
+    let _write_guard = Settings::lock_writes();
+    let mut settings = Settings::load();
+    if settings.activate_token_account(provider, account) {
+        settings.save()?;
+    }
     Ok(())
 }
 
@@ -332,5 +367,21 @@ mod tests {
         assert!(replace_token(&mut data, "Work", "  ").is_err());
         assert_eq!(data.accounts[0].token, "old-work");
         assert_eq!(data.accounts[1].token, "old-home");
+    }
+
+    #[test]
+    fn automatic_hides_the_active_marker_of_a_cookie_account() {
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("Work", "kimi-auth=fixture"));
+        let mut settings = Settings::default();
+
+        assert_eq!(
+            active_marker(&settings, ProviderId::Kimi, &data, 0),
+            " (active)"
+        );
+
+        settings.set_cookie_source(ProviderId::Kimi, "auto");
+
+        assert_eq!(active_marker(&settings, ProviderId::Kimi, &data, 0), "");
     }
 }

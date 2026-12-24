@@ -310,3 +310,19 @@ fn doubao_saved_access_key_id_is_not_usable() {
     assert!(!provider.saved_key_is_usable("AKLT-fixture"));
     assert!(provider.saved_key_is_usable("fixture"));
 }
+
+#[test]
+fn doubao_coding_plan_status_error_only_treats_401_as_sign_in() {
+    assert!(matches!(
+        coding_plan_status_error(reqwest::StatusCode::UNAUTHORIZED, "denied"),
+        Some(ProviderError::AuthRequired)
+    ));
+    match coding_plan_status_error(reqwest::StatusCode::FORBIDDEN, "denied") {
+        Some(ProviderError::Other(message)) => {
+            assert!(message.contains("403"));
+            assert!(message.contains("denied"));
+        }
+        other => panic!("expected Other for 403, got {other:?}"),
+    }
+    assert!(coding_plan_status_error(reqwest::StatusCode::OK, "").is_none());
+}

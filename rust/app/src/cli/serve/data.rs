@@ -354,7 +354,10 @@ fn active_token_account_id(provider_id: ProviderId) -> Option<String> {
     let data = crate::core::TokenAccountStore::new()
         .load_provider(provider_id)
         .ok()?;
-    data.active_account().map(|account| account.id.to_string())
+    let settings = Settings::load();
+    settings
+        .selected_token_account(provider_id, Some(&data))
+        .map(|account| account.id.to_string())
 }
 
 /// `/usage` rows in `providers` order (upstream `serveCollectUsageOutputs`).

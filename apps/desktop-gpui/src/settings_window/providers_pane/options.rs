@@ -70,7 +70,11 @@ fn openai_limit_rows(rows: &[(String, String, String)]) -> Result<Vec<ModelRateL
 fn auto_resume_available(id: ProviderId) -> bool {
     let unmanaged = codexbar::core::TokenAccountStore::new()
         .load_provider(id)
-        .map(|data| data.active_account().is_none())
+        .map(|data| {
+            Settings::load()
+                .selected_token_account(id, Some(&data))
+                .is_none()
+        })
         .unwrap_or(false);
     if !unmanaged {
         return false;

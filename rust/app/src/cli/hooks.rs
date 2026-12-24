@@ -456,6 +456,7 @@ fn map_status_indicator(indicator: StatusIndicator) -> HookProviderStatus {
 fn hook_refresh_failure_status(error: &ProviderError) -> String {
     match error {
         ProviderError::AuthRequired
+        | ProviderError::SignInRequired(_)
         | ProviderError::NoCookies
         | ProviderError::OAuth(_)
         | ProviderError::OAuthExpired(_)
