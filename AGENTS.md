@@ -123,7 +123,7 @@ pnpm run tauri:build
 ### Working from a Mac
 
 - Edit, commit and push on the Mac. The PowerShell scripts and Windows-only code need Windows.
-- Builds and tests: push the branch, open the PR as a draft, read its CircleCI result, and mark it ready once that is green. Don't use a remote Linux box (`box run`, `fco-heavy`) for this repo; clippy with `-D warnings` fails there on `cfg(windows)` code.
+- Builds and tests: push the branch, open the PR as a draft, read its CircleCI result, and mark it ready once that is green. On Linux, clippy with `-D warnings` fails on `cfg(windows)` code.
 - Desktop proof (tray, DPAPI, WebView2, CUA): use the Parallels VM through `scripts/vm.sh`. Start with `scripts/vm.sh doctor`, push, then `sync` and `build`. See [docs/WINDOWS_PROOF.md](docs/WINDOWS_PROOF.md#windows-vm-on-a-mac-parallels).
 - `pnpm proof:check` runs on the Mac.
 - Before each push, run `scripts/precheck.sh` (it picks checks from the diff; `--list` shows them).
