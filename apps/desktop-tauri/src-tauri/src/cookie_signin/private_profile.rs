@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const PREFIX: &str = "codexbar-signin-";
-const REMOVE_ATTEMPTS: u32 = 10;
+/// 30 seconds: a busy PC can take several to end the WebView2 processes.
+const REMOVE_ATTEMPTS: u32 = 120;
 const REMOVE_RETRY_DELAY: Duration = Duration::from_millis(250);
 
 pub(super) struct PrivateProfile(PathBuf);

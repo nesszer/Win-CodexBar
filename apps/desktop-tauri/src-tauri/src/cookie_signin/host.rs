@@ -1,22 +1,28 @@
 //! The native sign-in window.
 //!
-//! There is none yet. The window has to be a plain window with a raw `wry`
-//! webview: a Tauri webview injects `__TAURI_INTERNALS__` and the invoke key
-//! into every page, remote ones included. Tauri 2.10.3 re-exports `wry` only
-//! on Android, so this needs a direct dependency that has not been approved.
-//! Until then [`AVAILABLE`] keeps the button hidden and [`open`] fails.
+//! It is a plain window with a raw `wry` webview. A Tauri webview would inject
+//! `__TAURI_INTERNALS__` and the invoke key into every page, remote ones
+//! included; this one has no way to call the app.
 
 use std::future::Future;
-use std::path::Path;
-use std::sync::Arc;
 
 use codexbar::core::SignInCookie;
-use tauri::AppHandle;
 
-use super::SignInSignals;
+#[cfg(not(windows))]
+mod unsupported;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(not(windows))]
+pub(crate) use unsupported::{open, shutdown};
+#[cfg(windows)]
+pub(crate) use windows::{open, shutdown};
 
 /// Whether this build can open a sign-in window.
-pub(crate) const AVAILABLE: bool = false;
+pub(crate) const AVAILABLE: bool = cfg!(windows);
+
+/// Not one of the app windows `shell::ipc_gate` trusts.
+pub(crate) const WINDOW_LABEL: &str = "provider-signin";
 
 /// An open sign-in window.
 pub(crate) trait SignInHost: Send + Sync {
@@ -30,29 +36,4 @@ pub(crate) trait SignInHost: Send + Sync {
 
     /// Destroys the window and forgets its session.
     fn close(self) -> impl Future<Output = ()> + Send;
-}
-
-/// No value of this type exists while there is no window to open.
-pub(crate) enum SignInWindow {}
-
-impl SignInHost for SignInWindow {
-    async fn read_cookies(&self, _url: &str) -> Result<Vec<SignInCookie>, String> {
-        match *self {}
-    }
-
-    async fn close(self) {
-        match self {}
-    }
-}
-
-/// Opens `login_url` in an InPrivate window that keeps its files in `profile`
-/// and reports finished page loads and closing to `signals`.
-pub(crate) async fn open(
-    _app: &AppHandle,
-    _title: &str,
-    _login_url: &str,
-    _profile: &Path,
-    _signals: &Arc<SignInSignals>,
-) -> Result<SignInWindow, String> {
-    Err("The sign-in window is not available in this build".to_string())
 }

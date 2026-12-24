@@ -534,6 +534,7 @@ fn main() {
         .build(context)
         .expect("failed to build CodexBar desktop shell")
         .run(move |_app, event| {
+            cookie_signin::handle_run_event(&event);
             if matches!(event, tauri::RunEvent::Exit) {
                 stay_awake::shutdown();
                 http_server_controller_for_exit.shutdown();

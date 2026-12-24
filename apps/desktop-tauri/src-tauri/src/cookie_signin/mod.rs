@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use codexbar::core::CookieSignInSpec;
-use tauri::AppHandle;
+use tauri::{AppHandle, RunEvent, WindowEvent};
 
 use host::SignInHost;
 use private_profile::PrivateProfile;
@@ -96,6 +96,24 @@ pub(crate) fn cancel() {
     let active = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(signals) = active.as_ref() {
         signals.stop();
+    }
+}
+
+/// Handles the sign-in window's part of the app's event loop. The window is
+/// not a Tauri window, so `on_window_event` never sees it.
+pub(crate) fn handle_run_event(event: &RunEvent) {
+    match event {
+        // Closing goes through `run`, which drops the webview before its window.
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::CloseRequested { api, .. },
+            ..
+        } if label == host::WINDOW_LABEL => {
+            api.prevent_close();
+            cancel();
+        }
+        RunEvent::Exit => host::shutdown(),
+        _ => {}
     }
 }
 

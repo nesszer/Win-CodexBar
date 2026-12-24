@@ -25,6 +25,9 @@ uuid = { version = "1", features = ["v4"] }
 ts-rs = { version = "12.0.1", features = ["serde-compat", "no-serde-warnings"] }
 
 [target.'cfg(windows)'.dependencies]
+# Already in the tree through `tauri`. Used directly only for the sign-in
+# window (#988): a raw wry webview has no Tauri IPC, a Tauri one always does.
+tauri-runtime-wry = { version = "2.10.1", default-features = false }
 winreg = "0.55"
 
 [dev-dependencies]

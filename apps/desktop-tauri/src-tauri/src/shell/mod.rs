@@ -21,6 +21,8 @@ mod window;
 mod tests;
 
 pub(crate) use geometry::monitor_work_area_rect;
+#[cfg(windows)]
+pub(crate) use position::centered_over_settings;
 pub(crate) use position::inferred_tray_panel_position_for_monitor_size;
 pub use position::{remember_current_geometry_if_eligible, tray_panel_position};
 pub use transition::transition_to_target;

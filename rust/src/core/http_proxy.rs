@@ -353,6 +353,50 @@ pub(crate) fn reporter_proxy_for(settings: &HttpProxySettings) -> ReporterProxy 
     }
 }
 
+/// A proxy in the form a webview accepts. It takes no credentials.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebviewProxy {
+    pub kind: WebviewProxyKind,
+    pub host: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebviewProxyKind {
+    Http,
+    Socks5,
+}
+
+/// The app proxy for a webview that loads remote pages. `None` means the
+/// setting is off and the webview uses the Windows proxy. A proxy a webview
+/// can't use is an error, so the page never loads around it.
+pub fn webview_proxy() -> Result<Option<WebviewProxy>, String> {
+    app_proxy_settings().map_or(Ok(None), |settings| webview_proxy_for(&settings))
+}
+
+fn webview_proxy_for(settings: &HttpProxySettings) -> Result<Option<WebviewProxy>, String> {
+    if !settings.enabled {
+        return Ok(None);
+    }
+    let url = parse_proxy_url(&settings.url)?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || !settings.username.trim().is_empty()
+    {
+        return Err("The sign-in window can't use a proxy that needs a username.".to_string());
+    }
+    let (kind, default_port) = match url.scheme() {
+        "http" => (WebviewProxyKind::Http, 80),
+        "socks5h" => (WebviewProxyKind::Socks5, 1080),
+        _ => return Err("The sign-in window can use only an HTTP or SOCKS5 proxy.".to_string()),
+    };
+    Ok(Some(WebviewProxy {
+        kind,
+        host: url.host_str().ok_or(INVALID)?.to_string(),
+        port: url.port().unwrap_or(default_port),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,6 +480,42 @@ mod tests {
         let plain = HttpProxySettings::from_parts(true, "http://proxy.local:8080", "", "");
         let rendered = format!("{plain:?}");
         assert!(rendered.contains("http://proxy.local:8080"));
+    }
+
+    #[test]
+    fn webview_proxy_is_used_exactly_or_refused() {
+        let proxy = |enabled, url: &str, user: &str| {
+            webview_proxy_for(&HttpProxySettings::from_parts(enabled, url, user, ""))
+        };
+        let expected = |kind, host: &str, port| {
+            Ok(Some(WebviewProxy {
+                kind,
+                host: host.to_string(),
+                port,
+            }))
+        };
+        assert_eq!(proxy(false, "not a proxy", ""), Ok(None));
+        assert_eq!(
+            proxy(true, "10.0.0.1:3128", ""),
+            expected(WebviewProxyKind::Http, "10.0.0.1", 3128)
+        );
+        assert_eq!(
+            proxy(true, "http://proxy.example.com", ""),
+            expected(WebviewProxyKind::Http, "proxy.example.com", 80)
+        );
+        assert_eq!(
+            proxy(true, "socks5://[::1]", ""),
+            expected(WebviewProxyKind::Socks5, "[::1]", 1080)
+        );
+        for (url, user) in [
+            ("", ""),
+            ("https://proxy.example.com:443", ""),
+            ("http://proxy.example.com:8080", "me"),
+            ("http://me:canary@proxy.example.com:8080", ""),
+        ] {
+            let error = proxy(true, url, user).unwrap_err();
+            assert!(!error.contains("canary"), "{error}");
+        }
     }
 
     #[test]

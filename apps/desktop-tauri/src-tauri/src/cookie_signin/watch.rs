@@ -42,8 +42,8 @@ pub(crate) struct SignInSignals {
 impl SignInSignals {
     /// The window finished loading `url`.
     #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "only a real window host reports pages")
+        not(any(windows, test)),
+        expect(dead_code, reason = "only the Windows host reports pages")
     )]
     pub(crate) fn page_loaded(&self, url: &str) {
         *self.page.lock().unwrap_or_else(PoisonError::into_inner) = SignInPage::from_url(url);

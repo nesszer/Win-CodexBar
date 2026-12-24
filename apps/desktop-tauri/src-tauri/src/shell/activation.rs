@@ -58,6 +58,12 @@ fn is_suppressed() -> bool {
     SUPPRESSED.load(Ordering::Relaxed)
 }
 
+/// Whether a user action may focus a window that is not a [`WebviewWindow`].
+#[cfg(windows)]
+pub(crate) fn user_action_takes_focus() -> bool {
+    focus_step(Activation::UserAction, is_suppressed()) == FocusStep::Force
+}
+
 /// What [`apply`] does for one activation request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FocusStep {

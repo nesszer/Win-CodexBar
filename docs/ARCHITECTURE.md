@@ -56,6 +56,10 @@ Settings is a separate window with a sidebar. `shell/settings_window.rs` owns it
 
 The float bar is an optional always-on-top strip. `floatbar/` owns it. Its window builder must pin `.theme(Some(tauri::Theme::Dark))`. WebView2 resolves `prefers-color-scheme` on a process profile that all windows share, so an unpinned float bar flips the other windows when the theme is `auto`.
 
+### Sign-in window
+
+`cookie_signin/` in the shell owns the window behind **Sign in...** (Ollama and Perplexity). It is not a Tauri window: it is a tao window with a raw `wry` webview, because every Tauri webview gets the IPC scripts and the invoke key. It uses InPrivate, a throwaway data folder of its own (so its theme can't flip the other windows) and the app proxy. `host/windows.rs` owns the window, `watch.rs` decides when the user is signed in, and `commands/cookie_signin.rs` saves the cookie. Cookies are read from a task on the main thread, never inside a WebView2 callback, which would deadlock.
+
 ## Data flow
 
 ### Provider refresh

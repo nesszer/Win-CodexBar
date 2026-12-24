@@ -23,6 +23,20 @@ Some providers add their own steps to Automatic. The help text under the setting
 
 With the cookie source set to Automatic, CodexBar reads browsers one at a time, in the shared detection order. It reads a browser only when a provider asks for its next session. These providers try each browser in turn: Typesafe, HelmCode, Hyper, Claude (web), OpenCode Go (web), Zed, Notion and Cursor. For each browser, they check every site domain before moving on. If the site rejects a session (signed out or expired), CodexBar tries the next browser. The first accepted session ends the scan, so later browsers are never opened or decrypted. Providers that haven't moved to this scan yet still use the first browser that has any cookies for the site. Cookie source Off or Manual never reads a browser, and the **Import** button reads only the browser you pick.
 
+## Sign in from CodexBar
+
+Ollama and Perplexity can also be signed in to from Settings, with no browser import. The provider's **Browser Cookies** section then has a **Sign in...** button.
+
+1. Click **Sign in...**. CodexBar opens the provider's website in its own private (InPrivate) window.
+2. Sign in there. You have 10 minutes. The window closes by itself once you are signed in.
+
+CodexBar saves only the session cookie, as the provider's manual cookie, and sets **Cookie source** to **Manual**. Closing the window or clicking **Cancel sign-in** saves nothing. When the session expires, sign in the same way again.
+
+- The window needs WebView2 101 or newer. On anything older CodexBar refuses to open it, because it would not be private.
+- The pages have no access to CodexBar. The window opens only `https` pages and blocks downloads. A page that would open in a pop-up replaces the current one; press Alt+Left to go back.
+- Google may refuse to sign you in inside an app's window. Use the site's email sign-in instead, or paste the cookie by hand.
+- The window follows CodexBar's **Network proxy** setting. It can't use an `https` proxy or one with a username, so it refuses to open with those.
+
 ## Paste a cookie by hand
 
 Use this when automatic import fails. For example, the browser uses App-Bound Encryption, the cookie database can't be read, or CodexBar runs in WSL.
