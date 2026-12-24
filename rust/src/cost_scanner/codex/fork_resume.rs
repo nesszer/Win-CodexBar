@@ -62,6 +62,7 @@ impl CodexForkResume {
                 paginated_continuation: *paginated_continuation,
                 inherited_totals: state.inherited_totals.clone()?,
                 remaining_inherited_totals: state.remaining_inherited_totals.clone(),
+                fork_timestamp: state.fork_timestamp.clone(),
                 last_model: entry.last_model.clone(),
                 last_totals: entry.last_totals.clone()?,
                 last_token_timestamp: entry.codex_last_token_timestamp.clone(),

@@ -9,12 +9,13 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::marker::PhantomData;
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
+
+use crate::core::open_codex_rollout;
 use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -181,12 +182,13 @@ impl ToolActivityScan {
         }
     }
 
-    /// A file that cannot be opened or read leaves coverage partial.
+    /// A file that cannot be opened or read leaves coverage partial. An
+    /// archived `.jsonl.zst` rollout is read through its compressed twin; a
+    /// stream cut by the decompressed-byte cap is partial too.
     pub(crate) fn scan_file(&mut self, path: &Path) {
-        match File::open(path) {
-            Ok(file) => {
-                let reader = BufReader::with_capacity(READ_BUFFER_BYTES, file);
-                if self.scan_reader(reader).is_err() {
+        match open_codex_rollout(path) {
+            Ok(mut reader) => {
+                if self.scan_reader(&mut reader).is_err() || reader.truncated() {
                     self.partial = true;
                 }
             }

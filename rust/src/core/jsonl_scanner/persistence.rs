@@ -258,6 +258,7 @@ impl JsonlScanner {
         let Ok(json) = serde_json::to_string(cache) else {
             return;
         };
+        let mut json = json;
 
         // F19 (upstream 0.48.0): after bounded encode, if the artifact still
         // exceeds MAX_LOAD_BYTES, refuse persistence. Also remove any existing
@@ -274,9 +275,55 @@ impl JsonlScanner {
                 max_load_bytes,
             )
         {
-            // Best-effort removal; ignore errors (file may not exist).
-            let _cleared = fs::remove_file(cache_path);
-            return;
+            // Archived Codex rollouts have no plain file left to re-read, so
+            // dropping the whole artifact would lose their cost for good.
+            // Reduce a clone (never the caller's files or days, which the
+            // summary is built from after the save) to the archived entries
+            // and persist it when it fits the load cap.
+            let reduced_json = if provider == ProviderId::Codex {
+                let mut reduced = cache.clone();
+                let _removed =
+                    crate::core::keep_archived_only(&mut reduced.files, &mut reduced.days);
+                if reduced.files.is_empty() {
+                    None
+                } else {
+                    reduced
+                        .codex_source_rows
+                        .retain(|key, _| reduced.files.contains_key(key));
+                    reduced
+                        .codex_fork_rows
+                        .retain(|key, _| reduced.files.contains_key(key));
+                    let remaining_days = &reduced.days;
+                    reduced.codex_request_splits.retain(|day, models| {
+                        let Some(day_models) = remaining_days.get(day) else {
+                            return false;
+                        };
+                        models.retain(|model, _| day_models.contains_key(model));
+                        !models.is_empty()
+                    });
+                    reduced.scan_since_key = None;
+                    reduced.scan_until_key = None;
+                    reduced.codex_pending_paths.clear();
+                    reduced.codex_scan_pause_reason = None;
+                    reduced.last_scan_unix_ms = 0;
+                    reduced.previous_report = None;
+                    serde_json::to_string(&reduced).ok()
+                }
+            } else {
+                None
+            };
+            if let Some(reduced_json) = reduced_json.filter(|reduced_json| {
+                !crate::core::CostUsageCacheBudget::should_refuse_persistence(
+                    reduced_json.len(),
+                    max_load_bytes,
+                )
+            }) {
+                json = reduced_json;
+            } else {
+                // Best-effort removal; ignore errors (file may not exist).
+                let _cleared = fs::remove_file(cache_path);
+                return;
+            }
         }
         if save_skip::skip_unchanged_save(cache_path, cache, &json) {
             return;

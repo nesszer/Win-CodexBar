@@ -1,8 +1,9 @@
 use super::*;
 use crate::core::codex_included_pricing::mark_included_records;
 use crate::core::{
-    CodexForkAccountingState, CodexParseMode, CodexRequestLedgerState, CodexSessionLineage,
-    CodexSessionMetadata, codex_listing_rollout_path, codex_rollout_source,
+    CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexForkAccountingState, CodexParseMode,
+    CodexRequestLedgerState, CodexSessionLineage, CodexSessionMetadata, CodexZstLength,
+    codex_listing_rollout_path, codex_rollout_source, codex_zst_decompressed_len,
 };
 
 mod cache_days;
@@ -130,10 +131,22 @@ fn cached_archive_is_reusable(
         })
 }
 
+/// A cached entry parsed from the plain file (never from its `.zst` twin)
+/// for a root rollout that is not waiting on an unresolved fork parent. Such
+/// an entry cannot prove an archive that replaced its plain file has not
+/// grown, so it is never reused as an archived entry without a length check.
+fn cached_entry_was_parsed_plain_root(entry: &CostUsageFileUsage) -> bool {
+    entry.codex_archived != Some(true)
+        && entry.codex_forked_from_id.is_none()
+        && !entry.codex_lineage.uses_parent_baseline()
+        && !entry.codex_unresolved_fork_parent
+}
+
 /// Collection-time reuse of an archived rollout's cached entry. Like the
 /// plain path's `cached_codex_file_is_complete_for_range`, a locally inferred
 /// baseline always becomes a candidate again so the full lineage planner can
-/// re-decide it against this pass's files.
+/// re-decide it against this pass's files. An entry parsed from the plain
+/// file is also a candidate: its archive may hold growth after that parse.
 fn keep_cached_archive_entry(
     cache: &CostUsageCache,
     planner: &CodexLineagePlanner,
@@ -147,6 +160,70 @@ fn keep_cached_archive_entry(
             .files
             .get(path_key)
             .is_some_and(codex_fork_uses_local_inference)
+        && !cache
+            .files
+            .get(path_key)
+            .is_some_and(cached_entry_was_parsed_plain_root)
+}
+
+/// Which copy of a cross-home twin pair to keep when a plain flat rollout and
+/// a same-named `.jsonl.zst`-only dated rollout carry the same session id.
+enum CodexCrossHomeTwin {
+    /// Keep the plain flat rollout and drop this dated path key.
+    KeepPlain(String),
+    /// Keep the dated archive and drop the flat rollout.
+    KeepArchived,
+}
+
+/// Resolve a cross-home twin: a plain flat rollout whose same-named dated
+/// rollout in another home survives only as a `.jsonl.zst` archive, on a
+/// different physical file, with the same session id. The longer copy wins;
+/// `None` keeps the current behaviour when either length or identity is unknown.
+fn codex_cross_home_twin(
+    path: &Path,
+    home: usize,
+    zst_only_dated: &HashMap<String, Vec<(usize, String)>>,
+    physical_keys: &CodexPhysicalKeys,
+    decompressed_limit: Option<u64>,
+) -> Option<CodexCrossHomeTwin> {
+    let name = path.file_name()?.to_str()?;
+    let twins = zst_only_dated.get(name)?;
+    let plain_len = fs::metadata(path).ok().filter(fs::Metadata::is_file)?.len();
+    let flat_session_id = JsonlScanner::read_codex_session_metadata(path)
+        .ok()?
+        .session_id?;
+    for (twin_home, dated_key) in twins {
+        if *twin_home == home {
+            continue;
+        }
+        let dated_path = Path::new(dated_key);
+        if physical_keys.key(dated_path) == physical_keys.key(path) {
+            continue;
+        }
+        let Some((zst_path, _)) = codex_rollout_source(dated_path) else {
+            continue;
+        };
+        if zst_path == dated_path {
+            continue;
+        }
+        let dated_session_id = JsonlScanner::read_codex_session_metadata(dated_path)
+            .ok()
+            .and_then(|metadata| metadata.session_id);
+        if dated_session_id.as_deref() != Some(flat_session_id.as_str()) {
+            continue;
+        }
+        let CodexZstLength::Bytes(zst_len) = codex_zst_decompressed_len(
+            &zst_path,
+            decompressed_limit.unwrap_or(CODEX_ZST_MAX_DECOMPRESSED_BYTES),
+        ) else {
+            continue;
+        };
+        if plain_len >= zst_len {
+            return Some(CodexCrossHomeTwin::KeepPlain(dated_key.clone()));
+        }
+        return Some(CodexCrossHomeTwin::KeepArchived);
+    }
+    None
 }
 
 /// `<CODEX_HOME>/logs_2.sqlite`, else `~/.codex/logs_2.sqlite`.
@@ -316,6 +393,7 @@ impl CostScanner {
         // configured roots is scanned once.
         let mut seen_physical: HashSet<String> = HashSet::new();
         let physical_keys = CodexPhysicalKeys::default();
+        let mut zst_only_dated: HashMap<String, Vec<(usize, String)>> = HashMap::new();
         let mut discovery_complete = true;
         let cache_has_validated_state = codex_cache_has_validated_state(cache);
         let mut dates = codex_scan_dates(range);
@@ -323,7 +401,7 @@ impl CostScanner {
             dates.reverse();
         }
 
-        for sessions_dir in sessions_dirs {
+        for (home, sessions_dir) in sessions_dirs.iter().enumerate() {
             if !sessions_dir.is_dir() {
                 if cache_has_codex_path_under(cache, sessions_dir)
                     || (sessions_dirs.len() == 1 && cache_has_validated_state)
@@ -370,6 +448,14 @@ impl CostScanner {
                         copies.push(path_key.clone());
                         continue;
                     }
+                    if codex_rollout_source(&path).is_some_and(|(source, _)| source != path)
+                        && let Some(file_name) = path.file_name().and_then(|name| name.to_str())
+                    {
+                        zst_only_dated
+                            .entry(file_name.to_string())
+                            .or_default()
+                            .push((home, path_key.clone()));
+                    }
                     let mtime_unix_ms = system_time_to_unix_ms(metadata.modified().ok());
                     let unchanged_complete =
                         cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
@@ -391,7 +477,7 @@ impl CostScanner {
 
         // Archived and legacy flat rollouts, listed once per pass.
         discovery_complete &= flat_listing.complete;
-        for (path, mtime_unix_ms) in &flat_listing.files {
+        for (path, mtime_unix_ms, home) in &flat_listing.files {
             if is_cancelled(cancel) {
                 return (candidates, false);
             }
@@ -404,6 +490,25 @@ impl CostScanner {
             if !seen_physical.insert(physical_keys.key(path)) {
                 copies.push(path_key.clone());
                 continue;
+            }
+            match codex_cross_home_twin(
+                path,
+                *home,
+                &zst_only_dated,
+                &physical_keys,
+                self.options.codex_zst_max_decompressed_bytes,
+            ) {
+                Some(CodexCrossHomeTwin::KeepPlain(dated_key)) => {
+                    candidates.retain(|c: &CodexScanCandidate| {
+                        c.path.to_string_lossy() != dated_key.as_str()
+                    });
+                    copies.push(dated_key);
+                }
+                Some(CodexCrossHomeTwin::KeepArchived) => {
+                    copies.push(path_key.clone());
+                    continue;
+                }
+                None => {}
             }
             let unchanged_complete =
                 cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
@@ -522,10 +627,68 @@ impl CostScanner {
         // unresolved fork parent, and its baseline is still authoritative
         // under the lineage planner; otherwise the cached entry is ignored
         // and the archive is decoded from byte zero.
-        let cached = cached.filter(|_| {
+        let mut cached = cached.filter(|_| {
             archived_source.is_none()
                 || cached_archive_is_reusable(cache, planner, &path_key, range)
         });
+        if let Some(zst_path) = archived_source.as_deref()
+            && let Some(entry) = cached
+                .as_ref()
+                .filter(|entry| cached_entry_was_parsed_plain_root(entry))
+        {
+            // The plain parse cannot prove the archive holds no new rows.
+            // Measure the decompressed stream within the remaining allowance
+            // (and the archive cap); only decode the whole archive when it
+            // grew past the cached plain parse.
+            let decompressed_limit = self
+                .options
+                .codex_zst_max_decompressed_bytes
+                .unwrap_or(CODEX_ZST_MAX_DECOMPRESSED_BYTES);
+            let len_limit = max_bytes_to_read.map_or(decompressed_limit, |limit| {
+                u64::try_from(limit.max(0))
+                    .unwrap_or(0)
+                    .min(decompressed_limit)
+            });
+            match codex_zst_decompressed_len(zst_path, len_limit) {
+                CodexZstLength::OverLimit => {
+                    let per_file_limit = if self.options.codex_max_session_file_bytes <= 0 {
+                        i64::MAX
+                    } else {
+                        self.options.codex_max_session_file_bytes
+                    };
+                    let allowance_cut = max_bytes_to_read.is_some_and(|limit| {
+                        let limit_bytes = u64::try_from(limit.max(0)).unwrap_or(0);
+                        limit_bytes < decompressed_limit && limit < per_file_limit
+                    });
+                    return CodexFileScanOutcome {
+                        is_complete: !allowance_cut,
+                        ..CodexFileScanOutcome::default()
+                    };
+                }
+                CodexZstLength::Bytes(len) => {
+                    let cached_len =
+                        u64::try_from(entry.parsed_bytes.unwrap_or(entry.size).max(0)).unwrap_or(0);
+                    if len <= cached_len {
+                        return CodexFileScanOutcome {
+                            bytes_read: i64::try_from(len).unwrap_or(i64::MAX),
+                            is_complete: true,
+                            ..CodexFileScanOutcome::default()
+                        };
+                    }
+                }
+                CodexZstLength::Unreadable => {
+                    return CodexFileScanOutcome {
+                        is_complete: true,
+                        ..CodexFileScanOutcome::default()
+                    };
+                }
+            }
+            // The archive grew: decode it whole into the existing parse path,
+            // never replacing the cached entry with a truncated decode. The
+            // old source rows describe the smaller plain file.
+            cache.codex_source_rows.remove(&path_key);
+            cached = None;
+        }
         if archived_source.is_some() && cached.is_some() {
             return CodexFileScanOutcome {
                 is_complete: true,
@@ -718,7 +881,7 @@ impl CostScanner {
             .unwrap_or_default();
         let parent_owner_expected =
             prepared_candidate.is_some_and(|candidate| candidate.parent_owner_expected);
-        let lineage_decision = planner.decision_for_scan(
+        let mut lineage_decision = planner.decision_for_scan(
             cache,
             is_fork,
             lineage_gate,
@@ -770,7 +933,7 @@ impl CostScanner {
             }
             if paginated_continuation {
                 let (implied, bytes) =
-                    crate::core::codex_paginated_implied_baseline(path, max_bytes_to_read);
+                    crate::core::codex_paginated_implied_baseline(path, max_bytes_to_read, cancel);
                 if implied.is_none() && max_bytes_to_read.is_some_and(|limit| bytes >= limit) {
                     return deferred(bytes);
                 }
@@ -787,7 +950,7 @@ impl CostScanner {
                     });
             } else {
                 let (replayed, bytes) = codex_fork_timestamp.as_deref().map_or((None, 0), |fork| {
-                    crate::core::codex_fork_inherited_totals(path, fork, max_bytes_to_read)
+                    crate::core::codex_fork_inherited_totals(path, fork, max_bytes_to_read, cancel)
                 });
                 if replayed.is_none() && max_bytes_to_read.is_some_and(|limit| bytes >= limit) {
                     return deferred(bytes);
@@ -802,6 +965,54 @@ impl CostScanner {
                 }
                 fork_replay = Some(replayed);
             }
+        }
+        let mut parent_needs_replay_resolved = false;
+        if let CodexLineageDecision::ParentNeedsReplay(parent_path) = lineage_decision.clone() {
+            let cached_baseline = reusable_cached_fork_state
+                .filter(|state| !state.locally_resolved)
+                .and_then(|state| state.inherited_totals.clone());
+            if let Some(baseline) = cached_baseline {
+                lineage_decision = CodexLineageDecision::ParentReady(baseline);
+                parent_needs_replay_resolved = true;
+            } else if !paginated_continuation
+                && let Some(fork_timestamp) = codex_fork_timestamp.as_deref()
+            {
+                let (replayed, bytes) = crate::core::codex_fork_inherited_totals(
+                    &parent_path,
+                    fork_timestamp,
+                    max_bytes_to_read,
+                    cancel,
+                );
+                replay_bytes = replay_bytes.saturating_add(bytes);
+                if let Some(baseline) = replayed {
+                    let remaining = max_bytes_to_read.map(|limit| limit.saturating_sub(bytes));
+                    let (exceeds, checked) = crate::core::codex_fork_copies_exceed_baseline(
+                        path,
+                        fork_timestamp,
+                        &baseline,
+                        remaining,
+                        cancel,
+                    );
+                    replay_bytes = replay_bytes.saturating_add(checked);
+                    if exceeds {
+                        lineage_decision = CodexLineageDecision::Unsafe;
+                    } else if remaining.is_some_and(|limit| checked >= limit) {
+                        return deferred(replay_bytes);
+                    } else {
+                        lineage_decision = CodexLineageDecision::ParentReady(baseline);
+                        parent_needs_replay_resolved = true;
+                    }
+                } else if max_bytes_to_read.is_some_and(|limit| bytes >= limit) {
+                    return deferred(replay_bytes);
+                } else {
+                    lineage_decision = CodexLineageDecision::Unsafe;
+                }
+            } else {
+                lineage_decision = CodexLineageDecision::Unsafe;
+            }
+        }
+        if is_cancelled(cancel) {
+            return deferred(replay_bytes);
         }
         // A cached baseline kept only through the current file's own evidence.
         let kept_by_current_file = identity_check_needed && reusable_cached_fork_state.is_some();
@@ -838,6 +1049,7 @@ impl CostScanner {
                     path,
                     fork_timestamp,
                     max_bytes_to_read,
+                    cancel,
                 );
                 replay_bytes = bytes;
                 replayed
@@ -852,6 +1064,9 @@ impl CostScanner {
                     },
                 };
             }
+        }
+        if is_cancelled(cancel) {
+            return deferred(replay_bytes);
         }
         // A baseline accepted from an archived replay, or kept through this file's
         // own evidence, now or on an earlier pass, holds only while the fork's
@@ -1066,6 +1281,7 @@ impl CostScanner {
                         // itself. Only a resumed parse carries their used-up
                         // remainder, as upstream restores fork state only then.
                         remaining_inherited_totals: None,
+                        fork_timestamp: codex_fork_timestamp.clone(),
                     },
                     parse_target_size,
                 ),
@@ -1160,6 +1376,15 @@ impl CostScanner {
                 &parse_result.records,
                 false,
             );
+        } else if parse_result.retracted_records.is_empty() {
+            if let (true, Some(entry)) = (resumed, cached.as_ref()) {
+                codex_request_split = entry.codex_request_split.clone();
+            }
+            crate::codex_costs::merge_codex_fork_records_into_request_split(
+                &mut codex_request_split,
+                &parse_result.records,
+                &parse_result.full_request_inputs,
+            );
         }
         if is_fork || codex_forked_from_id.is_some() {
             // Priority evidence for fork-shaped files is tracked separately
@@ -1191,7 +1416,9 @@ impl CostScanner {
             // A baseline kept through this file's own evidence is saved below
             // with its new identity, so the next scan resumes from it even when
             // the check used the whole allowance.
-            baseline_established: accepted_archived_replay || kept_by_current_file,
+            baseline_established: accepted_archived_replay
+                || kept_by_current_file
+                || (parent_needs_replay_resolved && parse_result.bytes_read == 0),
         });
         let locally_resolved = parse_result.fork_baseline_locally_resolved;
         let codex_fork_accounting_state = if is_fork

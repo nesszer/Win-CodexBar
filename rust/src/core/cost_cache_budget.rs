@@ -187,6 +187,33 @@ pub fn prune_out_of_window_for_budget(
     removed
 }
 
+/// Keep only archived Codex file entries, dropping every live entry and
+/// subtracting its days from the aggregate day map. Used when an encoded
+/// cache exceeds the load cap: archived rollouts have no plain file left to
+/// re-read, so their cached usage is the only copy of their cost and must
+/// survive the refusal. Returns the removed path keys.
+pub fn keep_archived_only(
+    files: &mut HashMap<String, CostUsageFileUsage>,
+    days: &mut HashMap<String, HashMap<String, Vec<i64>>>,
+) -> Vec<String> {
+    let removable: Vec<String> = files
+        .iter()
+        .filter_map(|(key, entry)| {
+            let archived = entry.codex_archived == Some(true)
+                || codex_archive_state(Path::new(key)) == CodexArchiveState::Archived;
+            if archived { None } else { Some(key.clone()) }
+        })
+        .collect();
+    let mut removed = Vec::new();
+    for key in &removable {
+        if let Some(entry) = files.remove(key) {
+            subtract_entry_days(days, &entry.days);
+            removed.push(key.clone());
+        }
+    }
+    removed
+}
+
 /// Last-resort budget trim: drop the oldest completed in-window entries until
 /// the estimated payload fits the byte budget. At least the newest entry is
 /// always kept so the artifact retains window data even when a single entry

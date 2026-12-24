@@ -233,6 +233,22 @@ impl CodexWorkspacesIndex {
             }
         }
 
+        // Archived rollouts that exist only as `.jsonl.zst` are not part of
+        // the index totals, but their turns belong to sessions that are.
+        for path in list_zst_only_rollout_files(&scope, &range, &files) {
+            let Ok(Some(session_id)) = JsonlScanner::read_codex_request_thread_id(&path) else {
+                continue;
+            };
+            if !session_buckets.contains_key(&session_id) {
+                continue;
+            }
+            let turns = scan_session_turns(&path, &session_id, &range);
+            session_turns
+                .entry(session_id)
+                .or_default()
+                .extend(turns.into_iter().map(|turn| (turn.turn_id.clone(), turn)));
+        }
+
         for (session_id, turns) in session_turns {
             if let Some(bucket) = session_buckets.get_mut(&session_id) {
                 let samples = turns.into_values().collect::<Vec<_>>();
@@ -328,9 +344,19 @@ impl CodexWorkspacesIndex {
                 .filter(|path| rollout_session_id(path).is_some_and(|(id, _)| id == session_id))
                 .collect();
         }
+        let zst_only = list_zst_only_rollout_files(&scope, &range, &files);
         let mut scan = ToolActivityScan::new(session_id);
         for path in owned {
             scan.scan_file(path);
+        }
+        for path in &zst_only {
+            let matches = JsonlScanner::read_codex_request_thread_id(path)
+                .ok()
+                .flatten()
+                .is_some_and(|id| id == session_id);
+            if matches {
+                scan.scan_file(path);
+            }
         }
         Ok(scan.finish(|completed_at| {
             let key = CostUsageDayRange::day_key(zone.date(*completed_at));
@@ -367,6 +393,48 @@ pub(super) fn list_rollout_files(
             .is_some_and(|name| names.insert(name.to_owned()))
         {
             files.push(path);
+        }
+    }
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// Rollouts present only as their `.jsonl.zst` archive, as the `.jsonl` paths
+/// they replace, from dated and flat folders under both roots. A file name
+/// already listed by `list_rollout_files` is skipped so a session counts once.
+pub(super) fn list_zst_only_rollout_files(
+    scope: &CodexLocalDataScope,
+    range: &CostUsageDayRange,
+    listed: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut names: HashSet<_> = listed
+        .iter()
+        .filter_map(|path| path.file_name().map(ToOwned::to_owned))
+        .collect();
+    let mut files = Vec::new();
+    for root in [&scope.sessions_root, &scope.archived_sessions_root] {
+        let dated = JsonlScanner::list_codex_session_files(
+            root,
+            &range.scan_since_key,
+            &range.scan_until_key,
+        );
+        let flat = JsonlScanner::list_codex_flat_session_files(
+            root,
+            &range.scan_since_key,
+            &range.scan_until_key,
+        )
+        .unwrap_or_default();
+        for path in dated.into_iter().chain(flat) {
+            if path.is_file() {
+                continue;
+            }
+            if path
+                .file_name()
+                .is_some_and(|name| names.insert(name.to_owned()))
+            {
+                files.push(path);
+            }
         }
     }
     files.sort();

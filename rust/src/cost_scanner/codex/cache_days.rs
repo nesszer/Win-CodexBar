@@ -14,13 +14,13 @@ pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplit
     let mut split_acc: HashMap<String, HashMap<String, Option<CodexRequestSplit>>> = HashMap::new();
     let cursor = cache.codex_priority_turns_cursor.as_ref();
     for (path, usage) in &cache.files {
-        // Forks never split. A last-only row's input is net of the inherited parent
-        // baseline, so its size is not the real context. Their buckets stay
-        // unverified and keep the whole-aggregate rule, which is never below main.
         let forked =
             usage.codex_forked_from_id.is_some() || usage.codex_lineage.uses_parent_baseline();
+        // A fork's own rows are kept apart from the source-row cache because their
+        // input is net of the inherited parent baseline; the parse-time split uses
+        // the full request input before that subtraction to choose the tier.
         let rows = if forked {
-            None
+            cache.codex_fork_rows.get(path).map(Vec::as_slice)
         } else {
             cache
                 .codex_source_rows
@@ -37,12 +37,22 @@ pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplit
         // file cannot verify poisons its day/model total, which then keeps the
         // whole-aggregate rule.
         let split_overlay = overlaid.as_ref().and(overlay.as_ref());
-        // A file without stored rows (still being written) falls back to the
-        // split it saved at parse time. Forks never have one.
-        let file_splits = match rows {
-            Some(rows) => request_splits_by_bucket(rows, split_overlay),
-            None if !forked => persisted_request_splits(&usage.codex_request_split),
-            None => CodexRequestSplits::new(),
+        let file_splits = if forked {
+            // A fork's split comes from the parse-time full request inputs. When
+            // the priority overlay changed its days, those splits no longer match
+            // the overlaid buckets, so keep them unverified.
+            if overlaid.is_some() {
+                CodexRequestSplits::new()
+            } else {
+                persisted_request_splits(&usage.codex_request_split)
+            }
+        } else {
+            match rows {
+                Some(rows) => request_splits_by_bucket(rows, split_overlay),
+                // A file without stored rows (still being written) falls back to the
+                // split it saved at parse time.
+                None => persisted_request_splits(&usage.codex_request_split),
+            }
         };
         for (day, models) in file_days {
             for (model, packed) in models {

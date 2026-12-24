@@ -109,6 +109,68 @@ fn apply_codex_source_row_plan(
         .insert(key.to_string(), source_cache);
 }
 
+fn codex_candidate_cached_unresolved(cache: &CostUsageCache, path: &Path) -> bool {
+    cache
+        .files
+        .get(&path.to_string_lossy().to_string())
+        .is_some_and(|usage| usage.codex_unresolved_fork_parent)
+}
+
+/// Process cached unresolved forks after runnable candidates, unless the fork is
+/// the parent of another candidate queued this pass (its child may resolve
+/// against it). Stable: both groups keep their lineage order.
+fn defer_codex_unresolved_fork_candidates(
+    work_queue: &mut Vec<CodexPreparedCandidate>,
+    cache: &CostUsageCache,
+) {
+    if work_queue.len() < 2 {
+        return;
+    }
+    let mut queued_children = HashMap::<String, Vec<usize>>::new();
+    for (index, candidate) in work_queue.iter().enumerate() {
+        let parent_id = candidate
+            .session_metadata
+            .forked_from_id
+            .clone()
+            .or_else(|| {
+                cache
+                    .files
+                    .get(&candidate.path.to_string_lossy().to_string())
+                    .and_then(|usage| usage.codex_forked_from_id.clone())
+            });
+        if let Some(parent_id) = parent_id {
+            queued_children.entry(parent_id).or_default().push(index);
+        }
+    }
+    let mut other = Vec::with_capacity(work_queue.len());
+    let mut deferred = Vec::with_capacity(work_queue.len());
+    for (index, candidate) in work_queue.drain(..).enumerate() {
+        let key = candidate.path.to_string_lossy().to_string();
+        let cached_unresolved = cache
+            .files
+            .get(&key)
+            .is_some_and(|usage| usage.codex_unresolved_fork_parent);
+        let session_id = candidate.session_metadata.session_id.clone().or_else(|| {
+            cache
+                .files
+                .get(&key)
+                .and_then(|usage| usage.codex_session_id.clone())
+        });
+        let parent_of_another = session_id.as_deref().is_some_and(|session_id| {
+            queued_children
+                .get(session_id)
+                .is_some_and(|children| children.iter().any(|child| *child != index))
+        });
+        if cached_unresolved && !parent_of_another {
+            deferred.push(candidate);
+        } else {
+            other.push(candidate);
+        }
+    }
+    other.extend(deferred);
+    *work_queue = other;
+}
+
 /// Artifact one Codex home reads and writes: its own when it has a scope, else the
 /// unscoped legacy file.
 fn codex_artifact_path(
@@ -497,11 +559,15 @@ pub(super) fn scan_codex_detailed_with_cache(
         planner
     };
 
+    defer_codex_unresolved_fork_candidates(&mut work_queue, &cache);
+
     // Live files may use at most three quarters of the refresh byte budget, so
     // history keeps the rest. A live file over that cap waits for a later pass.
     let live_cap = refresh_byte_limit - refresh_byte_limit / 4;
     let mut live_bytes_read = 0_i64;
     let mut incomplete_processed = Vec::new();
+    let mut replay_bytes_this_pass = 0_i64;
+    let mut budget_skipped_runnable = false;
     for (index, candidate) in work_queue.iter().enumerate() {
         let refresh_remaining = refresh_byte_limit.saturating_sub(bytes_read_this_refresh);
         let is_live = has_history && live_paths.contains(&candidate.path);
@@ -514,8 +580,16 @@ pub(super) fn scan_codex_detailed_with_cache(
         };
         if is_cancelled(cancel) || allowance <= 0 {
             if is_live && refresh_remaining > 0 && !is_cancelled(cancel) {
+                if !codex_candidate_cached_unresolved(&cache, &candidate.path) {
+                    budget_skipped_runnable = true;
+                }
                 unprocessed.push(candidate.path.clone());
                 continue;
+            }
+            if !is_cancelled(cancel) {
+                budget_skipped_runnable |= work_queue[index..]
+                    .iter()
+                    .any(|skipped| !codex_candidate_cached_unresolved(&cache, &skipped.path));
             }
             unprocessed.extend(
                 work_queue[index..]
@@ -537,6 +611,7 @@ pub(super) fn scan_codex_detailed_with_cache(
             &lineage_planner,
         );
         bytes_read_this_refresh = bytes_read_this_refresh.saturating_add(outcome.bytes_read.max(0));
+        replay_bytes_this_pass = replay_bytes_this_pass.saturating_add(outcome.replay_bytes.max(0));
         if is_live {
             live_bytes_read = live_bytes_read.saturating_add(outcome.bytes_read.max(0));
         }
@@ -561,6 +636,7 @@ pub(super) fn scan_codex_detailed_with_cache(
             apply_codex_source_row_plan(&mut cache, &key, plan, scan_range);
         }
     }
+    let starved_runnable = budget_skipped_runnable && replay_bytes_this_pass > 0;
     unprocessed.extend(deferred_paths);
     stats.files_deferred = stats.files_deferred.saturating_add(
         u32::try_from(unprocessed.len().min(u32::MAX as usize)).unwrap_or(u32::MAX),
@@ -633,6 +709,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         is_cancelled(cancel),
         !pruned_paths_pending.is_empty(),
         made_progress,
+        starved_runnable,
     );
     let priority_validation_pending =
         resolve_codex_priority_evidence(scanner, &mut cache, start_date, cancel);

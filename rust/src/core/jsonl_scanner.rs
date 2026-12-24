@@ -538,6 +538,10 @@ pub struct CodexForkResumeState {
     pub saw_interleaved_totals: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paginated_baseline_checked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replay_skipped: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replay_above_baseline: bool,
 }
 
 /// Snapshot of the last validated cost report, persisted so spend surfaces keep
@@ -572,6 +576,9 @@ pub struct CodexParseResult {
     /// Individual token-count deltas used for per-request pricing, paired
     /// with the end offset of the source JSONL line that produced each.
     pub records: Vec<(CodexUsageRecord, i64)>,
+    /// Full request input of each record whose row carried `last_token_usage`,
+    /// keyed by the source end offset of its line.
+    pub full_request_inputs: HashMap<i64, i64>,
     /// Records an earlier pass counted that this append pass replaced with a
     /// twin row; the caller takes them out of the cached day totals.
     pub retracted_records: Vec<(CodexUsageRecord, i64)>,
@@ -673,9 +680,10 @@ pub use codex::priority::{
     CodexPriorityTurnMetadata, CodexPriorityTurnsCursor,
 };
 pub(crate) use codex::{
-    CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_fork_inherited_totals,
+    CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexArchiveState, CodexRolloutPresence, CodexZstLength,
+    codex_archive_state, codex_fork_copies_exceed_baseline, codex_fork_inherited_totals,
     codex_listing_rollout_path, codex_paginated_implied_baseline, codex_rollout_presence,
-    codex_rollout_source,
+    codex_rollout_source, codex_zst_decompressed_len, open_codex_rollout,
 };
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
 mod persistence;

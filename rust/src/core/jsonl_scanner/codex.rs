@@ -8,8 +8,11 @@ pub(crate) mod priority;
 mod request_ledger;
 pub(crate) mod source_rows;
 
-use self::codex_zst::{CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexZstReader, codex_zst_twin_path};
-pub(crate) use self::codex_zst::{codex_listing_rollout_path, codex_rollout_source};
+pub(crate) use self::codex_zst::{
+    CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexZstLength, codex_listing_rollout_path,
+    codex_rollout_source, codex_zst_decompressed_len, open_codex_rollout,
+};
+use self::codex_zst::{CodexZstReader, codex_zst_twin_path};
 use helpers::{
     BoundedJsonlLine, CODEX_JSONL_MAX_LINE_BYTES, nonempty_json_string, parse_rfc3339_timestamp,
     read_bounded_jsonl_line, read_bounded_jsonl_line_until, session_meta_field,
@@ -29,6 +32,7 @@ pub(crate) struct CodexForkParseResume {
     /// Effective inherited baseline, after any paginated-continuation raise.
     pub inherited_totals: CodexTotals,
     pub remaining_inherited_totals: Option<CodexTotals>,
+    pub fork_timestamp: Option<String>,
     pub last_model: Option<String>,
     pub last_totals: CodexTotals,
     pub last_token_timestamp: Option<String>,
@@ -862,6 +866,7 @@ impl JsonlScanner {
         let request_ledger = parser.finish_request_ledger();
         Ok(CodexParseResult {
             records: parser.records,
+            full_request_inputs: parser.full_request_inputs,
             retracted_records: parser.retracted,
             parsed_bytes,
             scan_target_size: match target_size {
@@ -1016,10 +1021,13 @@ pub(crate) fn classify_codex_rollout(
 fn scan_codex_token_rows(
     path: &Path,
     max_bytes: Option<i64>,
+    cancel: Option<&AtomicBool>,
     visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
 ) -> (Option<CodexTotals>, i64) {
     match File::open(path) {
-        Ok(file) => scan_codex_token_rows_with(&mut BufReader::new(file), max_bytes, true, visit),
+        Ok(file) => {
+            scan_codex_token_rows_with(&mut BufReader::new(file), max_bytes, true, cancel, visit)
+        }
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
                 && path
@@ -1028,7 +1036,9 @@ fn scan_codex_token_rows(
         {
             match CodexZstReader::open(&codex_zst_twin_path(path)) {
                 // A capped archive reports EOF at its cap, so its EOF is not final.
-                Ok(mut reader) => scan_codex_token_rows_with(&mut reader, max_bytes, false, visit),
+                Ok(mut reader) => {
+                    scan_codex_token_rows_with(&mut reader, max_bytes, false, cancel, visit)
+                }
                 Err(_) => (None, 0),
             }
         }
@@ -1040,10 +1050,14 @@ fn scan_codex_token_rows_with<R: BufRead>(
     reader: &mut R,
     max_bytes: Option<i64>,
     eof_is_final: bool,
+    cancel: Option<&AtomicBool>,
     mut visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
 ) -> (Option<CodexTotals>, i64) {
     let mut consumed_total = 0_i64;
     loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return (None, consumed_total);
+        }
         let remaining = match max_bytes {
             Some(limit) if consumed_total >= limit => return (None, consumed_total),
             Some(limit) => usize::try_from(limit - consumed_total).ok(),
@@ -1116,9 +1130,10 @@ pub(crate) fn codex_fork_inherited_totals(
     path: &Path,
     fork_timestamp: &str,
     max_bytes: Option<i64>,
+    cancel: Option<&AtomicBool>,
 ) -> (Option<CodexTotals>, i64) {
     let mut inherited = None;
-    scan_codex_token_rows(path, max_bytes, |obj, payload| {
+    scan_codex_token_rows(path, max_bytes, cancel, |obj, payload| {
         let info = payload.get("info");
         let total = info.and_then(|info| info.get("total_token_usage"));
         let direct = helpers::read_token_totals(payload);
@@ -1146,6 +1161,47 @@ pub(crate) fn codex_fork_inherited_totals(
     })
 }
 
+/// Whether a fork's copied history holds more than `baseline`, the counters its
+/// recorded parent had at the fork. Such a history came from another session
+/// (a guardian review forks an earlier review but names the reviewed thread), so
+/// the baseline cannot be subtracted from it. Reading stops at the first row that
+/// decides it. Also returns the bytes read.
+pub(crate) fn codex_fork_copies_exceed_baseline(
+    path: &Path,
+    fork_timestamp: &str,
+    baseline: &CodexTotals,
+    max_bytes: Option<i64>,
+    cancel: Option<&AtomicBool>,
+) -> (bool, i64) {
+    let mut exceeds = false;
+    let (_, bytes) = scan_codex_token_rows(path, max_bytes, cancel, |obj, payload| {
+        let Some(total) = payload
+            .get("info")
+            .and_then(|info| info.get("total_token_usage"))
+        else {
+            return ControlFlow::Continue(());
+        };
+        let copied = obj
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(|timestamp| JsonlScanner::codex_timestamp_cmp(timestamp, fork_timestamp))
+            .is_some_and(std::cmp::Ordering::is_le);
+        if !copied {
+            return ControlFlow::Break(None);
+        }
+        let total = helpers::read_token_totals(total);
+        if total.input > baseline.input
+            || total.cached > baseline.cached
+            || total.output > baseline.output
+        {
+            exceeds = true;
+            return ControlFlow::Break(None);
+        }
+        ControlFlow::Continue(())
+    });
+    (exceeds, bytes)
+}
+
 /// The inherited counters a paginated continuation's first row with both
 /// `total_token_usage` and `last_token_usage` implies (total minus last usage).
 /// That is the row the parser raises the continuation's baseline from. `None`
@@ -1154,8 +1210,9 @@ pub(crate) fn codex_fork_inherited_totals(
 pub(crate) fn codex_paginated_implied_baseline(
     path: &Path,
     max_bytes: Option<i64>,
+    cancel: Option<&AtomicBool>,
 ) -> (Option<CodexTotals>, i64) {
-    scan_codex_token_rows(path, max_bytes, |_, payload| {
+    scan_codex_token_rows(path, max_bytes, cancel, |_, payload| {
         let info = payload.get("info");
         let (Some(total), Some(last)) = (
             info.and_then(|info| info.get("total_token_usage")),

@@ -9,6 +9,7 @@ use super::{
 use crate::core::CostUsagePricing;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::collections::HashMap;
 
 pub(super) struct CodexParserState {
     pub(super) current_model: Option<String>,
@@ -21,6 +22,9 @@ pub(super) struct CodexParserState {
     /// Latched once any cumulative component drops below the watermark.
     saw_interleaved_totals: bool,
     pub(super) records: Vec<(CodexUsageRecord, i64)>,
+    /// Full request input of each counted row that carried `last_token_usage`,
+    /// keyed by the source end offset of its line.
+    pub(super) full_request_inputs: HashMap<i64, i64>,
     /// Records an earlier pass counted that this pass retracted, with the
     /// source end offsets of their rows.
     pub(super) retracted: Vec<(CodexUsageRecord, i64)>,
@@ -33,9 +37,12 @@ pub(super) struct CodexParserState {
     pub(super) token_timestamps_monotonic: Option<bool>,
     pub(super) token_timestamp_comparisons: u64,
     pub(super) fork_baseline: Option<CodexTotals>,
+    fork_timestamp: Option<String>,
     pub(super) remaining_inherited_totals: Option<CodexTotals>,
     paginated_continuation: bool,
     paginated_baseline_checked: bool,
+    replay_skipped: bool,
+    replay_above_baseline: bool,
     pub(super) fork_baseline_ambiguous: bool,
     fork_baseline_inference: Option<ForkBaselineInference>,
     /// Parent baseline a parent-baseline fork parse started from.
@@ -66,6 +73,7 @@ pub(crate) enum CodexParseMode {
         baseline: CodexTotals,
         paginated_continuation: bool,
         remaining_inherited_totals: Option<CodexTotals>,
+        fork_timestamp: Option<String>,
     },
     /// Continue an unfinished `ParentBaseline` parse at its saved cursor.
     /// Upstream 0.67.0 resumes a resolved fork the same way instead of
@@ -253,6 +261,7 @@ impl CodexParserState {
             fork_baseline,
             paginated_continuation,
             remaining_inherited_totals,
+            fork_timestamp,
             fork_baseline_inference,
         ) = match mode {
             CodexParseMode::Standard {
@@ -270,11 +279,13 @@ impl CodexParserState {
                 false,
                 None,
                 None,
+                None,
             ),
             CodexParseMode::ParentBaseline {
                 baseline,
                 paginated_continuation,
                 remaining_inherited_totals,
+                fork_timestamp,
             } => {
                 let remaining_inherited_totals =
                     remaining_inherited_totals.or_else(|| Some(baseline.clone()));
@@ -286,6 +297,7 @@ impl CodexParserState {
                     Some(baseline),
                     paginated_continuation,
                     remaining_inherited_totals,
+                    fork_timestamp,
                     None,
                 )
             }
@@ -297,6 +309,7 @@ impl CodexParserState {
                 None,
                 None,
                 false,
+                None,
                 None,
                 Some(ForkBaselineInference::new(start_ordinal)),
             ),
@@ -318,6 +331,7 @@ impl CodexParserState {
             totals_watermark,
             saw_interleaved_totals,
             records: Vec::new(),
+            full_request_inputs: HashMap::new(),
             retracted: Vec::new(),
             previous_token_timestamp,
             first_token_timestamp: None,
@@ -327,9 +341,12 @@ impl CodexParserState {
             token_timestamps_monotonic: Some(token_timestamps_monotonic.unwrap_or(true)),
             token_timestamp_comparisons: 0,
             fork_baseline,
+            fork_timestamp,
             remaining_inherited_totals,
             paginated_continuation,
             paginated_baseline_checked: false,
+            replay_skipped: false,
+            replay_above_baseline: false,
             fork_baseline_ambiguous: false,
             fork_baseline_inference,
             fork_parse_baseline,
@@ -345,6 +362,7 @@ impl CodexParserState {
             paginated_continuation,
             inherited_totals,
             remaining_inherited_totals,
+            fork_timestamp,
             last_model,
             last_totals,
             last_token_timestamp,
@@ -364,10 +382,13 @@ impl CodexParserState {
         parser.saw_interleaved_totals = state.saw_interleaved_totals;
         parser.first_token_timestamp = first_token_timestamp;
         parser.fork_baseline = Some(inherited_totals);
+        parser.fork_timestamp = fork_timestamp;
         // Kept verbatim: `None` means the inherited counters are used up.
         parser.remaining_inherited_totals = remaining_inherited_totals;
         parser.paginated_continuation = paginated_continuation;
         parser.paginated_baseline_checked = state.paginated_baseline_checked;
+        parser.replay_skipped = state.replay_skipped;
+        parser.replay_above_baseline = state.replay_above_baseline;
         parser.fork_parse_baseline = Some(state.parse_baseline);
         parser
     }
@@ -379,6 +400,8 @@ impl CodexParserState {
             totals_watermark: self.totals_watermark.clone(),
             saw_interleaved_totals: self.saw_interleaved_totals,
             paginated_baseline_checked: self.paginated_baseline_checked,
+            replay_skipped: self.replay_skipped,
+            replay_above_baseline: self.replay_above_baseline,
         })
     }
 
@@ -721,6 +744,10 @@ impl CodexParserState {
             turn_id,
             source_end_offset,
         );
+        if counted && let Some(last) = info.and_then(|info| info.get("last_token_usage")) {
+            self.full_request_inputs
+                .insert(source_end_offset, read_token_totals(last).input);
+        }
         self.note_legacy_row(counted, observation, source_end_offset);
     }
 
@@ -796,6 +823,10 @@ impl CodexParserState {
             turn_id,
             source_end_offset,
         );
+        if counted && let Some(last) = info.and_then(|info| info.last_token_usage) {
+            self.full_request_inputs
+                .insert(source_end_offset, codex_totals_from_fast(last).input);
+        }
         self.note_legacy_row(counted, observation, source_end_offset);
     }
 
@@ -1120,6 +1151,29 @@ impl CodexParserState {
         &mut self,
         totals: CodexTotals,
     ) -> (i64, i64, i64, Option<i64>) {
+        if !self.paginated_continuation
+            && let Some(baseline) = self.fork_baseline.as_ref()
+            && let Some(fork_timestamp) = self.fork_timestamp.as_deref()
+            && let Some(previous_timestamp) = self.previous_token_timestamp.as_deref()
+            && crate::core::JsonlScanner::codex_timestamp_cmp(previous_timestamp, fork_timestamp)
+                .is_some_and(std::cmp::Ordering::is_le)
+        {
+            let above = totals.input > baseline.input
+                || totals.cached > baseline.cached
+                || totals.output > baseline.output;
+            let below = totals.input < baseline.input
+                || totals.cached < baseline.cached
+                || totals.output < baseline.output;
+            if above {
+                self.replay_above_baseline = true;
+                if self.replay_skipped {
+                    self.fork_baseline_ambiguous = true;
+                }
+            } else if below && !self.replay_above_baseline {
+                self.replay_skipped = true;
+                return (0, 0, 0, None);
+            }
+        }
         self.latch_if_below_watermark(&totals);
 
         let delta = if self.saw_interleaved_totals {
@@ -1396,6 +1450,7 @@ mod properties {
             baseline: baseline.clone(),
             paginated_continuation: false,
             remaining_inherited_totals: None,
+            fork_timestamp: None,
         }
     }
 
@@ -1469,6 +1524,7 @@ mod properties {
                     .clone()
                     .expect("fork baseline"),
                 remaining_inherited_totals: first.remaining_inherited_totals.clone(),
+                fork_timestamp: None,
                 last_model: first.last_model.clone(),
                 last_totals: first.last_totals.clone().expect("last totals"),
                 last_token_timestamp: first.last_token_timestamp.clone(),

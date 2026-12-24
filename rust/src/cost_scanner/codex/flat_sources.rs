@@ -241,8 +241,9 @@ fn current_identity(path: &Path) -> Option<String> {
 
 /// The flat rollouts one scan pass found.
 pub(super) struct CodexFlatListing {
-    /// In-window flat rollouts with their modification times.
-    pub(super) files: Vec<(PathBuf, i64)>,
+    /// In-window flat rollouts with their modification times and the index of
+    /// the Codex home (sessions root) they belong to.
+    pub(super) files: Vec<(PathBuf, i64, usize)>,
     /// Flat copies of a rollout whose dated twin exists. Only the twin is
     /// scanned, so one session is never counted twice.
     copies: Vec<String>,
@@ -359,7 +360,7 @@ impl CodexFlatListing {
                     listing.copies.push(path.to_string_lossy().to_string());
                 } else {
                     let mtime_unix_ms = system_time_to_unix_ms(metadata.modified().ok());
-                    listing.files.push((path, mtime_unix_ms));
+                    listing.files.push((path, mtime_unix_ms, home));
                 }
             }
         }
@@ -406,8 +407,8 @@ fn follow_archived_rollouts(
     let arrivals: Vec<(&Path, &str, usize)> = listing
         .files
         .iter()
-        .filter(|(path, _)| !cache.files.contains_key(path.to_string_lossy().as_ref()))
-        .filter_map(|(path, _)| {
+        .filter(|(path, _, _)| !cache.files.contains_key(path.to_string_lossy().as_ref()))
+        .filter_map(|(path, _, _)| {
             let name = rollout_file_name(path)?;
             Some((
                 path.as_path(),
@@ -488,7 +489,7 @@ fn follow_unarchived_rollouts(
     let listed: HashSet<&Path> = listing
         .files
         .iter()
-        .map(|(path, _)| path.as_path())
+        .map(|(path, _, _)| path.as_path())
         .collect();
     let returned: Vec<(String, PathBuf)> = cache
         .files
