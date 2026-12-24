@@ -334,7 +334,7 @@ impl OpenCodeGoProvider {
             Ok(console::ConsoleUsage::NoSubscription) => {
                 zen_task.abort();
                 return Err(ProviderError::Parse(
-                    "No OpenCode Go subscription is available".to_string(),
+                    session_overlay::NO_SUBSCRIPTION.to_string(),
                 ));
             }
             Err(console_error) if cookies.can_recover_with_legacy(&console_error) => {
