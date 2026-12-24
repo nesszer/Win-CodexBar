@@ -310,7 +310,10 @@ pub fn muse_local_usage_summary(
         today_cost,
         thirty_day_cost: report.cost_estimate.known_subtotal_usd,
         thirty_day_tokens: Some(total_tokens),
-        period_cost: period_report.cost_estimate.known_subtotal_usd,
+        period_cost: period_report
+            .is_available()
+            .then_some(period_report.cost_estimate.known_subtotal_usd)
+            .flatten(),
         period_tokens,
         reporting_period: period.raw(),
         latest_tokens: report.today_tokens,

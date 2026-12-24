@@ -1,5 +1,7 @@
 //! `TtyCommandOptions`: terminal size, timeouts, scripted input and stop markers.
 
+use std::ffi::OsString;
+
 use super::*;
 
 /// Options for running TTY commands
@@ -51,6 +53,9 @@ pub struct TtyCommandOptions {
     pub idle_timeout_after_done_secs: Option<f64>,
     /// Environment variables to set (`Debug` renders only the entry count)
     pub env: ProcessEnvironment<HashMap<String, String>>,
+    /// PATH for the child when it cannot be stored as Unicode. Wins over any
+    /// PATH entry in `env`.
+    pub path: Option<OsString>,
 }
 
 impl Default for TtyCommandOptions {
@@ -76,6 +81,7 @@ impl Default for TtyCommandOptions {
             script_echo_substrings: Vec::new(),
             idle_timeout_after_done_secs: None,
             env: ProcessEnvironment::default(),
+            path: None,
         }
     }
 }

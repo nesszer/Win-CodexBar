@@ -272,12 +272,15 @@ async fn collect_provider_diagnostic(
         }
     };
 
+    let environment: std::collections::HashMap<String, String> =
+        crate::process_environment::unicode_vars().collect();
     let auth = auth_summary(
         provider_id,
         settings,
         api_keys,
         manual_cookies,
         source.as_deref(),
+        &environment,
     );
 
     ProviderDiagnosticExport {
@@ -313,6 +316,7 @@ fn auth_summary(
     api_keys: &ApiKeys,
     manual_cookies: &ManualCookies,
     resolved_source: Option<&str>,
+    environment: &std::collections::HashMap<String, String>,
 ) -> ProviderDiagnosticAuthSummary {
     let mut modes = Vec::new();
     let cli_name = provider_id.cli_name();
@@ -333,15 +337,13 @@ fn auth_summary(
     {
         modes.push("manual_cookie".to_string());
     }
-    let env: std::collections::HashMap<String, String> =
-        crate::process_environment::unicode_vars().collect();
     let env_config = EnvAuthConfig {
         api_region: settings
             .provider_config(provider_id)
             .and_then(|config| config.api_region.as_deref()),
         cookie_source: settings.cookie_source(provider_id),
     };
-    let env_modes = provider.env_auth_modes(&env, env_config);
+    let env_modes = provider.env_auth_modes(environment, env_config);
     for mode in &env_modes {
         if !modes.iter().any(|existing| existing.as_str() == *mode) {
             modes.push(mode.to_string());
@@ -823,6 +825,7 @@ mod tests {
             &keys,
             &ManualCookies::default(),
             None,
+            &std::collections::HashMap::new(),
         );
         assert!(!summary.modes.iter().any(|mode| mode == "api_key"));
         assert!(!summary.configured);
@@ -838,6 +841,7 @@ mod tests {
             &keys,
             &ManualCookies::default(),
             None,
+            &std::collections::HashMap::new(),
         );
         let serialized = serde_json::to_string(&summary).unwrap();
         assert!(!serialized.contains("fixture"));

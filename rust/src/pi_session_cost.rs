@@ -7,6 +7,7 @@
 use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -76,20 +77,102 @@ pub fn pi_compatible_session_roots(home: Option<PathBuf>) -> Vec<PathBuf> {
         return Vec::new();
     };
     let cwd = std::env::current_dir().unwrap_or_else(|_| home.clone());
-    let environment: EnvMap = crate::process_environment::unicode_vars().collect();
-    pi_compatible_session_roots_for(&home, &cwd, &environment)
+    let entries: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    pi_compatible_session_roots_from_os(&home, &cwd, &entries)
 }
 
+/// A profile selector that is present but not Unicode. `normalize_profile`
+/// rejects it, so the scan fails closed instead of treating the variable as
+/// absent and reading every OMP profile.
+const INVALID_PROFILE_SELECTOR: &str = "*";
+
+fn pi_compatible_session_roots_from_os(
+    home: &Path,
+    cwd: &Path,
+    entries: &[(OsString, OsString)],
+) -> Vec<PathBuf> {
+    let mut environment = EnvMap::new();
+    let mut omp_profile: Option<Result<String, ()>> = None;
+    let mut pi_profile: Option<Result<String, ()>> = None;
+    let mut session_dir: Option<PathBuf> = None;
+    let mut agent_dir: Option<PathBuf> = None;
+    for (name, value) in entries {
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        match name {
+            "OMP_PROFILE" => omp_profile = Some(os_text(value)),
+            "PI_PROFILE" => pi_profile = Some(os_text(value)),
+            "PI_CODING_AGENT_SESSION_DIR" => {
+                session_dir = resolve_os_environment_path(value, cwd);
+            }
+            "PI_CODING_AGENT_DIR" => agent_dir = resolve_os_environment_path(value, cwd),
+            _ => {
+                if let Ok(text) = os_text(value) {
+                    environment.insert(name.to_string(), text);
+                }
+            }
+        }
+    }
+    match omp_profile {
+        Some(Ok(value)) => {
+            environment.insert("OMP_PROFILE".to_string(), value);
+        }
+        Some(Err(())) => {
+            environment.insert(
+                "OMP_PROFILE".to_string(),
+                INVALID_PROFILE_SELECTOR.to_string(),
+            );
+        }
+        None => {}
+    }
+    if !environment.contains_key("OMP_PROFILE") {
+        match pi_profile {
+            Some(Ok(value)) => {
+                environment.insert("PI_PROFILE".to_string(), value);
+            }
+            Some(Err(())) => {
+                environment.insert(
+                    "PI_PROFILE".to_string(),
+                    INVALID_PROFILE_SELECTOR.to_string(),
+                );
+            }
+            None => {}
+        }
+    }
+    session_roots(home, cwd, &environment, session_dir, agent_dir)
+}
+
+fn os_text(value: &OsStr) -> Result<String, ()> {
+    value.to_str().map(str::to_string).ok_or(())
+}
+
+#[cfg(test)]
 fn pi_compatible_session_roots_for(home: &Path, cwd: &Path, environment: &EnvMap) -> Vec<PathBuf> {
+    session_roots(home, cwd, environment, None, None)
+}
+
+fn session_roots(
+    home: &Path,
+    cwd: &Path,
+    environment: &EnvMap,
+    session_dir: Option<PathBuf>,
+    agent_dir: Option<PathBuf>,
+) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    let pi_root = environment
-        .get("PI_CODING_AGENT_SESSION_DIR")
-        .and_then(|value| resolve_environment_path(value, cwd))
+    let pi_root = session_dir
         .or_else(|| {
             environment
-                .get("PI_CODING_AGENT_DIR")
+                .get("PI_CODING_AGENT_SESSION_DIR")
                 .and_then(|value| resolve_environment_path(value, cwd))
-                .map(|root| root.join("sessions"))
+        })
+        .or_else(|| {
+            agent_dir.map(|root| root.join("sessions")).or_else(|| {
+                environment
+                    .get("PI_CODING_AGENT_DIR")
+                    .and_then(|value| resolve_environment_path(value, cwd))
+                    .map(|root| root.join("sessions"))
+            })
         })
         .or_else(|| pi_settings_session_directory(cwd, home))
         .unwrap_or_else(|| home.join(".pi").join("agent").join("sessions"));
@@ -121,6 +204,21 @@ fn pi_compatible_session_roots_for(home: &Path, cwd: &Path, environment: &EnvMap
             seen.insert(key)
         })
         .collect()
+}
+
+fn resolve_os_environment_path(value: &OsStr, cwd: &Path) -> Option<PathBuf> {
+    if value.is_empty() {
+        return None;
+    }
+    if let Some(text) = value.to_str() {
+        return resolve_environment_path(text, cwd);
+    }
+    let path = PathBuf::from(value);
+    Some(if path.is_absolute() {
+        path
+    } else {
+        cwd.join(path)
+    })
 }
 
 fn resolve_environment_path(value: &str, cwd: &Path) -> Option<PathBuf> {

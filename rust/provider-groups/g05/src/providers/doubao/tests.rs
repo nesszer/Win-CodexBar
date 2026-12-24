@@ -277,6 +277,12 @@ fn doubao_reset_header_keeps_epoch_and_rejects_zero_or_negative() {
     assert_eq!(parse_reset_time("-30", now), None);
     assert_eq!(parse_reset_time("-30s", now), None);
     assert_eq!(parse_reset_time(" -1m30s", now), None);
+    assert_eq!(parse_reset_time("1m-90s", now), None);
+    assert_eq!(
+        parse_reset_time("1m30s", now),
+        Some(now + TimeDelta::seconds(90))
+    );
+    assert_eq!(parse_reset_time("1m 30s", now), None);
     assert_eq!(parse_reset_time("", now), None);
 }
 

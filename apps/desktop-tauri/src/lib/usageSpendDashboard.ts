@@ -156,12 +156,16 @@ export function spendTotalsByCurrency(rows: readonly UsageSpendRow[]): CurrencyT
     const completeCost =
       row.periodCost != null && Number.isFinite(row.periodCost) ? row.periodCost : null;
     const knownSubtotal = row.periodEstimate?.knownSubtotalUsd;
-    const cost =
-      completeCost ?? (knownSubtotal != null && Number.isFinite(knownSubtotal) ? knownSubtotal : null);
+    const knownSubtotalUsd =
+      knownSubtotal != null && Number.isFinite(knownSubtotal) ? knownSubtotal : null;
+    // A priced subtotal stands in for a missing period cost, so it is a floor
+    // even when the row did not set periodCostIsPartial.
+    const usedKnownSubtotal = completeCost == null && knownSubtotalUsd != null;
+    const cost = completeCost ?? knownSubtotalUsd;
     if (cost != null) {
       totals.cost = (totals.cost ?? 0) + cost;
     }
-    if (row.periodCostIsPartial === true) totals.costIsLowerBound = true;
+    if (usedKnownSubtotal || row.periodCostIsPartial === true) totals.costIsLowerBound = true;
     if (completeCost != null && row.periodTokensLowerBound === true) totals.costIsLowerBound = true;
     if (row.periodTokens != null && Number.isFinite(row.periodTokens) && row.periodTokens >= 0) {
       totals.tokens = (totals.tokens ?? 0) + row.periodTokens;

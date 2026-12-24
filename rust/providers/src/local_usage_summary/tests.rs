@@ -136,6 +136,7 @@ fn muse_local_usage_summary_exposes_complete_tokens_without_cost() {
         top_model: Some("muse-spark-1.3".to_string()),
         coverage: LocalHistoryCoverage::Complete,
         cost_estimate: Default::default(),
+        trustworthy: true,
     };
     let period = CostReportingPeriod::Rolling(30);
     let summary = muse_local_usage_summary(
@@ -194,6 +195,7 @@ fn muse_local_usage_summary_keeps_known_cost_subtotals_and_marks_unpriced_reques
         top_model: Some("muse-wonder-1.0".to_string()),
         coverage: LocalHistoryCoverage::Complete,
         cost_estimate: estimate(Some(1.25), 1),
+        trustworthy: true,
     };
     let period_report = Report {
         coverage: LocalHistoryCoverage::Partial,
@@ -245,6 +247,7 @@ fn muse_local_usage_summary_marks_costs_as_floors_when_a_complete_scan_has_unpri
         top_model: Some("muse-wonder-1.0".to_string()),
         coverage: LocalHistoryCoverage::Complete,
         cost_estimate: estimate(Some(1.25), 1),
+        trustworthy: true,
     };
     let summary = muse_local_usage_summary(
         &report,
@@ -268,6 +271,7 @@ fn muse_local_usage_summary_keeps_the_tokens_only_note_when_nothing_is_priced() 
         top_model: None,
         coverage: LocalHistoryCoverage::Complete,
         cost_estimate: estimate(None, 2),
+        trustworthy: true,
     };
     let summary = muse_local_usage_summary(
         &report,
@@ -282,6 +286,29 @@ fn muse_local_usage_summary_keeps_the_tokens_only_note_when_nothing_is_priced() 
     assert_eq!(
         summary.estimate_note,
         "Local token history; dollar costs unavailable · Partial estimate · Unpriced 2"
+    );
+}
+
+#[test]
+fn muse_local_usage_summary_hides_a_contradictory_scan() {
+    let report = Report {
+        daily: Vec::new(),
+        total_tokens: Some(12),
+        today_tokens: Some(12),
+        session_count: 1,
+        top_model: None,
+        coverage: LocalHistoryCoverage::Partial,
+        cost_estimate: estimate(Some(1.0), 0),
+        trustworthy: false,
+    };
+    assert!(
+        muse_local_usage_summary(
+            &report,
+            &report,
+            CostReportingPeriod::Rolling(30),
+            Language::English,
+        )
+        .is_none()
     );
 }
 

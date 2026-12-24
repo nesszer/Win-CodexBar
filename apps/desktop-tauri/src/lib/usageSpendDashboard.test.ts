@@ -86,6 +86,21 @@ describe("spendTotalsByCurrency", () => {
     expect(exact.costIsLowerBound).toBeUndefined();
   });
 
+  it("marks a known subtotal as a lower bound when the partial flag is absent", () => {
+    const [usd] = spendTotalsByCurrency([
+      row("codex", 20, 100),
+      {
+        ...row("grok", null, 50),
+        periodEstimate: {
+          knownSubtotalUsd: 5,
+          coverage: { priced: 0, unpriced: 1, unmetered: 0, estimated: 1 },
+        },
+      },
+    ]);
+    expect(usd.cost).toBe(25);
+    expect(usd.costIsLowerBound).toBe(true);
+  });
+
   it("counts a partial local history's known subtotal and marks the total as a lower bound", () => {
     const [usd] = spendTotalsByCurrency([
       row("codex", 20, 100),

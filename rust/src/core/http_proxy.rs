@@ -180,8 +180,10 @@ fn windows_system_proxy() -> Option<(String, String)> {
 ///   a direct connection); local destinations still connect directly.
 /// - Disabled, with a proxy environment variable set: honor `all_proxy`,
 ///   `http_proxy` and `https_proxy` (lowercase first, then uppercase) with
-///   `no_proxy`/`NO_PROXY`. An unusable value blocks its scheme and logs the
-///   variable name. A scheme no variable covers uses the Windows system proxy
+///   `no_proxy`/`NO_PROXY`. When that list is unset, Windows `ProxyOverride`
+///   exclusions apply to these proxies too. An unusable value blocks its
+///   scheme and logs the variable name. A scheme no variable covers uses the
+///   Windows system proxy
 ///   (`ProxyServer`/`ProxyOverride`) when `ProxyServer` is one plain address;
 ///   per-protocol lists (`http=...;https=...`) are not read. Local
 ///   destinations stay direct.
@@ -206,6 +208,35 @@ fn apply_proxy_with_env(
     env: impl Fn(&str) -> Option<String>,
 ) -> ClientBuilder {
     apply_proxy_with_sources(builder, settings, env, || None)
+}
+
+/// Bypass list for one proxy.
+///
+/// An explicit `NO_PROXY` is kept as written. When it is unset, Windows
+/// `ProxyOverride` exclusions are included so a host the system proxy would
+/// skip is not sent through an environment proxy either.
+fn environment_bypass_list(extra_no_proxy: Option<&str>, windows_bypass: Option<&str>) -> String {
+    if let Some(extra) = extra_no_proxy {
+        return format!("{LOCAL},{}", extra.trim());
+    }
+    let exclusions = windows_bypass
+        .map(windows_proxy_exclusions)
+        .unwrap_or_default();
+    if exclusions.is_empty() {
+        LOCAL.to_string()
+    } else {
+        format!("{LOCAL},{exclusions}")
+    }
+}
+
+fn windows_proxy_exclusions(bypass: &str) -> String {
+    bypass
+        .split(';')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(",")
+        .replace("*.", "")
 }
 
 fn apply_proxy_with_sources(
@@ -239,10 +270,11 @@ fn apply_proxy_with_sources(
                 return builder;
             }
             let extra_no_proxy = first_non_blank(&["no_proxy", "NO_PROXY"]).map(|(_, value)| value);
-            let no_proxy = match &extra_no_proxy {
-                Some(extra) => format!("{LOCAL},{}", extra.trim()),
-                None => LOCAL.to_string(),
-            };
+            let system_proxy = system();
+            let no_proxy = environment_bypass_list(
+                extra_no_proxy.as_deref(),
+                system_proxy.as_ref().map(|(_, bypass)| bypass.as_str()),
+            );
             let scheme_proxy = |raw: Option<(&'static str, String)>,
                                 https: bool|
              -> Option<Proxy> {
@@ -277,26 +309,11 @@ fn apply_proxy_with_sources(
                 builder = builder.proxy(proxy);
             }
             if (missing_http || missing_https)
-                && let Some((server, bypass)) = system()
+                && let Some((server, bypass)) = system_proxy
                 && let Ok(url) = parse_proxy_url(&server)
             {
-                let system_no_proxy = match &extra_no_proxy {
-                    Some(extra) => format!("{LOCAL},{}", extra.trim()),
-                    None => {
-                        let converted = bypass
-                            .split(';')
-                            .map(str::trim)
-                            .filter(|part| !part.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(",")
-                            .replace("*.", "");
-                        if converted.is_empty() {
-                            LOCAL.to_string()
-                        } else {
-                            format!("{LOCAL},{converted}")
-                        }
-                    }
-                };
+                let system_no_proxy =
+                    environment_bypass_list(extra_no_proxy.as_deref(), Some(&bypass));
                 if missing_http && let Ok(proxy) = Proxy::http(url.as_str()) {
                     builder = builder.proxy(proxy.no_proxy(NoProxy::from_string(&system_no_proxy)));
                 }
@@ -800,5 +817,26 @@ mod tests {
         for hidden in ["alice", "secret", "proxy.test"] {
             assert!(!logs.contains(hidden), "{logs}");
         }
+    }
+
+    #[test]
+    fn environment_proxy_without_no_proxy_keeps_windows_exclusions() {
+        let list = environment_bypass_list(None, Some("api.example.com;*.internal.example"));
+        assert!(
+            list.split(',').any(|part| part == "api.example.com"),
+            "{list}"
+        );
+        assert!(
+            list.split(',').any(|part| part == "internal.example"),
+            "{list}"
+        );
+        assert!(list.contains("localhost"), "{list}");
+    }
+
+    #[test]
+    fn explicit_no_proxy_is_not_replaced_by_windows_exclusions() {
+        let list = environment_bypass_list(Some("corp.example"), Some("api.example.com"));
+        assert!(list.contains("corp.example"), "{list}");
+        assert!(!list.contains("api.example.com"), "{list}");
     }
 }

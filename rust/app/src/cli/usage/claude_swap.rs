@@ -317,12 +317,18 @@ enum AutoUsageRoute {
 }
 
 /// Upstream `ClaudeSwapAccountProjection`: a live measurement is served for
-/// `ok` and `unavailable` rows; any other status falls back to the row's
-/// last-good measurement, which keeps its own timestamp and diagnostic.
+/// `ok` and `unavailable` rows. A last-good measurement answers only when it
+/// still has a rate window or spend. A retained capture timestamp alone does
+/// not keep the Auto route.
 fn slot_has_usable_usage(account: &ClaudeSwapAccount) -> bool {
     let live =
         matches!(account.status.as_str(), "ok" | "unavailable") && live_usage_present(account);
-    live || last_known_row(account)
+    let historical = last_known_row(account)
+        && account
+            .historical_usage
+            .as_ref()
+            .is_some_and(historical_usage_present);
+    live || historical
 }
 
 /// A row whose live measurement is not served (status other than `ok`) and
@@ -705,10 +711,13 @@ mod tests {
                 .is_none(),
             "a row with nothing to show has no age"
         );
-        let account = active_slot_for_usage(vec![account]).expect("capture time still answers");
         let text = render_claude_swap_text(&account, None, false);
         assert!(text.contains("  Last known usage (captured 2026-10-18T12:00:00+00:00)"));
         assert!(!text.contains("(captured 2026-10-18T12:00:00+00:00):"));
+        assert!(
+            active_slot_for_usage(vec![account]).is_none(),
+            "a capture timestamp with no window or spend does not keep the Auto route"
+        );
     }
 
     #[test]
