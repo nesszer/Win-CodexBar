@@ -708,7 +708,11 @@ mod tests {
             provider,
             quota_source,
             session_id: "12345678-1234-1234-1234-123456789abc".to_string(),
-            cwd: PathBuf::from("/tmp/work space"),
+            cwd: PathBuf::from(if cfg!(windows) {
+                r"C:\work space"
+            } else {
+                "/tmp/work space"
+            }),
             transcript_path: None,
             token_account_id: None,
         };
