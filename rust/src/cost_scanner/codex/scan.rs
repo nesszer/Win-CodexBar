@@ -111,7 +111,8 @@ fn apply_codex_source_row_plan(
 
 /// For each candidate, whether it is a cached unresolved fork or descends from one
 /// in the same queue. Running it cannot help until that fork resolves. A cached
-/// unresolved fork whose live parent can now supply its baseline is not waiting.
+/// unresolved fork whose live parent can now supply its baseline is not waiting,
+/// unless its own history was already rejected against that parent.
 fn codex_candidates_behind_unresolved_forks(
     work_queue: &[CodexPreparedCandidate],
     cache: &CostUsageCache,
@@ -125,8 +126,11 @@ fn codex_candidates_behind_unresolved_forks(
         .iter()
         .zip(&cached)
         .map(|(candidate, usage)| {
-            usage.is_some_and(|usage| usage.codex_unresolved_fork_parent)
-                && !codex_parent_is_ready(candidate, cache, planner)
+            usage.is_some_and(|usage| {
+                usage.codex_unresolved_fork_parent
+                    && (usage.codex_fork_history_rejected
+                        || !codex_parent_is_ready(candidate, cache, planner))
+            })
         })
         .collect();
     if !waiting.contains(&true) {

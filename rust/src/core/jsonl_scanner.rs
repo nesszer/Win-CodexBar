@@ -431,6 +431,11 @@ pub struct CostUsageFileUsage {
     /// True when a fork cannot be billed safely until its parent is available.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub codex_unresolved_fork_parent: bool,
+    /// Set on an unresolved fork whose own rows were read against its live
+    /// parent's baseline and still could not be billed. Reading it again is
+    /// unlikely to help, so it runs after work that can finish.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_fork_history_rejected: bool,
     /// Typed-request state that lets an append pass reconcile request twins
     /// across the cached boundary (upstream #4195).
     #[serde(default, skip_serializing_if = "Option::is_none")]

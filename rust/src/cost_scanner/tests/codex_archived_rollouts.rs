@@ -1486,6 +1486,82 @@ fn a_fork_whose_parent_arrives_later_is_not_starved_by_a_failed_replay() {
 }
 
 #[test]
+fn an_ambiguous_fork_of_a_live_parent_does_not_starve_its_sibling() {
+    // A's own history goes backwards before the fork, so its live parent's
+    // baseline cannot settle it, and each read uses the whole budget. B is a
+    // healthy fork of the same parent and must still be counted.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    let fork_at = base + Duration::seconds(5);
+    let b = write_replaying_child(&codex.sessions, "parent-session", 0, fork_at, &[100], 20);
+    let a = write_replaying_child(
+        &codex.sessions,
+        "parent-session",
+        1,
+        fork_at,
+        &[120, 80, 100],
+        20,
+    );
+    let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();
+
+    let cache = budget_scan(&codex, a_len, false).2;
+    assert!(cached_file(&cache, &a).codex_fork_history_rejected);
+    assert!(!cache.files.contains_key(&key(&b)), "A must run first");
+
+    let (summary, _, cache) = budget_scan(&codex, a_len, false);
+    assert_eq!(cached_input_total(cached_file(&cache, &b)), 20);
+    assert_eq!(summary.input_tokens, 120);
+    assert!(cached_file(&cache, &a).codex_unresolved_fork_parent);
+}
+
+#[test]
+fn an_ambiguous_fork_of_a_live_parent_does_not_starve_a_fork_whose_parent_arrives() {
+    // Both forks are cached unresolved and both parents are live in the end. A
+    // was already read against its parent and rejected; B never was, so B runs.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let write_parent = |name: &str, session: &str| {
+        write_codex_fork_session_fixture(&codex.sessions, name, session, None, base, base, &[100])
+    };
+    write_parent("rollout-parent.jsonl", "parent-session");
+    let fork_at = base + Duration::seconds(5);
+    let b = write_replaying_child(&codex.sessions, "late-parent", 0, fork_at, &[100], 20);
+    let a = write_replaying_child(
+        &codex.sessions,
+        "parent-session",
+        1,
+        fork_at,
+        &[120, 80, 100],
+        20,
+    );
+    let (_, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert!(cached_file(&cache, &a).codex_fork_history_rejected);
+    assert!(cached_file(&cache, &b).codex_unresolved_fork_parent);
+    assert!(!cached_file(&cache, &b).codex_fork_history_rejected);
+
+    write_parent("rollout-z-late-parent.jsonl", "late-parent");
+    let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();
+    for _ in 0..4 {
+        budget_scan(&codex, a_len, true);
+    }
+    let (summary, _, cache) = budget_scan(&codex, a_len, true);
+    let b_entry = cached_file(&cache, &b);
+    assert!(!b_entry.codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(b_entry), 20);
+    assert_eq!(summary.input_tokens, 220);
+}
+
+#[test]
 fn a_child_of_an_unresolved_fork_does_not_keep_the_scan_retrying() {
     // A's replay fails and uses the whole budget. B forks from A, so it cannot
     // finish before A does: skipping it for budget must not hide the pause, and

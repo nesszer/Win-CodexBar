@@ -662,7 +662,8 @@ impl CostScanner {
         let mark_unresolved_fork = |cache: &mut CostUsageCache,
                                     stats: &mut CostScanStats,
                                     path_key: String,
-                                    bytes_read: i64| {
+                                    bytes_read: i64,
+                                    history_rejected: bool| {
             // Priority evidence lives in `codex_fork_rows`; a fork whose parent
             // baseline is unresolved or ambiguous must not keep stale rows.
             cache.codex_fork_rows.remove(&path_key);
@@ -685,6 +686,7 @@ impl CostScanner {
                     codex_lineage,
                     codex_fork_timestamp: codex_fork_timestamp.clone(),
                     codex_unresolved_fork_parent: true,
+                    codex_fork_history_rejected: history_rejected,
                     codex_request_ledger: None,
                     codex_archived,
                     codex_request_split: Default::default(),
@@ -882,7 +884,7 @@ impl CostScanner {
         };
 
         if accounting_mode.is_unresolved() {
-            return charge_replay(mark_unresolved_fork(cache, stats, path_key, 0));
+            return charge_replay(mark_unresolved_fork(cache, stats, path_key, 0, false));
         }
 
         if let Some(entry) = &cached
@@ -1014,6 +1016,7 @@ impl CostScanner {
                         codex_lineage,
                         codex_fork_timestamp: codex_fork_timestamp.clone(),
                         codex_unresolved_fork_parent: false,
+                        codex_fork_history_rejected: false,
                         codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                         codex_archived: None,
                         codex_request_split,
@@ -1150,6 +1153,7 @@ impl CostScanner {
                 stats,
                 path_key,
                 parse_result.bytes_read,
+                matches!(lineage_decision, CodexLineageDecision::ParentReady(_)),
             ));
         }
         // A resumed parse returns only the suffix; its prefix is the cached day
@@ -1263,6 +1267,7 @@ impl CostScanner {
                 codex_lineage,
                 codex_fork_timestamp,
                 codex_unresolved_fork_parent: false,
+                codex_fork_history_rejected: false,
                 codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                 codex_archived,
                 codex_request_split,
