@@ -451,6 +451,19 @@ pub(super) fn scan_codex_detailed_with_cache(
         .map(|candidate| candidate.path)
         .collect::<Vec<_>>();
     deferred_paths.extend(displaced_live_paths);
+    let prepare = |path: PathBuf, stats: &mut CostScanStats| {
+        stats
+            .codex_metadata_read_paths
+            .push(path.to_string_lossy().to_string());
+        stats.codex_read_receipt.metadata_reads =
+            stats.codex_read_receipt.metadata_reads.saturating_add(1);
+        CodexPreparedCandidate {
+            session_metadata: JsonlScanner::read_codex_session_metadata(&path).unwrap_or_default(),
+            path,
+            lineage_gate: CodexLineageGate::Eligible,
+            parent_owner_expected: false,
+        }
+    };
     let mut work_queue = Vec::with_capacity(candidates.len());
     let mut cancelled_during_preparation = Vec::new();
     for candidate in candidates {
@@ -458,18 +471,38 @@ pub(super) fn scan_codex_detailed_with_cache(
             cancelled_during_preparation.push(candidate.path);
             continue;
         }
-        let key = candidate.path.to_string_lossy().to_string();
         stats.files_seen = stats.files_seen.saturating_add(1);
-        stats.codex_metadata_read_paths.push(key);
-        stats.codex_read_receipt.metadata_reads =
-            stats.codex_read_receipt.metadata_reads.saturating_add(1);
-        work_queue.push(CodexPreparedCandidate {
-            session_metadata: JsonlScanner::read_codex_session_metadata(&candidate.path)
-                .unwrap_or_default(),
-            path: candidate.path,
-            lineage_gate: CodexLineageGate::Eligible,
-            parent_owner_expected: false,
-        });
+        work_queue.push(prepare(candidate.path, &mut stats));
+    }
+    // Discovery kept these forks before it knew the segments in this pass. Check
+    // them again after those segments, or leave them pending, so this refresh
+    // never reports a total as complete that the next one corrects.
+    let rechecks = cached_forks_of_segment_candidates(&cache, &work_queue);
+    let scheduled = work_queue
+        .iter()
+        .map(|candidate| &candidate.path)
+        .chain(&deferred_paths)
+        .cloned()
+        .collect::<HashSet<_>>();
+    for path in rechecks {
+        let path = PathBuf::from(path);
+        if scheduled.contains(&path)
+            || !is_codex_path_in_scan_window(&path, &sessions_dirs, scan_range)
+            || codex_rollout_source(&path).is_none()
+        {
+            continue;
+        }
+        if work_queue.len() >= candidate_limit {
+            deferred_paths.push(path);
+            continue;
+        }
+        let candidate = prepare(path, &mut stats);
+        // An archive that cannot be read cannot be counted again either.
+        if candidate.session_metadata.session_id.is_some() {
+            // Discovery counted this file as seen and skipped.
+            stats.files_skipped = stats.files_skipped.saturating_sub(1);
+            work_queue.push(candidate);
+        }
     }
     let mut unprocessed = Vec::new();
     let cancelled_before_plan = !cancelled_during_preparation.is_empty() || is_cancelled(cancel);

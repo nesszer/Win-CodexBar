@@ -524,6 +524,11 @@ pub struct CodexForkAccountingState {
     /// order, or the baseline is dropped.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived_replay: bool,
+    /// Session IDs of the parent's continuation segments that this baseline was
+    /// checked against. Empty in caches written before it, whose baselines may
+    /// have left a segment out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parent_segments: Vec<String>,
 }
 
 /// Fork parser state that the per-file cache fields do not already carry.

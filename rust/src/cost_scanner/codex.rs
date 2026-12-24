@@ -112,10 +112,11 @@ fn codex_fork_uses_local_inference(usage: &CostUsageFileUsage) -> bool {
 
 /// Whether an archived rollout's cached entry may be reused this pass: the
 /// cache covers the requested range, the entry is not waiting on an
-/// unresolved fork parent, and a locally inferred fork baseline is still
-/// authoritative under the lineage planner — the same parent-readiness check
-/// the plain path applies. Otherwise the archive is a scan candidate and is
-/// decoded from byte zero.
+/// unresolved fork parent, and its fork baseline still holds. A locally
+/// inferred one must be authoritative under the lineage planner — the same
+/// parent-readiness check the plain path applies. One taken from a parent is
+/// kept unless it is known to miss a continuation of that parent. Otherwise the
+/// archive is a scan candidate and is decoded from byte zero.
 fn cached_archive_is_reusable(
     cache: &CostUsageCache,
     planner: &CodexLineagePlanner,
@@ -125,8 +126,11 @@ fn cached_archive_is_reusable(
     JsonlScanner::cache_covers_range(cache, range)
         && cache.files.get(path_key).is_some_and(|entry| {
             !entry.codex_unresolved_fork_parent
-                && (!codex_fork_uses_local_inference(entry)
-                    || planner.cached_usage_is_safe(cache, entry))
+                && if codex_fork_uses_local_inference(entry) {
+                    planner.cached_usage_is_safe(cache, entry)
+                } else {
+                    !planner.cached_baseline_is_stale(cache, entry)
+                }
         })
 }
 
@@ -743,14 +747,17 @@ impl CostScanner {
         // less.) A file that cannot be
         // identified, or a read cut short by the byte allowance, is deferred
         // with its cache entry kept.
+        // The same check covers an unchanged file whose cached baseline left out
+        // a segment of the parent that is now archived.
         let same_counters = |left: &crate::core::CodexTotals, right: &crate::core::CodexTotals| {
             (left.input, left.cached, left.output) == (right.input, right.cached, right.output)
         };
-        let identity_check_needed = !cached_identity_matches
-            && lineage_decision == CodexLineageDecision::ParentAbsent
+        let replay_check_needed = lineage_decision == CodexLineageDecision::ParentAbsent
             && matching_cached_fork_state.is_some_and(|state| {
-                state.archived_replay
-                    || planner.parent_may_be_archived(codex_forked_from_id.as_deref())
+                (!cached_identity_matches
+                    && (state.archived_replay
+                        || planner.parent_may_be_archived(codex_forked_from_id.as_deref())))
+                    || planner.baseline_omits_segment(cache, state)
             });
         let deferred = |bytes: i64| CodexFileScanOutcome {
             bytes_read: bytes,
@@ -764,7 +771,7 @@ impl CostScanner {
         let mut fork_replay = None;
         let mut implied_paginated_baseline = None;
         let mut reusable_cached_fork_state = matching_cached_fork_state;
-        if identity_check_needed {
+        if replay_check_needed {
             if file_identity.is_none() {
                 return deferred(0);
             }
@@ -804,7 +811,7 @@ impl CostScanner {
             }
         }
         // A cached baseline kept only through the current file's own evidence.
-        let kept_by_current_file = identity_check_needed && reusable_cached_fork_state.is_some();
+        let kept_by_current_file = replay_check_needed && reusable_cached_fork_state.is_some();
         let mut accounting_mode = lineage_decision.accounting_mode(
             reusable_cached_fork_state,
             &session_metadata,
@@ -819,8 +826,10 @@ impl CostScanner {
         // counters only when its last token row at or before the fork replays
         // exactly those counters. A parent that grew after its last scan replays
         // higher counters there, and a child with no row at or before the fork
-        // proves nothing, so either stays unresolved, as on main. The replay read
-        // is charged to this refresh's byte budget.
+        // proves nothing, so either stays unresolved, as on main. When the parent
+        // was continued, a child with no such row may instead rely on the archive:
+        // it proves the cached counters by still decoding to them. The replay and
+        // archive reads are charged to this refresh's byte budget.
         let mut accepted_archived_replay = false;
         if accounting_mode.is_unresolved()
             && lineage_decision == CodexLineageDecision::ParentAbsent
@@ -832,7 +841,7 @@ impl CostScanner {
             )
             && let Some(fork_timestamp) = codex_fork_timestamp.as_deref()
         {
-            // Reuse the identity check's replay of this file when there was one.
+            // Reuse the earlier check's replay of this file when there was one.
             let replayed = fork_replay.take().unwrap_or_else(|| {
                 let (replayed, bytes) = crate::core::codex_fork_inherited_totals(
                     path,
@@ -842,7 +851,22 @@ impl CostScanner {
                 replay_bytes = bytes;
                 replayed
             });
-            if replayed.is_some_and(|replayed| same_counters(&replayed, &baseline)) {
+            let proven = match replayed {
+                Some(replayed) => same_counters(&replayed, &baseline),
+                None => {
+                    let (matches, bytes) = planner.archived_logs_match_cache(
+                        cache,
+                        codex_forked_from_id.as_deref(),
+                        Some(fork_timestamp),
+                        range,
+                        cancel,
+                        self.options.codex_zst_max_decompressed_bytes,
+                    );
+                    replay_bytes = replay_bytes.saturating_add(bytes);
+                    matches
+                }
+            };
+            if proven {
                 accepted_archived_replay = true;
                 accounting_mode = CodexAccountingMode::Baseline {
                     baseline,
@@ -1194,6 +1218,22 @@ impl CostScanner {
             baseline_established: accepted_archived_replay || kept_by_current_file,
         });
         let locally_resolved = parse_result.fork_baseline_locally_resolved;
+        // A baseline reused without a check keeps the segments it was checked
+        // against before; any other was just resolved against all of them.
+        let parent_segments = match &accounting_mode {
+            CodexAccountingMode::Baseline {
+                provenance: CodexBaselineProvenance::CachedValidatedParent,
+                ..
+            } if !kept_by_current_file => matching_cached_fork_state
+                .map(|state| state.parent_segments.clone())
+                .unwrap_or_default(),
+            CodexAccountingMode::Baseline { .. } => planner.parent_segments(
+                cache,
+                codex_forked_from_id.as_deref(),
+                codex_fork_timestamp.as_deref(),
+            ),
+            _ => Vec::new(),
+        };
         let codex_fork_accounting_state = if is_fork
             && (parse_result.fork_baseline.is_some() || parse_result.fork_baseline_locally_resolved)
         {
@@ -1208,6 +1248,7 @@ impl CostScanner {
                 locally_resolved,
                 resume: parse_result.fork_resume_state.clone(),
                 archived_replay: archived_replay_baseline,
+                parent_segments,
             })
         } else {
             None
