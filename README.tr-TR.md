@@ -172,7 +172,7 @@ Yükleyici derlemeleri tepsi uygulaması olarak `codexbar.exe` ve konsol CLI ara
 Yerel Windows sürüm derlemeleri için önbellekli sürüm oluşturucuyu kullanın:
 
 ```powershell
-.\scripts\windows-release-build.ps1 -Ref v0.33.2 -SmokeInstall
+.\scripts\windows-release-build.ps1 -Ref v0.88.2 -SmokeInstall
 ```
 
 Betik gerçek Tauri sürüm ikilisini ve konsol CLI aracını derler, imzalı yükleyici bağımlılıklarını doğrular, Inno Setup ile paketler, yükleyici/taşınabilir varlıkları ve SHA-256 yan dosyalarını oluşturur ve sessiz kurulum/kaldırma duman testi çalıştırabilir.

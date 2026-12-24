@@ -175,7 +175,7 @@ As compilações do instalador incluem `codexbar.exe` como aplicativo da bandeja
 Para criar versões locais no Windows, use o gerador de versões com cache:
 
 ```powershell
-.\scripts\windows-release-build.ps1 -Ref v0.33.2 -SmokeInstall
+.\scripts\windows-release-build.ps1 -Ref v0.88.2 -SmokeInstall
 ```
 
 O script compila o binário de lançamento real do Tauri e a CLI de console, verifica as dependências assinadas do instalador, empacota com o Inno Setup, gera os artefatos instalável e portátil, cria os arquivos SHA-256 correspondentes e pode executar um teste rápido de instalação e desinstalação silenciosas.

@@ -154,7 +154,7 @@ Las compilaciones con instalador incluyen `codexbar.exe` como la CLI de consola 
 Para compilaciones de versión locales en Windows, usa el constructor de versiones en caché:
 
 ```powershell
-.\scripts\windows-release-build.ps1 -Ref v0.37.6 -SmokeInstall
+.\scripts\windows-release-build.ps1 -Ref v0.88.2 -SmokeInstall
 ```
 
 El script compila el binario real de versión de Tauri más la CLI de consola, verifica las dependencias firmadas del instalador, empaqueta con Inno Setup, genera los archivos de instalador/portable, genera los archivos SHA-256 complementarios y puede ejecutar una prueba de instalación/desinstalación silenciosa.

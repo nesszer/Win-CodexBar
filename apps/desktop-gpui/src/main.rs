@@ -104,8 +104,6 @@ impl<E: InteractiveElement> KeyboardFocus for E {}
 const PANEL_W: f32 = 310.0;
 const CONTENT_W: f32 = 268.0;
 pub(crate) const FONT: &str = "Segoe UI Variable Text";
-/// The Tauri app version the reference panel showed in its About row.
-const APP_VERSION: &str = "0.87.0";
 const TEXT: u32 = 0xf5f5f7;
 const TEXT_2: u32 = 0x8e8e93;
 
@@ -1590,7 +1588,7 @@ impl Panel {
                 Self::footer_row(
                     pal,
                     "about",
-                    format!("About CodexBar (v{APP_VERSION})").into(),
+                    format!("About CodexBar (v{})", settings_window::app_version()).into(),
                     Some("icons/about.svg"),
                     None,
                     22.0,

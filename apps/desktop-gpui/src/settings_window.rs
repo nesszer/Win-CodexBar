@@ -2135,7 +2135,7 @@ impl SettingsView {
             Some(shortcut_footer),
         );
 
-        let version = format!("{} {}", get_text(lang, K::Version), crate::APP_VERSION);
+        let version = format!("{} {}", get_text(lang, K::Version), app_version());
         let footer = div()
             .mt(px(20.0))
             .flex()
