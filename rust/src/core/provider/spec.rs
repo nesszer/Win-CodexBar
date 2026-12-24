@@ -91,6 +91,8 @@ pub(crate) struct ProviderSpec {
     pub(crate) token_account_route: TokenAccountRoute,
     /// Cookie domain driven by the provider's selected API region, if any.
     pub(crate) region_cookie_domain: Option<fn(Option<&str>) -> &'static str>,
+    /// Automatic keeps the session window while it has room.
+    pub(crate) automatic_prefers_window_with_room: bool,
 }
 
 impl ProviderSpec {
@@ -242,6 +244,12 @@ impl ProviderSpec {
         self.region_cookie_domain = Some(domain);
         self
     }
+
+    /// Keep Automatic on the session window while it has room.
+    const fn automatic_prefers_window_with_room(mut self) -> Self {
+        self.automatic_prefers_window_with_room = true;
+        self
+    }
 }
 
 const fn spec(
@@ -285,6 +293,7 @@ const fn spec(
         shell_accent: None,
         token_account_route: TokenAccountRoute::Unrouted,
         region_cookie_domain: None,
+        automatic_prefers_window_with_room: false,
     }
 }
 
@@ -771,6 +780,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("Credits", "Shared credits")
         .cookie("qoder.com")
         .credits()
+        .automatic_prefers_window_with_room()
         .dashboard("https://qoder.com/account/usage"),
     spec(P::CodeBuddy, "codebuddy", "CodeBuddy", "#0052D9")
         .labels("Credits", "Packages")

@@ -630,7 +630,7 @@ mod tests {
             };
             assert_eq!(provider.api_region_heading(), expected_heading, "{id}");
             assert_eq!(
-                provider.automatic_prefers_window_with_room(),
+                id.automatic_prefers_window_with_room(),
                 id == ProviderId::Qoder,
                 "{id}"
             );

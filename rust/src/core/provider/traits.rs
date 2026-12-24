@@ -172,13 +172,6 @@ pub trait Provider: Send + Sync {
         false
     }
 
-    /// Whether Automatic metric selection keeps the session window while it
-    /// has room and otherwise uses the secondary window, so an exhausted
-    /// session does not hide spare credits.
-    fn automatic_prefers_window_with_room(&self) -> bool {
-        false
-    }
-
     /// Id prefix of extra rate windows that Automatic metric selection falls
     /// back to when the provider reports no core quota lane (an informational
     /// primary and no secondary, model-specific or tertiary lane). The most

@@ -223,6 +223,13 @@ impl ProviderId {
             .map(|domain| domain(region))
     }
 
+    /// Whether Automatic metric selection keeps the session window while it
+    /// has room and otherwise uses the secondary window, so an exhausted
+    /// session does not hide spare credits.
+    pub fn automatic_prefers_window_with_room(self) -> bool {
+        self.spec().automatic_prefers_window_with_room
+    }
+
     /// Fetch timeout for this provider, floored by the context web timeout
     /// (+5s, capped at 65s).
     pub fn fetch_timeout(

@@ -230,18 +230,19 @@ fn observe(settings: &Settings, store: &TokenAccountStore, id: ProviderId, snaps
         cache().clear_provider(id);
         return;
     };
-    let Some(source) = snapshot_resume_source(
-        id,
+    let live = snapshot_is_live(
+        crate::model::is_stale(&snapshot.id),
         snapshot.error.is_some(),
         snapshot.error_state,
         &snapshot.source_label,
+    );
+    let Some(source) = snapshot_resume_source(
+        id,
+        live,
+        &snapshot.source_label,
         snapshot.has_successful_claude_cli_quota,
     ) else {
-        if shared::is_live(
-            snapshot.error.is_some(),
-            snapshot.error_state,
-            &snapshot.source_label,
-        ) {
+        if live {
             cache().clear_provider(id);
         }
         return;
@@ -301,14 +302,24 @@ fn resume_source(
     (rules.quota_source)(source_label.trim(), has_cli_quota)
 }
 
-fn snapshot_resume_source(
-    provider: ProviderId,
+/// A row kept from an earlier refresh after a failed fetch carries no error, so it is told
+/// apart by `retained`. It neither arms, resumes nor clears anything.
+fn snapshot_is_live(
+    retained: bool,
     has_error: bool,
     error_state: ProviderStateKind,
     source_label: &str,
+) -> bool {
+    !retained && shared::is_live(has_error, error_state, source_label)
+}
+
+fn snapshot_resume_source(
+    provider: ProviderId,
+    live: bool,
+    source_label: &str,
     has_cli_quota: bool,
 ) -> Option<ResumeSource> {
-    if !shared::is_live(has_error, error_state, source_label) {
+    if !live {
         return None;
     }
     resume_source(provider, source_label, has_cli_quota)
@@ -876,46 +887,26 @@ mod tests {
 
     #[test]
     fn snapshot_that_is_not_live_yields_no_resume_source() {
-        assert!(
-            snapshot_resume_source(
-                ProviderId::Codex,
-                true,
-                ProviderStateKind::Ready,
-                "oauth",
-                false
-            )
-            .is_none()
-        );
-        assert!(
-            snapshot_resume_source(
-                ProviderId::Codex,
-                false,
-                ProviderStateKind::Unknown,
-                "oauth",
-                false
-            )
-            .is_none()
-        );
-        assert!(
-            snapshot_resume_source(
-                ProviderId::Codex,
-                false,
-                ProviderStateKind::Ready,
-                "offline",
-                false
-            )
-            .is_none()
-        );
-        assert!(
-            snapshot_resume_source(
-                ProviderId::Codex,
-                false,
-                ProviderStateKind::Ready,
-                "oauth",
-                false
-            )
-            .is_some()
-        );
+        use ProviderStateKind::{Ready, Unknown};
+
+        // (retained, has_error, state, label, live)
+        let cases = [
+            (false, false, Ready, "cli (reduced fidelity)", true),
+            (true, false, Ready, "cli (reduced fidelity)", false),
+            (true, false, Ready, "cli", false),
+            (false, true, Ready, "cli", false),
+            (false, false, Unknown, "cli", false),
+            (false, false, Ready, "offline", false),
+        ];
+        for (retained, has_error, state, label, expected) in cases {
+            let live = snapshot_is_live(retained, has_error, state, label);
+            assert_eq!(live, expected, "{retained} {has_error} {label}");
+            assert_eq!(
+                snapshot_resume_source(ProviderId::Claude, live, label, true).is_some(),
+                expected,
+                "{retained} {has_error} {label}"
+            );
+        }
     }
 
     #[test]

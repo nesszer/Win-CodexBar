@@ -76,9 +76,8 @@ fn lane_window(p: &Provider, lane: Lane) -> Option<&RateWindow> {
 /// exhausted lane first, then the higher used percent; ties keep the earlier
 /// lane (session, weekly, tertiary).
 fn automatic(p: &Provider) -> Option<(&str, &RateWindow)> {
-    if ProviderId::from_cli_name(&p.id).is_some_and(|id| {
-        codexbar::providers::instantiate_provider(id).automatic_prefers_window_with_room()
-    }) {
+    if ProviderId::from_cli_name(&p.id).is_some_and(ProviderId::automatic_prefers_window_with_room)
+    {
         return automatic_with_room(p);
     }
     [Lane::Primary, Lane::Secondary, Lane::Tertiary]
