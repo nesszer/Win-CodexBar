@@ -76,8 +76,9 @@ fn lane_window(p: &Provider, lane: Lane) -> Option<&RateWindow> {
 /// exhausted lane first, then the higher used percent; ties keep the earlier
 /// lane (session, weekly, tertiary).
 fn automatic(p: &Provider) -> Option<(&str, &RateWindow)> {
-    if p.id == "qoder" {
-        return qoder_automatic(p);
+    if ProviderId::from_cli_name(&p.id).is_some_and(ProviderId::automatic_prefers_window_with_room)
+    {
+        return automatic_with_room(p);
     }
     [Lane::Primary, Lane::Secondary, Lane::Tertiary]
         .into_iter()
@@ -88,9 +89,10 @@ fn automatic(p: &Provider) -> Option<(&str, &RateWindow)> {
         })
 }
 
-/// Qoder's Automatic (usage_metric.rs automatic_window): the session window
-/// while it has room, then the credits window, else the session.
-fn qoder_automatic(p: &Provider) -> Option<(&str, &RateWindow)> {
+/// Automatic for providers that keep the session window while it has room
+/// (usage_metric.rs automatic_window): the session window while it has room,
+/// then the credits window, else the session.
+fn automatic_with_room(p: &Provider) -> Option<(&str, &RateWindow)> {
     let primary = lane_entry(p, Lane::Primary);
     let secondary = lane_entry(p, Lane::Secondary);
     primary
@@ -567,6 +569,7 @@ mod tests {
             account_identity: None,
             balance_text: None,
             has_successful_claude_cli_quota: false,
+            retained: false,
         }
     }
 

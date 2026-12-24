@@ -4,7 +4,7 @@
 
 use crate::core::{
     FetchContext, ManualEmptyCookiePolicy, Provider, ProviderId, SourceMode, TokenAccount,
-    TokenAccountOverride,
+    TokenAccountOverride, TokenAccountRoute,
 };
 use crate::providers::instantiate_provider;
 use crate::settings::{ApiKeys, ManualCookies, Settings};
@@ -303,21 +303,25 @@ pub fn build_fetch_context(
     // These upstream account types are explicit identity selections. Keep the
     // provider's saved region/source settings intact, but project the selected
     // credential into the route required by that account.
-    let (cookie_header, api_key) = match (id, token_account_kind, usage_source) {
-        (ProviderId::Kimi, Some(_), _) => (active_token_cookie.clone(), None),
-        (ProviderId::MiniMax, Some(_), _) => (active_token_cookie.clone(), None),
-        (ProviderId::Doubao, Some(_), _) => (None, active_token_api_key.clone()),
-        (ProviderId::OpenCodeGo, Some(crate::core::TokenAccountKind::ApiKey), SourceMode::Auto) => {
-            (None, active_token_api_key.clone())
-        }
-        (ProviderId::OpenCodeGo, Some(crate::core::TokenAccountKind::ApiKey), _) => {
-            (cookie_header, api_key)
-        }
-        (ProviderId::OpenCodeGo, Some(crate::core::TokenAccountKind::Cookie), SourceMode::Auto) => {
-            (active_token_cookie.clone(), api_key)
-        }
-        _ => (cookie_header, api_key),
-    };
+    let (cookie_header, api_key) =
+        match (id.token_account_route(), token_account_kind, usage_source) {
+            (TokenAccountRoute::WebCookie, Some(_), _) => (active_token_cookie.clone(), None),
+            (TokenAccountRoute::OAuthApiKey, Some(_), _) => (None, active_token_api_key.clone()),
+            (
+                TokenAccountRoute::LocalFirst,
+                Some(crate::core::TokenAccountKind::ApiKey),
+                SourceMode::Auto,
+            ) => (None, active_token_api_key.clone()),
+            (TokenAccountRoute::LocalFirst, Some(crate::core::TokenAccountKind::ApiKey), _) => {
+                (cookie_header, api_key)
+            }
+            (
+                TokenAccountRoute::LocalFirst,
+                Some(crate::core::TokenAccountKind::Cookie),
+                SourceMode::Auto,
+            ) => (active_token_cookie.clone(), api_key),
+            _ => (cookie_header, api_key),
+        };
     let source_mode = token_override
         .as_ref()
         .and_then(|account| account.effective_source_mode(usage_source))
@@ -424,21 +428,8 @@ fn grok_source_mode_for_manual_cookie(
 }
 
 pub fn provider_cookie_domain(id: ProviderId, settings: &Settings) -> Option<&'static str> {
-    if id == ProviderId::MiniMax {
-        return Some(
-            crate::provider_config::minimax_region::cookie_domain_for_region(Some(
-                settings.api_region(id),
-            )),
-        );
-    }
-    if id == ProviderId::Alibaba {
-        return Some(
-            crate::provider_config::alibaba_region::cookie_domain_for_region(Some(
-                settings.api_region(id),
-            )),
-        );
-    }
-    id.cookie_domain()
+    id.region_cookie_domain(Some(settings.api_region(id)))
+        .or_else(|| id.cookie_domain())
 }
 
 /// Test-only stand-in for the browser cookie store, so tests can make the

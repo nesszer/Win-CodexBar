@@ -326,7 +326,7 @@ describe("ProviderDetailPane", () => {
   ] as const)(
     "shows the Antigravity Google sign-in row for %s with usage source %s: %s",
     async (id, usageSource, shown) => {
-      tauri.getProviderDetail.mockResolvedValue(detail(id, { usageSource }));
+      tauri.getProviderDetail.mockResolvedValue(detail(id, { usageSource, opensCliLogin: shown }));
       const settings = {
         ...baseSettings,
         antigravityAdditionalProfileHomes: [],

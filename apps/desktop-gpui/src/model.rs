@@ -102,6 +102,9 @@ pub struct Provider {
     pub account_identity: Option<String>,
     /// Core `has_successful_claude_cli_quota`: Claude's CLI quota was proven, so it may auto-resume.
     pub has_successful_claude_cli_quota: bool,
+    /// This row is the kept last-good reading after a failed refresh. Set from the same result as
+    /// the row, so an overlapping refresh round cannot change it.
+    pub retained: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -365,6 +368,7 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
         organization: string(v, "accountOrganization"),
         account_identity: None,
         has_successful_claude_cli_quota: flag(v, "hasSuccessfulClaudeCliQuota"),
+        retained: false,
     })
 }
 

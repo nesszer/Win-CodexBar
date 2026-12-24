@@ -1,6 +1,8 @@
 //! Core data models and traits
 
+mod account_list;
 mod adaptive_refresh;
+pub mod auto_resume;
 mod aws_signing;
 mod blocking_quota;
 mod claude_routed_pricing;
@@ -40,7 +42,9 @@ pub mod token_format;
 mod usage_pace;
 mod usage_snapshot;
 
+pub use account_list::*;
 pub use adaptive_refresh::*;
+pub use auto_resume::*;
 pub use aws_signing::*;
 pub use blocking_quota::*;
 pub use cost_cache_budget::*;

@@ -950,7 +950,8 @@ fn non_unicode_omp_profile_does_not_scan_every_profile() {
         std::fs::create_dir_all(home.path().join("config").join("profiles").join(name)).unwrap();
     }
     let config = (OsString::from("PI_CONFIG_DIR"), OsString::from("config"));
-    let open = pi_compatible_session_roots_from_os(home.path(), &cwd, std::slice::from_ref(&config));
+    let open =
+        pi_compatible_session_roots_from_os(home.path(), &cwd, std::slice::from_ref(&config));
     assert!(
         open.iter().any(|root| path_has_component(root, "work")),
         "an absent selector still reads profile roots: {open:?}"

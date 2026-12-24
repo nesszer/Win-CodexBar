@@ -159,6 +159,45 @@ fn upstream_account_sources_normalize_and_classify_selected_credentials() {
 }
 
 #[test]
+fn effective_source_mode_matches_the_provider_rules() {
+    let kinds = [TokenAccountKind::Cookie, TokenAccountKind::ApiKey];
+    let requested_modes = [
+        SourceMode::Auto,
+        SourceMode::Web,
+        SourceMode::Cli,
+        SourceMode::OAuth,
+    ];
+    for &provider in ProviderId::all() {
+        for kind in kinds {
+            for requested in requested_modes {
+                let mut account = TokenAccountOverride::from_account(
+                    provider,
+                    TokenAccount::new("selected", "fixture-token"),
+                );
+                account.kind = kind;
+                let expected = match provider {
+                    ProviderId::Kimi | ProviderId::MiniMax => Some(SourceMode::Web),
+                    ProviderId::Doubao => Some(SourceMode::OAuth),
+                    ProviderId::OpenCodeGo => {
+                        if kind == TokenAccountKind::Cookie && requested == SourceMode::Auto {
+                            Some(SourceMode::Web)
+                        } else {
+                            Some(requested)
+                        }
+                    }
+                    _ => None,
+                };
+                assert_eq!(
+                    account.effective_source_mode(requested),
+                    expected,
+                    "{provider:?} {kind:?} {requested:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn selected_account_effective_source_normalization() {
     let cases = [
         (

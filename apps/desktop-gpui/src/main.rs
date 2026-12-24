@@ -114,12 +114,10 @@ fn white(alpha: f32) -> Hsla {
 }
 
 pub(crate) fn accent(id: &str) -> u32 {
-    match id {
-        "codex" => 0x49a3b0,
-        "claude" => 0xcc7c5e,
-        "gemini" => 0xab87ea,
-        _ => 0x0a84ff,
-    }
+    ProviderId::from_cli_name(id)
+        .filter(|p| p.cli_name() == id)
+        .and_then(|p| p.shell_accent())
+        .unwrap_or(0x0a84ff)
 }
 
 // ── Assets: provider and footer icons, embedded ───────────────────────
