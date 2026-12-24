@@ -34,6 +34,20 @@ pub fn sync_scoped<T>(browser_id: String, f: impl FnOnce() -> T) -> T {
     CHOICE.sync_scope(browser_id, f)
 }
 
+/// Run `f` on a blocking worker thread under the choice scoped on this task.
+///
+/// A plain `tokio::task::spawn_blocking` loses the task-local, so a settings
+/// change made while a fetch runs could switch it to another browser.
+pub fn spawn_blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    let choice = current();
+    tokio::task::spawn_blocking(move || match choice {
+        Some(browser_id) => sync_scoped(browser_id, f),
+        None => f(),
+    })
+}
+
 /// Run `future` with the saved browser choice for `id`.
 pub async fn scoped_for<F: Future>(id: ProviderId, future: F) -> F::Output {
     let browser_id = Settings::load().browser_id(id).to_string();
@@ -160,6 +174,16 @@ mod tests {
         .await;
         assert_eq!(seen.as_deref(), Some("brave"));
         assert_eq!(current(), None);
+    }
+
+    #[tokio::test]
+    async fn blocking_worker_keeps_the_choice_of_the_fetch_that_started_it() {
+        let seen = scoped("brave".to_string(), async {
+            spawn_blocking(current).await.unwrap()
+        })
+        .await;
+        assert_eq!(seen.as_deref(), Some("brave"));
+        assert_eq!(spawn_blocking(current).await.unwrap(), None);
     }
 
     #[test]

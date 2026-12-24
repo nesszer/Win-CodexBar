@@ -149,6 +149,7 @@ where
         .collect();
 
     let mut outcomes = run_validation(candidates, &to_validate, &validate).await;
+    propagate_rejections(candidates, &mut outcomes);
     record(cache, candidates, &outcomes, now);
     let mut statuses = resolved_statuses(&lookups, &outcomes);
     let mut valid = valid_indices(&statuses);
@@ -167,22 +168,7 @@ where
         && !has_balance(&outcomes, index)
     {
         let mut refresh = run_validation(candidates, &[index], &validate).await;
-        if refresh
-            .first()
-            .is_some_and(|o| matches!(o.validation, Validation::Rejected))
-        {
-            let token = &candidates[index].token;
-            let siblings: Vec<Outcome> = valid
-                .iter()
-                .copied()
-                .filter(|&i| i != index && candidates[i].token == *token)
-                .map(|i| Outcome {
-                    index: i,
-                    validation: Validation::Rejected,
-                })
-                .collect();
-            refresh.extend(siblings);
-        }
+        propagate_rejections(candidates, &mut refresh);
         outcomes.extend(refresh);
         record(cache, candidates, &outcomes, now);
         statuses = resolved_statuses(&lookups, &outcomes);
@@ -262,6 +248,33 @@ where
         Outcome { index, validation }
     }))
     .await
+}
+
+/// A token the platform refused is refused for every profile that holds it.
+/// `outcomes` is one validation pass; a profile the platform accepted in that
+/// same pass keeps its result.
+fn propagate_rejections(candidates: &[TokenInfo], outcomes: &mut Vec<Outcome>) {
+    let rejected: Vec<&str> = outcomes
+        .iter()
+        .filter(|o| matches!(o.validation, Validation::Rejected))
+        .map(|o| candidates[o.index].token.as_str())
+        .collect();
+    for (index, candidate) in candidates.iter().enumerate() {
+        if !rejected.contains(&candidate.token.as_str()) {
+            continue;
+        }
+        match outcomes.iter_mut().find(|o| o.index == index) {
+            Some(outcome) => {
+                if matches!(outcome.validation, Validation::Unavailable(_)) {
+                    outcome.validation = Validation::Rejected;
+                }
+            }
+            None => outcomes.push(Outcome {
+                index,
+                validation: Validation::Rejected,
+            }),
+        }
+    }
 }
 
 fn record(cache: &ValidationCache, candidates: &[TokenInfo], outcomes: &[Outcome], now: Instant) {
