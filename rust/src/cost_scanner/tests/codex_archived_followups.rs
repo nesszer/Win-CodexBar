@@ -228,6 +228,78 @@ fn an_unchanged_counted_child_of_an_archived_parent_is_not_read_again() {
     assert!(reads(&stats, &child));
 }
 
+/// An archived parent cached at 100 and a live one at 100, each with new forks.
+/// `failing` children replay 180, which the archived parent cannot confirm.
+/// Returns the failing forks and one runnable fork of the live parent.
+fn failing_and_runnable_forks(codex: &CodexHome, failing: usize) -> (Vec<PathBuf>, PathBuf) {
+    let parent = write_parent(codex, &[100]);
+    // Sorts after the archived parent, so its fork is ordered after the others.
+    write_root(codex, "rollout-z-live.jsonl", "live-session", &[100]);
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    archive_in_place(&parent, &codex.graveyard);
+    let fork_at = recent_codex_fixture_time() + Duration::seconds(5);
+    let forks = (0..failing)
+        .map(|n| write_replaying_child(&codex.sessions, "parent-session", n, fork_at, &[180], 20))
+        .collect();
+    let runnable = write_replaying_child(
+        &codex.sessions,
+        "live-session",
+        failing,
+        fork_at,
+        &[100],
+        20,
+    );
+    (forks, runnable)
+}
+
+#[test]
+fn a_failed_replay_that_uses_the_allowance_does_not_strand_a_runnable_fork() {
+    let codex = CodexHome::new();
+    let (failing, runnable) = failing_and_runnable_forks(&codex, 1);
+    let limit = prefix_len(&failing[0], 3);
+
+    let (_, _, cache) = budget_scan(&codex, limit, false);
+    assert!(cached_file(&cache, &failing[0]).codex_unresolved_fork_parent);
+    assert!(!cache.files.contains_key(&key(&runnable)));
+    assert!(cache.codex_scan_pause_reason.is_none());
+
+    // The next background pass gives the runnable fork its turn first.
+    let (summary, _, cache) = budget_scan(&codex, limit, false);
+    assert_eq!(cached_input_total(cached_file(&cache, &runnable)), 20);
+    assert_eq!(summary.input_tokens, 220);
+    assert!(cache.codex_scan_pause_reason.is_none());
+}
+
+#[test]
+fn failed_replays_each_get_one_turn_before_a_stalled_queue_pauses() {
+    // A shrunk rollout waits for an explicit refresh, so the queue can never
+    // finish in the background. Each failing fork buys one more pass, then the
+    // scan pauses instead of repeating the replays forever.
+    let codex = CodexHome::new();
+    write_codex_session_fixture(&codex.sessions, "pruned.jsonl", 100);
+    let (failing, runnable) = failing_and_runnable_forks(&codex, 2);
+    write_codex_session_fixture(&codex.sessions, "pruned.jsonl", 1);
+    let limit = prefix_len(&failing[0], 3);
+
+    let mut passes = 0;
+    let cache = loop {
+        let (_, _, cache) = budget_scan(&codex, limit, false);
+        passes += 1;
+        if cache.codex_scan_pause_reason.is_some() {
+            break cache;
+        }
+        assert!(passes < 8, "the stalled queue never pauses");
+    };
+    assert_eq!(
+        cache.codex_scan_pause_reason,
+        Some(CodexScanPauseReason::NoProgress)
+    );
+    assert_eq!(cached_input_total(cached_file(&cache, &runnable)), 20);
+    for fork in &failing {
+        assert!(cached_file(&cache, fork).codex_unresolved_fork_parent);
+    }
+}
+
 #[test]
 fn a_leftover_twin_in_the_other_folder_does_not_count_the_session_twice() {
     // Already counted in one folder and archived there; a plain copy with another

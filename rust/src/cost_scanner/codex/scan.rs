@@ -494,6 +494,7 @@ pub(super) fn scan_codex_detailed_with_cache(
                 pending_next.push(path);
             }
         }
+        postpone_unresolved_codex_forks(&mut work_queue, &cache);
         planner
     };
 
@@ -502,6 +503,8 @@ pub(super) fn scan_codex_detailed_with_cache(
     let live_cap = refresh_byte_limit - refresh_byte_limit / 4;
     let mut live_bytes_read = 0_i64;
     let mut incomplete_processed = Vec::new();
+    // A fork whose replay read failed for the first time this pass.
+    let mut newly_failed_replay = false;
     for (index, candidate) in work_queue.iter().enumerate() {
         let refresh_remaining = refresh_byte_limit.saturating_sub(bytes_read_this_refresh);
         let is_live = has_history && live_paths.contains(&candidate.path);
@@ -525,6 +528,7 @@ pub(super) fn scan_codex_detailed_with_cache(
             break;
         }
 
+        let was_unresolved = codex_entry_is_unresolved_fork(&cache, &candidate.path);
         let outcome = scanner.parse_codex_file_bounded(
             &candidate.path,
             scan_range,
@@ -541,6 +545,9 @@ pub(super) fn scan_codex_detailed_with_cache(
             live_bytes_read = live_bytes_read.saturating_add(outcome.bytes_read.max(0));
         }
         made_progress |= outcome.bytes_read > outcome.replay_bytes || outcome.baseline_established;
+        newly_failed_replay |= outcome.replay_bytes > 0
+            && !was_unresolved
+            && codex_entry_is_unresolved_fork(&cache, &candidate.path);
         stats.codex_bytes_read = stats
             .codex_bytes_read
             .saturating_add(u64::try_from(outcome.bytes_read.max(0)).unwrap_or(u64::MAX));
@@ -562,6 +569,10 @@ pub(super) fn scan_codex_detailed_with_cache(
         }
     }
     unprocessed.extend(deferred_paths);
+    // Files that got no turn because failed replays used this pass can still be
+    // counted, so the queue is not stalled. Each fork fails for the first time
+    // only once, so a queue that really is stalled still pauses.
+    made_progress |= newly_failed_replay && !unprocessed.is_empty();
     stats.files_deferred = stats.files_deferred.saturating_add(
         u32::try_from(unprocessed.len().min(u32::MAX as usize)).unwrap_or(u32::MAX),
     );

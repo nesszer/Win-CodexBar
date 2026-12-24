@@ -773,6 +773,38 @@ pub(super) fn defer_codex_locally_inferred_candidates(
     candidates.extend(other);
 }
 
+/// Whether this path's cached entry is a fork left without a baseline.
+pub(super) fn codex_entry_is_unresolved_fork(cache: &CostUsageCache, path: &Path) -> bool {
+    cache
+        .files
+        .get(path.to_string_lossy().as_ref())
+        .is_some_and(|usage| usage.codex_unresolved_fork_parent)
+}
+
+/// Move forks an earlier pass left unresolved behind the rest of the ordered
+/// queue. Each one repeats its replay read, and a read that fails again must not
+/// use up the refresh before files that can still be counted. A fork that
+/// another queued file was forked from keeps its place, so parents stay first.
+pub(super) fn postpone_unresolved_codex_forks(
+    queue: &mut Vec<CodexPreparedCandidate>,
+    cache: &CostUsageCache,
+) {
+    let parents: HashSet<String> = queue
+        .iter()
+        .filter_map(|candidate| candidate.session_metadata.forked_from_id.clone())
+        .collect();
+    let (postponed, first): (Vec<_>, Vec<_>) = queue.drain(..).partition(|candidate| {
+        codex_entry_is_unresolved_fork(cache, &candidate.path)
+            && candidate
+                .session_metadata
+                .session_id
+                .as_ref()
+                .is_none_or(|session| !parents.contains(session))
+    });
+    queue.extend(first);
+    queue.extend(postponed);
+}
+
 pub(super) fn invalidate_codex_unsafe_lineage(cache: &mut CostUsageCache, paths: &[String]) {
     for path in paths {
         let Some(usage) = cache.files.get_mut(path) else {
