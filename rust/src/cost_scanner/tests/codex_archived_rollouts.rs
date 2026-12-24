@@ -1515,13 +1515,86 @@ fn an_ambiguous_fork_of_a_live_parent_does_not_starve_its_sibling() {
     let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();
 
     let cache = budget_scan(&codex, a_len, false).2;
-    assert!(cached_file(&cache, &a).codex_fork_history_rejected);
+    assert!(
+        cached_file(&cache, &a)
+            .codex_fork_rejected_baseline
+            .is_some()
+    );
     assert!(!cache.files.contains_key(&key(&b)), "A must run first");
 
     let (summary, _, cache) = budget_scan(&codex, a_len, false);
     assert_eq!(cached_input_total(cached_file(&cache, &b)), 20);
     assert_eq!(summary.input_tokens, 120);
     assert!(cached_file(&cache, &a).codex_unresolved_fork_parent);
+}
+
+/// B, a fork of a live parent cached at 100, is read and rejected because its
+/// replay ends at 180. A, a fork of a stale archived parent, sorts first and uses
+/// the whole budget on every pass it leads. `change` then makes B billable. Returns
+/// B's cached input after a few budgeted scans, the first of them `first_app`.
+fn rejected_fork_input_after(change: impl Fn(&Path, DateTime<Utc>), first_app: bool) -> i64 {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let write_parent = |name: &str, session: &str, totals: &[i64]| {
+        write_codex_fork_session_fixture(&codex.sessions, name, session, None, base, base, totals)
+    };
+    let old = write_parent("rollout-old-parent.jsonl", "old-parent", &[100]);
+    write_parent("rollout-parent.jsonl", "parent-session", &[100]);
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    write_parent("rollout-old-parent.jsonl", "old-parent", &[100, 180]);
+    archive_in_place(&old, &codex.graveyard);
+
+    let fork_at = base + Duration::seconds(5);
+    let replay = [50, 100, 180];
+    let b = write_replaying_child(&codex.sessions, "parent-session", 0, fork_at, &replay, 20);
+    let a = write_replaying_child(
+        &codex.sessions,
+        "old-parent",
+        1,
+        fork_at,
+        &[40, 60, 80, 120, 180],
+        20,
+    );
+    let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();
+    let cache = explicit_scan(7, &codex.dirs(), &codex.cache_root).2;
+    assert!(cached_file(&cache, &a).codex_unresolved_fork_parent);
+    let rejected = cached_file(&cache, &b)
+        .codex_fork_rejected_baseline
+        .as_ref();
+    assert_eq!(rejected.map(|totals| totals.input), Some(100));
+
+    change(&codex.sessions, base);
+    budget_scan(&codex, a_len, first_app);
+    for _ in 0..4 {
+        budget_scan(&codex, a_len, false);
+    }
+    let cache = budget_scan(&codex, a_len, false).2;
+    cached_input_total(cached_file(&cache, &b))
+}
+
+fn grow_live_parent(sessions: &Path, base: DateTime<Utc>) {
+    let (name, id) = ("rollout-parent.jsonl", "parent-session");
+    write_codex_fork_session_fixture(sessions, name, id, None, base, base, &[100, 180]);
+}
+
+#[test]
+fn a_rejected_fork_is_read_again_once_its_parent_catches_up() {
+    assert_eq!(rejected_fork_input_after(grow_live_parent, true), 20);
+}
+
+#[test]
+fn a_rejected_fork_is_read_again_in_the_background_once_its_parent_catches_up() {
+    assert_eq!(rejected_fork_input_after(grow_live_parent, false), 20);
+}
+
+#[test]
+fn a_rejected_fork_is_read_again_once_its_file_is_replaced() {
+    let replace = |sessions: &Path, base: DateTime<Utc>| {
+        let fork_at = base + Duration::seconds(5);
+        let replay = [40, 60, 80, 100];
+        write_replaying_child(sessions, "parent-session", 0, fork_at, &replay, 20);
+    };
+    assert_eq!(rejected_fork_input_after(replace, true), 20);
 }
 
 #[test]
@@ -1545,9 +1618,17 @@ fn an_ambiguous_fork_of_a_live_parent_does_not_starve_a_fork_whose_parent_arrive
         20,
     );
     let (_, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
-    assert!(cached_file(&cache, &a).codex_fork_history_rejected);
+    assert!(
+        cached_file(&cache, &a)
+            .codex_fork_rejected_baseline
+            .is_some()
+    );
     assert!(cached_file(&cache, &b).codex_unresolved_fork_parent);
-    assert!(!cached_file(&cache, &b).codex_fork_history_rejected);
+    assert!(
+        cached_file(&cache, &b)
+            .codex_fork_rejected_baseline
+            .is_none()
+    );
 
     write_parent("rollout-z-late-parent.jsonl", "late-parent");
     let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();

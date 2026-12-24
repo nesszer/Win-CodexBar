@@ -112,7 +112,7 @@ fn apply_codex_source_row_plan(
 /// For each candidate, whether it is a cached unresolved fork or descends from one
 /// in the same queue. Running it cannot help until that fork resolves. A cached
 /// unresolved fork whose live parent can now supply its baseline is not waiting,
-/// unless its own history was already rejected against that parent.
+/// unless its unchanged file was already rejected against that same baseline.
 fn codex_candidates_behind_unresolved_forks(
     work_queue: &[CodexPreparedCandidate],
     cache: &CostUsageCache,
@@ -128,8 +128,12 @@ fn codex_candidates_behind_unresolved_forks(
         .map(|(candidate, usage)| {
             usage.is_some_and(|usage| {
                 usage.codex_unresolved_fork_parent
-                    && (usage.codex_fork_history_rejected
-                        || !codex_parent_is_ready(candidate, cache, planner))
+                    && codex_live_parent_baseline(candidate, cache, planner).is_none_or(
+                        |baseline| {
+                            usage.codex_fork_rejected_baseline.as_ref() == Some(&baseline)
+                                && codex_source_is_unchanged(&candidate.path, usage)
+                        },
+                    )
             })
         })
         .collect();
@@ -172,24 +176,37 @@ fn codex_candidates_behind_unresolved_forks(
     waiting
 }
 
-/// Whether this pass can give a fork the baseline of its live, fully read parent.
-fn codex_parent_is_ready(
+/// Whether a rollout's readable source is still the file its cache entry was
+/// read from. A source or identity that cannot be read counts as changed.
+fn codex_source_is_unchanged(path: &Path, usage: &CostUsageFileUsage) -> bool {
+    codex_rollout_source(path).is_some_and(|(source, metadata)| {
+        usage.size == file_len_i64(&metadata)
+            && usage.mtime_unix_ms == system_time_to_unix_ms(metadata.modified().ok())
+            && codex_file_identity_matches(
+                usage.codex_file_identity.as_deref(),
+                JsonlScanner::codex_file_identity(&source, &metadata).as_deref(),
+            )
+    })
+}
+
+/// The baseline this pass can give a fork from its live, fully read parent.
+fn codex_live_parent_baseline(
     candidate: &CodexPreparedCandidate,
     cache: &CostUsageCache,
     planner: &CodexLineagePlanner,
-) -> bool {
+) -> Option<crate::core::CodexTotals> {
     let metadata = &candidate.session_metadata;
-    matches!(
-        planner.decision_for_scan(
-            cache,
-            metadata.lineage.uses_parent_baseline() || metadata.forked_from_id.is_some(),
-            candidate.lineage_gate,
-            metadata.forked_from_id.as_deref(),
-            metadata.fork_timestamp.as_deref(),
-            candidate.parent_owner_expected,
-        ),
-        CodexLineageDecision::ParentReady(_)
-    )
+    match planner.decision_for_scan(
+        cache,
+        metadata.lineage.uses_parent_baseline() || metadata.forked_from_id.is_some(),
+        candidate.lineage_gate,
+        metadata.forked_from_id.as_deref(),
+        metadata.fork_timestamp.as_deref(),
+        candidate.parent_owner_expected,
+    ) {
+        CodexLineageDecision::ParentReady(baseline) => Some(baseline),
+        _ => None,
+    }
 }
 
 /// Process cached unresolved forks, and the candidates that descend from them,

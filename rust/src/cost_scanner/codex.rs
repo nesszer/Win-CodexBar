@@ -659,47 +659,48 @@ impl CostScanner {
                         state.history_base_thread_id != session_metadata.history_base_thread_id
                     }))
         });
-        let mark_unresolved_fork = |cache: &mut CostUsageCache,
-                                    stats: &mut CostScanStats,
-                                    path_key: String,
-                                    bytes_read: i64,
-                                    history_rejected: bool| {
-            // Priority evidence lives in `codex_fork_rows`; a fork whose parent
-            // baseline is unresolved or ambiguous must not keep stale rows.
-            cache.codex_fork_rows.remove(&path_key);
-            cache.files.insert(
-                path_key,
-                CostUsageFileUsage {
-                    mtime_unix_ms: mtime_ms,
-                    size,
-                    codex_file_identity: file_identity.clone(),
-                    days: HashMap::new(),
-                    parsed_bytes: Some(0),
-                    codex_scan_target_size: None,
-                    last_model: None,
-                    last_totals: None,
-                    codex_token_timestamps_monotonic: None,
-                    codex_last_token_timestamp: None,
-                    codex_session_id: codex_session_id.clone(),
-                    codex_forked_from_id: codex_forked_from_id.clone(),
-                    codex_fork_accounting_state: None,
-                    codex_lineage,
-                    codex_fork_timestamp: codex_fork_timestamp.clone(),
-                    codex_unresolved_fork_parent: true,
-                    codex_fork_history_rejected: history_rejected,
-                    codex_request_ledger: None,
-                    codex_archived,
-                    codex_request_split: Default::default(),
-                },
-            );
-            stats.files_parsed = stats.files_parsed.saturating_add(1);
-            CodexFileScanOutcome {
-                bytes_read,
-                is_complete: false,
-                replay_bytes: 0,
-                baseline_established: false,
-            }
-        };
+        let mark_unresolved_fork =
+            |cache: &mut CostUsageCache,
+             stats: &mut CostScanStats,
+             path_key: String,
+             bytes_read: i64,
+             rejected_baseline: Option<crate::core::CodexTotals>| {
+                // Priority evidence lives in `codex_fork_rows`; a fork whose parent
+                // baseline is unresolved or ambiguous must not keep stale rows.
+                cache.codex_fork_rows.remove(&path_key);
+                cache.files.insert(
+                    path_key,
+                    CostUsageFileUsage {
+                        mtime_unix_ms: mtime_ms,
+                        size,
+                        codex_file_identity: file_identity.clone(),
+                        days: HashMap::new(),
+                        parsed_bytes: Some(0),
+                        codex_scan_target_size: None,
+                        last_model: None,
+                        last_totals: None,
+                        codex_token_timestamps_monotonic: None,
+                        codex_last_token_timestamp: None,
+                        codex_session_id: codex_session_id.clone(),
+                        codex_forked_from_id: codex_forked_from_id.clone(),
+                        codex_fork_accounting_state: None,
+                        codex_lineage,
+                        codex_fork_timestamp: codex_fork_timestamp.clone(),
+                        codex_unresolved_fork_parent: true,
+                        codex_fork_rejected_baseline: rejected_baseline,
+                        codex_request_ledger: None,
+                        codex_archived,
+                        codex_request_split: Default::default(),
+                    },
+                );
+                stats.files_parsed = stats.files_parsed.saturating_add(1);
+                CodexFileScanOutcome {
+                    bytes_read,
+                    is_complete: false,
+                    replay_bytes: 0,
+                    baseline_established: false,
+                }
+            };
         let is_fork = codex_lineage.uses_parent_baseline();
         let cached_fork_state_matches =
             cached_fork_accounting_state.as_ref().is_some_and(|state| {
@@ -884,7 +885,7 @@ impl CostScanner {
         };
 
         if accounting_mode.is_unresolved() {
-            return charge_replay(mark_unresolved_fork(cache, stats, path_key, 0, false));
+            return charge_replay(mark_unresolved_fork(cache, stats, path_key, 0, None));
         }
 
         if let Some(entry) = &cached
@@ -1016,7 +1017,7 @@ impl CostScanner {
                         codex_lineage,
                         codex_fork_timestamp: codex_fork_timestamp.clone(),
                         codex_unresolved_fork_parent: false,
-                        codex_fork_history_rejected: false,
+                        codex_fork_rejected_baseline: None,
                         codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                         codex_archived: None,
                         codex_request_split,
@@ -1148,12 +1149,16 @@ impl CostScanner {
                 && !parse_result.fork_baseline_locally_resolved)
             || (archived_replay_baseline && parse_result.token_timestamps_monotonic == Some(false))
         {
+            let rejected_baseline = match lineage_decision {
+                CodexLineageDecision::ParentReady(baseline) => Some(baseline),
+                _ => None,
+            };
             return charge_replay(mark_unresolved_fork(
                 cache,
                 stats,
                 path_key,
                 parse_result.bytes_read,
-                matches!(lineage_decision, CodexLineageDecision::ParentReady(_)),
+                rejected_baseline,
             ));
         }
         // A resumed parse returns only the suffix; its prefix is the cached day
@@ -1267,7 +1272,7 @@ impl CostScanner {
                 codex_lineage,
                 codex_fork_timestamp,
                 codex_unresolved_fork_parent: false,
-                codex_fork_history_rejected: false,
+                codex_fork_rejected_baseline: None,
                 codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                 codex_archived,
                 codex_request_split,
