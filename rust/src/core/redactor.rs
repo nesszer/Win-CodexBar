@@ -415,7 +415,11 @@ fn hide_missed_secrets(original: &str, masked: &mut Masked) {
         let closed = original[range.end..]
             .trim_start_matches('\\')
             .starts_with('"');
-        if closed && !value.contains(MARKER) && value.chars().any(char::is_alphanumeric) {
+        // A marker in the value does not mean the rest of it is hidden.
+        let has_text = value
+            .split(MARKER)
+            .any(|part| part.chars().any(char::is_alphanumeric));
+        if closed && has_text {
             secret[range.clone()].fill(true);
             quoted[range].fill(true);
         }
@@ -1193,7 +1197,7 @@ mod tests {
     }
 
     /// Bug #1300 review: shapes where a rule for chained or escaped keys once
-    /// stopped the older rules from hiding the secret.
+    /// stopped the older rules from hiding the secret, or where a marker did.
     #[test]
     fn new_shapes_do_not_undo_the_older_rules() {
         for input in [
@@ -1205,6 +1209,9 @@ mod tests {
             "Bearer token: ?api_key=x-api-key: ab;SECRET",
             "Authorization: Basic apiKey: ?api_key=x-api-key: ab;SECRET",
             "x-api-key: token: ?api_key=x-api-key: ab]SECRET",
+            r#"password=\"[REDACTED] SECRET\""#,
+            r#"password="[REDACTED] SECRET""#,
+            r#"{\"token\":\"ab [REDACTED] SECRET\"}"#,
             r#""password":"x-api-key:\"password\":\"SECRET\",\"token\":\"x-goog-api-key: abc x-goog-api-key: "#,
         ] {
             let once = SecretRedactor::redact(input);
@@ -1653,6 +1660,8 @@ mod properties {
             tokens in prop::collection::vec(prop::sample::select(ORDINARY), 0..24),
         ) {
             let text = tokens.concat();
+            // These words can spell an escaped Basic credential, which is one.
+            prop_assume!(!escaped_basic_auth_regex().is_match(&text));
             prop_assert_eq!(SecretRedactor::redact(&text), rules_alone(&text));
         }
 
