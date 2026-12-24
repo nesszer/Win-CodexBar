@@ -473,7 +473,7 @@ impl TtyCommandRunner {
 
     /// Get enriched environment for CLI commands
     pub fn enriched_environment() -> HashMap<String, String> {
-        let mut env: HashMap<String, String> = std::env::vars().collect();
+        let mut env: HashMap<String, String> = crate::process_environment::unicode_vars().collect();
 
         env.insert("PATH".to_string(), Self::enriched_path());
         env.entry("TERM".to_string())

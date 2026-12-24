@@ -229,7 +229,7 @@ impl CommandRunner {
 
     fn configure_command_environment(&self, cmd: &mut Command) {
         let mut env = if self.inherit_environment {
-            std::env::vars().collect::<HashMap<_, _>>()
+            crate::process_environment::unicode_vars().collect::<HashMap<_, _>>()
         } else {
             cmd.env_clear();
             HashMap::new()

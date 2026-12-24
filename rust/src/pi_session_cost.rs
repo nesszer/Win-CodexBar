@@ -76,7 +76,7 @@ pub fn pi_compatible_session_roots(home: Option<PathBuf>) -> Vec<PathBuf> {
         return Vec::new();
     };
     let cwd = std::env::current_dir().unwrap_or_else(|_| home.clone());
-    let environment: EnvMap = std::env::vars().collect();
+    let environment: EnvMap = crate::process_environment::unicode_vars().collect();
     pi_compatible_session_roots_for(&home, &cwd, &environment)
 }
 
