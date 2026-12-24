@@ -647,6 +647,18 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_root_is_withheld_and_a_missing_one_is_not() {
+        let cache = tempdir().unwrap();
+        let scan = |root: &Path| scan_in(root, cache.path(), "2026-08-31", "2026-08-31", None);
+        let missing = scan(&cache.path().join("absent"));
+        assert_eq!(missing.coverage, LocalHistoryCoverage::Unavailable);
+        // A NUL in the path fails the metadata read with something other than "not found".
+        let unreadable = scan(Path::new("bad\0root"));
+        assert_eq!(unreadable.coverage, LocalHistoryCoverage::Partial);
+        assert!(!unreadable.is_available());
+    }
+
+    #[test]
     fn contradictory_event_ids_are_unavailable() {
         let root = tempdir().unwrap();
         let base = 1_788_177_600_000_000_u64;

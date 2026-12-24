@@ -997,6 +997,41 @@ fn non_unicode_session_dir_is_used_instead_of_the_default_root() {
     );
 }
 
+#[test]
+fn agent_dir_override_still_selects_the_omp_root() {
+    for custom in [OsString::from("omp-agent"), non_unicode_os("omp-agent")] {
+        let home = tempdir().unwrap();
+        let cwd = home.path().to_path_buf();
+        let roots = pi_compatible_session_roots_from_os(
+            home.path(),
+            &cwd,
+            &[
+                (
+                    OsString::from("PI_CODING_AGENT_SESSION_DIR"),
+                    OsString::from("pi-history"),
+                ),
+                (OsString::from("PI_CODING_AGENT_DIR"), custom.clone()),
+            ],
+        );
+        assert!(roots.contains(&cwd.join("pi-history")), "{roots:?}");
+        assert!(
+            roots
+                .iter()
+                .any(|root| path_has_os_component(root, &custom) && root.ends_with("sessions")),
+            "the custom OMP root was dropped: {roots:?}"
+        );
+        assert!(
+            roots.iter().all(|root| !path_has_component(root, ".omp")),
+            "the default OMP root replaced the custom one: {roots:?}"
+        );
+    }
+}
+
+fn path_has_os_component(path: &Path, name: &OsString) -> bool {
+    path.components()
+        .any(|component| component.as_os_str() == name.as_os_str())
+}
+
 // --- U85-071: per-session and per-project Pi rows (upstream #5025) ---
 
 fn pi_breakdown_row(id: &str, timestamp: &str, input: u64, output: u64, cache_read: u64) -> String {

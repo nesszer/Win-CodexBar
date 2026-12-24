@@ -108,11 +108,22 @@ async fn old_console_cookie_asks_for_a_replacement() {
         async move { provider.fetch_usage(&ctx).await.expect_err("no session") }
     };
 
-    let old = fetch("api-platform_serviceToken=old; userId=1").await;
-    assert_eq!(old.to_string(), OLD_CONSOLE_COOKIE);
+    for header in [
+        "api-platform_serviceToken=old; userId=1",
+        "Cookie: api-platform_serviceToken=old; userId=1",
+    ] {
+        let old = fetch(header).await;
+        assert_eq!(old.to_string(), OLD_CONSOLE_COOKIE);
+        // This variant is what hooks and `diagnose` report as an auth failure.
+        assert!(matches!(old, ProviderError::BrowserSignInRequired { .. }));
+        assert_eq!(
+            provider.error_state_kind(&old),
+            ProviderStateKind::ExpiredSession
+        );
+    }
     assert_eq!(
-        provider.error_state_kind(&old),
-        ProviderStateKind::ExpiredSession
+        normalize_cookie_header("Cookie: mimo-mi-st_serviceToken=t; userId=1").as_deref(),
+        Some("mimo-mi-st_serviceToken=t; userId=1")
     );
 
     let unrelated = fetch("userId=1").await;

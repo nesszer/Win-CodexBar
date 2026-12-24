@@ -216,8 +216,12 @@ fn apply_proxy_with_env(
 /// `ProxyOverride` exclusions are included so a host the system proxy would
 /// skip is not sent through an environment proxy either.
 fn environment_bypass_list(extra_no_proxy: Option<&str>, windows_bypass: Option<&str>) -> String {
-    if let Some(extra) = extra_no_proxy {
-        return format!("{LOCAL},{}", extra.trim());
+    if let Some(extra) = extra_no_proxy.map(str::trim) {
+        return if extra.is_empty() {
+            LOCAL.to_string()
+        } else {
+            format!("{LOCAL},{extra}")
+        };
     }
     let exclusions = windows_bypass
         .map(windows_proxy_exclusions)
@@ -269,7 +273,12 @@ fn apply_proxy_with_sources(
             if http.is_none() && https.is_none() {
                 return builder;
             }
-            let extra_no_proxy = first_non_blank(&["no_proxy", "NO_PROXY"]).map(|(_, value)| value);
+            // A blank list is still an explicit one, so it keeps the Windows
+            // exclusions out.
+            let extra_no_proxy = first_non_blank(&["no_proxy", "NO_PROXY"])
+                .map(|(_, value)| value)
+                .or_else(|| env("no_proxy"))
+                .or_else(|| env("NO_PROXY"));
             let system_proxy = system();
             let no_proxy = environment_bypass_list(
                 extra_no_proxy.as_deref(),
@@ -838,5 +847,9 @@ mod tests {
         let list = environment_bypass_list(Some("corp.example"), Some("api.example.com"));
         assert!(list.contains("corp.example"), "{list}");
         assert!(!list.contains("api.example.com"), "{list}");
+        assert_eq!(
+            environment_bypass_list(Some("  "), Some("api.example.com")),
+            LOCAL
+        );
     }
 }

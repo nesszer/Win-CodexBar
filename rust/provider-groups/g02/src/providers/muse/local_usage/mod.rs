@@ -459,6 +459,20 @@ pub fn scan_in(
     )
 }
 
+/// A scan that cannot vouch for its rows: known to be incomplete, no numbers.
+fn withheld_report() -> Report {
+    Report {
+        daily: Vec::new(),
+        total_tokens: None,
+        today_tokens: None,
+        session_count: 0,
+        top_model: None,
+        coverage: LocalHistoryCoverage::Partial,
+        cost_estimate: LocalCostEstimate::default(),
+        trustworthy: false,
+    }
+}
+
 fn scan_in_with_pricing(
     root: &Path,
     cache_root: &Path,
@@ -467,7 +481,17 @@ fn scan_in_with_pricing(
     cancel: Option<&AtomicBool>,
     custom_pricing: &CustomPricing,
 ) -> Report {
-    if !root.is_dir() {
+    // Only a missing root is empty; any other failure hides usage.
+    let metadata = fs::metadata(root);
+    if let Err(error) = &metadata
+        && !matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        )
+    {
+        return withheld_report();
+    }
+    if !metadata.is_ok_and(|metadata| metadata.is_dir()) {
         return Report {
             daily: Vec::new(),
             total_tokens: None,
@@ -653,16 +677,7 @@ fn scan_in_with_pricing(
     save_cache(cache_root, root, cache_data);
 
     if contradictory {
-        return Report {
-            daily: Vec::new(),
-            total_tokens: None,
-            today_tokens: None,
-            session_count: 0,
-            top_model: None,
-            coverage: LocalHistoryCoverage::Partial,
-            cost_estimate: LocalCostEstimate::default(),
-            trustworthy: false,
-        };
+        return withheld_report();
     }
 
     let mut daily: Vec<_> = days.into_values().collect();

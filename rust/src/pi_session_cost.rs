@@ -106,7 +106,13 @@ fn pi_compatible_session_roots_from_os(
             "PI_CODING_AGENT_SESSION_DIR" => {
                 session_dir = resolve_os_environment_path(value, cwd);
             }
-            "PI_CODING_AGENT_DIR" => agent_dir = resolve_os_environment_path(value, cwd),
+            "PI_CODING_AGENT_DIR" => {
+                agent_dir = resolve_os_environment_path(value, cwd);
+                // The OMP resolver reads this one from the map.
+                if let Ok(text) = os_text(value) {
+                    environment.insert(name.to_string(), text);
+                }
+            }
             _ => {
                 if let Ok(text) = os_text(value) {
                     environment.insert(name.to_string(), text);
@@ -167,12 +173,14 @@ fn session_roots(
                 .and_then(|value| resolve_environment_path(value, cwd))
         })
         .or_else(|| {
-            agent_dir.map(|root| root.join("sessions")).or_else(|| {
-                environment
-                    .get("PI_CODING_AGENT_DIR")
-                    .and_then(|value| resolve_environment_path(value, cwd))
-                    .map(|root| root.join("sessions"))
-            })
+            agent_dir
+                .clone()
+                .or_else(|| {
+                    environment
+                        .get("PI_CODING_AGENT_DIR")
+                        .and_then(|value| resolve_environment_path(value, cwd))
+                })
+                .map(|root| root.join("sessions"))
         })
         .or_else(|| pi_settings_session_directory(cwd, home))
         .unwrap_or_else(|| home.join(".pi").join("agent").join("sessions"));
@@ -186,9 +194,15 @@ fn session_roots(
             }
         }
         PiProfile::Default => {
-            if let Some(root) = omp_default_profile_root(environment, cwd, home) {
-                roots.push(root);
-            }
+            // A non-Unicode agent directory cannot live in the map, so OMP's
+            // default root would replace the configured one.
+            let os_only_agent_dir =
+                agent_dir.filter(|_| !environment.contains_key("PI_CODING_AGENT_DIR"));
+            let root = match os_only_agent_dir {
+                Some(agent_dir) => Some(agent_dir.join("sessions")),
+                None => omp_default_profile_root(environment, cwd, home),
+            };
+            roots.extend(root);
             roots.extend(omp_all_profile_roots(environment, home));
         }
     }
