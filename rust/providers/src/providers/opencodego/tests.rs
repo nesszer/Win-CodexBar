@@ -439,6 +439,56 @@ fn manual_cookie_keeps_the_configured_opencode_go_source() {
     assert_eq!(cursor.source_mode, SourceMode::Web);
 }
 
+/// Manual is the default cookie source. Without a cookie it names no account,
+/// so Auto must still reach the API key or the OpenCode CLI login.
+#[test]
+fn default_settings_let_auto_use_the_api_key_or_cli_login() {
+    let build = |usage_source: &str, api_key: Option<&str>| {
+        let mut settings = crate::settings::Settings::default();
+        settings.set_usage_source(ProviderId::OpenCodeGo, usage_source);
+        let mut keys = crate::settings::ApiKeys::default();
+        if let Some(key) = api_key {
+            keys.set(ProviderId::OpenCodeGo.cli_name(), key, None);
+        }
+        crate::providers::build_fetch_context(
+            ProviderId::OpenCodeGo,
+            &settings,
+            &crate::settings::ManualCookies::default(),
+            &keys,
+            None,
+        )
+    };
+
+    for api_key in [None, Some("go-test")] {
+        let ctx = build("auto", api_key);
+        assert_eq!(ctx.source_mode, SourceMode::Auto, "key {api_key:?}");
+        assert!(!OpenCodeGoProvider::auto_prefers_web_first(&ctx));
+        assert!(!usage_api::is_explicitly_scoped(&ctx));
+        assert_eq!(ctx.api_key.as_deref(), api_key);
+    }
+    for (configured, expected) in [("cli", SourceMode::Cli), ("web", SourceMode::Web)] {
+        assert_eq!(build(configured, None).source_mode, expected);
+    }
+}
+
+/// Other providers read `auto_prefer_web` too: for Grok it blocks the browser
+/// fallback, so an empty manual source must keep setting it there.
+#[test]
+fn empty_manual_cookie_source_still_scopes_other_providers() {
+    for id in [ProviderId::Grok, ProviderId::AlibabaTokenPlan] {
+        let mut settings = crate::settings::Settings::default();
+        settings.set_cookie_source(id, "manual");
+        let ctx = crate::providers::build_fetch_context(
+            id,
+            &settings,
+            &crate::settings::ManualCookies::default(),
+            &crate::settings::ApiKeys::default(),
+            None,
+        );
+        assert!(ctx.auto_prefer_web, "{id:?}");
+    }
+}
+
 fn local_history_snapshot() -> local::LocalUsageSnapshot {
     local::LocalUsageSnapshot {
         rolling_usage_percent: 25.0,

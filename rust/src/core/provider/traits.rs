@@ -385,12 +385,13 @@ pub trait Provider: Send + Sync {
         false
     }
 
-    /// Whether a present manual cookie keeps the configured usage source
-    /// instead of forcing `SourceMode::Web`.
+    /// Whether the manual cookie source keeps the configured usage source,
+    /// with or without a cookie, instead of forcing `SourceMode::Web` or `Cli`.
     ///
     /// When true, the shell passes the selected source (if the provider offers
     /// it) with the manual cookie, so the cookie only scopes the web session
-    /// that source may use. Otherwise a manual cookie routes to Web.
+    /// that source may use. An empty manual source then doesn't set
+    /// [`FetchContext::auto_prefer_web`]. Otherwise a manual cookie routes to Web.
     fn manual_cookie_keeps_usage_source(&self) -> bool {
         false
     }
