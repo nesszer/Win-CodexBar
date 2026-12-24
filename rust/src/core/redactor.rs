@@ -310,11 +310,11 @@ fn chained_secret_regex() -> &'static Regex {
 
 /// Like `quoted_value_ranges`, but a secret key inside a quoted value can
 /// start a value that runs past that value's closing quote
-/// (`password="foo secret="...\"b SECRET"`), so the next search backs up
-/// from the value's end by enough for a key and its separator. Ranges may
-/// overlap; only used to mark secret positions.
+/// (`password="foo secret="...\"b SECRET"`), so the next search starts at the
+/// value's opening quote, not at its end. Ranges may overlap; only used to
+/// mark secret positions. A value ends at the next quote with as many or fewer
+/// backslashes, so few values can overlap and the cost stays bounded.
 fn quoted_ranges_for_leftovers(regex: &Regex, text: &str) -> Vec<Range<usize>> {
-    const KEY_BACKUP: usize = 64;
     let mut ranges = Vec::new();
     let mut from = 0;
     while let Some(captures) = regex.captures(&text[from..]) {
@@ -326,10 +326,7 @@ fn quoted_ranges_for_leftovers(regex: &Regex, text: &str) -> Vec<Range<usize>> {
         if start < end {
             ranges.push(start..end);
         }
-        from = (from + pair.start() + 1).max(end.saturating_sub(KEY_BACKUP));
-        while !text.is_char_boundary(from) {
-            from -= 1;
-        }
+        from += quote.start();
     }
     ranges
 }
@@ -1337,6 +1334,8 @@ mod tests {
             format!("password=\"{}\" two SECRET'", "password='".repeat(2_001)),
             format!("password=\"foo secret=\"{}\\\"b SECRET\"", "a".repeat(40)),
             format!("{}SECRET", "{\\\"token\\\":\\\"".repeat(1_000)),
+            format!("password=\"a token{}=\"b SECRET\"", " ".repeat(59)),
+            format!("password=\"a token={}\"b SECRET\"", " ".repeat(5_000)),
             "password=\u{65e5}\u{672c}\u{8a9e} x-api-key: SECRET".to_string(),
         ];
         for (idx, input) in cases.iter().enumerate() {
