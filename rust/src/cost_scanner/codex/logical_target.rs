@@ -373,10 +373,36 @@ impl CodexLineagePlanner {
         let locally_resolved = super::codex_fork_uses_local_inference(usage);
         match self.decision_for_usage(cache, usage) {
             CodexLineageDecision::Root => true,
-            CodexLineageDecision::ParentAbsent => locally_resolved,
+            CodexLineageDecision::ParentAbsent => {
+                locally_resolved || self.keeps_archived_parent_baseline(usage)
+            }
             CodexLineageDecision::ParentReady(_) => !locally_resolved,
             CodexLineageDecision::Unsafe => false,
         }
+    }
+
+    /// Whether an unchanged fork of a cached, archived parent keeps its validated
+    /// baseline. A new parse would bill it against that same saved baseline, so
+    /// reading the file again cannot change its rows. A parent the graph does
+    /// not let author a baseline leaves the fork to the full scan.
+    fn keeps_archived_parent_baseline(&self, usage: &CostUsageFileUsage) -> bool {
+        let has_baseline = usage
+            .codex_fork_accounting_state
+            .as_ref()
+            .is_some_and(|state| state.inherited_totals.is_some());
+        has_baseline
+            && self
+                .graph()
+                .zip(usage.codex_forked_from_id.as_deref())
+                .is_some_and(|(graph, parent)| {
+                    graph.unique_owner(parent).is_ok_and(|owner| {
+                        owner.is_some_and(|index| {
+                            graph.gates[index] == CodexLineageGate::Eligible
+                                && graph.nodes[index].may_author_parent
+                        })
+                    })
+                })
+            && self.parent_may_be_archived(usage.codex_forked_from_id.as_deref())
     }
 
     pub(super) fn decision_for_scan(

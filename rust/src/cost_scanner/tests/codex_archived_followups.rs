@@ -203,6 +203,32 @@ fn a_grown_archived_fork_keeps_its_counted_rows() {
 }
 
 #[test]
+fn an_unchanged_counted_child_of_an_archived_parent_is_not_read_again() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    archive_in_place(&parent, &codex.graveyard);
+
+    for _ in 0..2 {
+        let (summary, stats, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+        assert_eq!(summary.input_tokens, 180);
+        assert!(!reads(&stats, &child));
+        assert_eq!(stats.codex_bytes_read, 0);
+        assert!(cache.codex_pending_paths.is_empty());
+    }
+
+    // A changed child is still read against its cached baseline.
+    let mut body = std::fs::read_to_string(&child).unwrap();
+    let last = body.lines().last().unwrap().to_string();
+    body.push_str(&(last + "\n"));
+    std::fs::write(&child, body).unwrap();
+    let (summary, stats, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, 180);
+    assert!(reads(&stats, &child));
+}
+
+#[test]
 fn a_leftover_twin_in_the_other_folder_does_not_count_the_session_twice() {
     // Already counted in one folder and archived there; a plain copy with another
     // identity then appears in the other folder. A fork is present, so a second
