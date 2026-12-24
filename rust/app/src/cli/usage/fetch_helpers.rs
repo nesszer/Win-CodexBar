@@ -236,6 +236,8 @@ pub(super) fn usage_fetch_context(
         account_projected || account_supplied_key,
         &mut ctx,
     );
+    // An unreadable account store already failed the command.
+    ctx.key_lane_allowed = true;
     Ok(ctx)
 }
 
@@ -319,6 +321,7 @@ pub(crate) fn scope_key_lane_to(
         return;
     }
     populate_saved_cookie(provider_id, settings, ManualCookies::load, ctx);
+    ctx.key_lane_allowed = true;
 }
 
 pub(super) fn apply_credentials(

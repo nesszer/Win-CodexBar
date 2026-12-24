@@ -10,6 +10,8 @@ const FORMAT: &str = "codexbar.secure-file";
 const VERSION: u32 = 1;
 const WINDOWS_DPAPI_USER: &str = "windows-dpapi-user";
 const WINDOWS_DPAPI_MACHINE: &str = "windows-dpapi-machine";
+/// Leaves the value out: a hand-edited file could hold a credential there.
+const UNSUPPORTED_PROTECTION: &str = "unsupported secure file protection";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ProtectedFile {
@@ -54,9 +56,7 @@ pub fn status(path: &Path) -> SecureFileStatus {
 
     match file.protection.as_str() {
         WINDOWS_DPAPI_USER | WINDOWS_DPAPI_MACHINE => SecureFileStatus::Protected(file.protection),
-        other => {
-            SecureFileStatus::Unreadable(format!("unsupported secure file protection {other}"))
-        }
+        _ => SecureFileStatus::Unreadable(UNSUPPORTED_PROTECTION.to_string()),
     }
 }
 
@@ -87,9 +87,9 @@ pub fn read_string(path: &Path) -> io::Result<String> {
             })?;
             String::from_utf8(plain).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
         }
-        other => Err(io::Error::new(
+        _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("unsupported secure file protection {other}"),
+            UNSUPPORTED_PROTECTION,
         )),
     }
 }
@@ -248,6 +248,26 @@ mod tests {
         std::fs::write(&path, r#"{"hello":"world"}"#).unwrap();
 
         assert_eq!(read_string(&path).unwrap(), r#"{"hello":"world"}"#);
+    }
+
+    #[test]
+    fn an_unknown_protection_value_is_never_repeated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secure.json");
+        let raw = serde_json::json!({
+            "format": FORMAT,
+            "version": VERSION,
+            "protection": "misplaced-credential",
+            "payload": "",
+        });
+        std::fs::write(&path, raw.to_string()).unwrap();
+
+        let read = read_string(&path).unwrap_err().to_string();
+        assert_eq!(read, UNSUPPORTED_PROTECTION);
+        assert_eq!(
+            status(&path),
+            SecureFileStatus::Unreadable(UNSUPPORTED_PROTECTION.to_string())
+        );
     }
 
     #[test]

@@ -18,6 +18,7 @@
 //! timeout and failure rows carry `errorKind` too.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
 use futures::future::join_all;
@@ -160,11 +161,14 @@ pub(super) async fn usage_response(
     })
     .await
     .unwrap_or_default();
-    let active_accounts: HashMap<ProviderId, Option<String>> = accounts
-        .iter()
-        .map(|(id, loaded)| (*id, active_token_account_id(*id, &settings, loaded)))
-        .collect();
     let not_loaded: LoadedAccounts = Err(anyhow::anyhow!("token accounts were not read"));
+    let active_accounts: HashMap<ProviderId, Option<String>> = providers
+        .iter()
+        .map(|id| {
+            let loaded = accounts.get(id).unwrap_or(&not_loaded);
+            (*id, account_key_part(*id, &settings, loaded))
+        })
+        .collect();
     let redact_accounts = settings.hide_personal_info;
     let rows = collect_usage_rows(
         providers,
@@ -358,17 +362,26 @@ fn usage_operation_key(
     key
 }
 
-/// The id of the provider's active token account, which a plain fetch runs
-/// with under the request's `settings`. `None` when the provider has no token
-/// accounts or the store is unreadable (the fetch then keys on the provider alone).
-fn active_token_account_id(
+/// What the operation key says about the token account a plain fetch runs with
+/// under the request's `settings`: its id and a hash of its credential, so a
+/// replaced cookie starts a new fetch. A fetch refused because the accounts
+/// could not be read never shares an operation with one that has no account
+/// (`None`). The key stays in memory and is never logged.
+fn account_key_part(
     provider_id: ProviderId,
     settings: &Settings,
     loaded: &LoadedAccounts,
 ) -> Option<String> {
+    let Ok(data) = loaded else {
+        return Some("unreadable".to_string());
+    };
     settings
-        .selected_token_account(provider_id, loaded.as_ref().ok()?.as_ref())
-        .map(|account| account.id.to_string())
+        .selected_token_account(provider_id, data.as_ref())
+        .map(|account| {
+            let mut hasher = DefaultHasher::new();
+            account.token.hash(&mut hasher);
+            format!("{}:{:x}", account.id, hasher.finish())
+        })
 }
 
 /// `/usage` rows in `providers` order (upstream `serveCollectUsageOutputs`).
@@ -1143,15 +1156,29 @@ mod tests {
         data.add_account(crate::core::TokenAccount::new("B", "session=fixture-b"));
         data.set_active(1);
         let id = data.accounts[1].id.to_string();
+        let mut replaced = data.clone();
+        replaced.accounts[1].token = "session=fixture-c".to_string();
         let loaded: LoadedAccounts = Ok(Some(data));
         let settings = Settings::default();
         let mut ctx = FetchContext::default();
         scope_key_lane_to(ProviderId::Mistral, &settings, &loaded, &mut ctx);
-        assert_eq!(
-            active_token_account_id(ProviderId::Mistral, &settings, &loaded),
-            Some(id)
+        let part =
+            |loaded: &LoadedAccounts| account_key_part(ProviderId::Mistral, &settings, loaded);
+        let key = part(&loaded).unwrap();
+        assert!(key.starts_with(&id));
+        assert!(
+            !key.contains("fixture"),
+            "the key never holds the credential"
         );
         assert!(ctx.manual_cookie_header.unwrap().contains("fixture-b"));
+
+        // The same account with a replaced cookie is another measurement.
+        let replaced = part(&Ok(Some(replaced))).unwrap();
+        assert!(replaced.starts_with(&id));
+        assert_ne!(replaced, key);
+        // A refused fetch never joins one that runs without an account.
+        assert_eq!(part(&Ok(None)), None);
+        assert!(part(&Err(anyhow::anyhow!("unreadable"))).is_some());
     }
 
     #[test]

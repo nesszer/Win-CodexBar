@@ -90,7 +90,7 @@ pub struct HooksWatchArgs {
     #[arg(long = "web-timeout", default_value_t = 60)]
     pub web_timeout: u64,
 
-    /// Data source: auto, web, cli, oauth
+    /// Data source: auto, web, cli, oauth (auto follows a saved Mistral usage source)
     #[arg(long, default_value = "auto", value_parser = ["auto", "web", "cli", "oauth"])]
     pub source: String,
 }

@@ -677,7 +677,8 @@ impl MistralProvider {
     /// key when one is configured; a rejected key reports its own error,
     /// otherwise the web error is kept. Cookies Off skips the web lane. A
     /// selected cookie account never falls back to the key, which may belong
-    /// to another organization (upstream #5804).
+    /// to another organization (upstream #5804), and neither does a context
+    /// whose account rules were not applied (`key_lane_allowed`).
     async fn fetch_lanes<S: BrowserCookieStore>(
         &self,
         ctx: &FetchContext,
@@ -695,6 +696,12 @@ impl MistralProvider {
             SourceMode::OAuth if account_selected => {
                 Err(ProviderError::Other(budget_api::COOKIE_ACCOUNT.into()))
             }
+            SourceMode::OAuth if !ctx.key_lane_allowed => {
+                Err(ProviderError::Other(budget_api::KEY_NOT_ALLOWED.into()))
+            }
+            SourceMode::Auto if cookies_off && !ctx.key_lane_allowed => {
+                Err(ProviderError::NoCookies)
+            }
             SourceMode::OAuth => self.fetch_api_lane(ctx).await,
             SourceMode::Auto if cookies_off => self.fetch_api_lane(ctx).await,
             SourceMode::Auto => {
@@ -703,6 +710,7 @@ impl MistralProvider {
                     Err(error) => error,
                 };
                 if account_selected
+                    || !ctx.key_lane_allowed
                     || budget_api::configured_key(self.api_key_lookup, ctx).is_none()
                 {
                     return Err(web_error);

@@ -444,11 +444,7 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
         .map(|&id| {
             let account = settings.selected_token_account(id, accounts.get(&id));
             let mut ctx = build_fetch_context(id, &settings, &cookies, &keys, account);
-            if accounts_unreadable
-                && codexbar::providers::unreadable_accounts_fail_closed(id, &settings)
-            {
-                codexbar::providers::close_unknown_account_lanes(&mut ctx);
-            }
+            codexbar::providers::admit_key_lane(id, &settings, !accounts_unreadable, &mut ctx);
             let permits = permits.clone();
             rt.spawn(async move {
                 let _permit = permits.acquire_owned().await;

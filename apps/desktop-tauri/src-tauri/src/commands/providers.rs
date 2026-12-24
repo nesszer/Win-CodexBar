@@ -396,11 +396,12 @@ fn spawn_provider_refreshes(
             &inputs.api_keys,
             &inputs.token_accounts,
         );
-        if inputs.token_accounts_unreadable
-            && codexbar::providers::unreadable_accounts_fail_closed(id, &inputs.settings)
-        {
-            codexbar::providers::close_unknown_account_lanes(&mut ctx);
-        }
+        codexbar::providers::admit_key_lane(
+            id,
+            &inputs.settings,
+            !inputs.token_accounts_unreadable,
+            &mut ctx,
+        );
         // Resolved here rather than inside the fetch: forecast history is keyed by
         // account, and the managed-account id is the only discriminator Codex exposes.
         let active_account = inputs

@@ -47,7 +47,7 @@ pub struct GuardArgs {
     #[arg(long = "fail-open")]
     pub fail_open: bool,
 
-    /// Data source: auto, web, cli, oauth
+    /// Data source: auto, web, cli, oauth (auto follows a saved Mistral usage source)
     #[arg(long, default_value = "auto", value_parser = ["auto", "web", "cli", "oauth"])]
     pub source: String,
 }

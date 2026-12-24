@@ -375,10 +375,27 @@ pub fn unreadable_accounts_fail_closed(id: ProviderId, settings: &Settings) -> b
 /// Close every lane of a fetch whose selected account is unknown: neither a
 /// browser, a saved cookie nor a key may stand in for it.
 pub fn close_unknown_account_lanes(ctx: &mut FetchContext) {
+    ctx.key_lane_allowed = false;
     ctx.api_key = None;
     ctx.manual_cookie_header = None;
     ctx.manual_cookie_missing = true;
     ctx.token_account_isolated = true;
+}
+
+/// Decide the key lane of a context built from the saved settings and the
+/// selected account: allowed when the account store was read or cannot select
+/// an account, otherwise every lane is closed.
+pub fn admit_key_lane(
+    id: ProviderId,
+    settings: &Settings,
+    accounts_readable: bool,
+    ctx: &mut FetchContext,
+) {
+    if accounts_readable || !unreadable_accounts_fail_closed(id, settings) {
+        ctx.key_lane_allowed = true;
+    } else {
+        close_unknown_account_lanes(ctx);
+    }
 }
 
 /// Whether a Manual cookie source without a usable cookie fails closed
@@ -634,6 +651,35 @@ mod tests {
         assert_eq!(ctx.source_mode, SourceMode::Auto);
         assert!(ctx.manual_cookie_missing);
         assert!(ctx.manual_cookie_header.is_none());
+    }
+
+    #[test]
+    fn the_key_lane_opens_only_after_the_accounts_are_known() {
+        let id = ProviderId::Mistral;
+        let build = |settings: &Settings| {
+            build_fetch_context(
+                id,
+                settings,
+                &ManualCookies::default(),
+                &ApiKeys::default(),
+                None,
+            )
+        };
+        let mut settings = Settings::default();
+        let mut ctx = build(&settings);
+        assert!(!ctx.key_lane_allowed);
+        admit_key_lane(id, &settings, true, &mut ctx);
+        assert!(ctx.key_lane_allowed);
+
+        admit_key_lane(id, &settings, false, &mut ctx);
+        assert!(!ctx.key_lane_allowed);
+        assert!(ctx.manual_cookie_missing && ctx.token_account_isolated);
+
+        // Automatic ignores saved cookie accounts, so the store does not matter.
+        settings.set_cookie_source(id, "auto");
+        let mut ctx = build(&settings);
+        admit_key_lane(id, &settings, false, &mut ctx);
+        assert!(ctx.key_lane_allowed && !ctx.manual_cookie_missing);
     }
 
     #[test]

@@ -94,6 +94,7 @@ mod tests {
             requires_optional_usage_completeness: false,
             optional_details_enabled: false,
             live_usage_enabled: false,
+            key_lane_allowed: false,
         }
     }
 

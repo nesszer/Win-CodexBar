@@ -75,7 +75,7 @@ pub struct UsageArgs {
     #[arg(long = "account")]
     pub account: Option<String>,
 
-    /// Data source: auto, oauth, web, cli
+    /// Data source: auto, oauth, web, cli (auto follows a saved Mistral usage source)
     #[arg(long, default_value = "auto", value_parser = ["auto", "web", "cli", "oauth"])]
     pub source: String,
 

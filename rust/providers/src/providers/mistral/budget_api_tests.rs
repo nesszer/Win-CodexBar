@@ -158,6 +158,7 @@ async fn fetch_lanes(
 fn ctx(mode: SourceMode) -> FetchContext {
     FetchContext {
         source_mode: mode,
+        key_lane_allowed: true,
         ..FetchContext::default()
     }
 }
@@ -455,6 +456,34 @@ async fn a_selected_cookie_account_never_falls_back_to_the_key() {
         let error = err(fetch_lanes(&base, key_must_not_read, &api_row).await);
         assert_eq!(other(&error), COOKIE_ACCOUNT);
     }
+    assert!(api_requests(&recorded).is_empty());
+}
+
+#[tokio::test]
+async fn a_context_without_checked_account_rules_never_reads_the_key() {
+    let (base, recorded) = serve(vec![
+        route(USAGE_PATH, 500, ""),
+        route(API_PATH, 200, BUDGET_BODY),
+    ]);
+    let unchecked = |context: FetchContext| FetchContext {
+        key_lane_allowed: false,
+        ..context
+    };
+
+    let auto = unchecked(web_ctx(SourceMode::Auto));
+    err(fetch_lanes(&base, key_must_not_read, &auto).await);
+    assert_eq!(usage_requests(&recorded).len(), 1);
+
+    let auto_off = FetchContext {
+        manual_cookie_missing: true,
+        ..unchecked(ctx(SourceMode::Auto))
+    };
+    let error = err(fetch_lanes(&base, key_must_not_read, &auto_off).await);
+    assert!(matches!(error, ProviderError::NoCookies));
+
+    let api = unchecked(ctx(SourceMode::OAuth));
+    let error = err(fetch_lanes(&base, key_must_not_read, &api).await);
+    assert_eq!(other(&error), KEY_NOT_ALLOWED);
     assert!(api_requests(&recorded).is_empty());
 }
 

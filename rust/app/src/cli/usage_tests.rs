@@ -1831,6 +1831,7 @@ fn an_unreadable_account_store_never_lets_the_mistral_key_answer() {
     let unreadable = load(ProviderId::Mistral, &settings, None, broken());
     super::scope_key_lane_to(ProviderId::Mistral, &settings, &unreadable, &mut poll);
     assert!(poll.api_key.is_none() && poll.manual_cookie_missing && poll.token_account_isolated);
+    assert!(!poll.key_lane_allowed);
 
     // Automatic ignores saved cookie accounts, so the store does not matter.
     settings.set_cookie_source(ProviderId::Mistral, "auto");
@@ -1868,6 +1869,7 @@ fn mistral_commands_follow_the_saved_usage_source() {
         super::scope_key_lane(ProviderId::Mistral, &settings, &mut poll);
         assert_eq!(usage.source_mode, expected, "usage {saved}");
         assert_eq!(poll.source_mode, expected, "poll {saved}");
+        assert!(usage.key_lane_allowed && poll.key_lane_allowed, "{saved}");
     }
 }
 

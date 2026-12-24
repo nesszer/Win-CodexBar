@@ -22,6 +22,8 @@ const MAX_API_RESPONSE_BYTES: usize = 64 * 1024;
 pub(super) const API_KEY_REJECTED: &str =
     "Mistral rejected the API key. Check that it grants see_org_inference_usage.";
 pub(super) const COOKIE_ACCOUNT: &str = "Mistral's API source cannot read the selected cookie account. Choose the Auto or Browser cookies source, or remove the account.";
+pub(super) const KEY_NOT_ALLOWED: &str =
+    "The Mistral API key was not used because the selected account is not known here.";
 const API_KEY_MISSING: &str =
     "Add a Mistral API key in CodexBar Settings or set MISTRAL_API_KEY to read allowances.";
 const API_KEY_MALFORMED: &str = "The Mistral API key is malformed.";
