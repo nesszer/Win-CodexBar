@@ -90,7 +90,7 @@ function storedUsageDisplay() {
     return "server";
   }
 }
-const state = { token: sessionStorage.getItem("codexbar.dashboard.token") || "", timer: null, refreshSeconds: DEFAULT_REFRESH, usageDisplay: storedUsageDisplay(), snapshot: null, dailyCharts: {} };
+const state = { token: sessionStorage.getItem("codexbar.dashboard.token") || "", timer: null, refreshDue: false, refreshSeconds: DEFAULT_REFRESH, usageDisplay: storedUsageDisplay(), snapshot: null, dailyCharts: {} };
 
 const els = {
   content: document.getElementById("content"),
@@ -271,9 +271,14 @@ function updateFreshness() {
 }
 function schedule() {
   if (state.timer) clearTimeout(state.timer);
-  state.timer = setTimeout(refresh, state.refreshSeconds * 1000);
+  state.timer = setTimeout(() => {
+    if (hasBeenVisible && document.hidden) state.refreshDue = true;
+    else refresh();
+  }, state.refreshSeconds * 1000);
 }
 async function refresh() {
+  state.refreshDue = false;
+  if (state.timer) clearTimeout(state.timer);
   try {
     const [snapResp, costResp] = await Promise.all([
       fetch(SNAPSHOT_URL, { headers: authHeaders(), cache: "no-store" }),
@@ -318,7 +323,18 @@ document.getElementById("token-save").addEventListener("click", () => {
   els.tokenInput.value = "";
   refresh();
 });
-setInterval(updateFreshness, 1000);
+// Embedded panes can report "hidden" permanently. Only pause after seeing a visible page.
+let hasBeenVisible = !document.hidden;
+let freshnessTimer = setInterval(updateFreshness, 1000);
+document.onvisibilitychange = () => {
+  if (!hasBeenVisible && document.hidden) return;
+  clearInterval(freshnessTimer);
+  if (document.hidden) return;
+  hasBeenVisible = true;
+  updateFreshness();
+  freshnessTimer = setInterval(updateFreshness, 1000);
+  if (state.refreshDue) refresh();
+};
 refresh();
 </script>
 </body>

@@ -7,6 +7,8 @@
 //! - Metric choice: Session, Weekly and Tertiary/Model pick that lane;
 //!   Automatic and the rest rank lanes by exhaustion then used percent, but
 //!   skip Tauri's depletion forecast and per-provider policies (usage_metric.rs).
+//!   A monthly-only snapshot whose ranked lanes are all absent falls back to the
+//!   provider's live blocking-quota Extra window (upstream #5773).
 //! - Pace tint uses the card pace the model already holds.
 //! - No balance, cost, tokens/min or named-extra status text, no estimated `~`.
 
@@ -79,13 +81,28 @@ fn automatic(p: &Provider) -> Option<(&str, &RateWindow)> {
     if p.id == "qoder" {
         return qoder_automatic(p);
     }
-    [Lane::Primary, Lane::Secondary, Lane::Tertiary]
+    let ranked = [Lane::Primary, Lane::Secondary, Lane::Tertiary]
         .into_iter()
         .filter_map(|lane| lane_entry(p, lane))
         .fold(None, |best: Option<(&str, &RateWindow)>, c| match best {
             Some(b) if !outranks(c.1, b.1) => Some(b),
             _ => Some(c),
+        });
+    if ranked.is_some() {
+        return ranked;
+    }
+    let expected = ProviderId::from_cli_name(&p.id).and_then(|id| id.blocking_quota_window_id());
+    let expected = expected?;
+    let now = Utc::now();
+    p.windows
+        .iter()
+        .find(|(_, w, l)| {
+            *l == Lane::Extra
+                && !w.informational
+                && w.extra_id.as_deref().is_some_and(|e| e == expected)
+                && w.resets_at.is_none_or(|r| r > now)
         })
+        .map(|(t, w, _)| (t.as_str(), w))
 }
 
 /// Qoder's Automatic (usage_metric.rs automatic_window): the session window
@@ -575,6 +592,36 @@ mod tests {
             provider_order: vec!["codex".into(), "claude".into()],
             ..Settings::default()
         }
+    }
+
+    #[test]
+    fn kimi_monthly_only_uses_live_blocking_quota_extra() {
+        let s = settings();
+        let monthly = ProviderId::Kimi
+            .blocking_quota_window_id()
+            .expect("Kimi declares a monthly blocking-quota window");
+        let extra = |id: &str, used: f64, resets_at: Option<DateTime<Utc>>| {
+            let mut w = win(used);
+            w.extra_id = Some(id.into());
+            w.resets_at = resets_at;
+            ("Monthly".into(), w, Lane::Extra)
+        };
+        let future = Some(Utc::now() + chrono::Duration::hours(2));
+        let past = Some(Utc::now() - chrono::Duration::hours(2));
+
+        let mut live = provider("kimi", 0.0, 0.0);
+        live.windows = vec![extra(monthly, 35.0, future)];
+        let (title, sel) = selected_titled(&live, &s).expect("live monthly window selected");
+        assert_eq!(sel.used, 35.0);
+        assert_eq!(title, Some("Monthly"));
+
+        let mut expired = provider("kimi", 0.0, 0.0);
+        expired.windows = vec![extra(monthly, 35.0, past)];
+        assert!(selected_titled(&expired, &s).is_none());
+
+        let mut other = provider("kimi", 0.0, 0.0);
+        other.windows = vec![extra("something-else", 35.0, future)];
+        assert!(selected_titled(&other, &s).is_none());
     }
 
     #[test]

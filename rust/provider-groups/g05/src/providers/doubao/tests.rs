@@ -326,3 +326,27 @@ fn doubao_coding_plan_status_error_only_treats_401_as_sign_in() {
     }
     assert!(coding_plan_status_error(reqwest::StatusCode::OK, "").is_none());
 }
+
+#[tokio::test]
+async fn doubao_incomplete_saved_key_pair_is_refused_in_auto_mode() {
+    let provider = DoubaoProvider::new();
+    for key in ["AKLT-fixture", "AKLT-fixture|", "|sk", "{\"ak\":\"x\"}"] {
+        let ctx = FetchContext {
+            source_mode: SourceMode::Auto,
+            api_key: Some(key.to_string()),
+            ..FetchContext::default()
+        };
+        let error = provider.fetch_usage(&ctx).await.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ProviderError::Other(ref message)
+                    if message
+                        == "Save both Volcengine keys in Doubao settings, or clear both and set the pair in the environment."
+            ),
+            "unexpected error for {key:?}: {error:?}"
+        );
+        assert!(!provider.saved_key_is_usable(key), "{key:?}");
+    }
+    assert!(provider.saved_key_is_usable("fixture"));
+}

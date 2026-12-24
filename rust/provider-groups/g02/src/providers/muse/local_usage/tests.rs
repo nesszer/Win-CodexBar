@@ -89,6 +89,45 @@ mod tests {
     }
 
     #[test]
+    fn an_unchanged_tree_does_not_rewrite_the_cache_artifact() {
+        let root = tempdir().unwrap();
+        let first_session = root.path().join("2026/08/31/a");
+        let second_session = root.path().join("2026/08/31/b");
+        fs::create_dir_all(&first_session).unwrap();
+        fs::create_dir_all(&second_session).unwrap();
+        let first = record(
+            "first",
+            1_788_177_600_000_000,
+            "model_completed",
+            r#"{"input_tokens":10,"output_tokens":2}"#,
+            "muse-1",
+        );
+        let second = record(
+            "second",
+            1_788_177_601_000_000,
+            "model_completed",
+            r#"{"input_tokens":20,"output_tokens":4}"#,
+            "muse-1",
+        );
+        fs::write(first_session.join("session.jsonl"), format!("{first}\n")).unwrap();
+        fs::write(second_session.join("session.jsonl"), format!("{second}\n")).unwrap();
+        let cache = tempdir().unwrap();
+        let cold = scan_in(root.path(), cache.path(), "2026-08-31", "2026-08-31", None);
+        assert_eq!(cold.total_tokens, Some(36));
+        let artifact = super::cache::cache_path(cache.path());
+        let before = file_stamp(&artifact).unwrap();
+
+        let warm = scan_in(root.path(), cache.path(), "2026-08-31", "2026-08-31", None);
+        assert_eq!(warm.total_tokens, cold.total_tokens);
+        assert_eq!(file_stamp(&artifact).unwrap(), before);
+
+        fs::remove_dir_all(&second_session).unwrap();
+        let pruned = scan_in(root.path(), cache.path(), "2026-08-31", "2026-08-31", None);
+        assert_eq!(pruned.total_tokens, Some(12));
+        assert_ne!(file_stamp(&artifact).unwrap(), before);
+    }
+
+    #[test]
     fn aggregate_overflow_downgrades_coverage_without_publishing_total() {
         let root = tempdir().unwrap();
         let first_session = root.path().join("2026/08/30/first");

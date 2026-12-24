@@ -701,6 +701,12 @@ impl Provider for DoubaoProvider {
         }
         match ctx.source_mode {
             SourceMode::Auto | SourceMode::OAuth => {
+                if ctx.api_key.as_deref().is_some_and(is_incomplete_key_pair) {
+                    return Err(ProviderError::Other(
+                        "Save both Volcengine keys in Doubao settings, or clear both and set the pair in the environment."
+                            .to_string(),
+                    ));
+                }
                 if let Some(credentials) = Self::coding_plan_credentials(ctx.api_key.as_deref()) {
                     return Ok(ProviderFetchResult::new(
                         self.fetch_coding_plan(&credentials).await?,
@@ -779,9 +785,15 @@ impl Provider for DoubaoProvider {
     }
 
     fn saved_key_is_usable(&self, key: &str) -> bool {
-        let key = key.trim();
-        !(key.starts_with("AKLT") && !key.contains('|') && !key.starts_with('{'))
+        !is_incomplete_key_pair(key)
     }
+}
+
+fn is_incomplete_key_pair(saved: &str) -> bool {
+    let trimmed = saved.trim();
+    !trimmed.is_empty()
+        && DoubaoCodingPlanCredentials::parse(trimmed).is_none()
+        && (trimmed.starts_with("AKLT") || trimmed.starts_with('{') || trimmed.contains('|'))
 }
 
 fn selected_ark_api_key(ctx: &FetchContext) -> Result<String, ProviderError> {
