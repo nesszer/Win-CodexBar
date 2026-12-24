@@ -145,6 +145,7 @@ pub enum ProviderId {
     GoogleDeveloper,
     Meshy,
     Higgsfield,
+    Lumo,
 }
 
 impl ProviderId {
@@ -937,6 +938,7 @@ mod tests {
             ProviderId::Higgsfield.balance_display_detail_ids(),
             &["balance"]
         );
+        assert_eq!(ProviderId::Lumo.balance_display_detail_ids(), &["balance"]);
         for &id in ProviderId::all() {
             if id != ProviderId::Nous
                 && id != ProviderId::LithosAI
@@ -945,6 +947,7 @@ mod tests {
                 && id != ProviderId::Tripo
                 && id != ProviderId::Meshy
                 && id != ProviderId::Higgsfield
+                && id != ProviderId::Lumo
             {
                 assert!(id.balance_display_detail_ids().is_empty(), "{id:?}");
             }

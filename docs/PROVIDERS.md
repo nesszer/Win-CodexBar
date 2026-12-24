@@ -21,7 +21,7 @@ Rules:
 - Keep parsing, auth and display choices inside the provider module. Shared code has no `if provider == X` branches. When shared code needs a provider-specific answer, add a typed field or a trait method with a default, as `menu_bar_pace_lane` and `reset_regenerates` below do.
 - Keep identity, plan and email per provider. Never show one provider's account data on another provider's card or page.
 
-`ProviderId` has 122 variants. A fresh install enables only Claude and Codex. Kimi K2 and CrossModel are deprecated and stay hidden unless they are already enabled.
+`ProviderId` has 123 variants. A fresh install enables only Claude and Codex. Kimi K2 and CrossModel are deprecated and stay hidden unless they are already enabled.
 
 ## Fetch sources
 
@@ -312,6 +312,19 @@ refresh sends one
 with the `hf-workspace-id` header and shows `credits` under **Credits**, with
 `subscription_plan_type` as the plan. An expired or missing session asks you
 to sign in and select a workspace again.
+
+### Proton Lumo
+
+Proton Lumo is disabled by default. It shows the remaining Lumo API credit balance under **API balance**; there is no limit, percentage or reset date. Aliases: `proton-lumo`, `lumo-code`.
+
+CodexBar uses the first of these:
+
+1. **Manual cookie.** The single `AUTH-<UID>=<value>` cookie from `lumo.proton.me`: paste it or import it from a browser in Settings → Providers → Proton Lumo, save it with `codexbar config set-cookie -p lumo --stdin`, or set `LUMO_COOKIE`. A saved cookie wins over the variable. Import from Browser saves only the `AUTH` cookie and runs only when you click it. It finds nothing if a browser profile holds two Lumo sessions, so paste one then. A malformed value, or one with other cookies beside it, stops the refresh and never falls back to the file login.
+2. **Lumo Code file login.** `account.json` and `credentials.json` in `LUMO_HOME` (an absolute path) or `~/.lumo` (`%USERPROFILE%\.lumo` on Windows). CodexBar reads only the session UID and access token, never writes these files, and never uses the refresh token, API key or master key.
+
+Each refresh sends `GET https://lumo.proton.me/api/payments/v5/products/lumo-credit`. Redirects are not followed and the response is limited to 64 KiB. For a 429 asking for up to ten seconds CodexBar retries once. If the session expired, run `lumo keys` or `lumo login`, or replace the cookie. Proton code 5003 or HTTP 505 means the client version was retired: update CodexBar. Not verified against a live Proton account.
+
+Windows difference: upstream accepts only the Linux and macOS Lumo Code client ids; CodexBar on Windows also accepts `windows-lumo-cli`.
 
 ### TinyApi
 

@@ -397,7 +397,8 @@ impl TokenAccountSupport {
             | ProviderId::OpenDesign
             | ProviderId::GoogleDeveloper
             | ProviderId::Meshy
-            | ProviderId::Higgsfield => None,
+            | ProviderId::Higgsfield
+            | ProviderId::Lumo => None,
         }
     }
 

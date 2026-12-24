@@ -23,6 +23,7 @@ use crate::providers::IBMBobProvider;
 use crate::providers::LangdockProvider;
 use crate::providers::LinkupProvider;
 use crate::providers::LithosAIProvider;
+use crate::providers::LumoProvider;
 use crate::providers::MeshyProvider;
 use crate::providers::MunitoProvider;
 use crate::providers::MuseAIProvider;
@@ -185,6 +186,7 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::GoogleDeveloper => Box::new(GoogleDeveloperProvider::new()),
         ProviderId::Meshy => Box::new(MeshyProvider::new()),
         ProviderId::Higgsfield => Box::new(HiggsfieldProvider::new()),
+        ProviderId::Lumo => Box::new(LumoProvider::new()),
     }
 }
 
@@ -316,7 +318,8 @@ pub fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn CostCliExte
         | ProviderId::OpenDesign
         | ProviderId::GoogleDeveloper
         | ProviderId::Meshy
-        | ProviderId::Higgsfield => None,
+        | ProviderId::Higgsfield
+        | ProviderId::Lumo => None,
     }
 }
 

@@ -243,3 +243,6 @@ open-design => OpenDesign
 google-developer => GoogleDeveloper
 meshy => Meshy
 higgsfield => Higgsfield
+lumo => Lumo
+proton-lumo => Lumo
+lumo-code => Lumo

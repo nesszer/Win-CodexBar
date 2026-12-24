@@ -229,11 +229,11 @@ const fn spec(
     }
 }
 
-const COUNT: usize = 122;
+const COUNT: usize = 123;
 
 pub(crate) static ALL: [ProviderId; COUNT] = {
     // Indexing SPECS by discriminant relies on rows following declaration order.
-    assert!(P::Higgsfield as usize + 1 == COUNT);
+    assert!(P::Lumo as usize + 1 == COUNT);
     let mut ids = [P::Codex; COUNT];
     let mut i = 0;
     while i < COUNT {
@@ -997,4 +997,11 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("Credits", "Credits")
         .dashboard("https://higgsfield.ai/me/settings")
         .balance_details(&["balance"]),
+    spec(P::Lumo, "lumo", "Proton Lumo", "#6D4AFF")
+        .labels("Balance", "Balance")
+        .cookie("lumo.proton.me")
+        .dashboard("https://lumo.proton.me/docs/api#api-usage")
+        .balance_details(&["balance"])
+        .aliases(&["proton-lumo", "lumo-code"])
+        .parse_aliases(&["proton lumo"]),
 ];
