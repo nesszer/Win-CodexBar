@@ -116,7 +116,9 @@ Providers that read a web dashboard use cookies from a browser profile, or a coo
 
 Venice normally uses an API key (USD / DIEM balance). The optional web mode
 reads the signed-in `venice.ai` Clerk session instead and reports the
-bundled-credit quota from the session token.
+bundled-credit quota from the session token. It is used only when the usage
+source is **Browser session** (`web`); in **Auto**, a saved Cookie header doesn't
+replace the API key.
 
 - Web (automatic) mode needs a signed-in `venice.ai` tab in a supported
   browser, because the session token comes from the `__session` cookie.
