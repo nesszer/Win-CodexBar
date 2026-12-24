@@ -201,6 +201,9 @@ impl MiMoProvider {
         store: S,
     ) -> Result<ProviderFetchResult, ProviderError> {
         if let Some(cookie) = ctx.manual_cookie_header.as_deref() {
+            if is_old_console_header(cookie) {
+                return Err(ProviderError::Other(OLD_CONSOLE_COOKIE.to_string()));
+            }
             return self.fetch_web(cookie).await;
         }
         if ctx.manual_cookie_missing {
@@ -257,6 +260,18 @@ impl MiMoProvider {
             .await
             .map_err(|e| ProviderError::Parse(format!("Failed to parse MiMo response: {e}")))
     }
+}
+
+/// Shown when the saved header holds only cookies of the console MiMo used
+/// before mimo.mi.com. It blocks the browser lane, so it must be replaced.
+const OLD_CONSOLE_COOKIE: &str = "The saved MiMo cookie is from the old console. Replace it in Settings with one from mimo.mi.com, or clear it.";
+
+/// Whether an unusable header carries the old console's `api-platform_*` cookies.
+fn is_old_console_header(raw: &str) -> bool {
+    normalize_cookie_header(raw).is_none()
+        && raw
+            .split(';')
+            .any(|chunk| chunk.trim().starts_with("api-platform_"))
 }
 
 fn normalize_cookie_header(raw: &str) -> Option<String> {
@@ -608,7 +623,9 @@ impl Provider for MiMoProvider {
 
     fn error_state_kind(&self, error: &ProviderError) -> ProviderStateKind {
         match error {
-            ProviderError::Other(message) if message == token_plan::KEY_REJECTED => {
+            ProviderError::Other(message)
+                if message == token_plan::KEY_REJECTED || message == OLD_CONSOLE_COOKIE =>
+            {
                 ProviderStateKind::ExpiredSession
             }
             _ => error.state_kind(),

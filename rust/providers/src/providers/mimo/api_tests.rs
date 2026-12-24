@@ -97,6 +97,29 @@ async fn token_plan_statuses_map_to_upstream_errors_and_states() {
 }
 
 #[tokio::test]
+async fn old_console_cookie_asks_for_a_replacement() {
+    let provider = MiMoProvider::with_origin("http://127.0.0.1:9");
+    let fetch = |header: &str| {
+        let ctx = FetchContext {
+            manual_cookie_header: Some(header.into()),
+            ..context(SourceMode::Web, None)
+        };
+        let provider = &provider;
+        async move { provider.fetch_usage(&ctx).await.expect_err("no session") }
+    };
+
+    let old = fetch("api-platform_serviceToken=old; userId=1").await;
+    assert_eq!(old.to_string(), OLD_CONSOLE_COOKIE);
+    assert_eq!(
+        provider.error_state_kind(&old),
+        ProviderStateKind::ExpiredSession
+    );
+
+    let unrelated = fetch("userId=1").await;
+    assert!(matches!(unrelated, ProviderError::NoCookies));
+}
+
+#[tokio::test]
 async fn auto_with_a_key_never_falls_back_to_cookies() {
     let mut server = mockito::Server::new_async().await;
     let token_plan = server

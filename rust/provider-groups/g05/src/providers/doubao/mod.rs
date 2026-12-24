@@ -300,6 +300,11 @@ fn parse_reset_time(value: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         return Some(dt.with_timezone(&Utc));
     }
 
+    // The duration pattern would skip the sign and read "-30s" as 30 seconds.
+    if trimmed.starts_with('-') {
+        return None;
+    }
+
     let lowered = trimmed.to_ascii_lowercase();
     let pattern = regex_lite::Regex::new(r"(\d+(?:\.\d+)?)(ms|[dhms])").ok()?;
     let mut seconds = 0.0_f64;
@@ -773,7 +778,7 @@ impl Provider for DoubaoProvider {
 
     fn saved_key_is_usable(&self, key: &str) -> bool {
         let key = key.trim();
-        !(key.starts_with("AKLT") && !key.contains('|') && !key.starts_with('{'))
+        !key.is_empty() && !(key.starts_with("AKLT") && !key.contains('|') && !key.starts_with('{'))
     }
 }
 
