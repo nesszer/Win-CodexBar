@@ -36,6 +36,7 @@ use codexbar::core::{
 use codexbar::providers::{
     account_lists_for, build_fetch_context, instantiate_provider, records_quota_burndown,
 };
+use codexbar::refresh_slots::run_with_slot;
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
 
 use crate::model::{self, Lane, Pace, Provider, RateWindow};
@@ -43,7 +44,7 @@ use crate::model::{self, Lane, Pace, Provider, RateWindow};
 const SESSION_FALLBACK_MINUTES: u32 = 300;
 const WEEKLY_FALLBACK_MINUTES: u32 = 10_080;
 /// Same bound as the Tauri refresh engine (MAX_CONCURRENT_PROVIDER_FETCHES).
-const MAX_CONCURRENT: usize = 4;
+const MAX_CONCURRENT: usize = 8;
 /// Same bound as the Tauri refresh engine (DEFAULT_FETCH_TIMEOUT_SECONDS) for each Codex lane.
 const CODEX_LANE_TIMEOUT_SECONDS: u64 = 60;
 
@@ -461,24 +462,29 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
             let ctx = build_fetch_context(id, &settings, &cookies, &keys, account);
             let permits = permits.clone();
             rt.spawn(async move {
-                let _permit = permits.acquire_owned().await;
-                let provider = instantiate_provider(id);
-                let fetch = scope_refresh_interaction(
-                    interaction,
-                    codexbar::browser::choice::scoped_for(id, provider.fetch_usage(&ctx)),
-                );
-                let outcome = tokio::time::timeout(fetch_timeout(id, &ctx), fetch)
-                    .await
-                    .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
-                match outcome {
-                    Ok(result) => (Ok(result), None),
-                    Err(e) => {
-                        let policy = provider.last_good_failure_policy_for_error(&e);
-                        let ownership = e.failure_ownership();
-                        let message = codexbar::logging::safe_error_message(&e);
-                        (Err((message, e.state_kind())), Some((policy, ownership)))
+                run_with_slot(permits, move || {
+                    let provider = instantiate_provider(id);
+                    async move {
+                        let fetch = scope_refresh_interaction(
+                            interaction,
+                            codexbar::browser::choice::scoped_for(id, provider.fetch_usage(&ctx)),
+                        );
+                        let outcome = tokio::time::timeout(fetch_timeout(id, &ctx), fetch)
+                            .await
+                            .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
+                        match outcome {
+                            Ok(result) => (Ok(result), None),
+                            Err(e) => {
+                                let policy = provider.last_good_failure_policy_for_error(&e);
+                                let ownership = e.failure_ownership();
+                                let message = codexbar::logging::safe_error_message(&e);
+                                (Err((message, e.state_kind())), Some((policy, ownership)))
+                            }
+                        }
                     }
-                }
+                })
+                .await
+                .unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None))
             })
         })
         .collect();
