@@ -221,4 +221,6 @@ fn a_visible_text_headline_gets_a_balance_row_only_when_it_lacks_the_amount() {
     };
     assert_eq!(labels("Nous Portal credits"), ["Top-up credits"]);
     assert!(labels("$12.34 total usable").is_empty());
+    // A longer amount that starts with the balance is a different amount.
+    assert_eq!(labels("$12.345 monthly grant"), ["Top-up credits"]);
 }

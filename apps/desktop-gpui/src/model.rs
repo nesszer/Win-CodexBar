@@ -1123,7 +1123,11 @@ pub fn balance_row(p: &Provider, d: &Display) -> Option<Row> {
         ([], Some(title)) => title,
         ([], None) => &p.hidden_windows.first()?.0,
         ([(_, w, Lane::Primary)], Some(title))
-            if w.informational && !w.reset.as_deref().is_some_and(|t| t.contains(&primary)) =>
+            if w.informational
+                && !w
+                    .reset
+                    .as_deref()
+                    .is_some_and(|t| t.split_whitespace().any(|word| word == primary)) =>
         {
             title
         }
