@@ -75,6 +75,42 @@ pub(crate) fn codex_rollout_source(path: &Path) -> Option<(PathBuf, fs::Metadata
     }
 }
 
+/// Decompressed size recorded in the header of an `X.jsonl.zst` archive. Codex
+/// writes it for every rollout it compresses. Only the header is read, so this
+/// never decodes or allocates a window. `None` when the file cannot be read, is
+/// not a zstd frame, or its header leaves the size out.
+pub(crate) fn codex_zst_content_size(path: &Path) -> Option<u64> {
+    /// Magic (4), descriptor (1), window (1), dictionary id (4), size (8).
+    const MAX_HEADER_BYTES: u64 = 18;
+    let mut header = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(MAX_HEADER_BYTES)
+        .read_to_end(&mut header)
+        .ok()?;
+    zstd_frame_content_size(&header)
+}
+
+/// `Frame_Content_Size` of a zstd frame header (RFC 8878, section 3.1.1.1).
+fn zstd_frame_content_size(header: &[u8]) -> Option<u64> {
+    let descriptor = *header.strip_prefix(&[0x28, 0xB5, 0x2F, 0xFD])?.first()?;
+    let single_segment = descriptor & 0x20 != 0;
+    let size_len = match descriptor >> 6 {
+        0 if single_segment => 1,
+        0 => return None,
+        1 => 2,
+        2 => 4,
+        _ => 8,
+    };
+    let dictionary_len = [0, 1, 2, 4][usize::from(descriptor & 0x03)];
+    let start = 5 + usize::from(!single_segment) + dictionary_len;
+    let mut size = [0_u8; 8];
+    size[..size_len].copy_from_slice(header.get(start..start + size_len)?);
+    let size = u64::from_le_bytes(size);
+    // A two-byte field stores the size minus 256.
+    Some(if size_len == 2 { size + 256 } else { size })
+}
+
 /// `Read` adapter that yields at most `limit` bytes, then EOF. `truncated`
 /// records that the inner stream had bytes left when the cap was reached, so
 /// a stream ending exactly at the cap is not mistaken for a cut one.
@@ -155,5 +191,36 @@ impl BufRead for CodexZstReader {
 
     fn consume(&mut self, amount: usize) {
         self.reader.consume(amount)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::zstd_frame_content_size;
+
+    #[test]
+    fn frame_content_size_is_read_at_every_field_width() {
+        let header = |rest: &[u8]| [&[0x28, 0xB5, 0x2F, 0xFD], rest].concat();
+        // Single segment: no window byte, one-byte size.
+        assert_eq!(zstd_frame_content_size(&header(&[0x20, 7])), Some(7));
+        // Two bytes, stored minus 256, after a window byte.
+        assert_eq!(
+            zstd_frame_content_size(&header(&[0x40, 0x58, 1, 0])),
+            Some(257)
+        );
+        // Four bytes after a window byte and a one-byte dictionary id.
+        assert_eq!(
+            zstd_frame_content_size(&header(&[0x81, 0x58, 9, 0, 0, 1, 0])),
+            Some(65_536)
+        );
+        // Eight bytes.
+        assert_eq!(
+            zstd_frame_content_size(&header(&[0xE0, 0, 0, 0, 0, 1, 0, 0, 0])),
+            Some(1 << 32)
+        );
+        // No size field, a cut header, and another file type.
+        assert_eq!(zstd_frame_content_size(&header(&[0x00, 0x58, 1])), None);
+        assert_eq!(zstd_frame_content_size(&header(&[0xA0, 1, 2])), None);
+        assert_eq!(zstd_frame_content_size(b"synthetic zstd frame"), None);
     }
 }

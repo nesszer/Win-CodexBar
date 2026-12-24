@@ -673,9 +673,9 @@ pub use codex::priority::{
     CodexPriorityTurnMetadata, CodexPriorityTurnsCursor,
 };
 pub(crate) use codex::{
-    CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_fork_inherited_totals,
-    codex_listing_rollout_path, codex_paginated_implied_baseline, codex_rollout_presence,
-    codex_rollout_source,
+    CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexArchiveState, CodexRolloutPresence, codex_archive_state,
+    codex_fork_inherited_totals, codex_listing_rollout_path, codex_paginated_implied_baseline,
+    codex_rollout_presence, codex_rollout_source, codex_zst_content_size,
 };
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
 mod persistence;

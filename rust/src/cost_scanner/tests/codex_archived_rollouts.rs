@@ -852,9 +852,10 @@ fn archived_parent_day_total(grow: bool, children: usize, cached: bool) -> u64 {
 /// those counters, so a complete parent gives the true total and a parent that
 /// grew unscanned leaves the child unresolved instead of inflating it. Each row is
 /// at least main's total with the parent file deleted (measured: 100, 100, 120,
-/// 100, 100, 120, 140). Gap: the growth an archived parent gained after its last
-/// scan is never seen, because the `.zst` is not decoded, and a child forked after
-/// that growth bills nothing (as on main) because no validated baseline exists.
+/// 100, 100, 120, 140). The `.zst` bytes here are synthetic, so the growth an archived
+/// parent gained after its last scan stays unseen, and a child forked after that
+/// growth bills nothing (as on main) because no validated baseline exists. With a
+/// real archive the growth is decoded; see `followups`.
 #[test]
 fn archived_parent_day_totals() {
     // Complete parent, new children: true 120 and 140.
@@ -2128,3 +2129,6 @@ fn a_capped_archive_does_not_pause_background_scans() {
     assert!(stats.codex_history_read_paths.contains(&key(&healthy)));
     assert_eq!(summary.input_tokens, 107);
 }
+
+#[path = "codex_archived_followups.rs"]
+mod followups;

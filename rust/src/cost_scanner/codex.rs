@@ -1,8 +1,9 @@
 use super::*;
 use crate::core::codex_included_pricing::mark_included_records;
 use crate::core::{
-    CodexForkAccountingState, CodexParseMode, CodexRequestLedgerState, CodexSessionLineage,
-    CodexSessionMetadata, codex_listing_rollout_path, codex_rollout_source,
+    CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexForkAccountingState, CodexParseMode,
+    CodexRequestLedgerState, CodexSessionLineage, CodexSessionMetadata, codex_listing_rollout_path,
+    codex_rollout_source, codex_zst_content_size,
 };
 
 mod cache_days;
@@ -130,23 +131,50 @@ fn cached_archive_is_reusable(
         })
 }
 
+/// Whether the archive of a cached root rollout holds rows the entry never
+/// parsed: the plain file grew after its last scan, or was archived half parsed.
+/// The size in the zstd header is compared with the bytes already parsed, so an
+/// archive with nothing new is not decoded. An archive without that size, one
+/// already decoded as far as it goes, and a prefix the decompressed cap could
+/// cut short keep the entry. So does a fork: with its parent gone or archived, a
+/// new decode may not be able to prove its baseline and would then drop its rows.
+fn cached_archive_is_outgrown(
+    entry: &CostUsageFileUsage,
+    zst_path: &Path,
+    decompressed_limit: Option<u64>,
+) -> bool {
+    let Some(parsed) = entry
+        .parsed_bytes
+        .and_then(|bytes| u64::try_from(bytes).ok())
+    else {
+        return false;
+    };
+    !codex_usage_uses_parent(entry)
+        && !codex_archived_entry_is_truncated(entry)
+        && parsed < decompressed_limit.unwrap_or(CODEX_ZST_MAX_DECOMPRESSED_BYTES)
+        && codex_zst_content_size(zst_path).is_some_and(|size| size > parsed)
+}
+
 /// Collection-time reuse of an archived rollout's cached entry. Like the
 /// plain path's `cached_codex_file_is_complete_for_range`, a locally inferred
 /// baseline always becomes a candidate again so the full lineage planner can
-/// re-decide it against this pass's files.
+/// re-decide it against this pass's files, and so does an outgrown archive.
 fn keep_cached_archive_entry(
     cache: &CostUsageCache,
     planner: &CodexLineagePlanner,
     path: &Path,
     path_key: &str,
     range: &CostUsageDayRange,
+    decompressed_limit: Option<u64>,
 ) -> bool {
-    codex_rollout_source(path).is_some_and(|(source, _)| source.as_path() != path)
-        && cached_archive_is_reusable(cache, planner, path_key, range)
-        && !cache
-            .files
-            .get(path_key)
-            .is_some_and(codex_fork_uses_local_inference)
+    codex_rollout_source(path).is_some_and(|(source, _)| {
+        source.as_path() != path
+            && cached_archive_is_reusable(cache, planner, path_key, range)
+            && !cache.files.get(path_key).is_some_and(|entry| {
+                codex_fork_uses_local_inference(entry)
+                    || cached_archive_is_outgrown(entry, &source, decompressed_limit)
+            })
+    })
 }
 
 /// `<CODEX_HOME>/logs_2.sqlite`, else `~/.codex/logs_2.sqlite`.
@@ -375,7 +403,14 @@ impl CostScanner {
                         cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
                     // Same archived-reuse rule as the flat listing below.
                     let keep_cached_archive = !unchanged_complete
-                        && keep_cached_archive_entry(cache, planner, &path, &path_key, range);
+                        && keep_cached_archive_entry(
+                            cache,
+                            planner,
+                            &path,
+                            &path_key,
+                            range,
+                            self.options.codex_zst_max_decompressed_bytes,
+                        );
                     if unchanged_complete || keep_cached_archive {
                         stats.files_seen = stats.files_seen.saturating_add(1);
                         stats.files_skipped = stats.files_skipped.saturating_add(1);
@@ -409,7 +444,14 @@ impl CostScanner {
                 cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
             // Same archived-reuse rule as the dated walk above.
             let keep_cached_archive = !unchanged_complete
-                && keep_cached_archive_entry(cache, planner, path, &path_key, range);
+                && keep_cached_archive_entry(
+                    cache,
+                    planner,
+                    path,
+                    &path_key,
+                    range,
+                    self.options.codex_zst_max_decompressed_bytes,
+                );
             if unchanged_complete || keep_cached_archive {
                 stats.files_seen = stats.files_seen.saturating_add(1);
                 stats.files_skipped = stats.files_skipped.saturating_add(1);
@@ -521,10 +563,21 @@ impl CostScanner {
         // covers the requested range, the entry is not waiting on an
         // unresolved fork parent, and its baseline is still authoritative
         // under the lineage planner; otherwise the cached entry is ignored
-        // and the archive is decoded from byte zero.
-        let cached = cached.filter(|_| {
-            archived_source.is_none()
-                || cached_archive_is_reusable(cache, planner, &path_key, range)
+        // and the archive is decoded from byte zero. An outgrown archive is
+        // decoded too, unless the lineage gate would refuse the parse: that
+        // would empty an entry whose rows are still good.
+        let lineage_eligible = prepared_candidate
+            .is_none_or(|candidate| candidate.lineage_gate == CodexLineageGate::Eligible);
+        let cached = cached.filter(|entry| {
+            archived_source.as_deref().is_none_or(|zst_path| {
+                cached_archive_is_reusable(cache, planner, &path_key, range)
+                    && !(lineage_eligible
+                        && cached_archive_is_outgrown(
+                            entry,
+                            zst_path,
+                            self.options.codex_zst_max_decompressed_bytes,
+                        ))
+            })
         });
         if archived_source.is_some() && cached.is_some() {
             return CodexFileScanOutcome {
