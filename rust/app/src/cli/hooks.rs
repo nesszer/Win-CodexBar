@@ -326,7 +326,7 @@ async fn hooks_watch_observation(
     );
 
     let provider = instantiate_provider(provider_id);
-    match provider.fetch_usage(&ctx).await {
+    match crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await {
         Ok(result) => {
             let usage = &result.usage;
             let account = hook_account_display_name(settings, usage);

@@ -333,15 +333,19 @@ async fn bounded_fetch(
 ) -> Result<ProviderFetchResult, String> {
     let provider = instantiate_provider(provider_id);
     let Some(budget) = budget else {
-        return provider
-            .fetch_usage(&ctx)
+        return crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx))
             .await
             .map_err(|error| match label {
                 Some(label) => format!("{label}: {error}"),
                 None => error.to_string(),
             });
     };
-    match tokio::time::timeout(budget.remaining, provider.fetch_usage(&ctx)).await {
+    match tokio::time::timeout(
+        budget.remaining,
+        crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)),
+    )
+    .await
+    {
         Ok(Ok(result)) => Ok(result),
         Ok(Err(error)) => Err(match label {
             Some(label) => format!("{label}: {error}"),

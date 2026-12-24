@@ -380,21 +380,23 @@ codexbar config validate
 | `set-api-key` | Stores a provider API key. `--stdin` reads it from stdin. `--no-enable` stores it without enabling the provider. |
 | `set-cookie` | Stores a manual cookie header (`--cookie <header>` or `--stdin`) and selects the Manual cookie source. `--no-enable` stores it without enabling the provider. Only providers with a cookie lane are accepted. The header is trimmed, must be one line, and is never printed. |
 | `set-cookie-source` | Sets a provider's cookie source (`--source auto\|manual`) without touching its stored cookie or whether it is enabled. Only providers with a cookie lane are accepted. |
+| `set-browser` | Sets the browser for automatic cookie imports (`--browser <key>\|auto`) without touching the provider's stored cookie or whether it is enabled. `auto` returns to Automatic; a known browser key that is not installed is accepted. Only providers that import browser cookies automatically are accepted. |
 | `clear-credential` | Removes the stored API key and manual cookie for a provider. `--api-key` or `--cookie` narrows it to one. Enablement, cookie and usage sources, and token accounts stay as they are, so Manual stays selected after a cookie is cleared; use `set-cookie-source <provider> --source auto` to switch back. Nothing is written when nothing was stored. |
 | `login` | Signs in to GitHub Copilot with GitHub's device-code flow, or to Grok and Kiro through their own CLIs. Other providers are rejected. See [Sign in from the CLI](#sign-in-from-the-cli). |
 | `path` | Shows the configuration file paths. |
 | `preferences export`, `preferences import` | Exports or imports portable preferences. See [CONFIGURATION.md](./CONFIGURATION.md#portable-preferences). |
 | `claude-code-credentials` | `allow`, `deny` or `status`. |
 
-`enable`, `disable`, `set-source`, `set-api-key`, `set-cookie`, `set-cookie-source` and `clear-credential` take the provider as a positional name or with `-p`/`--provider`. `usage -p <id>` is a one-off choice and doesn't change the enabled list.
+`enable`, `disable`, `set-source`, `set-api-key`, `set-cookie`, `set-cookie-source`, `set-browser` and `clear-credential` take the provider as a positional name or with `-p`/`--provider`. `usage -p <id>` is a one-off choice and doesn't change the enabled list.
 
-`config providers`, `enable`, `disable`, `set-source`, `set-cookie`, `set-cookie-source`, `clear-credential` and `claude-code-credentials` accept `--format text|json`, `--json` and `--pretty`. Their JSON matches upstream:
+`config providers`, `enable`, `disable`, `set-source`, `set-cookie`, `set-cookie-source`, `set-browser`, `clear-credential` and `claude-code-credentials` accept `--format text|json`, `--json` and `--pretty`. Their JSON matches upstream:
 
 - `config providers` prints one `{provider, displayName, enabled, defaultEnabled, authentication, setup}` object per provider. `authentication` has `sourceModes` (sorted), `supportsConfigAPIKey` (true for the providers `config set-api-key` accepts), `supportsConfigCookieHeader`, `environmentVariables` (sorted names from the setup routes only), `loginCommand` (Copilot, Grok and Kiro; Grok and Kiro are a Windows addition, since upstream sets it for Copilot only), and `tokenAccounts` (`{title, setupHint}`). `loginCommand` and `tokenAccounts` are left out of `authentication` when a provider has none. `setup` is static: it never reads credentials and does not change with enablement. `setup.status` is `declared` or `unknown`. A declared `setup` lists `routes`, each with `id`, `method`, `platforms`, `requiredInputs` (`configFields` and `environmentVariables` names only, never values), an optional `command`, and a `hint`, plus `optionalCapabilities`. Unknown means the provider declared no routes, not that no setup is needed. Retired providers (`kimik2`, `crossmodel`) are listed only while enabled, like in Settings. They still resolve by name, for example `--provider kimik2`.
 - `config enable` and `config disable` print `{provider, displayName, enabled, configPath}`.
 - `config set-source` prints `{provider, displayName, enabled, source, configPath}`.
 - `config set-cookie` prints `{provider, enabled, configPath}`.
 - `config set-cookie-source` prints `{provider, cookieSource, configPath}`.
+- `config set-browser` prints `{provider, browser, configPath}`, where `browser` is the browser key or `auto`.
 - `config clear-credential` prints `{provider, cleared, configPath}`, where `cleared` lists `apiKey` and/or `cookieHeader`.
 - `config claude-code-credentials allow|deny|status` prints `{allowed, configPath}`.
 

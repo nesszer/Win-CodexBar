@@ -448,7 +448,10 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
             rt.spawn(async move {
                 let _permit = permits.acquire_owned().await;
                 let provider = instantiate_provider(id);
-                let fetch = scope_refresh_interaction(interaction, provider.fetch_usage(&ctx));
+                let fetch = scope_refresh_interaction(
+                    interaction,
+                    codexbar::browser::choice::scoped_for(id, provider.fetch_usage(&ctx)),
+                );
                 let outcome = tokio::time::timeout(fetch_timeout(id, &ctx), fetch)
                     .await
                     .unwrap_or(Err(codexbar::core::ProviderError::Timeout));

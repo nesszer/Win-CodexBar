@@ -832,10 +832,12 @@ async fn fetch_provider_snapshot(
     let metadata = provider.metadata().clone();
     let started = std::time::Instant::now();
 
-    let outcome =
-        tokio::time::timeout(provider_fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
-            .await
-            .unwrap_or_else(|_| Err(codexbar::core::ProviderError::Timeout));
+    let outcome = tokio::time::timeout(
+        provider_fetch_timeout(id, &ctx),
+        codexbar::browser::choice::scoped_for(id, provider.fetch_usage(&ctx)),
+    )
+    .await
+    .unwrap_or_else(|_| Err(codexbar::core::ProviderError::Timeout));
     let (mut snapshot, account_identity, retention, fresh_usage, reset_credits, upcoming_reset) =
         match outcome {
             Ok(result) => {

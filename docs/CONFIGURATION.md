@@ -139,7 +139,7 @@ General also has the **Portable preferences** group with **Export Preferences...
 2. `Control Panel\International\User Profile` `Languages`
 3. `Control Panel\Desktop\MuiCached` `MachinePreferredUILanguages`
 
-If none match, it uses English. The app ships 10 languages: English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish, Brazilian Portuguese, Russian, Turkish and Ukrainian.
+If none match, it uses English. The app ships 11 languages: English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish, Brazilian Portuguese, Russian, Turkish, Ukrainian and Czech.
 
 **Refresh interval.** The options are Manual (0), 1, 2, 5, 15, 30 and 60 minutes, and Adaptive. Adaptive sets `adaptive_refresh` to true. Any other choice sets it to false. A settings file without `adaptive_refresh` gets false.
 

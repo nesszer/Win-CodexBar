@@ -394,10 +394,11 @@ fn has_extra_fetch_inputs(id: ProviderId) -> bool {
 /// Compares the common per-provider settings plus each provider's
 /// [`Provider::extra_fetch_inputs`]. Values are only compared, never logged.
 pub fn providers_with_changed_inputs(before: &Settings, after: &Settings) -> Vec<ProviderId> {
-    fn common(settings: &Settings, id: ProviderId) -> [&str; 6] {
+    fn common(settings: &Settings, id: ProviderId) -> [&str; 7] {
         [
             settings.usage_source(id),
             settings.cookie_source(id),
+            settings.browser_id(id),
             settings.api_region(id),
             settings.workspace_id(id),
             settings.gateway_url(id),

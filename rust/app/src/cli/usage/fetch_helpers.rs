@@ -177,7 +177,8 @@ pub async fn fetch_provider_result(
         },
         ManualCookies::load,
     )?;
-    let mut result = provider.fetch_usage(&ctx).await?;
+    let mut result =
+        crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await?;
     result.source_label.push_str(source_label_suffix);
     let status = if let Some(fut) = status_future {
         fut.await

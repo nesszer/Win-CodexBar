@@ -53,6 +53,20 @@ impl Settings {
         self.provider_config_mut(id).cookie_source = Some(source.into());
     }
 
+    /// Browser for automatic cookie import, or `""` for Automatic.
+    pub fn browser_id(&self, id: ProviderId) -> &str {
+        self.provider_configs
+            .get(&id)
+            .and_then(|c| c.browser_id.as_deref())
+            .unwrap_or("")
+    }
+
+    /// Stores the browser key; empty clears it (Automatic).
+    pub fn set_browser_id(&mut self, id: ProviderId, value: impl Into<String>) {
+        let value = value.into();
+        self.provider_config_mut(id).browser_id = (!value.is_empty()).then_some(value);
+    }
+
     /// Usage source for `id`, or the default `"auto"` if unset.
     pub fn usage_source(&self, id: ProviderId) -> &str {
         self.provider_configs

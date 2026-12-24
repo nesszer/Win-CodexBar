@@ -11,11 +11,11 @@ use std::sync::{LazyLock, OnceLock};
 use unic_langid::LanguageIdentifier;
 
 /// One Fluent bundle per language, parsed on first use. A static loader
-/// parsed all ten locales (about 1.2 MB of FTL) at the first lookup and kept
+/// parsed all eleven locales (about 1.2 MB of FTL) at the first lookup and kept
 /// them for the life of the process: about 15 MB of private memory, though
 /// a session reads one language plus the en-US fallback.
 fn bundle(lang: Language) -> &'static FluentBundle<FluentResource> {
-    static BUNDLES: [OnceLock<FluentBundle<FluentResource>>; 10] = [const { OnceLock::new() }; 10];
+    static BUNDLES: [OnceLock<FluentBundle<FluentResource>>; 11] = [const { OnceLock::new() }; 11];
     let (slot, source) = match lang {
         Language::English => (0, include_str!("locale/en-US.ftl")),
         Language::Chinese => (1, include_str!("locale/zh-CN.ftl")),
@@ -27,6 +27,7 @@ fn bundle(lang: Language) -> &'static FluentBundle<FluentResource> {
         Language::Russian => (7, include_str!("locale/ru-RU.ftl")),
         Language::Turkish => (8, include_str!("locale/tr-TR.ftl")),
         Language::Ukrainian => (9, include_str!("locale/uk-UA.ftl")),
+        Language::Czech => (10, include_str!("locale/cs-CZ.ftl")),
     };
     BUNDLES[slot].get_or_init(|| {
         let mut bundle = FluentBundle::new_concurrent(vec![language_id(lang).clone()]);
@@ -103,6 +104,7 @@ fn language_id(lang: Language) -> &'static LanguageIdentifier {
     static RU_RU: LazyLock<LanguageIdentifier> = LazyLock::new(|| "ru-RU".parse().unwrap());
     static TR_TR: LazyLock<LanguageIdentifier> = LazyLock::new(|| "tr-TR".parse().unwrap());
     static UK_UA: LazyLock<LanguageIdentifier> = LazyLock::new(|| "uk-UA".parse().unwrap());
+    static CS_CZ: LazyLock<LanguageIdentifier> = LazyLock::new(|| "cs-CZ".parse().unwrap());
 
     match lang {
         Language::English => &EN_US,
@@ -115,6 +117,7 @@ fn language_id(lang: Language) -> &'static LanguageIdentifier {
         Language::Russian => &RU_RU,
         Language::Turkish => &TR_TR,
         Language::Ukrainian => &UK_UA,
+        Language::Czech => &CS_CZ,
     }
 }
 
@@ -695,6 +698,8 @@ locale_keys! {
     ProviderCodexLastFetchFailedTitle,
     ProviderCodexNotRunningHelp,
     ProviderCookieSource,
+    ProviderCookieBrowser,
+    ProviderCookieBrowserUnavailable,
     CookieSourceManual,
     ProviderRaycastAutoImportHelp,
     ProviderRaycastManualCookieHelp,

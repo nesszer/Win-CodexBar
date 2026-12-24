@@ -405,6 +405,13 @@ fn cookie_source_provider(provider_id: &str) -> Option<codexbar::core::ProviderI
     })
 }
 
+/// Map a CLI-name string to a `ProviderId` whose automatic imports read
+/// browser cookies. Returns `None` for providers without a browser choice.
+fn browser_choice_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
+    let id = codexbar::core::ProviderId::from_cli_name(provider_id)?;
+    id.imports_browser_cookies().then_some(id)
+}
+
 pub(crate) fn provider_cookie_source_lookup(
     settings: &Settings,
     provider_id: &str,
@@ -453,6 +460,32 @@ pub fn set_provider_cookie_source(
 ) -> Result<(), String> {
     let (before, after) = write_provider_cookie_source(&provider_id, &source)?;
     super::provider_refresh::inputs_changed(&app, &before, &after);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_provider_browser(
+    app: tauri::AppHandle,
+    provider_id: String,
+    browser: String,
+) -> Result<(), String> {
+    let browser = browser.trim();
+    if !browser.is_empty() && codexbar::browser::detection::BrowserType::from_key(browser).is_none()
+    {
+        return Err(format!(
+            "Invalid browser '{browser}' for provider '{provider_id}'"
+        ));
+    }
+    let id = browser_choice_provider(&provider_id).ok_or_else(|| {
+        format!("Provider '{provider_id}' does not import browser cookies automatically")
+    })?;
+    let write_guard = Settings::lock_writes();
+    let mut settings = Settings::load();
+    let before = settings.clone();
+    codexbar::browser::choice::set_browser_id(&mut settings, id, browser);
+    settings.save().map_err(|e| e.to_string())?;
+    drop(write_guard);
+    super::provider_refresh::inputs_changed(&app, &before, &settings);
     Ok(())
 }
 
@@ -627,7 +660,22 @@ fn litellm_workspace_change_allowed(
 mod tests {
     use codexbar::core::ProviderId;
 
-    use super::{gateway_provider, litellm_workspace_change_allowed, workspace_provider};
+    use super::{
+        browser_choice_provider, gateway_provider, litellm_workspace_change_allowed,
+        workspace_provider,
+    };
+
+    #[test]
+    fn browser_choice_provider_accepts_only_browser_cookie_importers() {
+        assert_eq!(browser_choice_provider("gemini"), Some(ProviderId::Gemini));
+        assert_eq!(
+            browser_choice_provider("perplexity"),
+            Some(ProviderId::Perplexity)
+        );
+        assert_eq!(browser_choice_provider("kimik2"), None);
+        assert_eq!(browser_choice_provider("lumo"), None);
+        assert_eq!(browser_choice_provider("unknown-provider"), None);
+    }
 
     #[test]
     fn muse_exposes_cookie_source_and_browser_team_settings() {
@@ -864,6 +912,14 @@ pub struct CookieSourceOption {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderBrowserChoice {
+    pub selected: String,
+    pub options: Vec<CookieSourceOption>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
@@ -1258,6 +1314,35 @@ pub fn get_provider_cookie_source_options(
 ) -> Result<Vec<CookieSourceOption>, String> {
     let lang = Settings::load().ui_language;
     Ok(cookie_source_options_for(&provider_id, lang))
+}
+
+#[tauri::command]
+pub async fn get_provider_browser_choice(provider_id: String) -> ProviderBrowserChoice {
+    let empty = || ProviderBrowserChoice {
+        selected: String::new(),
+        options: Vec::new(),
+    };
+    let settings = Settings::load();
+    let Some(id) = browser_choice_provider(&provider_id) else {
+        return empty();
+    };
+    if !codexbar::providers::browser_choice_applies(id, &settings) {
+        return empty();
+    }
+    let selected = settings.browser_id(id).to_string();
+    let options = codexbar::browser::choice::picker_options(
+        settings.ui_language,
+        &codexbar::browser::choice::installed_browsers(),
+        &selected,
+    )
+    .into_iter()
+    .map(|(value, label)| CookieSourceOption {
+        value,
+        label,
+        description: None,
+    })
+    .collect();
+    ProviderBrowserChoice { selected, options }
 }
 
 #[tauri::command]

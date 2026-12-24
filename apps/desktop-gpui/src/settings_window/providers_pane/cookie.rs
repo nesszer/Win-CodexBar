@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use codexbar::browser::cookies::{CookieExtractor, CookieRequestScope};
-use codexbar::browser::detection::{BrowserDetector, DetectedBrowser};
+use codexbar::browser::detection::{BrowserDetector, BrowserType, DetectedBrowser};
 use codexbar::providers::{instantiate_provider, provider_cookie_domain};
 use codexbar::settings::{ManualCookies, Settings};
 
@@ -33,6 +33,8 @@ struct BrowserChoice {
 struct CookieBrowsers {
     /// Detection has been started (it runs once per provider per session).
     loaded: bool,
+    /// Detection has finished; `detected` holds the result.
+    ready: bool,
     detected: Vec<BrowserChoice>,
     /// The key the user picked; None means the first detected browser.
     selected: Option<String>,
@@ -133,7 +135,10 @@ fn ensure_browsers_loaded(id: ProviderId, cx: &mut Context<SettingsView>) {
     cx.spawn(async move |this, cx| {
         let found = task.await;
         COOKIE_BROWSERS.with(|m| {
-            m.borrow_mut().entry(cli).or_default().detected = found;
+            let mut m = m.borrow_mut();
+            let s = m.entry(cli).or_default();
+            s.detected = found;
+            s.ready = true;
         });
         this.update(cx, |_, cx| cx.notify()).ok();
     })
@@ -158,6 +163,22 @@ fn pick_cookie_browser(this: &mut SettingsView, value: &str, cx: &mut Context<Se
         }
     });
     cx.notify();
+}
+
+/// Select pick: stores the browser for automatic cookie imports for this provider.
+fn pick_provider_browser(this: &mut SettingsView, value: &str, cx: &mut Context<SettingsView>) {
+    let Some(id) = this
+        .nav
+        .provider
+        .as_deref()
+        .and_then(ProviderId::from_cli_name)
+    else {
+        return;
+    };
+    let v = value.to_string();
+    this.update(cx, move |s| {
+        codexbar::browser::choice::set_browser_id(s, id, &v);
+    });
 }
 
 /// Where the import reads cookies: the provider's scan domain, plus the request scope that
@@ -240,6 +261,47 @@ fn import_browser_cookies(
 }
 
 impl SettingsView {
+    /// Per-provider browser choice for automatic cookie imports. None until
+    /// detection finishes and while there is nothing to choose.
+    pub(crate) fn prov_browser_choice(
+        &self,
+        id: ProviderId,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        ensure_browsers_loaded(id, cx);
+        let cli = id.cli_name();
+        let browsers = COOKIE_BROWSERS.with(|m| m.borrow().get(cli).cloned().unwrap_or_default());
+        if !browsers.ready {
+            return None;
+        }
+        let installed: Vec<BrowserType> = browsers
+            .detected
+            .iter()
+            .filter_map(|c| BrowserType::from_key(c.key))
+            .collect();
+        let saved = self.settings.browser_id(id).to_string();
+        let options = codexbar::browser::choice::picker_options(
+            self.settings.ui_language,
+            &installed,
+            &saved,
+        );
+        if options.is_empty() {
+            return None;
+        }
+        let options: Vec<(String, SharedString)> = options
+            .into_iter()
+            .map(|(value, label)| (value, SharedString::from(label)))
+            .collect();
+        let control = self.select(
+            "provider-cookie-browser",
+            options,
+            &saved,
+            pick_provider_browser,
+            cx,
+        );
+        Some(div().child(Self::field(self.t(K::ProviderCookieBrowser), None, control)))
+    }
+
     /// Import from Browser: guarded against a second click while one runs and against no selection.
     fn cookie_import(&mut self, id: ProviderId, cx: &mut Context<Self>) {
         let cli = id.cli_name();
