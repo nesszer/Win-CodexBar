@@ -894,7 +894,7 @@ impl ProviderUsageSnapshot {
         snapshot
     }
 
-    pub(super) fn from_error(
+    pub(crate) fn from_error(
         id: ProviderId,
         metadata: &ProviderMetadata,
         error: String,

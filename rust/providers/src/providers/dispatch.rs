@@ -314,6 +314,15 @@ pub fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn CostCliExte
     }
 }
 
+/// Whether `id` declares [`Provider::extra_fetch_inputs`], so a settings save
+/// builds only these providers. A test keeps the list complete.
+fn has_extra_fetch_inputs(id: ProviderId) -> bool {
+    matches!(
+        id,
+        ProviderId::Claude | ProviderId::Codex | ProviderId::JetBrains | ProviderId::WorkBuddy
+    )
+}
+
 /// Providers whose fetch reads a setting that differs between the two.
 ///
 /// Compares the common per-provider settings plus each provider's
@@ -333,9 +342,14 @@ pub fn providers_with_changed_inputs(before: &Settings, after: &Settings) -> Vec
         .iter()
         .copied()
         .filter(|&id| {
+            if common(before, id) != common(after, id) {
+                return true;
+            }
+            if !has_extra_fetch_inputs(id) {
+                return false;
+            }
             let provider = instantiate(id);
-            common(before, id) != common(after, id)
-                || provider.extra_fetch_inputs(before) != provider.extra_fetch_inputs(after)
+            provider.extra_fetch_inputs(before) != provider.extra_fetch_inputs(after)
         })
         .collect()
 }
@@ -350,6 +364,18 @@ pub fn cost_cli_extensions() -> impl Iterator<Item = &'static dyn CostCliExtensi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_extra_fetch_inputs_list_names_every_provider_that_declares_them() {
+        let settings = Settings::default();
+        for &id in ProviderId::all() {
+            assert_eq!(
+                has_extra_fetch_inputs(id),
+                !instantiate(id).extra_fetch_inputs(&settings).is_empty(),
+                "{id}"
+            );
+        }
+    }
 
     #[test]
     fn every_provider_id_is_instantiable() {

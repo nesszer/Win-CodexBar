@@ -162,20 +162,29 @@ pub struct SettingsUpdate {
     pub spend_dashboard_hidden_source_ids: Option<Vec<String>>,
 }
 
-impl SettingsUpdate {
-    fn refreshes_provider_data(&self) -> bool {
-        self.enabled_providers.is_some()
-            || self.claude_allow_reading_claude_code_credentials.is_some()
-            || self.codex_openai_web_extras.is_some()
-            || self.openai_live_usage_enabled.is_some()
-            || self.openai_organization_id.is_some()
-            || self.workbuddy_user_agent.is_some()
-            || self.codex_external_oauth_sources_allowed.is_some()
-            || self.alibaba_token_plan_region.is_some()
-            || self.copilot_seat_credit_entitlement.is_some()
-            || self.weekly_progress_work_days.is_some()
-    }
+/// Whether a save changed a value that needs a forced refresh. Compares values,
+/// because the UI can send an unedited field (the Copilot seat field on blur).
+fn provider_data_settings_differ(before: &Settings, after: &Settings) -> bool {
+    use codexbar::core::ProviderId;
+    before.enabled_providers != after.enabled_providers
+        || before.claude_allow_reading_claude_code_credentials
+            != after.claude_allow_reading_claude_code_credentials
+        || before.codex_openai_web_extras() != after.codex_openai_web_extras()
+        || before.live_usage_enabled(ProviderId::OpenAIApi)
+            != after.live_usage_enabled(ProviderId::OpenAIApi)
+        || before.organization_id(ProviderId::OpenAIApi)
+            != after.organization_id(ProviderId::OpenAIApi)
+        || before.manual_user_agent(ProviderId::WorkBuddy)
+            != after.manual_user_agent(ProviderId::WorkBuddy)
+        || before.codex_external_oauth_sources_allowed != after.codex_external_oauth_sources_allowed
+        || before.api_region(ProviderId::AlibabaTokenPlan)
+            != after.api_region(ProviderId::AlibabaTokenPlan)
+        || before.seat_credit_entitlement(ProviderId::Copilot)
+            != after.seat_credit_entitlement(ProviderId::Copilot)
+        || before.weekly_progress_work_days != after.weekly_progress_work_days
+}
 
+impl SettingsUpdate {
     fn notifies_float_bar(&self) -> bool {
         self.enabled_providers.is_some()
             || self.refresh_interval_secs.is_some()
@@ -899,7 +908,6 @@ pub async fn update_settings(
     let mut settings = Settings::load();
     let before = settings.clone();
     let notify_float_bar = patch.notifies_float_bar();
-    let force_provider_refresh = patch.refreshes_provider_data();
     let clear_local_usage_cache = patch.codex_custom_sessions_dirs.is_some()
         || patch.codex_opencode_local_history_enabled.is_some()
         || patch.antigravity_additional_profile_homes.is_some()
@@ -916,8 +924,8 @@ pub async fn update_settings(
     let previous_promoted = settings.promote_tray_icon;
     let previous_language = settings.ui_language;
     let previous_limit_reset = settings.limit_reset_notifications_enabled;
-    let status_targets_changed =
-        patch.status_checks_enabled.is_some() || patch.enabled_providers.is_some();
+    let status_checks_sent = patch.status_checks_enabled.is_some();
+    let status_targets_changed = status_checks_sent || patch.enabled_providers.is_some();
 
     let float_bar_patch = patch.apply_to(&mut settings)?;
 
@@ -929,7 +937,7 @@ pub async fn update_settings(
     drop(write_guard);
     drop(shortcut_guard);
     let inputs_changed = super::provider_refresh::clear_changed_inputs(&app, &before, &settings);
-    let refresh_provider_data = force_provider_refresh || inputs_changed;
+    let force_provider_refresh = provider_data_settings_differ(&before, &settings);
     if settings.ui_language != previous_language {
         let _ = app.emit(events::LOCALE_CHANGED, language_label(settings.ui_language));
     }
@@ -956,9 +964,11 @@ pub async fn update_settings(
         crate::commands::spawn_background_pool_read(&app, &settings, true);
     }
 
-    if refresh_provider_data {
+    if force_provider_refresh {
         // Invalidate any in-flight publish work and drop disabled providers from
-        // the live cache before a follow-up refresh starts.
+        // the live cache before a follow-up refresh starts. A background follow-up
+        // needs no second invalidation: `clear_changed_inputs` already did it, and
+        // a batch started since then would lose its `refresh-complete`.
         let enabled_ids = settings.get_enabled_provider_ids();
         let state = app.state::<Mutex<AppState>>();
         let _ =
@@ -973,7 +983,11 @@ pub async fn update_settings(
         crate::tray_bridge::rebuild_tray_menu(&app);
     }
     if status_targets_changed {
-        crate::status_poller::settings_changed(&app, &settings, !force_provider_refresh);
+        crate::status_poller::settings_changed(
+            &app,
+            &settings,
+            status_checks_sent && !force_provider_refresh,
+        );
     }
     if refresh_tray_presentation {
         crate::tray_bridge::refresh_tray_presentation(&app);

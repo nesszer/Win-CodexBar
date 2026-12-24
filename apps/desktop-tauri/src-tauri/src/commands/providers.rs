@@ -323,6 +323,7 @@ async fn do_refresh_providers_with_policy(
                 &state,
                 &inputs.settings,
                 &inputs.token_accounts,
+                &credential_epochs,
             );
             cli_usage_cache::publish(&state);
             tray
@@ -493,6 +494,9 @@ async fn refresh_provider(
     // Captured before last-good preservation can swap in a cached snapshot.
     let fetch_attempt = FetchAttempt::of(&snapshot);
 
+    // Loaded after the fetch, so a toggle changed while the request was in flight
+    // takes effect, and before the lock, so nothing waits on the settings file.
+    let settings = Settings::load();
     let state = app.state::<Mutex<AppState>>();
     let mut account_usage_to_persist: Option<CacheSnapshot> = None;
     let published = if let Ok(mut guard) = state.lock() {
@@ -542,12 +546,10 @@ async fn refresh_provider(
             if observe_refresh(&mut guard, id, token_account_id, fresh_snapshot, &snapshot) {
                 account_usage_to_persist = Some(snapshot_after_change(&mut guard));
             }
-            // Read consent after the fetch completes, so a toggle change made
-            // while the request was in flight takes effect for this outcome.
             let credential_alerts = match fetch_attempt {
-                FetchAttempt::Failed(kind) if kind.needs_sign_in() => Some(
-                    codexbar::notifications::CredentialAlertPolicy::from_settings(&Settings::load()),
-                ),
+                FetchAttempt::Failed(kind) if kind.needs_sign_in() => {
+                    Some(codexbar::notifications::CredentialAlertPolicy::from_settings(&settings))
+                }
                 _ => None,
             };
             credential_alerts::observe_attempt(
@@ -562,11 +564,9 @@ async fn refresh_provider(
             // Codex reset-credit expiry notices. Only a fresh, successful fetch that
             // carries credits can post one; the receipts keep repeats silent.
             if let (true, Some(observation)) = (fresh_snapshot, reset_credits.as_ref()) {
-                guard.notification_manager.observe_reset_credits(
-                    id,
-                    observation,
-                    &Settings::load(),
-                );
+                guard
+                    .notification_manager
+                    .observe_reset_credits(id, observation, &settings);
             }
             // Upcoming weekly-reset warnings (upstream #4849): the provider
             // attaches the observation to its fetch result; warn 24 h and 1 h
@@ -574,7 +574,6 @@ async fn refresh_provider(
             // snapshot can move the boundary; the owner key matches the reset
             // detector's, and receipts commit only after the toast shows.
             if let (true, Some(weekly)) = (fresh_snapshot, upcoming_reset) {
-                let settings = Settings::load();
                 let label = snapshot
                     .account_label
                     .as_deref()
@@ -600,7 +599,7 @@ async fn refresh_provider(
             }
             // Emit while still holding the state lock so an old result can never
             // be delivered after the pending card of a newer credential change.
-            events::emit_provider_updated(&app, &snapshot);
+            events::emit_provider_updated(&app, &snapshot, &settings);
             Some(snapshot)
         }
     } else {
@@ -626,6 +625,7 @@ async fn refresh_provider(
             &snapshot,
             token_account_id,
             account_identity.as_deref(),
+            credential_epoch,
         )
         .await;
     }

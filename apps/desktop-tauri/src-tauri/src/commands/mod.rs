@@ -80,6 +80,7 @@ pub use openai_live::*;
 pub use preferences_transfer::*;
 pub use provider_account_usage::*;
 pub use provider_detail::*;
+pub(crate) use provider_refresh::credentials_are_current;
 #[cfg(test)]
 pub(crate) use provider_refresh::is_provider_cache_fresh;
 pub(crate) use provider_refresh::{ProviderRefreshOutcome, ProviderRefreshSkipReason};

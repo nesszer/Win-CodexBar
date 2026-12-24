@@ -181,13 +181,17 @@ pub(super) fn refresh_result_is_current(
     generation: u64,
     epoch: u64,
 ) -> bool {
-    state.provider_refresh_generation == generation
-        && state
-            .provider_credential_epochs
-            .get(&id)
-            .copied()
-            .unwrap_or(0)
-            == epoch
+    state.provider_refresh_generation == generation && credentials_are_current(state, id, epoch)
+}
+
+/// Whether `id`'s credentials are still the ones it had at `epoch`.
+pub(crate) fn credentials_are_current(state: &AppState, id: ProviderId, epoch: u64) -> bool {
+    state
+        .provider_credential_epochs
+        .get(&id)
+        .copied()
+        .unwrap_or(0)
+        == epoch
 }
 
 /// Applies credential changes for `changed_ids` under one state lock.
@@ -253,7 +257,7 @@ fn clear_and_notify_changed_inputs(
         &state,
         changed,
         &enabled_ids,
-        |pending| crate::events::emit_provider_updated(app, pending),
+        |pending| crate::events::emit_provider_updated(app, pending, settings),
         || enabled_changed = true,
     );
     // All three lock the state themselves, so they run after the guard is gone.
@@ -907,6 +911,21 @@ mod tests {
             let body = &source[start..];
             let end = body.find("\n}").unwrap_or(body.len());
             assert!(body[..end].contains(needle), "{name} must call {needle}");
+        }
+        // Removal can fail after it deleted the fetched login, so nothing may
+        // return between the removal and the credentials change.
+        let accounts = include_str!("codex_accounts.rs");
+        let removal = accounts
+            .find(".remove_managed_files_if_owned(")
+            .expect("removal call");
+        let until_change = &accounts[removal..];
+        let until_change = &until_change[..until_change
+            .find("credentials_changed(")
+            .expect("credentials change")];
+        for line in until_change.lines().map(str::trim) {
+            let returns =
+                !line.starts_with("//") && (line.contains('?') || line.contains("return"));
+            assert!(!returns, "{line}");
         }
         let login = include_str!("system.rs");
         let start = login.find("fn run_cli_provider_login(").expect("login fn");

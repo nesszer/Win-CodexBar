@@ -317,6 +317,58 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_from_before_a_credential_change_starts_no_capture_or_resume() {
+        let mut state = AppState::new();
+        let provider = ProviderId::Codex;
+        let arm = |state: &mut AppState| {
+            state.auto_resume.arms.insert(
+                provider,
+                ResumeArm {
+                    target: target(provider),
+                    blocked_slots: vec![QuotaSlot::Primary],
+                    account_identity: Some("account-a".into()),
+                },
+            )
+        };
+        let mut snapshot = ProviderUsageSnapshot::from_error(
+            provider,
+            provider.metadata(),
+            String::new(),
+            codexbar::core::ProviderStateKind::Unknown,
+        );
+        snapshot.primary = window(20.0, false, false);
+        let capture = |state: &mut AppState, epoch| {
+            begin_capture_state(
+                state,
+                provider,
+                ResumeSource::CodexOAuth,
+                Some("account-a"),
+                epoch,
+            )
+        };
+        let resume = |state: &mut AppState, epoch| {
+            begin_resume_attempt_state(
+                state,
+                provider,
+                &snapshot,
+                None,
+                ResumeSource::CodexOAuth,
+                Some("account-a"),
+                epoch,
+            )
+        };
+
+        state.provider_credential_epochs.insert(provider, 1);
+        assert!(capture(&mut state, 0).is_none());
+        arm(&mut state);
+        assert!(resume(&mut state, 0).is_none());
+
+        assert!(resume(&mut state, 1).is_some());
+        state.auto_resume.clear_provider(provider);
+        assert!(capture(&mut state, 1).is_some());
+    }
+
+    #[test]
     fn failed_resume_attempt_keeps_the_arm_for_a_later_snapshot() {
         let target = target(ProviderId::Codex);
         let operation = operation(0, 1);

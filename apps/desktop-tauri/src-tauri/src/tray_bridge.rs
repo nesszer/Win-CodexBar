@@ -446,10 +446,7 @@ pub(crate) fn rebuild_tray_menu(app: &AppHandle) {
 }
 
 /// Rebuild the tray menu with current provider status labels after a refresh cycle.
-pub fn update_tray_status_items(
-    app: &AppHandle,
-    snapshots: &[crate::commands::ProviderUsageSnapshot],
-) {
+fn update_tray_status_items(app: &AppHandle, snapshots: &[crate::commands::ProviderUsageSnapshot]) {
     let catalog = crate::commands::get_provider_catalog();
     let settings = Settings::load();
     let rates_cache = app
@@ -465,12 +462,48 @@ pub fn update_tray_status_items(
 
 /// Refresh every native tray surface that depends on settings and cached provider data.
 pub(crate) fn refresh_tray_presentation(app: &AppHandle) {
-    let snapshots = app
-        .try_state::<Mutex<AppState>>()
-        .map(|st| st.lock().unwrap().provider_cache.clone())
-        .unwrap_or_default();
-    update_tray_status_items(app, &snapshots);
-    update_tray_icon_and_tooltip(app, &snapshots);
+    paint_until_credentials_settle(
+        || {
+            app.try_state::<Mutex<AppState>>()
+                .map(|state| {
+                    let guard = state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    (
+                        guard.provider_cache.clone(),
+                        guard.provider_credential_epochs.clone(),
+                    )
+                })
+                .unwrap_or_default()
+        },
+        |snapshots| {
+            update_tray_status_items(app, snapshots);
+            update_tray_icon_and_tooltip(app, snapshots);
+        },
+    );
+}
+
+type CredentialEpochs = std::collections::HashMap<codexbar::core::ProviderId, u64>;
+
+/// Paint a copy of the provider cache, and paint again when a credential change
+/// landed meanwhile. The copy is painted without the state lock, so that change
+/// may already have painted its pending card, which this older copy then covers.
+fn paint_until_credentials_settle(
+    read: impl Fn() -> (
+        Vec<crate::commands::ProviderUsageSnapshot>,
+        CredentialEpochs,
+    ),
+    mut paint: impl FnMut(&[crate::commands::ProviderUsageSnapshot]),
+) {
+    let (mut snapshots, mut epochs) = read();
+    loop {
+        paint(&snapshots);
+        let (current, current_epochs) = read();
+        if current_epochs == epochs {
+            return;
+        }
+        (snapshots, epochs) = (current, current_epochs);
+    }
 }
 
 /// Update the tray icon pixels and tooltip text to reflect current provider usage.
@@ -484,7 +517,7 @@ pub(crate) fn refresh_tray_presentation(app: &AppHandle) {
 /// - With zero healthy providers but at least one error, fall back to an
 ///   error-styled icon using the last known max percentage so the tray
 ///   still communicates "something is wrong".
-pub fn update_tray_icon_and_tooltip(
+fn update_tray_icon_and_tooltip(
     app: &AppHandle,
     snapshots: &[crate::commands::ProviderUsageSnapshot],
 ) {
@@ -693,6 +726,36 @@ mod tests {
     use crate::tray_menu::tests::{actionable_ids, flatten, sample_provider_catalog};
     use crate::tray_presentation::tests::{fake_snapshot, fake_snapshot_with};
     use codexbar::settings::Language;
+
+    #[test]
+    fn a_credential_change_during_a_tray_paint_paints_the_new_cache_last() {
+        let state = Mutex::new(AppState::new());
+        let codex = codexbar::core::ProviderId::Codex;
+        let set = |used: f64, epoch: u64| {
+            let mut guard = state.lock().unwrap();
+            guard.provider_cache =
+                vec![fake_snapshot_with("codex", "Codex", used, None, None, None)];
+            guard.provider_credential_epochs.insert(codex, epoch);
+        };
+        set(80.0, 0);
+        let mut painted = Vec::new();
+        paint_until_credentials_settle(
+            || {
+                let guard = state.lock().unwrap();
+                (
+                    guard.provider_cache.clone(),
+                    guard.provider_credential_epochs.clone(),
+                )
+            },
+            |snapshots| {
+                painted.push(snapshots[0].primary.used_percent);
+                if painted.len() == 1 {
+                    set(0.0, 1);
+                }
+            },
+        );
+        assert_eq!(painted, [80.0, 0.0]);
+    }
 
     #[test]
     fn monthly_plan_tooltip_line_matches_the_native_row() {
