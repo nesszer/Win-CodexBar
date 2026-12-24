@@ -164,6 +164,9 @@ pub fn build_fetch_context(
                 let cookie_missing = cookie_header.is_none();
                 (source_mode, cookie_header, cookie_missing)
             }
+            "off" if usage_source != SourceMode::Web && provider.cookies_off_keeps_key_lane() => {
+                (usage_source, None, true)
+            }
             "off" if provider_uses_oauth_without_cookies(id, usage_source) => {
                 (SourceMode::OAuth, None, false)
             }
@@ -596,5 +599,78 @@ mod tests {
             settings.set_cookie_source(id, "auto");
             assert!(!picker_applies(id, &settings), "{id:?}");
         }
+    }
+
+    #[test]
+    fn mistral_cookies_off_in_auto_uses_the_key_lane_without_a_browser() {
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Mistral, "auto");
+        settings.set_cookie_source(ProviderId::Mistral, "off");
+        let ctx = build_fetch_context(
+            ProviderId::Mistral,
+            &settings,
+            &ManualCookies::default(),
+            &ApiKeys::default(),
+            None,
+        );
+        assert_eq!(ctx.source_mode, SourceMode::Auto);
+        assert!(ctx.manual_cookie_missing);
+        assert!(ctx.manual_cookie_header.is_none());
+    }
+
+    #[test]
+    fn mistral_selected_cookie_account_is_used_under_auto_and_manual() {
+        let account = TokenAccount::new("Work", "ory_session_synthetic=abc");
+        for cookie_source in ["auto", "manual"] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(ProviderId::Mistral, cookie_source);
+            let ctx = build_fetch_context(
+                ProviderId::Mistral,
+                &settings,
+                &ManualCookies::default(),
+                &ApiKeys::default(),
+                Some(&account),
+            );
+            assert_eq!(ctx.source_mode, SourceMode::Auto, "{cookie_source}");
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                Some("ory_session_synthetic=abc"),
+                "{cookie_source}"
+            );
+            assert!(ctx.token_account_kind.is_some());
+        }
+    }
+
+    #[test]
+    fn mistral_empty_manual_in_auto_keeps_browser_sessions() {
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Mistral, "auto");
+        settings.set_cookie_source(ProviderId::Mistral, "manual");
+        let ctx = build_fetch_context(
+            ProviderId::Mistral,
+            &settings,
+            &ManualCookies::default(),
+            &ApiKeys::default(),
+            None,
+        );
+        assert_eq!(ctx.source_mode, SourceMode::Auto);
+        assert!(!ctx.manual_cookie_missing);
+        assert!(ctx.manual_cookie_header.is_none());
+    }
+
+    #[test]
+    fn mistral_api_source_stays_on_oauth_lane() {
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Mistral, "oauth");
+        let mut cookies = ManualCookies::default();
+        cookies.set(ProviderId::Mistral.cli_name(), "ory_session_synthetic=abc");
+        let ctx = build_fetch_context(
+            ProviderId::Mistral,
+            &settings,
+            &cookies,
+            &ApiKeys::default(),
+            None,
+        );
+        assert_eq!(ctx.source_mode, SourceMode::OAuth);
     }
 }

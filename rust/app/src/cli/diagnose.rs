@@ -179,13 +179,10 @@ fn diagnostic_fetch_context(
     let manual_cookie_missing = if saved_cookie {
         cookies_off
     } else {
-        (manual_source || cookies_off)
-            && manual_cookie_fails_closed(
-                instantiate_provider(provider_id).as_ref(),
-                "manual",
-                None,
-                source_mode,
-            )
+        let provider = instantiate_provider(provider_id);
+        (cookies_off && provider.cookies_off_keeps_key_lane())
+            || (manual_source || cookies_off)
+                && manual_cookie_fails_closed(provider.as_ref(), "manual", None, source_mode)
     };
     FetchContext {
         source_mode,
@@ -657,6 +654,15 @@ mod tests {
                 "{provider:?}"
             );
             assert!(!ctx.manual_cookie_missing, "{provider:?}");
+        }
+    }
+
+    #[test]
+    fn diagnose_cookies_off_bars_the_browser_for_mistral() {
+        for saved in [None, Some("ory_session_synthetic=abc")] {
+            let ctx = manual_cookie_context(ProviderId::Mistral, "off", saved, SourceMode::Auto);
+            assert_eq!(ctx.manual_cookie_header, None);
+            assert!(ctx.manual_cookie_missing);
         }
     }
 

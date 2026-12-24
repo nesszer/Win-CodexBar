@@ -1708,6 +1708,24 @@ fn usage_cookies_off_keeps_kimi_and_codex_key_lanes() {
 }
 
 #[test]
+fn usage_cookies_off_leaves_mistral_its_key_and_no_browser() {
+    let mut settings = Settings::default();
+    settings.set_cookie_source(ProviderId::Mistral, "off");
+    let ctx = super::fetch_helpers::usage_fetch_context(
+        ProviderId::Mistral,
+        &usage_command(ProviderId::Mistral, SourceMode::Auto, None, false),
+        &settings,
+        None,
+        || Some("synthetic-key".to_string()),
+        crate::settings::ManualCookies::default,
+    )
+    .unwrap();
+    assert_eq!(ctx.source_mode, SourceMode::Auto);
+    assert_eq!(ctx.api_key.as_deref(), Some("synthetic-key"));
+    assert!(ctx.manual_cookie_missing);
+}
+
+#[test]
 fn serve_usage_runs_a_provider_with_its_active_token_account_or_stored_key() {
     let mut openrouter = ProviderAccountData::new();
     openrouter.add_account(TokenAccount::new("Work", "sk-or-v1-work"));

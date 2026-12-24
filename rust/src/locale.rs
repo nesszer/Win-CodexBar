@@ -2495,6 +2495,9 @@ locale_keys! {
     UsageSourceSakanaAutoDesc,
     UsageSourceSakanaApiDesc,
     UsageSourceSakanaWebDesc,
+    UsageSourceMistralAutoDesc,
+    UsageSourceMistralApiDesc,
+    UsageSourceMistralWebDesc,
 
     // Weekday short names (reset clocks)
     WeekdayShortMon,

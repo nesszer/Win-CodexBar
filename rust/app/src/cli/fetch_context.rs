@@ -48,12 +48,9 @@ pub(crate) fn populate_saved_cookie(
             .filter(|agent| !agent.is_empty())
             .map(str::to_owned);
     } else {
-        ctx.manual_cookie_missing = manual_cookie_fails_closed(
-            instantiate_provider(provider).as_ref(),
-            "manual",
-            None,
-            ctx.source_mode,
-        );
+        let provider = instantiate_provider(provider);
+        ctx.manual_cookie_missing = (cookies_off && provider.cookies_off_keeps_key_lane())
+            || manual_cookie_fails_closed(provider.as_ref(), "manual", None, ctx.source_mode);
     }
 }
 

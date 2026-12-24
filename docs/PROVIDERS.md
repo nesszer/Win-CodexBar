@@ -292,6 +292,23 @@ console billing page with a Cookie header. It is disabled by default.
   request. Response bodies are never echoed in errors. The Web source keeps
   its cookie parsing and best-effort pay-as-you-go tab.
 
+### Mistral
+
+Mistral reads billing allowances from `GET https://api.mistral.ai/v1/billing/budget`
+with an API key in the `x-api-key` header. The Web source reads the
+admin.mistral.ai billing session with a Cookie header.
+
+- In Settings → Providers → Mistral, enter the **API key** from
+  `https://console.mistral.ai/api-keys`, or set `MISTRAL_API_KEY`. The key
+  needs `see_org_inference_usage`. The key is stored with the other API keys.
+- The **usage source** picks the credential: **Auto** uses the Web session
+  first (it includes spend), then the API key if the Web lane fails or cookies
+  are Off. A selected cookie account never falls back to the key. **API** uses
+  the key only, never reads cookies, and shows allowances without cost or
+  spend. **Browser cookies** uses only the Web session.
+- A rejected key (401/403) and other failures report a fixed message with the
+  HTTP status. Keys and response bodies are never echoed in errors.
+
 ### Meshy
 
 Meshy is disabled by default. In Settings → Providers → Meshy, enter your

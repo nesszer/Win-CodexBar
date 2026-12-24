@@ -1,7 +1,8 @@
 //! Mistral provider implementation
 //!
 //! Fetches monthly spend from the Mistral admin billing API using browser
-//! cookies or a manual Cookie header.
+//! cookies or a manual Cookie header, and allowances from the billing budget
+//! API with an API key.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, TimeZone, Utc};
@@ -11,6 +12,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+mod budget_api;
 mod pricing;
 mod subscription;
 mod token_math;
@@ -43,6 +45,7 @@ pub const MONTHLY_PLAN_WINDOW_ID: &str = "mistral-monthly-plan";
 /// Picker label for the primary lane, the included API allowance (upstream
 /// `menuBarLayoutPrimaryLabel`).
 const INCLUDED_API_LABEL: &str = "Included API";
+const MONTHLY_PLAN_LABEL: &str = "Monthly Plan";
 
 #[derive(Debug, Deserialize)]
 struct BillingResponse {
@@ -129,6 +132,10 @@ struct MistralUsageSummary {
 
 pub struct MistralProvider {
     client: Client,
+    api_client: Option<Client>,
+    base_url: String,
+    api_url: String,
+    api_key_lookup: budget_api::KeyLookup,
 }
 
 #[derive(Debug, Default)]
@@ -189,6 +196,24 @@ impl MistralProvider {
                 .timeout(CLIENT_TIMEOUT)
                 .build()
                 .unwrap_or_else(|_| Client::new()),
+            api_client: budget_api::api_client(),
+            base_url: BASE_URL.to_string(),
+            api_url: budget_api::API_URL.to_string(),
+            api_key_lookup: budget_api::default_key_lookup,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_endpoints(
+        base_url: &str,
+        api_url: &str,
+        api_key_lookup: budget_api::KeyLookup,
+    ) -> Self {
+        Self {
+            base_url: base_url.to_string(),
+            api_url: api_url.to_string(),
+            api_key_lookup,
+            ..Self::new()
         }
     }
 
@@ -205,7 +230,8 @@ impl MistralProvider {
     ) -> Result<ProviderFetchResult, ProviderError> {
         let now = Utc::now();
         let url = format!(
-            "{BASE_URL}/api/billing/v2/usage?month={}&year={}",
+            "{}/api/billing/v2/usage?month={}&year={}",
+            self.base_url,
             now.month(),
             now.year()
         );
@@ -215,7 +241,7 @@ impl MistralProvider {
             .get(url)
             .header("Accept", "*/*")
             .header("Cookie", cookie_header)
-            .header("Origin", BASE_URL)
+            .header("Origin", self.base_url.as_str())
             .header("Referer", "https://admin.mistral.ai/organization/usage")
             .header("User-Agent", USER_AGENT);
 
@@ -364,12 +390,12 @@ impl MistralProvider {
     ) -> Result<SubscriptionBudgets, ProviderError> {
         let response = self
             .client
-            .get(format!("{BASE_URL}/subscription"))
+            .get(format!("{}/subscription", self.base_url))
             .timeout(SUBSCRIPTION_TIMEOUT)
             .header("Accept", "text/html")
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("Cookie", cookie_header)
-            .header("Referer", format!("{BASE_URL}/subscription"))
+            .header("Referer", format!("{}/subscription", self.base_url))
             .header("User-Agent", USER_AGENT)
             .send()
             .await?;
@@ -520,20 +546,26 @@ impl MistralProvider {
         ));
 
         if let Some(budgets) = budgets {
-            if let Some(api) = budgets.api {
-                usage.primary = Self::budget_window(&api);
-                usage.primary_label = Some(INCLUDED_API_LABEL.to_string());
-            }
-            if let Some(vibe) = budgets.vibe {
-                usage.extra_rate_windows.push(NamedRateWindow::new(
-                    MONTHLY_PLAN_WINDOW_ID,
-                    "Monthly Plan",
-                    Self::budget_window(&vibe),
-                ));
-            }
+            Self::attach_budgets(&mut usage, budgets);
         }
 
         ProviderFetchResult::new(usage, "web").with_cost(cost)
+    }
+
+    /// The included API allowance becomes the primary window and the Vibe plan
+    /// the extra window. Shared by the web lane and the API-key lane.
+    fn attach_budgets(usage: &mut UsageSnapshot, budgets: SubscriptionBudgets) {
+        if let Some(api) = budgets.api {
+            usage.primary = Self::budget_window(&api);
+            usage.primary_label = Some(INCLUDED_API_LABEL.to_string());
+        }
+        if let Some(vibe) = budgets.vibe {
+            usage.extra_rate_windows.push(NamedRateWindow::new(
+                MONTHLY_PLAN_WINDOW_ID,
+                MONTHLY_PLAN_LABEL,
+                Self::budget_window(&vibe),
+            ));
+        }
     }
 
     fn budget_window(budget: &SubscriptionBudget) -> RateWindow {
@@ -616,6 +648,75 @@ impl MistralProvider {
     }
 }
 
+impl MistralProvider {
+    async fn fetch_web_lane<S: BrowserCookieStore>(
+        &self,
+        ctx: &FetchContext,
+        store: S,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        Self::fetch_web(ctx, store, |header| async move {
+            self.fetch_with_cookies(&header).await
+        })
+        .await
+    }
+
+    async fn fetch_api_lane(
+        &self,
+        ctx: &FetchContext,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        budget_api::fetch(
+            self.api_client.as_ref(),
+            &self.api_url,
+            self.api_key_lookup,
+            ctx,
+        )
+        .await
+    }
+
+    /// Auto tries the web lane first. A failed web lane falls back to the API
+    /// key when one is configured; a rejected key reports its own error,
+    /// otherwise the web error is kept. Cookies Off skips the web lane. A
+    /// selected cookie account never falls back to the key, which may belong
+    /// to another organization (upstream #5804).
+    async fn fetch_lanes<S: BrowserCookieStore>(
+        &self,
+        ctx: &FetchContext,
+        store: S,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let cookies_off = ctx.manual_cookie_missing;
+        let account_selected = ctx.token_account_isolated || ctx.token_account_kind.is_some();
+        match ctx.source_mode {
+            SourceMode::Auto | SourceMode::Web
+                if cookies_off && (account_selected || ctx.source_mode == SourceMode::Web) =>
+            {
+                Err(ProviderError::NoCookies)
+            }
+            SourceMode::Web => self.fetch_web_lane(ctx, store).await,
+            SourceMode::OAuth if ctx.token_account_isolated => {
+                Err(ProviderError::Other(budget_api::COOKIE_ACCOUNT.into()))
+            }
+            SourceMode::OAuth => self.fetch_api_lane(ctx).await,
+            SourceMode::Auto if cookies_off => self.fetch_api_lane(ctx).await,
+            SourceMode::Auto => {
+                let web_error = match self.fetch_web_lane(ctx, store).await {
+                    Ok(result) => return Ok(result),
+                    Err(error) => error,
+                };
+                if account_selected
+                    || budget_api::configured_key(self.api_key_lookup, ctx).is_none()
+                {
+                    return Err(web_error);
+                }
+                match self.fetch_api_lane(ctx).await {
+                    Err(error) if !budget_api::is_rejected_key(&error) => Err(web_error),
+                    result => result,
+                }
+            }
+            SourceMode::Cli => Err(ProviderError::UnsupportedSource(SourceMode::Cli)),
+        }
+    }
+}
+
 impl Default for MistralProvider {
     fn default() -> Self {
         Self::new()
@@ -629,20 +730,20 @@ impl Provider for MistralProvider {
     }
 
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
-        match ctx.source_mode {
-            SourceMode::Auto | SourceMode::Web => {
-                Self::fetch_web(ctx, SystemCookieStore, |header| async move {
-                    self.fetch_with_cookies(&header).await
-                })
-                .await
-            }
-            SourceMode::Cli => Err(ProviderError::UnsupportedSource(SourceMode::Cli)),
-            SourceMode::OAuth => Err(ProviderError::UnsupportedSource(SourceMode::OAuth)),
-        }
+        self.fetch_lanes(ctx, SystemCookieStore).await
     }
 
     fn available_sources(&self) -> Vec<SourceMode> {
-        vec![SourceMode::Auto, SourceMode::Web]
+        vec![SourceMode::Auto, SourceMode::Web, SourceMode::OAuth]
+    }
+
+    /// A manual cookie scopes the web lane; Auto keeps its API-key fallback.
+    fn manual_cookie_keeps_usage_source(&self) -> bool {
+        true
+    }
+
+    fn cookies_off_keeps_key_lane(&self) -> bool {
+        true
     }
 
     /// The browser session loop in `fetch_usage` needs every browser, not a
@@ -1287,28 +1388,25 @@ mod tests {
     }
 
     #[test]
-    fn the_shell_passes_a_saved_cookie_through_and_off_stays_unsupported() {
+    fn the_shell_passes_a_saved_cookie_through_and_off_keeps_only_the_key() {
         let pasted = "ory_session_pasted=valid; csrftoken=p";
-        for (cookie_source, mode) in [("manual", SourceMode::Web), ("auto", SourceMode::Auto)] {
+        for cookie_source in ["manual", "auto"] {
             let ctx = shell_context(cookie_source, Some(pasted));
-            assert_eq!(ctx.source_mode, mode, "{cookie_source}");
+            assert_eq!(ctx.source_mode, SourceMode::Auto, "{cookie_source}");
             assert_eq!(ctx.manual_cookie_header.as_deref(), Some(pasted));
             assert!(!ctx.manual_cookie_missing);
         }
 
         let off = shell_context("off", None);
-        assert_eq!(off.source_mode, SourceMode::Cli);
+        assert_eq!(off.source_mode, SourceMode::Auto);
         assert!(off.manual_cookie_header.is_none());
-        assert!(matches!(
-            futures::executor::block_on(MistralProvider::new().fetch_usage(&off)),
-            Err(ProviderError::UnsupportedSource(SourceMode::Cli))
-        ));
+        assert!(off.manual_cookie_missing);
     }
 
     #[test]
     fn manual_without_a_pasted_cookie_reads_browsers_in_the_provider() {
         let ctx = shell_context("manual", None);
-        assert_eq!(ctx.source_mode, SourceMode::Web);
+        assert_eq!(ctx.source_mode, SourceMode::Auto);
         assert!(ctx.manual_cookie_header.is_none());
         assert!(!ctx.manual_cookie_missing);
         let store = browser_store(
