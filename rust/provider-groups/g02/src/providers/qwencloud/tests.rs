@@ -150,6 +150,39 @@ fn login_payload_maps_to_auth_required() {
 }
 
 #[test]
+fn expired_and_login_payloads_map_to_auth_required() {
+    for body in [
+        r#"{"errorMsg":"Your request has expired. Please refresh page."}"#,
+        r#"{"code":"PostonlyOrTokenError","successResponse":false}"#,
+        r#"{"code":"ConsoleNeedLogin","successResponse":false}"#,
+    ] {
+        let err = QwenCloudProvider::parse(body.as_bytes(), None, None).unwrap_err();
+        assert!(
+            matches!(err, ProviderError::AuthRequired),
+            "expected AuthRequired for {body}, got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn unrelated_login_error_message_is_not_auth_required() {
+    let err = QwenCloudProvider::parse(
+        br#"{"success":false,"errorMessage":"login backend unavailable"}"#,
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert!(!matches!(err, ProviderError::AuthRequired));
+    assert!(matches!(err, ProviderError::Other(_)));
+}
+
+#[test]
+fn non_login_html_maps_to_parse_error() {
+    let err = QwenCloudProvider::parse(b"<html>Bad gateway</html>", None, None).unwrap_err();
+    assert!(matches!(err, ProviderError::Parse(_)));
+}
+
+#[test]
 fn attaches_plan_name_from_subscription() {
     let usage_payload = serde_json::json!({
         "data": {
@@ -219,6 +252,31 @@ fn weekly_only_shape_promotes_weekly_to_primary() {
     assert_eq!(usage.primary.window_minutes, Some(WEEKLY_MINUTES));
     assert_eq!(usage.primary_label.as_deref(), Some("Weekly"));
     assert!(usage.secondary.is_none());
+}
+
+#[test]
+fn http_login_redirects_and_auth_statuses_map_to_auth_required() {
+    let url = reqwest::Url::parse("https://cs-data.qwencloud.com/data/api.json").unwrap();
+    let status = |code: u16| reqwest::StatusCode::from_u16(code).unwrap();
+
+    for (code, location) in [
+        (302, "https://signin.aliyun.com/x"),
+        (307, "https://login.qwencloud.com/x"),
+    ] {
+        let error = http_status_error(status(code), Some(location), &url).unwrap();
+        assert!(
+            matches!(error, ProviderError::AuthRequired),
+            "expected AuthRequired for {code} to {location}, got {error:?}"
+        );
+    }
+
+    let error = http_status_error(status(307), Some("https://other.example/x"), &url).unwrap();
+    assert!(matches!(error, ProviderError::Other(_)));
+
+    let error = http_status_error(status(401), None, &url).unwrap();
+    assert!(matches!(error, ProviderError::AuthRequired));
+
+    assert!(http_status_error(status(200), None, &url).is_none());
 }
 
 /// Pins the console `params` payload: the cornerstone fields, the optional

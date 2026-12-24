@@ -255,3 +255,77 @@ fn profile_without_gateway_session_is_skipped_for_the_next_profile() {
     assert!(api.contains("login_aliyunid_ticket=synthetic-ticket"));
     assert!(!api.contains("wrong-gateway-ticket"));
 }
+
+#[test]
+fn requires_login_matches_string_markers_under_login_keys() {
+    let keys = [
+        "errorCode",
+        "Code",
+        "code",
+        "status",
+        "statusCode",
+        "errorMsg",
+        "Message",
+        "message",
+        "msg",
+        "statusMessage",
+        "status_msg",
+    ];
+    for key in keys {
+        let body = serde_json::json!({ key: "ConsoleNeedLogin" }).to_string();
+        let err = AlibabaTokenPlanProvider::parse_usage_snapshot(body.as_bytes()).unwrap_err();
+        assert!(
+            matches!(err, ProviderError::AuthRequired),
+            "key {key} should require login"
+        );
+    }
+
+    let markers = [
+        "login",
+        "log in",
+        "tokenerror",
+        "sessionexpired",
+        "request has expired",
+        "refresh page",
+        "请求已经过期",
+    ];
+    for marker in markers {
+        let body = serde_json::json!({ "message": marker }).to_string();
+        let err = AlibabaTokenPlanProvider::parse_usage_snapshot(body.as_bytes()).unwrap_err();
+        assert!(
+            matches!(err, ProviderError::AuthRequired),
+            "marker {marker} should require login"
+        );
+    }
+}
+
+#[test]
+fn requires_login_finds_nested_gateway_error_code() {
+    let err = AlibabaTokenPlanProvider::parse_usage_snapshot(
+        br#"{"statusCode":500,"data":{"success":false,"errorCode":"BailianGateway.Login.NotLogined"}}"#,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ProviderError::AuthRequired));
+}
+
+#[test]
+fn unrelated_error_message_with_login_word_is_not_signed_out() {
+    let err = AlibabaTokenPlanProvider::parse_usage_snapshot(
+        br#"{"success":false,"errorMessage":"login backend unavailable"}"#,
+    )
+    .unwrap_err();
+    assert!(!matches!(err, ProviderError::AuthRequired));
+}
+
+#[test]
+fn login_html_detection_requires_html_and_login_marker() {
+    let err =
+        AlibabaTokenPlanProvider::parse_usage_snapshot(b"<html>Bad gateway</html>").unwrap_err();
+    assert!(matches!(err, ProviderError::Parse(_)));
+
+    let err = AlibabaTokenPlanProvider::parse_usage_snapshot(
+        b"<!DOCTYPE html><html><title>Alibaba Cloud Sign In</title></html>",
+    )
+    .unwrap_err();
+    assert!(matches!(err, ProviderError::AuthRequired));
+}

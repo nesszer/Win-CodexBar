@@ -3,6 +3,45 @@
 use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde_json::Value;
 
+const LOGIN_KEYS: &[&str] = &[
+    "errorCode",
+    "Code",
+    "code",
+    "status",
+    "statusCode",
+    "errorMsg",
+    "Message",
+    "message",
+    "msg",
+    "statusMessage",
+    "status_msg",
+];
+const LOGIN_MARKERS: &[&str] = &[
+    "login",
+    "log in",
+    "tokenerror",
+    "sessionexpired",
+    "request has expired",
+    "refresh page",
+    "请求已经过期",
+];
+
+pub(crate) fn requires_login(value: &Value) -> bool {
+    deep_find(value, &|node| {
+        let map = node.as_object()?;
+        LOGIN_KEYS
+            .iter()
+            .any(|key| {
+                map.get(*key).and_then(Value::as_str).is_some_and(|text| {
+                    let lower = text.to_lowercase();
+                    LOGIN_MARKERS.iter().any(|marker| lower.contains(marker))
+                })
+            })
+            .then_some(())
+    })
+    .is_some()
+}
+
 pub(super) fn expand_json_strings(value: Value) -> Value {
     match value {
         Value::Array(values) => Value::Array(values.into_iter().map(expand_json_strings).collect()),

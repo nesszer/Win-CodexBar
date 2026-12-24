@@ -33,6 +33,7 @@ fn monthly_only_payload_uses_labelled_primary_bar_with_quota_detail() {
         usage.primary.reset_description.as_deref(),
         Some("11,250 / 45,000 credits used")
     );
+    assert!(usage.primary.description_is_detail);
     assert_eq!(usage.primary_label.as_deref(), Some("Monthly"));
     assert!(usage.secondary.is_none());
     assert!(usage.extra_rate_windows.is_empty());
@@ -58,6 +59,7 @@ fn monthly_alongside_rolling_windows_is_an_extra_row() {
     assert_eq!(extra.title, "Monthly");
     assert_eq!(extra.window.window_minutes, Some(43_200));
     assert!((extra.window.used_percent - 30.0).abs() < 1e-9);
+    assert!(extra.window.description_is_detail);
 }
 
 #[test]
@@ -70,4 +72,12 @@ fn weekly_plus_monthly_keeps_weekly_primary_label() {
     assert_eq!(usage.primary.window_minutes, Some(10_080));
     assert_eq!(usage.primary_label.as_deref(), Some("Weekly"));
     assert_eq!(usage.extra_rate_windows.len(), 1);
+}
+
+#[test]
+fn monthly_without_reset_date_is_still_detail() {
+    let usage = usage_for(r#"{"per1MonthPercentage":0.25}"#, None, None);
+    assert_eq!(usage.primary.resets_at, None);
+    assert!(usage.primary.description_is_detail);
+    assert_eq!(usage.primary_label.as_deref(), Some("Monthly"));
 }

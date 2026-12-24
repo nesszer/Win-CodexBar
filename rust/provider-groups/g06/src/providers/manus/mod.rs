@@ -148,21 +148,28 @@ impl ManusProvider {
             .send()
             .await?;
 
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED
-            || response.status() == reqwest::StatusCode::FORBIDDEN
-        {
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(ProviderError::AuthRequired);
         }
-        if !response.status().is_success() {
+        if !status.is_success() {
             return Err(ProviderError::Other(format!(
-                "Manus API returned status {}",
-                response.status()
+                "Manus API returned status {status}"
             )));
         }
 
-        let body: Value = response
-            .json()
-            .await
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let body = response.text().await?;
+        if status == reqwest::StatusCode::OK && is_html_login_page(&content_type, &body) {
+            return Err(ProviderError::AuthRequired);
+        }
+
+        let body: Value = serde_json::from_str(&body)
             .map_err(|e| ProviderError::Parse(format!("Failed to parse Manus response: {e}")))?;
         let credits = parse_credits(&body)?;
         Ok(snapshot_from_credits(&credits))
@@ -239,6 +246,40 @@ impl ManusProvider {
             Err(browser_error.unwrap_or(ProviderError::NoCookies))
         }
     }
+}
+
+/// True when a 200 response is a browser HTML login page rather than a
+/// credits payload. The content type and the leading markup are checked with
+/// a word boundary so `text/htmlx` or `<html5` do not match.
+fn is_html_login_page(content_type: &str, body: &str) -> bool {
+    let has_boundary = |rest: &str| {
+        rest.chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+    };
+    if let Some(rest) = content_type.strip_prefix("text/html")
+        && has_boundary(rest)
+    {
+        return true;
+    }
+    let trimmed = body
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .to_ascii_lowercase();
+    if let Some(rest) = trimmed.strip_prefix("<html")
+        && has_boundary(rest)
+    {
+        return true;
+    }
+    if let Some(rest) = trimmed.strip_prefix("<!doctype") {
+        let after_ws = rest.trim_start_matches(char::is_whitespace);
+        if after_ws.len() < rest.len()
+            && let Some(after_html) = after_ws.strip_prefix("html")
+            && has_boundary(after_html)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Extract the `session_id` bearer token from a cookie header, or accept a
