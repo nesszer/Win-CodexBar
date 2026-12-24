@@ -1854,6 +1854,26 @@ fn every_provider_value_reaches_every_cli_place() {
             );
         }
 
+        // The amount can also sit only in the declared detail row (Nous top-up
+        // credits). The brief line has no detail rows, so it is not checked here.
+        if let Some(key) = id.balance_display_detail_ids().first() {
+            let headline = RateWindow::informational("Portal credits").hidden_on_card();
+            let result = fetch_result(UsageSnapshot::new(headline))
+                .with_display_detail(ProviderDisplayDetail::new(*key, "Balance", "$12.34"));
+            let text = render_text_with_status(id, &result, None, false, None);
+            let json = render_json_result(id, result, None, None).to_string();
+            for (place, got) in [("cli text", &text), ("cli json", &json)] {
+                check(
+                    name,
+                    "detail balance",
+                    place,
+                    "$12.34",
+                    got,
+                    got.contains("$12.34"),
+                );
+            }
+        }
+
         let probe = value_places_probe();
         let text = render_text_with_status(id, &probe, None, false, None);
         let json = render_json_result(id, probe, None, None).to_string();

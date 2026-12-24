@@ -66,8 +66,15 @@ fn metered() -> ProviderFetchResult {
     ProviderFetchResult::new(UsageSnapshot::new(window), "test")
 }
 
+/// The amount sits only where each place must read it: the headline of a
+/// balance-only provider, or the declared detail row of any other.
 fn balance(id: ProviderId) -> ProviderFetchResult {
-    let headline = RateWindow::informational("$12.34")
+    let headline = if id.is_balance_only() {
+        "$12.34"
+    } else {
+        "Portal credits"
+    };
+    let headline = RateWindow::informational(headline)
         .hidden_on_card()
         .with_description_as_detail();
     let detail = id
