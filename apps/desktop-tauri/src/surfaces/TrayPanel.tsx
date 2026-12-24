@@ -246,6 +246,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
             entries={cardEntries}
             showAsUsed={settings.showAsUsed}
             resetTimeRelative={settings.resetTimeRelative}
+            resetTimeShowBoth={settings.resetTimeShowBoth}
             hidePersonalInfo={settings.hidePersonalInfo}
             providerMetrics={settings.providerMetrics}
             onSelect={handleGridClick}
