@@ -1808,6 +1808,19 @@ fn polls_apply_cookies_off_only_to_a_provider_with_a_key_lane() {
 }
 
 #[test]
+fn an_unreadable_account_store_never_lets_the_mistral_key_answer() {
+    let broken = || {
+        Err(crate::core::TokenAccountError::from(
+            serde_json::from_str::<serde_json::Value>("{ not json").unwrap_err(),
+        ))
+    };
+    let load = super::fetch_helpers::accounts_or_error;
+    assert!(load(ProviderId::Mistral, None, broken()).is_err());
+    assert!(load(ProviderId::Zai, Some("Work"), broken()).is_err());
+    assert!(load(ProviderId::Zai, None, broken()).unwrap().is_none());
+}
+
+#[test]
 fn mistral_commands_follow_the_saved_usage_source() {
     for (saved, asked, expected) in [
         ("oauth", SourceMode::Auto, SourceMode::OAuth),

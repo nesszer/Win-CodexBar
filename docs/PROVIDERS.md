@@ -307,10 +307,13 @@ admin.mistral.ai billing session with a Cookie header.
   the key only, never reads cookies, and shows allowances without cost or
   spend; it reports an error while a cookie account is selected. **Browser
   cookies** uses only the Web session.
-- A rejected key (401/403) reports a fixed message, and other failed requests
-  report their HTTP status. API-key errors never echo the key or a response body.
+- A rejected key (401/403) and a network failure report a fixed message; other
+  failed key requests report their HTTP status. When both credentials fail in
+  Auto, the Web error is shown unless the key was rejected. API-key errors never
+  echo the key or a response body.
 - The CLI and `serve` follow the selected account, Cookies Off and the saved
-  usage source; `--source` with a value other than `auto` replaces that source.
+  usage source; `--source web` or `--source oauth` (the API key) replaces
+  that source.
 
 ### Meshy
 

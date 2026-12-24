@@ -318,8 +318,7 @@ pub(super) fn apply_credentials(
     Ok(())
 }
 
-/// The provider's token accounts, when it supports them. An unreadable store
-/// fails a fetch that names an account and is skipped otherwise.
+/// The provider's token accounts, when it supports them.
 fn load_cli_accounts(
     provider_id: ProviderId,
     account_ref: Option<&str>,
@@ -327,9 +326,29 @@ fn load_cli_accounts(
     if !TokenAccountSupport::is_supported(provider_id) {
         return Ok(None);
     }
-    match TokenAccountStore::new().load_provider(provider_id) {
+    accounts_or_error(
+        provider_id,
+        account_ref,
+        TokenAccountStore::new().load_provider(provider_id),
+    )
+}
+
+/// An unreadable store fails a fetch that names an account, and one whose
+/// provider could answer with a key in place of the account selected there. It
+/// is skipped otherwise.
+pub(super) fn accounts_or_error(
+    provider_id: ProviderId,
+    account_ref: Option<&str>,
+    loaded: Result<crate::core::ProviderAccountData, crate::core::TokenAccountError>,
+) -> anyhow::Result<Option<crate::core::ProviderAccountData>> {
+    match loaded {
         Ok(data) => Ok(Some(data)),
-        Err(error) if account_ref.is_some() => Err(error.into()),
+        Err(error)
+            if account_ref.is_some()
+                || instantiate_provider(provider_id).cookies_off_keeps_key_lane() =>
+        {
+            Err(error.into())
+        }
         Err(_) => Ok(None),
     }
 }
