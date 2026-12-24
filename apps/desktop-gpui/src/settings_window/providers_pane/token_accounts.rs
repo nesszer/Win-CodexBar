@@ -110,6 +110,8 @@ fn tok_persist(
         crate::settings_changed(cx);
         if credentials_changed {
             crate::credentials_changed(cx, id);
+        } else if matches!(id, ProviderId::Claude) {
+            crate::claude_token_accounts_edited(cx);
         }
     }
     cx.notify();

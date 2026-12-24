@@ -230,6 +230,19 @@ fn cache() -> MutexGuard<'static, AutoResumeState> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The state, only while `round` is still the newest observed one. Every change an
+/// observation makes goes through this, so the check and the change share one lock.
+fn cache_for_round(round: u64) -> Option<MutexGuard<'static, AutoResumeState>> {
+    let mut state = cache();
+    state.accept_round(round).then_some(state)
+}
+
+fn clear_for_round(round: u64, provider: ProviderId) {
+    if let Some(mut state) = cache_for_round(round) {
+        state.clear_provider(provider);
+    }
+}
+
 fn next_token() -> u64 {
     static TOKEN: AtomicU64 = AtomicU64::new(1);
     TOKEN.fetch_add(1, Ordering::Relaxed)
@@ -250,21 +263,18 @@ pub fn clear(provider: ProviderId) {
 
 /// Runs after every live refresh, off the UI thread.
 pub fn observe_all(providers: &[Provider], round: u64) {
-    if !cache().accept_round(round) {
-        return;
-    }
     let settings = Settings::load();
     let store = TokenAccountStore::new();
-    cache().clear_disabled(&settings.get_enabled_provider_ids());
+    let Some(mut state) = cache_for_round(round) else {
+        return;
+    };
+    state.clear_disabled(&settings.get_enabled_provider_ids());
+    drop(state);
     for provider in providers {
-        // A newer round may have started observing since.
-        if !cache().accept_round(round) {
-            return;
-        }
         if observes_snapshot(provider)
             && let Some(id) = ProviderId::from_cli_name(&provider.id)
         {
-            observe(&settings, &store, id, provider);
+            observe(&settings, &store, id, provider, round);
         }
     }
 }
@@ -274,16 +284,23 @@ fn observes_snapshot(provider: &Provider) -> bool {
     !crate::live::is_pending(provider)
 }
 
-fn observe(settings: &Settings, store: &TokenAccountStore, id: ProviderId, snapshot: &Provider) {
+/// A newer round may start observing at any point, so each change checks `round` again.
+fn observe(
+    settings: &Settings,
+    store: &TokenAccountStore,
+    id: ProviderId,
+    snapshot: &Provider,
+    round: u64,
+) {
     if !matches!(id, ProviderId::Codex | ProviderId::Claude) {
         return;
     }
     if !settings.auto_resume_after_quota_reset(id) || !lane_is_available(store, id) {
-        cache().clear_provider(id);
+        clear_for_round(round, id);
         return;
     }
     let Some(identity) = normalize_identity(snapshot.account_identity.as_deref()) else {
-        cache().clear_provider(id);
+        clear_for_round(round, id);
         return;
     };
     let Some(source) = resume_source(
@@ -292,7 +309,7 @@ fn observe(settings: &Settings, store: &TokenAccountStore, id: ProviderId, snaps
         snapshot.has_successful_claude_cli_quota,
     ) else {
         if is_live_snapshot(snapshot) {
-            cache().clear_provider(id);
+            clear_for_round(round, id);
         }
         return;
     };
@@ -300,13 +317,17 @@ fn observe(settings: &Settings, store: &TokenAccountStore, id: ProviderId, snaps
     let secondary = lane_window(snapshot, Lane::Secondary);
     let blocked = blocking_slots(primary, secondary);
     if blocked.is_empty() {
-        let attempt = cache().begin_resume_attempt(id, source, &identity, primary, secondary);
+        let attempt = cache_for_round(round).and_then(|mut state| {
+            state.begin_resume_attempt(id, source, &identity, primary, secondary)
+        });
         if let Some((op, target)) = attempt {
             block_on(resume_captured_session(id, op, target, identity));
         }
         return;
     }
-    let Some(op) = cache().begin_capture(id, source, &identity) else {
+    let Some(op) =
+        cache_for_round(round).and_then(|mut state| state.begin_capture(id, source, &identity))
+    else {
         return;
     };
     let captured = block_on(capture_session(id, source)).flatten();
@@ -1038,6 +1059,31 @@ mod tests {
         assert!(state.accept_round(2));
         assert!(!state.accept_round(1));
         assert!(state.arms.contains_key(&ProviderId::Codex));
+    }
+
+    #[test]
+    fn an_observation_overtaken_by_a_newer_round_changes_nothing() {
+        // Other tests clear arms in the shared state while they hold this lock.
+        let _guard = crate::view_tests::save_lock();
+        let claude = ProviderId::Claude;
+        let settings = Settings::default();
+        assert!(!settings.auto_resume_after_quota_reset(claude));
+        let store = TokenAccountStore::with_path(PathBuf::from("unused"));
+        let row = crate::live::pending_provider(claude);
+        let newer = {
+            let mut state = cache();
+            let newer = state.newest_observed_round.unwrap_or(0) + 1;
+            assert!(state.accept_round(newer));
+            state.arms.insert(claude, arm(claude));
+            newer
+        };
+        // The older round passed its first check before the newer one arrived.
+        observe(&settings, &store, claude, &row, newer - 1);
+        assert!(cache().arms.contains_key(&claude));
+        assert!(cache_for_round(newer - 1).is_none());
+        // The newest round still clears an arm whose setting is off.
+        observe(&settings, &store, claude, &row, newer);
+        assert!(!cache().arms.contains_key(&claude));
     }
 
     #[test]

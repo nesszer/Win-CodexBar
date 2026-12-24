@@ -115,6 +115,16 @@ fn find_account<'a>(listed: &'a [CodexAccount], id: &str) -> Result<&'a CodexAcc
         .ok_or_else(|| "Codex account not found.".to_string())
 }
 
+/// Runs a step that replaces the login Codex fetches with. It can fail after the
+/// new `auth.json` is in place, so usage is invalidated whether or not it succeeds.
+fn replace_login<T>(
+    invalidate: &mut bool,
+    step: impl FnOnce() -> Result<T, CodexAccountManagerError>,
+) -> Result<T, String> {
+    *invalidate = true;
+    step().map_err(user_message)
+}
+
 /// Runs one action. Blocking; called only from the background executor.
 /// `auth` receives the needs-sign-in flag for the account, when the action sets one.
 fn run_codex_action(
@@ -142,11 +152,10 @@ fn run_codex_action(
             let persisted = AccountStore::new()
                 .load_accounts()
                 .map_err(|error| error.to_string())?;
-            let result = manager
-                .switch_active_account(&target, &persisted)
-                .map_err(user_message)?;
+            let result = replace_login(invalidate, || {
+                manager.switch_active_account(&target, &persisted)
+            })?;
             runtime.remember_restart(&result).map_err(user_message)?;
-            *invalidate = true;
             if let Some(materialized) = &result.materialized_account {
                 // The Tauri shell logs a failed save here and carries on.
                 let _ = persist_materialized(materialized);
@@ -259,10 +268,7 @@ fn run_codex_action(
         CodexAct::Reauth(id) => {
             let listed = load_codex_accounts()?;
             let target = find_account(&listed, &id)?.clone();
-            manager
-                .reauthenticate(&target, None)
-                .map_err(user_message)?;
-            *invalidate = true;
+            replace_login(invalidate, || manager.reauthenticate(&target, None))?;
             *auth = Some((target.id.to_string(), false));
             refresh_persisted(RegistryOperation::AddOrReauth)?;
             Ok(None)
@@ -683,5 +689,18 @@ mod tests {
         assert!(!set.contains("b"));
         apply_needs_auth(&mut set, "a", false);
         assert!(set.is_empty());
+    }
+
+    #[test]
+    fn a_login_step_that_fails_still_invalidates_usage() {
+        let mut invalidate = false;
+        let result: Result<(), String> = super::replace_login(&mut invalidate, || {
+            // What a switch returns when it fails after `auth.json` was replaced.
+            Err(super::CodexAccountManagerError::Message(
+                "late failure".into(),
+            ))
+        });
+        assert_eq!(result.unwrap_err(), "late failure");
+        assert!(invalidate);
     }
 }

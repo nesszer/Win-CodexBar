@@ -18,6 +18,7 @@ impl Drop for RestoreSettings {
 }
 
 fn set_enabled(ids: &[codexbar::core::ProviderId]) -> RestoreSettings {
+    super::isolate_settings();
     let previous = Settings::load();
     Settings::update(|s| {
         s.enabled_providers = ids.iter().map(|id| id.cli_name().to_string()).collect();
@@ -531,11 +532,94 @@ fn enabling_a_provider_during_a_round_makes_the_follow_up_user_initiated() {
 }
 
 #[test]
-fn copilot_sign_in_starts_a_user_refresh() {
-    let source = include_str!("../settings_window/providers_pane/token_accounts.rs");
-    let source = source.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(source.contains("crate::account_changed(cx, ProviderId::Copilot);"));
-    assert!(!source.contains("crate::credentials_changed(cx, ProviderId::Copilot);"));
+fn switching_a_provider_off_and_on_during_a_round_fetches_it_again() {
+    use codexbar::core::{ProviderId, RefreshInteraction};
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let id = ProviderId::Zai;
+    let _restore = set_enabled(&[id]);
+    cx.update(|app| {
+        crate::install_store(Vec::new(), None, None, app);
+        crate::refresh_all(app);
+        let epochs = crate::live::credential_epochs();
+        drop(set_enabled(&[]));
+        crate::provider_enabled_during_round(app, id);
+        crate::refresh_all(app);
+        // The round already covers the provider and no key changed.
+        crate::publish_round(Default::default(), &epochs, &[id], app);
+        let user = RefreshInteraction::UserInitiated;
+        assert_eq!(crate::store(app).read(app).refresh_starts, [user, user]);
+        crate::publish_round(Default::default(), &epochs, &[id], app);
+        assert_eq!(crate::store(app).read(app).refresh_starts.len(), 2);
+    });
+}
+
+#[test]
+fn copilot_and_kiro_sign_ins_start_a_user_refresh() {
+    for (source, name) in [
+        (
+            include_str!("../settings_window/providers_pane/token_accounts.rs"),
+            "Copilot",
+        ),
+        (
+            include_str!("../settings_window/providers_pane/quick_actions.rs"),
+            "Kiro",
+        ),
+    ] {
+        let source = source.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(source.contains(&format!("crate::account_changed(cx, ProviderId::{name});")));
+        assert!(!source.contains(&format!(
+            "crate::credentials_changed(cx, ProviderId::{name});"
+        )));
+    }
+}
+
+#[test]
+fn renaming_a_claude_token_account_updates_its_row_without_a_refresh() {
+    use crate::accounts::Sources;
+    use codexbar::core::{ProviderAccountData, ProviderId, TokenAccount, TokenAccountStore};
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let file = TokenAccountStore::default_path();
+    assert_eq!(
+        file.parent(),
+        Settings::settings_path()
+            .as_deref()
+            .and_then(|p| p.parent()),
+        "the test must not touch the real token accounts"
+    );
+    let store = TokenAccountStore::new();
+    let mut data = ProviderAccountData::new();
+    data.add_account(TokenAccount::new("Old name", "test-token"));
+    store
+        .save_provider(ProviderId::Claude, &data)
+        .expect("token accounts save");
+    cx.update(|app| {
+        let loaded = Sources {
+            claude_tokens: crate::accounts::load_claude_tokens(),
+            ..Default::default()
+        };
+        crate::install_store(Vec::new(), None, Some(loaded.clone()), app);
+        let labels = |app: &gpui::App| -> Vec<String> {
+            let accounts = crate::store(app).read(app).accounts.as_ref();
+            let rows = &accounts.expect("account sources stay on").claude_tokens;
+            rows.iter().map(|a| a.label.clone()).collect()
+        };
+        assert_eq!(labels(app), ["Old name"]);
+
+        data.accounts[0].label = "New name".into();
+        store
+            .save_provider(ProviderId::Claude, &data)
+            .expect("token accounts save");
+        crate::claude_token_accounts_edited(app);
+        assert_eq!(labels(app), ["New name"]);
+        assert!(crate::store(app).read(app).refresh_starts.is_empty());
+
+        // A round that loaded its rows before the edit can't bring the old name back.
+        crate::store_account_sources(crate::store(app), 0, 0, Some(loaded), app);
+        assert_eq!(labels(app), ["New name"]);
+    });
+    std::fs::remove_file(file).expect("temp token accounts removed");
 }
 
 #[test]
@@ -632,8 +716,8 @@ fn a_late_older_round_does_not_replace_the_newer_account_list() {
         )
         .expect("older sources");
         store.update(app, |s, _| s.round = 2);
-        crate::store_account_sources(store.clone(), 2, Some(newer.clone()), app);
-        crate::store_account_sources(store.clone(), 1, Some(older), app);
+        crate::store_account_sources(store.clone(), 2, 0, Some(newer.clone()), app);
+        crate::store_account_sources(store.clone(), 1, 0, Some(older), app);
         assert_eq!(store.read(app).accounts, Some(newer));
     });
 }

@@ -221,6 +221,8 @@ pub struct Store {
     pub accounts: Option<accounts::Sources>,
     /// The current fetch round; account sources from an older round are dropped.
     pub round: u64,
+    /// Counts token-account edits that reloaded the account rows.
+    pub token_account_edits: u64,
     pub refreshing: bool,
     /// The refresh to start when the running round ends, because a credential
     /// changed during it.
@@ -370,6 +372,7 @@ pub(crate) fn install_store(
         spend,
         accounts,
         round: 0,
+        token_account_edits: 0,
         refreshing: false,
         rerun: None,
         enabled_during_round: Vec::new(),
@@ -498,10 +501,11 @@ fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: 
     });
     cx.spawn(async move |cx| {
         let (ids, fetched) = task.await;
-        let rows_for_bg = cx.update(|cx| {
+        let (rows_for_bg, edits) = cx.update(|cx| {
+            let edits = store.read(cx).token_account_edits;
             let rows = publish_round(fetched, &epochs, &ids, cx);
             notify::observe(&rows, cx);
-            rows
+            (rows, edits)
         });
         let sources_task = cx.background_executor().spawn(async move {
             auto_resume::observe_all(&rows_for_bg, round);
@@ -509,25 +513,47 @@ fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: 
             accounts::load(&settings, &rows_for_bg)
         });
         let sources = sources_task.await;
-        cx.update(|cx| store_account_sources(store, round, sources, cx));
+        cx.update(|cx| store_account_sources(store, round, edits, sources, cx));
     })
     .detach();
     status_poller::spawn_poll(cx, false);
 }
 
 /// Stores account sources from `round`, unless a newer round has started since.
+/// Token accounts edited after `edits` was read keep the rows the edit loaded.
 fn store_account_sources(
     store: Entity<Store>,
     round: u64,
-    sources: Option<accounts::Sources>,
+    edits: u64,
+    mut sources: Option<accounts::Sources>,
     cx: &mut App,
 ) {
     store.update(cx, |s, cx| {
         if s.round != round {
             return;
         }
+        if s.token_account_edits != edits
+            && let (Some(loaded), Some(current)) = (&mut sources, &mut s.accounts)
+        {
+            loaded.claude_tokens = std::mem::take(&mut current.claude_tokens);
+        }
         s.accounts = sources;
         cx.notify();
+    });
+}
+
+/// Reloads the Claude token-account rows after an edit that kept the credentials
+/// the next fetch uses, such as a new label or order. Nothing is fetched again.
+pub(crate) fn claude_token_accounts_edited(cx: &mut App) {
+    if seed_mode() {
+        return;
+    }
+    store(cx).update(cx, |s, cx| {
+        s.token_account_edits = s.token_account_edits.wrapping_add(1);
+        if let Some(sources) = &mut s.accounts {
+            sources.claude_tokens = accounts::load_claude_tokens();
+            cx.notify();
+        }
     });
 }
 
@@ -561,13 +587,12 @@ fn publish_round(
     tray::sync(cx);
     let turned_on = enabled.iter().any(|id| !ids.contains(id));
     let superseded = enabled.iter().any(|&id| live::superseded(id, epochs));
-    let remembered_enabled = remembered
-        .iter()
-        .any(|&id| enabled.contains(&id) && (live::superseded(id, epochs) || !ids.contains(&id)));
+    let remembered_enabled = remembered.iter().any(|id| enabled.contains(id));
     let follow_up = if remembered_enabled || turned_on || (requested.is_none() && superseded) {
         // Turning a provider on is a user action, but its refresh found this round
-        // running. A superseded provider without a queued refresh was off when its
-        // credentials changed, and was turned on again since.
+        // running, also when the round already covers it. A superseded provider
+        // without a queued refresh was off when its credentials changed, and was
+        // turned on again since.
         Some(RefreshInteraction::UserInitiated)
     } else {
         requested

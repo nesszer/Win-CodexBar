@@ -363,7 +363,7 @@ pub fn claude_account(
     }
 }
 
-fn load_claude_tokens() -> Vec<Account> {
+pub(crate) fn load_claude_tokens() -> Vec<Account> {
     let Ok(data) = TokenAccountStore::new().load_provider(ProviderId::Claude) else {
         return Vec::new();
     };

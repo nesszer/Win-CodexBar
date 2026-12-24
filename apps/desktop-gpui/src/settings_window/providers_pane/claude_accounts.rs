@@ -128,9 +128,11 @@ pub(crate) fn claude_mutation_guard() -> Result<std::sync::MutexGuard<'static, (
 
 /// Compare the standalone usage credentials the saved Claude account fetches
 /// with across `apply`, returning `apply`'s result and whether the credentials
-/// changed. Returns `false` for the comparison while Claude Code's own login is
-/// read (the saved account is not fetched). A snapshot that fails before or
-/// after `apply` counts as changed, so a read failure never blocks the change.
+/// changed. While Claude Code's own login is read, the saved account is not
+/// fetched and there is nothing to compare, so a failed `apply` counts as
+/// changed: it may have replaced that login before it failed. A snapshot that
+/// fails before or after `apply` also counts as changed, so a read failure never
+/// blocks the change.
 fn apply_comparing_standalone_credentials<S: PartialEq>(
     read_claude_code_credentials: bool,
     mut snapshot: impl FnMut() -> Result<S, String>,
@@ -138,7 +140,8 @@ fn apply_comparing_standalone_credentials<S: PartialEq>(
 ) -> (Result<(), String>, bool) {
     if read_claude_code_credentials {
         let result = apply();
-        return (result, false);
+        let failed = result.is_err();
+        return (result, failed);
     }
     let before = snapshot();
     if let Err(error) = &before {
@@ -171,17 +174,8 @@ fn standalone_credentials_change(
     )
 }
 
-fn standalone_credentials_changed(
-    manager: &AccountManager,
-    apply: impl FnOnce() -> Result<(), String>,
-) -> Result<bool, String> {
-    let (result, changed) = standalone_credentials_change(manager, apply);
-    result?;
-    Ok(changed)
-}
-
-/// A switch invalidates old usage when it succeeded or when the standalone
-/// credentials changed, even if the switch reported an error afterwards.
+/// A switch or a new sign-in invalidates old usage when it succeeded or when the
+/// credentials changed, even if it reported an error afterwards.
 fn switch_invalidation(result: &Result<(), String>, changed: bool) -> bool {
     result.is_ok() || changed
 }
@@ -209,9 +203,11 @@ impl ClaudeAction {
                 let _mutation = claude_mutation_guard()?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 let manager = AccountManager::new().map_err(err_text)?;
-                *invalidate = standalone_credentials_changed(&manager, || {
+                let (result, changed) = standalone_credentials_change(&manager, || {
                     manager.save_current().map_err(err_text)
-                })?;
+                });
+                *invalidate = changed;
+                result?;
                 crate::auto_resume::clear(ProviderId::Claude);
                 Ok(())
             }
@@ -219,9 +215,11 @@ impl ClaudeAction {
                 let _mutation = claude_mutation_guard()?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 let manager = AccountManager::new().map_err(err_text)?;
-                *invalidate = standalone_credentials_changed(&manager, || {
+                let (result, changed) = standalone_credentials_change(&manager, || {
                     manager.remove(&id).map_err(err_text)
-                })?;
+                });
+                *invalidate = changed;
+                result?;
                 crate::auto_resume::clear(ProviderId::Claude);
                 Ok(())
             }
@@ -230,13 +228,15 @@ impl ClaudeAction {
                 claude_accounts::begin_login();
                 let login = claude_accounts::login().map_err(err_text)?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
-                AccountManager::new()
-                    .and_then(|m| m.reauthenticate(&id, login))
-                    .map_err(err_text)
-                    .inspect(|()| {
-                        crate::auto_resume::clear(ProviderId::Claude);
-                        *invalidate = true;
-                    })
+                let manager = AccountManager::new().map_err(err_text)?;
+                let (result, changed) = standalone_credentials_change(&manager, || {
+                    manager.reauthenticate(&id, login).map_err(err_text)
+                });
+                if result.is_ok() {
+                    crate::auto_resume::clear(ProviderId::Claude);
+                }
+                *invalidate = switch_invalidation(&result, changed);
+                result
             }
             ClaudeAction::Add => {
                 let _mutation = claude_mutation_guard()?;
@@ -746,5 +746,20 @@ mod tests {
         assert_eq!(result.as_ref().unwrap_err(), "original switch error");
         assert!(credentials_changed);
         assert!(switch_invalidation(&result, credentials_changed));
+    }
+
+    #[test]
+    fn while_claude_codes_login_is_read_only_a_failed_change_counts() {
+        let no_snapshot = || -> Result<(), String> { panic!("nothing to compare") };
+        let (result, changed) = apply_comparing_standalone_credentials(true, no_snapshot, || {
+            Err("identity update failed".to_string())
+        });
+        assert_eq!(result.unwrap_err(), "identity update failed");
+        assert!(changed);
+
+        let (result, changed) =
+            apply_comparing_standalone_credentials(true, no_snapshot, || Ok(()));
+        assert!(result.is_ok());
+        assert!(!changed);
     }
 }

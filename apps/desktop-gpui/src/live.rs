@@ -398,6 +398,7 @@ pub struct FetchRound {
 /// Fetch every enabled provider once. Blocking: run it off the UI thread.
 /// Each provider's fetch sees `interaction` as the current one.
 pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteraction) -> FetchRound {
+    let lane_round = model::next_codex_lane_round();
     let settings = Settings::load();
     let ids = settings.get_enabled_provider_ids();
     let cookies = ManualCookies::load();
@@ -486,8 +487,10 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
     } else {
         Some(Vec::new())
     };
-    if let Some(lanes) = lanes {
-        model::set_codex_lanes(lanes);
+    // Lanes read before a credential change wait for the follow-up round, as rows do.
+    let outdated = ids.contains(&ProviderId::Codex) && superseded(ProviderId::Codex, epochs);
+    if let Some(lanes) = lanes.filter(|_| !outdated) {
+        model::set_codex_lanes(lane_round, lanes);
     }
     // Drop cached snapshots for providers that are no longer enabled.
     let enabled: HashSet<String> = ids.iter().map(|id| id.cli_name().to_string()).collect();
