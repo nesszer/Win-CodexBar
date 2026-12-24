@@ -65,8 +65,8 @@ pub(crate) fn stop() {
     runtime.status = ServerStatus::Stopped;
 }
 
-/// Starts the server on its own thread. `notify` gets one message per
-/// finished or failed start.
+/// Starts the server on its own thread. `notify` gets one message when it runs and
+/// one when it ends or fails to start.
 pub(crate) fn start(config: &HttpServerConfig, notify: mpsc::UnboundedSender<()>) {
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let (generation, previous) = {
@@ -83,7 +83,7 @@ pub(crate) fn start(config: &HttpServerConfig, notify: mpsc::UnboundedSender<()>
             if let Some(previous) = previous {
                 let _ = previous.join();
             }
-            let outcome = serve(config, generation, stop_rx);
+            let outcome = serve(config, generation, stop_rx, &notify);
             set_if_current(generation, outcome);
             let _ = notify.unbounded_send(());
         });
@@ -108,6 +108,7 @@ fn serve(
     config: HttpServerConfig,
     generation: u64,
     stop_rx: oneshot::Receiver<()>,
+    notify: &mpsc::UnboundedSender<()>,
 ) -> ServerStatus {
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -121,6 +122,7 @@ fn serve(
             Err(_) => return ServerStatus::Failed(K::HttpServerStatusStartFailed),
         };
         set_if_current(generation, ServerStatus::Running(config.url()));
+        let _ = notify.unbounded_send(());
         match futures::future::select(Box::pin(bound.serve()), stop_rx).await {
             futures::future::Either::Left(_) => ServerStatus::Failed(K::HttpServerStatusExited),
             futures::future::Either::Right(_) => ServerStatus::Stopped,
@@ -722,13 +724,10 @@ mod tests {
             ..ready_config()
         };
         for _ in 0..10 {
-            start(&config, mpsc::unbounded::<()>().0);
-            let begin = std::time::Instant::now();
-            while current_status() == ServerStatus::Stopped
-                && begin.elapsed() < std::time::Duration::from_secs(20)
-            {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
+            let (notify, mut changes) = mpsc::unbounded::<()>();
+            start(&config, notify);
+            // The first message is what redraws the pane.
+            assert_eq!(futures::executor::block_on(changes.next()), Some(()));
             assert_eq!(current_status(), ServerStatus::Running(config.url()));
         }
         stop();
