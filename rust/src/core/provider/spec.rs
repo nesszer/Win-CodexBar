@@ -59,6 +59,18 @@ pub(crate) struct ProviderSpec {
     /// Help text per cookie source, as `(source, locale key)`. Sources without
     /// a row show none.
     pub(crate) cookie_source_help: &'static [(&'static str, K)],
+    /// Desktop app cookie store the user can pick as a cookie source for this
+    /// provider only. Generic browser scans never include it.
+    pub(crate) app_cookie_store: Option<crate::browser::detection::BrowserType>,
+    /// Id of the longer pool that blocks this provider's shorter windows once
+    /// exhausted (upstream 0.69.0 #4091).
+    pub(crate) blocking_quota_window_id: Option<&'static str>,
+    /// Whether refreshes can report per-minute token throughput, offering the
+    /// Tokens/min menu bar metric (upstream 0.75.0 #4495).
+    pub(crate) reports_tokens_per_minute: bool,
+    /// Soft-removed provider kept resolvable via CLI for legacy configs
+    /// (upstream #2254). Settings UI hides it unless already enabled.
+    pub(crate) deprecated: bool,
     /// The provider has its own native local usage scanner whose history coverage the spend Models view can report as partial.
     pub(crate) has_native_cost_history: bool,
     /// This provider's local history repeats sessions that other providers' native scanners also read, so it stays out of the shared spend overview and, when its row is shown, those scanners skip its sessions.
@@ -188,6 +200,26 @@ impl ProviderSpec {
         self.cookie_source_help = help;
         self
     }
+
+    const fn app_cookie_store(mut self, store: crate::browser::detection::BrowserType) -> Self {
+        self.app_cookie_store = Some(store);
+        self
+    }
+
+    const fn blocking_quota_window(mut self, id: &'static str) -> Self {
+        self.blocking_quota_window_id = Some(id);
+        self
+    }
+
+    const fn reports_tokens_per_minute(mut self) -> Self {
+        self.reports_tokens_per_minute = true;
+        self
+    }
+
+    const fn deprecated(mut self) -> Self {
+        self.deprecated = true;
+        self
+    }
 }
 
 const fn spec(
@@ -223,6 +255,10 @@ const fn spec(
         status_page_polled: false,
         cookie_source_values: &[],
         cookie_source_help: &[],
+        app_cookie_store: None,
+        blocking_quota_window_id: None,
+        reports_tokens_per_minute: false,
+        deprecated: false,
         has_native_cost_history: false,
         replays_other_provider_sessions: false,
         usage_decrease_tolerance_percent: 0.0,
@@ -263,6 +299,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Claude, "claude", "Claude", "#CC7C5E")
         .labels("Session (5h)", "Weekly")
         .cookie("claude.ai")
+        .app_cookie_store(crate::browser::detection::BrowserType::ClaudeDesktop)
         .cookie_source_help(&[
             ("auto", K::ProviderClaudeCookiesHelp),
             ("manual", K::ProviderClaudeCookiesHelp),
@@ -371,6 +408,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Kimi, "kimi", "Kimi", "#FE603C")
         .labels("Weekly", "Rate Limit")
         .cookie("kimi.moonshot.cn")
+        .blocking_quota_window(crate::provider_config::defaults::KIMI_MONTHLY_WINDOW_ID)
         .cookie_sources(&["auto", "manual", "off"])
         .cookie_source_help(&[
             ("auto", K::CookieHelpAutoBrowserCookies),
@@ -391,6 +429,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         ])
         .metadata_name("Moonshot / Kimi Open Platform")
         .credits()
+        .deprecated()
         .dashboard("https://platform.moonshot.ai/console/account")
         .parse_aliases(&["kimi-k2", "kimi k2", "k2", "kimi k2 (removed)"]),
     spec(P::Amp, "amp", "Amp", "#F34E3F")
@@ -582,6 +621,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::OpenAIApi, "openaiapi", "OpenAI API", "#0F826E")
         .labels("Spend", "Requests")
         .metadata_name("OpenAI")
+        .reports_tokens_per_minute()
         .dashboard("https://platform.openai.com/usage")
         .status("https://status.openai.com")
         .aliases(&["openai-api", "openai-balance"])
@@ -692,6 +732,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     .labels("Daily cost", "Weekly cost")
     .metadata_name("CrossModel")
     .credits()
+    .deprecated()
     .dashboard("https://crossmodel.ai")
     .aliases(&["cross-model"])
     .parse_aliases(&["cross model", "crossmodel (removed)"]),
