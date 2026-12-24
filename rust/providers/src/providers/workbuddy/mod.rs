@@ -84,8 +84,8 @@ const FREE_PACKAGE_CODES: [&str; 11] = [
     "TCACA_code_030_BjSt89qTvr",
 ];
 
-const SESSION_EXPIRED: &str =
-    "WorkBuddy session expired. Sign in at www.workbuddy.cn or paste a fresh Cookie header.";
+const SESSION_EXPIRED_MANUAL: &str = "WorkBuddy session expired. Sign in at www.workbuddy.cn, then replace the Cookie header in CodexBar Settings. For a saved session, choose Edit.";
+const SESSION_EXPIRED: &str = "WorkBuddy session expired. Sign in at www.workbuddy.cn.";
 /// Every browser is read, but WorkBuddy binds the session to Chrome's
 /// User-Agent, so only a Chrome sign-in is expected to work.
 const MISSING_SESSION: &str = "No WorkBuddy session cookies found. Sign in at www.workbuddy.cn in Chrome (WorkBuddy binds the session to Chrome's User-Agent) or paste a Cookie header.";
@@ -195,7 +195,14 @@ impl WorkBuddyProvider {
             return Err(sessions
                 .protected
                 .or(sessions.unreadable)
-                .unwrap_or_else(|| ProviderError::Other(SESSION_EXPIRED.into())));
+                .unwrap_or_else(|| {
+                    let message = if manual {
+                        SESSION_EXPIRED_MANUAL
+                    } else {
+                        SESSION_EXPIRED
+                    };
+                    ProviderError::Other(message.into())
+                }));
         }
         Err(missing_session())
     }
@@ -298,7 +305,9 @@ impl Provider for WorkBuddyProvider {
 
     fn error_state_kind(&self, error: &ProviderError) -> ProviderStateKind {
         match error {
-            ProviderError::Other(message) if message == SESSION_EXPIRED => {
+            ProviderError::Other(message)
+                if message == SESSION_EXPIRED || message == SESSION_EXPIRED_MANUAL =>
+            {
                 ProviderStateKind::ExpiredSession
             }
             _ => error.state_kind(),

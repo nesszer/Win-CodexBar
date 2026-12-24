@@ -157,3 +157,59 @@ impl BufRead for CodexZstReader {
         self.reader.consume(amount)
     }
 }
+
+/// Reader over a Codex rollout: the plain `X.jsonl` when present, else its
+/// decompressed `X.jsonl.zst` twin.
+pub(crate) enum CodexRolloutReader {
+    Plain(BufReader<File>),
+    Zst(Box<CodexZstReader>),
+}
+
+impl CodexRolloutReader {
+    /// Whether the decompressed-byte cap cut the stream short of its real end.
+    pub(crate) fn truncated(&self) -> bool {
+        match self {
+            Self::Plain(_) => false,
+            Self::Zst(reader) => reader.truncated(),
+        }
+    }
+}
+
+impl Read for CodexRolloutReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(reader) => reader.read(buf),
+            Self::Zst(reader) => reader.read(buf),
+        }
+    }
+}
+
+impl BufRead for CodexRolloutReader {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        match self {
+            Self::Plain(reader) => reader.fill_buf(),
+            Self::Zst(reader) => reader.fill_buf(),
+        }
+    }
+
+    fn consume(&mut self, amount: usize) {
+        match self {
+            Self::Plain(reader) => reader.consume(amount),
+            Self::Zst(reader) => reader.consume(amount),
+        }
+    }
+}
+
+/// Open a Codex rollout: the plain file when present, else — for a `.jsonl`
+/// path whose plain file is NotFound — its `.jsonl.zst` twin with the default
+/// decompressed-byte cap.
+pub(crate) fn open_codex_rollout(path: &Path) -> io::Result<CodexRolloutReader> {
+    match File::open(path) {
+        Ok(file) => Ok(CodexRolloutReader::Plain(BufReader::new(file))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && is_jsonl_rollout(path) => {
+            let twin = codex_zst_twin_path(path);
+            CodexZstReader::open(&twin).map(|reader| CodexRolloutReader::Zst(Box::new(reader)))
+        }
+        Err(error) => Err(error),
+    }
+}

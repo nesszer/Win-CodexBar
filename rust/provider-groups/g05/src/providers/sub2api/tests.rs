@@ -341,6 +341,71 @@ fn rate_limit_only_key_promotes_5h_and_fills_icon_lanes() {
 }
 
 #[test]
+fn zero_and_negative_rate_limits_are_skipped() {
+    let json = r#"
+        {
+          "isValid": true,
+          "unit": "USD",
+          "rate_limits": [
+            {"window": "5h", "limit": 0, "used": 0, "remaining": 0},
+            {"window": "1d", "limit": -1, "used": 0, "remaining": 0, "reset_at": ""},
+            {"window": "7d", "limit": 10, "used": 2, "remaining": 8, "reset_at": ""}
+          ]
+        }
+        "#;
+
+    let result = snapshot_from_parsed(parse_usage_body(json).unwrap());
+    let usage = &result.usage;
+    assert!((usage.primary.used_percent - 20.0).abs() < f64::EPSILON);
+    assert!(usage.primary.resets_at.is_none());
+    for id in ["5h", "1d", "7d"] {
+        assert!(
+            usage.extra_rate_windows.iter().all(|w| w.id != id),
+            "unexpected extra window {id}"
+        );
+    }
+}
+
+#[test]
+fn zero_and_negative_rate_limits_are_skipped_with_quota() {
+    let json = r#"
+        {
+          "isValid": true,
+          "unit": "USD",
+          "quota": {"limit": 100, "used": 25, "remaining": 75},
+          "rate_limits": [
+            {"window": "5h", "limit": 0, "used": 0, "remaining": 0},
+            {"window": "1d", "limit": -1, "used": 0, "remaining": 0, "reset_at": ""},
+            {"window": "7d", "limit": 10, "used": 2, "remaining": 8, "reset_at": ""}
+          ]
+        }
+        "#;
+
+    let result = snapshot_from_parsed(parse_usage_body(json).unwrap());
+    let ids: Vec<&str> = result
+        .usage
+        .extra_rate_windows
+        .iter()
+        .map(|w| w.id.as_str())
+        .collect();
+    assert_eq!(ids, ["7d"]);
+}
+
+#[test]
+fn zero_quota_limit_falls_back_to_informational() {
+    let json = r#"
+        {
+          "isValid": true,
+          "unit": "USD",
+          "quota": {"limit": 0, "used": 0, "remaining": 0}
+        }
+        "#;
+
+    let result = snapshot_from_parsed(parse_usage_body(json).unwrap());
+    assert!(result.usage.primary.is_informational);
+}
+
+#[test]
 fn quota_limited_key_keeps_quota_on_top_and_7d_on_bottom() {
     let json = r#"
         {
@@ -371,4 +436,49 @@ fn quota_limited_key_keeps_quota_on_top_and_7d_on_bottom() {
 
     assert_eq!(icon_lane_percent(usage, IconLane::Primary), Some(25.0));
     assert_eq!(icon_lane_percent(usage, IconLane::Secondary), Some(20.0));
+}
+
+#[test]
+fn negative_balance_formats_with_leading_minus_and_has_no_cost() {
+    let json = r#"
+        {
+          "mode": "unrestricted",
+          "isValid": true,
+          "balance": -5.5,
+          "unit": "USD",
+          "usage": {
+            "today": {
+              "requests": 1,
+              "total_tokens": 10,
+              "actual_cost": -1234.5
+            }
+          }
+        }
+        "#;
+
+    let result = snapshot_from_parsed(parse_usage_body(json).unwrap());
+    assert_eq!(
+        result.usage.primary.reset_description.as_deref(),
+        Some("-$5.50 balance")
+    );
+    assert!(result.cost.is_none());
+    assert!(
+        result
+            .display_details()
+            .iter()
+            .any(|row| row.title() == "Balance" && row.value() == "-$5.50")
+    );
+    let today = result
+        .usage
+        .extra_rate_windows
+        .iter()
+        .find(|w| w.id == "today")
+        .unwrap();
+    assert!(
+        today
+            .window
+            .reset_description
+            .as_deref()
+            .is_some_and(|d| d.ends_with("-$1,234.50"))
+    );
 }

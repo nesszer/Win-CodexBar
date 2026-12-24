@@ -572,6 +572,45 @@ describe("TrayPanel provider grid", () => {
     )).toBeInTheDocument();
   });
 
+  it("adds a partly priced row's known subtotal to the Overview spend total as a lower bound", async () => {
+    const row = {
+      sevenDay: null,
+      thirtyDay: null,
+      periodTokens: 900,
+      currency: "USD",
+      source: "local",
+      includedInOverview: true,
+    };
+    tauriMocks.getUsageSpendSummary.mockResolvedValue({
+      contract: {},
+      reportingPeriod: "rolling:30",
+      reportingDay: "2026-09-19",
+      dashboardTimezone: "UTC",
+      rows: [
+        { ...row, providerId: "codex", displayName: "Codex", periodCost: 2 },
+        {
+          ...row,
+          providerId: "grok",
+          displayName: "Grok",
+          periodCost: null,
+          periodCostIsPartial: true,
+          periodEstimate: { knownSubtotalUsd: 0.5, coverage: {} },
+        },
+      ],
+    });
+
+    renderTrayPanel([provider("codex", "Codex", 35)]);
+
+    const expectedTotal = `≥${new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 2,
+    }).format(2.5)}`;
+    expect(await screen.findByText((_, element) =>
+      element?.tagName === "STRONG" && element.textContent === expectedTotal,
+    )).toBeInTheDocument();
+  });
+
   it("hides overview spend when Track costs is off", async () => {
     tauriMocks.getUsageSpendSummary.mockResolvedValue({
       contract: {},

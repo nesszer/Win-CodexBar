@@ -14,6 +14,7 @@ mod pending_range;
 mod priority_trace;
 mod reconciliation;
 mod scan;
+pub(crate) use cache_days::archived_only_cache;
 use cache_days::rebuild_cache_days;
 use flat_sources::{
     CodexFlatListing, CodexPhysicalKeys, codex_dated_roots, drop_codex_cache_path,
@@ -658,45 +659,48 @@ impl CostScanner {
                         state.history_base_thread_id != session_metadata.history_base_thread_id
                     }))
         });
-        let mark_unresolved_fork = |cache: &mut CostUsageCache,
-                                    stats: &mut CostScanStats,
-                                    path_key: String,
-                                    bytes_read: i64| {
-            // Priority evidence lives in `codex_fork_rows`; a fork whose parent
-            // baseline is unresolved or ambiguous must not keep stale rows.
-            cache.codex_fork_rows.remove(&path_key);
-            cache.files.insert(
-                path_key,
-                CostUsageFileUsage {
-                    mtime_unix_ms: mtime_ms,
-                    size,
-                    codex_file_identity: file_identity.clone(),
-                    days: HashMap::new(),
-                    parsed_bytes: Some(0),
-                    codex_scan_target_size: None,
-                    last_model: None,
-                    last_totals: None,
-                    codex_token_timestamps_monotonic: None,
-                    codex_last_token_timestamp: None,
-                    codex_session_id: codex_session_id.clone(),
-                    codex_forked_from_id: codex_forked_from_id.clone(),
-                    codex_fork_accounting_state: None,
-                    codex_lineage,
-                    codex_fork_timestamp: codex_fork_timestamp.clone(),
-                    codex_unresolved_fork_parent: true,
-                    codex_request_ledger: None,
-                    codex_archived,
-                    codex_request_split: Default::default(),
-                },
-            );
-            stats.files_parsed = stats.files_parsed.saturating_add(1);
-            CodexFileScanOutcome {
-                bytes_read,
-                is_complete: false,
-                replay_bytes: 0,
-                baseline_established: false,
-            }
-        };
+        let mark_unresolved_fork =
+            |cache: &mut CostUsageCache,
+             stats: &mut CostScanStats,
+             path_key: String,
+             bytes_read: i64,
+             rejected_baseline: Option<crate::core::CodexTotals>| {
+                // Priority evidence lives in `codex_fork_rows`; a fork whose parent
+                // baseline is unresolved or ambiguous must not keep stale rows.
+                cache.codex_fork_rows.remove(&path_key);
+                cache.files.insert(
+                    path_key,
+                    CostUsageFileUsage {
+                        mtime_unix_ms: mtime_ms,
+                        size,
+                        codex_file_identity: file_identity.clone(),
+                        days: HashMap::new(),
+                        parsed_bytes: Some(0),
+                        codex_scan_target_size: None,
+                        last_model: None,
+                        last_totals: None,
+                        codex_token_timestamps_monotonic: None,
+                        codex_last_token_timestamp: None,
+                        codex_session_id: codex_session_id.clone(),
+                        codex_forked_from_id: codex_forked_from_id.clone(),
+                        codex_fork_accounting_state: None,
+                        codex_lineage,
+                        codex_fork_timestamp: codex_fork_timestamp.clone(),
+                        codex_unresolved_fork_parent: true,
+                        codex_fork_rejected_baseline: rejected_baseline,
+                        codex_request_ledger: None,
+                        codex_archived,
+                        codex_request_split: Default::default(),
+                    },
+                );
+                stats.files_parsed = stats.files_parsed.saturating_add(1);
+                CodexFileScanOutcome {
+                    bytes_read,
+                    is_complete: false,
+                    replay_bytes: 0,
+                    baseline_established: false,
+                }
+            };
         let is_fork = codex_lineage.uses_parent_baseline();
         let cached_fork_state_matches =
             cached_fork_accounting_state.as_ref().is_some_and(|state| {
@@ -770,7 +774,7 @@ impl CostScanner {
             }
             if paginated_continuation {
                 let (implied, bytes) =
-                    crate::core::codex_paginated_implied_baseline(path, max_bytes_to_read);
+                    crate::core::codex_paginated_implied_baseline(path, max_bytes_to_read, cancel);
                 if implied.is_none() && max_bytes_to_read.is_some_and(|limit| bytes >= limit) {
                     return deferred(bytes);
                 }
@@ -787,7 +791,7 @@ impl CostScanner {
                     });
             } else {
                 let (replayed, bytes) = codex_fork_timestamp.as_deref().map_or((None, 0), |fork| {
-                    crate::core::codex_fork_inherited_totals(path, fork, max_bytes_to_read)
+                    crate::core::codex_fork_inherited_totals(path, fork, max_bytes_to_read, cancel)
                 });
                 if replayed.is_none() && max_bytes_to_read.is_some_and(|limit| bytes >= limit) {
                     return deferred(bytes);
@@ -802,6 +806,9 @@ impl CostScanner {
                 }
                 fork_replay = Some(replayed);
             }
+        }
+        if is_cancelled(cancel) {
+            return deferred(replay_bytes);
         }
         // A cached baseline kept only through the current file's own evidence.
         let kept_by_current_file = identity_check_needed && reusable_cached_fork_state.is_some();
@@ -838,6 +845,7 @@ impl CostScanner {
                     path,
                     fork_timestamp,
                     max_bytes_to_read,
+                    cancel,
                 );
                 replay_bytes = bytes;
                 replayed
@@ -852,6 +860,9 @@ impl CostScanner {
                     },
                 };
             }
+        }
+        if is_cancelled(cancel) {
+            return deferred(replay_bytes);
         }
         // A baseline accepted from an archived replay, or kept through this file's
         // own evidence, now or on an earlier pass, holds only while the fork's
@@ -874,7 +885,7 @@ impl CostScanner {
         };
 
         if accounting_mode.is_unresolved() {
-            return charge_replay(mark_unresolved_fork(cache, stats, path_key, 0));
+            return charge_replay(mark_unresolved_fork(cache, stats, path_key, 0, None));
         }
 
         if let Some(entry) = &cached
@@ -1006,6 +1017,7 @@ impl CostScanner {
                         codex_lineage,
                         codex_fork_timestamp: codex_fork_timestamp.clone(),
                         codex_unresolved_fork_parent: false,
+                        codex_fork_rejected_baseline: None,
                         codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                         codex_archived: None,
                         codex_request_split,
@@ -1066,6 +1078,7 @@ impl CostScanner {
                         // itself. Only a resumed parse carries their used-up
                         // remainder, as upstream restores fork state only then.
                         remaining_inherited_totals: None,
+                        fork_timestamp: codex_fork_timestamp.clone(),
                     },
                     parse_target_size,
                 ),
@@ -1136,11 +1149,16 @@ impl CostScanner {
                 && !parse_result.fork_baseline_locally_resolved)
             || (archived_replay_baseline && parse_result.token_timestamps_monotonic == Some(false))
         {
+            let rejected_baseline = match lineage_decision {
+                CodexLineageDecision::ParentReady(baseline) => Some(baseline),
+                _ => None,
+            };
             return charge_replay(mark_unresolved_fork(
                 cache,
                 stats,
                 path_key,
                 parse_result.bytes_read,
+                rejected_baseline,
             ));
         }
         // A resumed parse returns only the suffix; its prefix is the cached day
@@ -1159,6 +1177,15 @@ impl CostScanner {
                 &mut codex_request_split,
                 &parse_result.records,
                 false,
+            );
+        } else if parse_result.retracted_records.is_empty() {
+            if let (true, Some(entry)) = (resumed, cached.as_ref()) {
+                codex_request_split = entry.codex_request_split.clone();
+            }
+            crate::codex_costs::merge_codex_fork_records_into_request_split(
+                &mut codex_request_split,
+                &parse_result.records,
+                &parse_result.full_request_inputs,
             );
         }
         if is_fork || codex_forked_from_id.is_some() {
@@ -1245,6 +1272,7 @@ impl CostScanner {
                 codex_lineage,
                 codex_fork_timestamp,
                 codex_unresolved_fork_parent: false,
+                codex_fork_rejected_baseline: None,
                 codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                 codex_archived,
                 codex_request_split,

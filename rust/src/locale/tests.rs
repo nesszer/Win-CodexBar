@@ -120,6 +120,7 @@ fn test_english_is_complete_and_other_languages_can_fallback() {
         ("ru-RU", include_str!("ru-RU.ftl")),
         ("tr-TR", include_str!("tr-TR.ftl")),
         ("uk-UA", include_str!("uk-UA.ftl")),
+        ("cs-CZ", include_str!("cs-CZ.ftl")),
     ];
 
     let resource_keys: Vec<(&str, HashSet<&str>)> = resources
@@ -269,6 +270,7 @@ fn test_every_language_translates_every_key_with_the_same_format_placeholders() 
         ("ru-RU", include_str!("ru-RU.ftl")),
         ("tr-TR", include_str!("tr-TR.ftl")),
         ("uk-UA", include_str!("uk-UA.ftl")),
+        ("cs-CZ", include_str!("cs-CZ.ftl")),
     ];
 
     for (locale, resource) in resources {
@@ -333,6 +335,17 @@ fn slavic_relative_times_carry_one_few_and_many_forms() {
     assert_eq!(get_text(uk, LocaleKey::UpdatedDaysAgoOne), "{} день тому");
     assert_eq!(get_text(uk, LocaleKey::UpdatedDaysAgoFew), "{} дні тому");
     assert_eq!(get_text(uk, LocaleKey::UpdatedDaysAgoMany), "{} днів тому");
+
+    let cs = Language::Czech;
+    assert_eq!(
+        get_text(cs, LocaleKey::UpdatedMinutesAgoOne),
+        "před {} minutou"
+    );
+    assert_eq!(
+        get_text(cs, LocaleKey::UpdatedMinutesAgoFew),
+        "před {} minutami"
+    );
+    assert_eq!(get_text(cs, LocaleKey::UpdatedDaysAgoMany), "před {} dne");
 
     assert_eq!(
         get_text(Language::English, LocaleKey::UpdatedDaysAgoOne),

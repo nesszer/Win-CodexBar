@@ -97,6 +97,40 @@ async fn token_plan_statuses_map_to_upstream_errors_and_states() {
 }
 
 #[tokio::test]
+async fn old_console_cookie_asks_for_a_replacement() {
+    let provider = MiMoProvider::with_origin("http://127.0.0.1:9");
+    let fetch = |header: &str| {
+        let ctx = FetchContext {
+            manual_cookie_header: Some(header.into()),
+            ..context(SourceMode::Web, None)
+        };
+        let provider = &provider;
+        async move { provider.fetch_usage(&ctx).await.expect_err("no session") }
+    };
+
+    for header in [
+        "api-platform_serviceToken=old; userId=1",
+        "Cookie: api-platform_serviceToken=old; userId=1",
+    ] {
+        let old = fetch(header).await;
+        assert_eq!(old.to_string(), OLD_CONSOLE_COOKIE);
+        // This variant is what hooks and `diagnose` report as an auth failure.
+        assert!(matches!(old, ProviderError::BrowserSignInRequired { .. }));
+        assert_eq!(
+            provider.error_state_kind(&old),
+            ProviderStateKind::ExpiredSession
+        );
+    }
+    assert_eq!(
+        normalize_cookie_header("Cookie: mimo-mi-st_serviceToken=t; userId=1").as_deref(),
+        Some("mimo-mi-st_serviceToken=t; userId=1")
+    );
+
+    let unrelated = fetch("userId=1").await;
+    assert!(matches!(unrelated, ProviderError::NoCookies));
+}
+
+#[tokio::test]
 async fn auto_with_a_key_never_falls_back_to_cookies() {
     let mut server = mockito::Server::new_async().await;
     let token_plan = server
@@ -252,6 +286,71 @@ async fn cookie_lane_skips_a_rejected_profile_and_uses_the_next_one() {
     rejected.assert_async().await;
     accepted.assert_async().await;
     assert_eq!(result.source_label, "web");
+}
+
+#[tokio::test]
+async fn cookie_lane_treats_a_login_page_as_signed_out_and_uses_the_next_profile() {
+    let profile_a_cookie = "mimo-mi-st_serviceToken=token-a; userId=user-a";
+    let profile_b_cookie = "mimo-mi-st_serviceToken=token-b; userId=user-b";
+    for (status, content_type, body) in [
+        (302, "application/json", ""),
+        (200, "text/html; charset=utf-8", "Sign in"),
+        (200, "application/json", "\u{FEFF}  <form>Login</form>"),
+    ] {
+        let mut server = mockito::Server::new_async().await;
+        let rejected = server
+            .mock("GET", "/api/v1/balance")
+            .match_header("cookie", profile_a_cookie)
+            .with_status(status)
+            .with_header("content-type", content_type)
+            .with_body(body)
+            .expect(1)
+            .create_async()
+            .await;
+        let accepted = server
+            .mock("GET", "/api/v1/balance")
+            .match_header("cookie", profile_b_cookie)
+            .with_status(200)
+            .with_body(BALANCE_BODY)
+            .expect(1)
+            .create_async()
+            .await;
+
+        let result = MiMoProvider::with_origin(&server.url())
+            .fetch_cookie_lane(&FetchContext::default(), TwoProfileSessions)
+            .await
+            .unwrap();
+
+        rejected.assert_async().await;
+        accepted.assert_async().await;
+        assert_eq!(result.source_label, "web", "{status} {content_type}");
+    }
+}
+
+#[tokio::test]
+async fn invalid_json_balance_body_is_a_parse_error() {
+    let mut server = mockito::Server::new_async().await;
+    let balance = server
+        .mock("GET", "/api/v1/balance")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body("{bad-json")
+        .expect(1)
+        .create_async()
+        .await;
+
+    let err = MiMoProvider::with_origin(&server.url())
+        .fetch_usage(&context(SourceMode::Web, None))
+        .await
+        .expect_err("bad json must fail");
+
+    balance.assert_async().await;
+    match &err {
+        ProviderError::Parse(message) => {
+            assert_eq!(message, "Failed to parse MiMo response");
+        }
+        other => panic!("expected a parse error, got {other:?}"),
+    }
 }
 
 #[test]

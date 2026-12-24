@@ -3,6 +3,38 @@
 use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde_json::Value;
 
+use crate::providers::is_signed_out_message;
+
+const LOGIN_KEYS: &[&str] = &[
+    "errorCode",
+    "Code",
+    "code",
+    "status",
+    "statusCode",
+    "errorMsg",
+    "errorMessage",
+    "Message",
+    "message",
+    "msg",
+    "statusMessage",
+    "status_msg",
+];
+
+pub(crate) fn requires_login(value: &Value) -> bool {
+    deep_find(value, &|node| {
+        let map = node.as_object()?;
+        LOGIN_KEYS
+            .iter()
+            .any(|key| {
+                map.get(*key)
+                    .and_then(Value::as_str)
+                    .is_some_and(is_signed_out_message)
+            })
+            .then_some(())
+    })
+    .is_some()
+}
+
 pub(super) fn expand_json_strings(value: Value) -> Value {
     match value {
         Value::Array(values) => Value::Array(values.into_iter().map(expand_json_strings).collect()),

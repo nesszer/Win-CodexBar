@@ -7,9 +7,9 @@
 //! deliberately unavailable (`costUSD: null`).
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs;
 use std::future::Future;
-use std::io::{BufRead, BufReader};
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -18,7 +18,10 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::agent_sessions::RemoteSessionFetcher;
-use crate::core::{CostUsagePricing, JsonlScanner};
+use crate::core::{
+    CostUsagePricing, JsonlScanner, codex_listing_rollout_path, codex_rollout_source,
+    open_codex_rollout,
+};
 
 pub(crate) const MAX_IDENTIFIED_RECORDS: usize = 50_000;
 pub(crate) const MAX_IDENTIFIED_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
@@ -440,9 +443,8 @@ const MTIME_SKEW_MARGIN_MS: i64 = 24 * 60 * 60 * 1000;
 /// so the scan (and the remote SSH budget) can skip it. Unreadable metadata
 /// keeps the file so the scan still decides.
 fn last_written_before(file: &Path, start_unix_ms: i64) -> bool {
-    let Some(modified_ms) = fs::metadata(file)
-        .and_then(|metadata| metadata.modified())
-        .ok()
+    let Some(modified_ms) = codex_rollout_source(file)
+        .and_then(|(_, metadata)| metadata.modified().ok())
         .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
     else {
@@ -476,11 +478,8 @@ fn collect_jsonl_files(root: &Path, files: &mut Vec<PathBuf>) -> std::io::Result
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => pending.push(path),
                 Ok(_) => {
-                    if path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
-                    {
-                        files.push(path);
+                    if let Some(rollout) = codex_listing_rollout_path(&path) {
+                        files.push(rollout);
                     }
                 }
                 Err(_) => complete = false,
@@ -598,9 +597,7 @@ pub(crate) fn timestamp_unix_ms(timestamp: &str) -> Option<i64> {
 }
 
 fn file_fingerprint(path: &Path) -> Option<(u64, Option<SystemTime>)> {
-    fs::metadata(path)
-        .ok()
-        .map(|metadata| (metadata.len(), metadata.modified().ok()))
+    codex_rollout_source(path).map(|(_, metadata)| (metadata.len(), metadata.modified().ok()))
 }
 
 pub(crate) enum JsonlLine {
@@ -662,14 +659,15 @@ struct LegacyCandidate {
 
 fn scan_file(path: &Path, start_unix_ms: i64, end_unix_ms: i64, builder: &mut LedgerBuilder) {
     let before = file_fingerprint(path);
+    let source_is_archived =
+        codex_rollout_source(path).is_some_and(|(source, _)| source.as_path() != path);
     let session_id = JsonlScanner::read_codex_request_thread_id(path)
         .ok()
         .flatten();
-    let Ok(file) = File::open(path) else {
+    let Ok(mut reader) = open_codex_rollout(path) else {
         builder.partial = true;
         return;
     };
-    let mut reader = BufReader::new(file);
     let mut parsed_bytes = 0_u64;
     let mut current_model: Option<String> = None;
     let mut current_turn: Option<String> = None;
@@ -860,7 +858,11 @@ fn scan_file(path: &Path, start_unix_ms: i64, end_unix_ms: i64, builder: &mut Le
         .saturating_add(i64::try_from(unmatched).unwrap_or(i64::MAX));
 
     let after = file_fingerprint(path);
-    if before.is_none() || before.map(|(size, _)| size) != Some(parsed_bytes) || before != after {
+    if before.is_none()
+        || (!source_is_archived && before.map(|(size, _)| size) != Some(parsed_bytes))
+        || before != after
+        || reader.truncated()
+    {
         builder.partial = true;
     }
 }

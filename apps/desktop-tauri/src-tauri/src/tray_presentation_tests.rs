@@ -1832,6 +1832,24 @@ fn lithosai_status_row_reads_its_prepaid_balance() {
 }
 
 #[test]
+fn lumo_status_row_reads_its_credit_balance() {
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::PerProvider,
+        ..Settings::default()
+    };
+    let mut lumo = fake_snapshot("lumo", "Proton Lumo", 0.0);
+    lumo.primary.is_informational = true;
+    lumo.primary.reset_description = Some("12 credits".to_string());
+    lumo.display_details = vec![balance_detail("balance", "12 credits")];
+    let snapshots = vec![lumo];
+    let plan = TrayPresentationPlan::resolve(&settings, &snapshots, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![("lumo".to_string(), "Proton Lumo 12 credits".to_string())]
+    );
+}
+
+#[test]
 fn trustedrouter_status_row_reads_remaining_for_zero_limit_keys() {
     // A zero-limit key has an informational headline, so the tray shows its
     // Remaining balance. A key with a real limit keeps its meter percentage.

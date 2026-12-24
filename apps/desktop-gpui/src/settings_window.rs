@@ -8,9 +8,10 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use codexbar::core::ProviderId;
+use codexbar::core::{ProviderId, RefreshInteraction};
 use codexbar::currency::CURRENCIES;
 use codexbar::locale::{LocaleKey as K, format_locale, get_text};
+use codexbar::providers::providers_with_changed_inputs;
 use codexbar::settings::{
     Language, LowPowerModePreference, PreferencesDocument, Settings, ThemePreference,
     normalize_provider_order,
@@ -672,7 +673,7 @@ impl SettingsView {
         });
     }
 
-    fn update_with(
+    pub(crate) fn update_with(
         &mut self,
         cx: &mut Context<Self>,
         save: fn(&Settings) -> gpui::Result<()>,
@@ -684,6 +685,7 @@ impl SettingsView {
         change(&mut s);
         let saved = save(&s);
         drop(write_guard);
+        let saved_ok = saved.is_ok();
         match saved {
             Ok(()) => self.save_error = None,
             Err(e) => {
@@ -693,6 +695,18 @@ impl SettingsView {
             }
         }
         let follow_ups = save_follow_ups(&before, &s);
+        if saved_ok {
+            let changed = providers_with_changed_inputs(&before, &s);
+            if !changed.is_empty() {
+                // Turning a provider on or off in the same save makes it a user action.
+                let interaction = if follow_ups.refresh_providers {
+                    RefreshInteraction::UserInitiated
+                } else {
+                    RefreshInteraction::Background
+                };
+                crate::credentials_changed_many(cx, &changed, interaction);
+            }
+        }
         if s.preferred_currency_code != before.preferred_currency_code {
             crate::currency_rates::refresh_if_stale(cx, &s.preferred_currency_code);
         }
@@ -2121,7 +2135,7 @@ impl SettingsView {
             Some(shortcut_footer),
         );
 
-        let version = format!("{} {}", get_text(lang, K::Version), crate::APP_VERSION);
+        let version = format!("{} {}", get_text(lang, K::Version), app_version());
         let footer = div()
             .mt(px(20.0))
             .flex()

@@ -41,6 +41,7 @@ import { CostSection } from "./sections/CostSection";
 import { QuickActionsSection } from "./sections/QuickActionsSection";
 import { ChartsSection } from "./sections/charts/ChartsSection";
 import { CookieSourceSection } from "./sections/CookieSourceSection";
+import { BrowserChoiceSection } from "./sections/BrowserChoiceSection";
 import { UsageSourceSection } from "./sections/UsageSourceSection";
 import { shouldShowCookieSource } from "./sections/usageSourcePolicy";
 import { RegionSection } from "./sections/RegionSection";
@@ -479,7 +480,7 @@ export function ProviderDetailPane({
           onBuyCredits={handleBuyCredits}
           loginProgress={loginProgress}
           onCodeCopied={markLoginCodeCopied}
-          showAgyLogin={detail.id === "antigravity" && detail.usageSource === "auto"}
+          showAgyLogin={detail.opensCliLogin === true}
           t={t}
         />
       </SettingsGroup>
@@ -515,14 +516,25 @@ export function ProviderDetailPane({
           onChanged={reload}
         />
         {shouldShowCookieSource(detail.id, detail.usageSource) && (
-          <CookieSourceSection
-            providerId={detail.id}
-            currentValue={detail.cookieSource}
-            options={cookieOptions}
-            manualCookieMissing={detail.manualCookieMissing}
-            t={t}
-            onChanged={reload}
-          />
+          <>
+            <CookieSourceSection
+              providerId={detail.id}
+              currentValue={detail.cookieSource}
+              options={cookieOptions}
+              manualCookieMissing={detail.manualCookieMissing}
+              t={t}
+              onChanged={reload}
+            />
+            <BrowserChoiceSection
+              key={detail.id}
+              providerId={detail.id}
+              cookieSource={detail.cookieSource}
+              usageSource={detail.usageSource}
+              revision={detail}
+              t={t}
+              onChanged={reload}
+            />
+          </>
         )}
         {detail.id === "muse" && (
           <MuseBrowserTeamSection
@@ -535,6 +547,7 @@ export function ProviderDetailPane({
         )}
         <RegionSection
           providerId={detail.id}
+          headingKey={detail.regionHeadingKey}
           currentValue={detail.region}
           options={regionOptions}
           t={t}
@@ -570,6 +583,8 @@ export function ProviderDetailPane({
             key={`token-${credKey}`}
             providerId={detail.id}
             compact
+            cookieSource={detail.cookieSource}
+            onChanged={reload}
           />
         )}
       </SettingsGroup>

@@ -8,12 +8,14 @@
 //! JSON output is unchanged: Claude keeps no `projects` array.
 
 use chrono::Local;
+use std::sync::atomic::AtomicBool;
 
 use crate::codex_workspaces::short_session_id;
 use crate::core::{CostCliExtension, CostGroupedReportContext, CostGrouping, format_count};
 use crate::cost_scanner::{
-    ClaudeProjectBreakdown, ClaudeSessionBreakdown, ClaudeUsageTotals, CostSummary,
+    ClaudeProjectBreakdown, ClaudeSessionBreakdown, ClaudeUsageTotals, CostScanner, CostSummary,
 };
+use crate::locale::LocaleKey;
 
 /// The Claude cost extension that `dispatch` hands to `codexbar cost`.
 pub static CLAUDE_COST_CLI: ClaudeCostCli = ClaudeCostCli;
@@ -39,6 +41,22 @@ impl CostCliExtension for ClaudeCostCli {
             CostGrouping::Project => render_project_lines(context),
             CostGrouping::Session => render_session_lines(context),
         })
+    }
+
+    fn local_cost_scan(
+        &self,
+        scanner: CostScanner,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<CostSummary> {
+        Some(scanner.scan_claude_with_cancel(cancel))
+    }
+
+    fn local_estimate_note_key(&self) -> LocaleKey {
+        LocaleKey::PanelEstimatedFromLocalLogsClaude
+    }
+
+    fn unknown_model_pricing_provider(&self) -> Option<&'static str> {
+        Some("anthropic")
     }
 }
 

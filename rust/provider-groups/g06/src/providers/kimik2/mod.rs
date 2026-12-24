@@ -201,7 +201,7 @@ impl KimiK2Provider {
 
     /// Fetch usage via Moonshot API
     async fn fetch_via_api(&self, ctx: &FetchContext) -> Result<UsageSnapshot, ProviderError> {
-        let env: HashMap<String, String> = std::env::vars().collect();
+        let env: HashMap<String, String> = crate::process_environment::unicode_vars().collect();
         let region_signal = ctx
             .api_region
             .as_deref()

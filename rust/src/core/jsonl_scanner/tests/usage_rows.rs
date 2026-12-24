@@ -57,6 +57,20 @@ fn codex_model_less_token_event_uses_unpriced_sentinel() {
 }
 
 #[test]
+fn codex_null_input_count_keeps_the_root_level_model() {
+    let day = NaiveDate::from_ymd_opt(2026, 5, 31).unwrap();
+    let range = CostUsageDayRange::new(day, day);
+    let mut parser = CodexParserState::new(None, None);
+    parser.process_line(
+        r#"{"timestamp":"2026-05-31T10:00:01Z","type":"event_msg","model":"gpt-5.5","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":null,"cached_input_tokens":0,"output_tokens":2}}}}"#,
+        &range,
+    );
+
+    assert_eq!(parser.records.len(), 1);
+    assert_eq!(parser.records[0].0.model, "gpt-5.5");
+}
+
+#[test]
 fn cached_tokens_use_larger_cached_or_cache_read_field() {
     let value = serde_json::json!({
         "input_tokens": 100,

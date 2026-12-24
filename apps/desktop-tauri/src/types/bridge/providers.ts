@@ -24,6 +24,7 @@ export type { KiroStatus } from "../generated/KiroStatus";
 export type { LocaleStrings } from "../generated/LocaleStrings";
 export type { NamedExtraMetricOption } from "../generated/NamedExtraMetricOption";
 export type { ProviderAccountUsageBridge } from "../generated/ProviderAccountUsageBridge";
+export type { ProviderBrowserChoice } from "../generated/ProviderBrowserChoice";
 export type { ProviderChartData } from "../generated/ProviderChartData";
 export type { ProviderDetail } from "../generated/ProviderDetail";
 export type { PaceBudgetSnapshot } from "../generated/PaceBudgetSnapshot";

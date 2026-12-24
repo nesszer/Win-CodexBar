@@ -395,9 +395,8 @@ fn spawn_provider_refreshes(
         // Resolved here rather than inside the fetch: forecast history is keyed by
         // account, and the managed-account id is the only discriminator Codex exposes.
         let active_account = inputs
-            .token_accounts
-            .get(&id)
-            .and_then(ProviderAccountData::active_account);
+            .settings
+            .selected_token_account(id, inputs.token_accounts.get(&id));
         let token_account_id = active_account.map(|account| account.id);
         let token_account_label = active_account.and_then(|account| header_label(&account.label));
         let hooks_enabled = inputs.settings.hooks_enabled;
@@ -833,10 +832,12 @@ async fn fetch_provider_snapshot(
     let metadata = provider.metadata().clone();
     let started = std::time::Instant::now();
 
-    let outcome =
-        tokio::time::timeout(provider_fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
-            .await
-            .unwrap_or_else(|_| Err(codexbar::core::ProviderError::Timeout));
+    let outcome = tokio::time::timeout(
+        provider_fetch_timeout(id, &ctx),
+        codexbar::browser::choice::scoped_for(id, provider.fetch_usage(&ctx)),
+    )
+    .await
+    .unwrap_or_else(|_| Err(codexbar::core::ProviderError::Timeout));
     let (mut snapshot, account_identity, retention, fresh_usage, reset_credits, upcoming_reset) =
         match outcome {
             Ok(result) => {

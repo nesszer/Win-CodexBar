@@ -541,6 +541,15 @@ impl Provider for OpenRouterProvider {
         ProviderId::OpenRouter
     }
 
+    fn extra_fetch_inputs(&self, settings: &crate::settings::Settings) -> Vec<String> {
+        vec![
+            settings
+                .management_api_token(ProviderId::OpenRouter)
+                .unwrap_or_default()
+                .to_string(),
+        ]
+    }
+
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         tracing::debug!("Fetching OpenRouter usage");
 

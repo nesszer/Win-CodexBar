@@ -233,6 +233,17 @@
       ]
     },
     {
+      "name": "tray-overview-minimal-both",
+      "query": "window=main&fixture=overview-minimal-both&theme=light",
+      "size": [310, 1032],
+      "steps": [
+        { "expectOrder": { "selector": ".minimal-overview__name", "texts": ["Claude", "Gemini", "Codex", "Cursor"] } },
+        { "expectText": ["14h (", "1d 12h (", "5d 2h ("] },
+        { "expectNoOverflow": ".minimal-overview__name" },
+        { "screenshot": "tray-overview-minimal-both", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-claude-reset-credits-hidden",
       "query": "window=main&fixture=claude-reset-credits-hidden",
       "size": [310, 1032],

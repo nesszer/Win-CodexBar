@@ -569,7 +569,7 @@ impl CostUsagePricing {
 /// Manual revision of the Codex pricing rules (the logic around the tables,
 /// not the rates). Bump it when that logic changes so cached dollar reports
 /// priced under the old logic are dropped.
-pub(crate) const CODEX_PRICING_RULES_REVISION: u32 = 2;
+pub(crate) const CODEX_PRICING_RULES_REVISION: u32 = 3;
 
 /// FNV-1a 64. Unlike `DefaultHasher`, its output is stable across Rust releases.
 fn fnv1a_64(bytes: &[u8]) -> u64 {

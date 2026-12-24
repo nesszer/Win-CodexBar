@@ -13,25 +13,29 @@ use gpui::{Entity, Focusable};
 use std::cell::RefCell;
 
 use codexbar::core::{
-    ProviderAccountData, TokenAccount, TokenAccountEditError, TokenAccountStore,
-    TokenAccountSupport,
+    AccountList, ProviderAccountData, TokenAccount, TokenAccountEditError, TokenAccountId,
+    TokenAccountStore, TokenAccountSupport,
 };
+use codexbar::providers::account_lists_for;
 use codexbar::providers::claude::cost_account::is_config_directory_available;
 use codexbar::providers::copilot::CopilotApi;
 use codexbar::providers::copilot::device_flow::CopilotDeviceFlow;
 use codexbar::providers::copilot::login::{finish_device_login, start_device_login};
 
+/// Row actions name the account by id: the CLI or another window can reorder or
+/// remove accounts while the list is on screen.
 #[derive(Clone, Copy)]
 enum Act {
-    Edit(usize),
+    Edit(TokenAccountId),
     CancelEdit,
     SaveEdit,
     Add,
-    SetActive(usize),
-    Move(usize, usize),
-    Remove(usize),
-    ClearDir(usize),
-    ChooseDir(usize),
+    SetActive(TokenAccountId),
+    /// The account and its new place in the list.
+    Move(TokenAccountId, usize),
+    Remove(TokenAccountId),
+    ClearDir(TokenAccountId),
+    ChooseDir(TokenAccountId),
     GithubLogin,
 }
 
@@ -68,6 +72,12 @@ fn tok_load(id: ProviderId) -> Result<ProviderAccountData, String> {
         .map_err(|e| e.to_string())
 }
 
+/// The active account's `(id, token)`: the credential the next fetch sends.
+fn active_credentials(data: &ProviderAccountData) -> Option<(String, String)> {
+    data.active_account()
+        .map(|account| (account.id.to_string(), account.token.clone()))
+}
+
 /// Loads, applies one change, saves. A failed load never saves, so unreadable
 /// data is not overwritten. Returns true on success.
 fn tok_persist(
@@ -78,31 +88,50 @@ fn tok_persist(
     let store = TokenAccountStore::new();
     let mut mapping_before = None;
     let mut mapping_after = None;
+    let mut credentials_changed = false;
     let result = store
         .load_provider(id)
         .map_err(|e| e.to_string())
         .and_then(|mut data| {
+            let active_before = active_credentials(&data);
             mapping_before =
                 codexbar::providers::claude::cost_account::mapped_config_directory(&data);
             change(&mut data)?;
             mapping_after =
                 codexbar::providers::claude::cost_account::mapped_config_directory(&data);
+            credentials_changed = active_before != active_credentials(&data);
             store.save_provider(id, &data).map_err(|e| e.to_string())
         });
     let ok = result.is_ok();
     let error = result.err();
     DRAFTS.with(|d| d.borrow_mut().error = error);
     if ok {
+        let has_overview_rows = account_lists_for(id).contains(&AccountList::ClaudeTokens);
         // Clear after the save, so a failed save keeps the memo for the old mapping.
-        if matches!(id, ProviderId::Claude) && mapping_before != mapping_after {
+        if has_overview_rows && mapping_before != mapping_after {
             crate::usage_spend::clear_claude_trend_memo();
         }
         crate::tray::sync(cx);
         crate::settings_changed(cx);
-        crate::credentials_changed(cx, id);
+        if credentials_changed {
+            crate::credentials_changed(cx, id);
+        } else if has_overview_rows {
+            crate::token_accounts_edited(cx, id);
+        }
     }
     cx.notify();
     ok
+}
+
+/// The saved account `account_id` names, or why it is gone.
+fn tok_find(
+    data: &mut ProviderAccountData,
+    account_id: TokenAccountId,
+) -> Result<&mut TokenAccount, String> {
+    data.accounts
+        .iter_mut()
+        .find(|account| account.id == account_id)
+        .ok_or_else(|| TokenAccountEditError::NotFound.to_string())
 }
 
 /// Key of one token-account text box: `tok:<provider>:<name>`.
@@ -120,7 +149,7 @@ fn tok_submit(
 
 /// Tauri ClaudeConfigDirField: native folder dialog, then set_token_account_claude_config_dir
 /// (normalize, save). Cancel leaves the mapping alone.
-fn tok_choose_dir(id: ProviderId, i: usize, cx: &mut Context<SettingsView>) {
+fn tok_choose_dir(id: ProviderId, account_id: TokenAccountId, cx: &mut Context<SettingsView>) {
     let rx = cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
@@ -140,13 +169,8 @@ fn tok_choose_dir(id: ProviderId, i: usize, cx: &mut Context<SettingsView>) {
                 let dir = codexbar::providers::claude::cost_account::normalize_config_directory(
                     Some(&picked),
                 )?;
-                match data.accounts.get_mut(i) {
-                    Some(acc) => {
-                        acc.claude_config_directory = dir;
-                        Ok(())
-                    }
-                    None => Err(TokenAccountEditError::OutOfRange.to_string()),
-                }
+                tok_find(data, account_id)?.claude_config_directory = dir;
+                Ok(())
             });
         })
         .ok();
@@ -217,14 +241,15 @@ pub(crate) fn tok_github_login(cx: &mut Context<SettingsView>) {
             .await;
         let ok = result.is_ok();
         gh_finish(result.err());
-        this.update(cx, |_, cx| {
-            if ok {
+        if ok {
+            // On the app, so the sign-in counts when Settings has closed.
+            cx.update(|cx| {
+                crate::account_changed(cx, ProviderId::Copilot);
                 crate::tray::sync(cx);
                 crate::settings_changed(cx);
-            }
-            cx.notify();
-        })
-        .ok();
+            });
+        }
+        this.update(cx, |_, cx| cx.notify()).ok();
     })
     .detach();
 }
@@ -350,6 +375,42 @@ impl SettingsView {
         self.prov_field_clear(&tok_box_key(id, "edit-token"), cx);
     }
 
+    /// Makes the just-selected account the active login. The saved files
+    /// decide: `self.settings` can hold a choice that never reached the file or
+    /// miss one the CLI made, and another account may be selected by now.
+    pub(crate) fn tok_activate(
+        &mut self,
+        id: ProviderId,
+        account_id: TokenAccountId,
+        cx: &mut Context<Self>,
+    ) {
+        let store = TokenAccountStore::new();
+        let saved = Settings::load();
+        let mut activated = saved.clone();
+        let mut error = None;
+        match activated.activate_if_selected(&store, id, account_id) {
+            Ok(true) => self.update(cx, |s| {
+                error = s.activate_if_selected(&store, id, account_id).err();
+            }),
+            // Nothing to save, so only show what the file says.
+            Ok(false) => self.settings = saved,
+            Err(e) => error = Some(e),
+        }
+        if let Some(error) = error {
+            DRAFTS.with(|d| d.borrow_mut().error = Some(error.to_string()));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tok_set_active(
+        &mut self,
+        id: ProviderId,
+        account_id: TokenAccountId,
+        cx: &mut Context<Self>,
+    ) {
+        self.tok_run(id, Act::SetActive(account_id), None, cx);
+    }
+
     fn tok_run(
         &mut self,
         id: ProviderId,
@@ -358,9 +419,9 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         match act {
-            Act::Edit(i) => match tok_load(id) {
+            Act::Edit(account_id) => match tok_load(id) {
                 Ok(data) => {
-                    if let Some(acc) = data.accounts.get(i) {
+                    if let Some(acc) = data.accounts.iter().find(|a| a.id == account_id) {
                         let (aid, label) = (acc.id.to_string(), acc.label.clone());
                         DRAFTS.with(|d| {
                             let mut d = d.borrow_mut();
@@ -417,61 +478,52 @@ impl SettingsView {
                     .prov_field_text(&tok_box_key(id, "add-token"), cx)
                     .trim()
                     .to_string();
-                if !label.is_empty()
-                    && !token.is_empty()
-                    && tok_persist(id, cx, move |data| {
-                        data.add_account(TokenAccount::new(label, token));
+                if !label.is_empty() && !token.is_empty() {
+                    let mut first_account = None;
+                    if tok_persist(id, cx, |data| {
+                        let account = TokenAccount::new(label, token);
+                        first_account = data.accounts.is_empty().then_some(account.id);
+                        data.add_account(account);
                         Ok(())
-                    })
-                {
-                    self.prov_field_clear(&tok_box_key(id, "add-label"), cx);
-                    self.prov_field_clear(&tok_box_key(id, "add-token"), cx);
+                    }) {
+                        self.prov_field_clear(&tok_box_key(id, "add-label"), cx);
+                        self.prov_field_clear(&tok_box_key(id, "add-token"), cx);
+                        if let Some(account_id) = first_account {
+                            self.tok_activate(id, account_id, cx);
+                        }
+                    }
                 }
             }
-            Act::SetActive(i) => {
+            Act::SetActive(account_id) => {
+                if tok_persist(id, cx, move |data| {
+                    data.set_active_by_id(account_id)
+                        .then_some(())
+                        .ok_or_else(|| TokenAccountEditError::NotFound.to_string())
+                }) {
+                    self.tok_activate(id, account_id, cx);
+                }
+            }
+            Act::Move(account_id, to) => {
                 tok_persist(id, cx, move |data| {
-                    if i < data.accounts.len() {
-                        data.set_active(i);
-                        Ok(())
-                    } else {
-                        Err(TokenAccountEditError::OutOfRange.to_string())
-                    }
+                    data.move_account(account_id, to).map_err(|e| e.to_string())
                 });
             }
-            Act::Move(from, to) => {
-                tok_persist(id, cx, move |data| {
-                    let uid = data
-                        .accounts
-                        .get(from)
-                        .map(|a| a.id)
-                        .ok_or_else(|| TokenAccountEditError::OutOfRange.to_string())?;
-                    data.move_account(uid, to).map_err(|e| e.to_string())
-                });
-            }
-            Act::Remove(i) => {
+            Act::Remove(account_id) => {
                 // Removing any row cancels an open edit.
                 self.tok_clear_edit(id, cx);
                 tok_persist(id, cx, move |data| {
-                    let uid = data
-                        .accounts
-                        .get(i)
-                        .map(|a| a.id)
-                        .ok_or_else(|| TokenAccountEditError::OutOfRange.to_string())?;
-                    data.remove_account(uid)
+                    data.remove_account(account_id)
                         .map(|_| ())
                         .ok_or_else(|| TokenAccountEditError::NotFound.to_string())
                 });
             }
-            Act::ClearDir(i) => {
-                tok_persist(id, cx, move |data| match data.accounts.get_mut(i) {
-                    Some(acc) => {
-                        acc.claude_config_directory = None;
-                        Ok(())
-                    }
-                    None => Err(TokenAccountEditError::OutOfRange.to_string()),
+            Act::ClearDir(account_id) => {
+                tok_persist(id, cx, move |data| {
+                    tok_find(data, account_id)?.claude_config_directory = None;
+                    Ok(())
                 });
             }
-            Act::ChooseDir(i) => tok_choose_dir(id, i, cx),
+            Act::ChooseDir(account_id) => tok_choose_dir(id, account_id, cx),
             Act::GithubLogin => tok_github_login(cx),
         }
         cx.notify();
@@ -533,13 +585,16 @@ impl SettingsView {
             );
         }
         let active_index = data.clamped_active_index();
+        // After a failed save the window holds a choice the file does not.
+        let saved = self.save_error.is_some().then(Settings::load);
+        let settings = saved.as_ref().unwrap_or(&self.settings);
         let last = data.accounts.len().saturating_sub(1);
         for (i, acc) in data.accounts.iter().enumerate() {
             fields.push(self.tok_account_row(
                 id,
                 i,
                 acc,
-                i == active_index,
+                i == active_index && !settings.token_account_is_inactive(id, acc),
                 i == last,
                 &drafts,
                 cx,
@@ -644,7 +699,7 @@ impl SettingsView {
                 self.t(K::TokenAccountEdit),
                 false,
                 id,
-                (!is_editing).then_some(Act::Edit(i)),
+                (!is_editing).then_some(Act::Edit(acc.id)),
                 cx,
             ))
             .child(tok_button(
@@ -652,7 +707,7 @@ impl SettingsView {
                 SharedString::from("↑"),
                 false,
                 id,
-                (i > 0).then(|| Act::Move(i, i - 1)),
+                (i > 0).then(|| Act::Move(acc.id, i - 1)),
                 cx,
             ))
             .child(tok_button(
@@ -660,7 +715,7 @@ impl SettingsView {
                 SharedString::from("↓"),
                 false,
                 id,
-                (!is_last).then(|| Act::Move(i, i + 1)),
+                (!is_last).then(|| Act::Move(acc.id, i + 1)),
                 cx,
             ))
             .child(tok_button(
@@ -668,7 +723,7 @@ impl SettingsView {
                 self.t(K::TokenAccountSetActive),
                 false,
                 id,
-                Some(Act::SetActive(i)),
+                Some(Act::SetActive(acc.id)),
                 cx,
             ))
             .child(tok_button(
@@ -676,7 +731,7 @@ impl SettingsView {
                 self.t(K::TokenAccountRemove),
                 false,
                 id,
-                Some(Act::Remove(i)),
+                Some(Act::Remove(acc.id)),
                 cx,
             ));
 
@@ -702,7 +757,7 @@ impl SettingsView {
                     .child(SharedString::from(meta)),
             );
         if matches!(id, ProviderId::Claude) {
-            row = row.child(self.tok_claude_dir(id, i, acc.claude_config_directory.as_deref(), cx));
+            row = row.child(self.tok_claude_dir(id, i, acc, cx));
         }
         if is_editing {
             row = row.child(self.tok_edit_form(id, cx));
@@ -760,7 +815,7 @@ impl SettingsView {
         &self,
         id: ProviderId,
         i: usize,
-        dir: Option<&str>,
+        acc: &TokenAccount,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut line = div()
@@ -771,7 +826,7 @@ impl SettingsView {
             .text_size(px(12.0))
             .text_color(rgb(crate::theme::current().text_2))
             .child(self.t(K::TokenAccountClaudeConfigDirLabel));
-        if let Some(dir) = dir {
+        if let Some(dir) = acc.claude_config_directory.as_deref() {
             line = line.child(
                 div()
                     .text_color(rgb(crate::theme::current().text))
@@ -788,7 +843,7 @@ impl SettingsView {
                 self.t(K::TokenAccountClaudeConfigDirClear),
                 false,
                 id,
-                Some(Act::ClearDir(i)),
+                Some(Act::ClearDir(acc.id)),
                 cx,
             ));
         }
@@ -797,7 +852,7 @@ impl SettingsView {
             self.t(K::TokenAccountClaudeConfigDirChoose),
             false,
             id,
-            Some(Act::ChooseDir(i)),
+            Some(Act::ChooseDir(acc.id)),
             cx,
         ));
         div()
@@ -867,5 +922,48 @@ impl SettingsView {
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::active_credentials;
+    use codexbar::core::{ProviderAccountData, TokenAccount};
+
+    #[test]
+    fn only_a_change_to_the_active_account_credentials_counts() {
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("first", "token-a"));
+        let first = data.accounts[0].id;
+        let initial = active_credentials(&data);
+
+        // Adding a second account that does not become active is a no-op.
+        data.add_account(TokenAccount::new("second", "token-b"));
+        let second = data.accounts[1].id;
+        assert_eq!(active_credentials(&data), initial);
+
+        // Removing a non-active account is a no-op.
+        data.remove_account(second);
+        assert_eq!(active_credentials(&data), initial);
+
+        // Re-selecting the active account is a no-op.
+        data.set_active_by_id(first);
+        assert_eq!(active_credentials(&data), initial);
+
+        // Saving the same token again, even with a new label, is a no-op.
+        data.update_account(first, Some("renamed"), Some("token-a"))
+            .unwrap();
+        assert_eq!(active_credentials(&data), initial);
+
+        // Changing the active token acts.
+        data.update_account(first, None, Some("token-c")).unwrap();
+        assert_ne!(active_credentials(&data), initial);
+
+        // Switching active accounts acts.
+        data.add_account(TokenAccount::new("third", "token-d"));
+        let third = data.accounts[1].id;
+        let before_switch = active_credentials(&data);
+        data.set_active_by_id(third);
+        assert_ne!(active_credentials(&data), before_switch);
     }
 }

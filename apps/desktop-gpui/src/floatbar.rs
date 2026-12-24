@@ -185,8 +185,24 @@ fn pills(providers: &[Provider], s: &Settings) -> Vec<Pill> {
                     }],
                 };
             }
+            let shown = metrics(p, s);
+            // Only the headline gives way to the balance (FloatBar.tsx `showBalance`).
+            if let Some(balance) = p.balance()
+                && (p.windows.is_empty() || matches!(shown.as_slice(), [(_, "session")]))
+            {
+                return Pill {
+                    id: p.id.clone(),
+                    tone: shown
+                        .first()
+                        .map_or(Tone::Ok, |(w, lane)| tone_for(w, id, lane, s)),
+                    segments: vec![Segment {
+                        label: balance.to_string(),
+                        reset: None,
+                    }],
+                };
+            }
             let mut tone = Tone::Ok;
-            let segments = metrics(p, s)
+            let segments = shown
                 .into_iter()
                 .map(|(w, lane)| {
                     let t = tone_for(&w, id, lane, s);
@@ -934,9 +950,37 @@ pub fn toggle(cx: &mut App) {
     }
 }
 
+/// Pill segment labels for one provider, for the value-places tests.
+#[cfg(test)]
+pub(crate) fn value_place_labels(p: &Provider) -> Vec<String> {
+    let s = Settings {
+        enabled_providers: std::iter::once(p.id.clone()).collect(),
+        ..Settings::default()
+    };
+    pills(std::slice::from_ref(p), &s)
+        .iter()
+        .flat_map(|pill| pill.segments.iter().map(|x| x.label.clone()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_balance_shows_in_the_pill_instead_of_a_percentage() {
+        use codexbar::core::{ProviderFetchResult, RateWindow, UsageSnapshot};
+        let headline = RateWindow::informational("$12.34").hidden_on_card();
+        let result = ProviderFetchResult::new(UsageSnapshot::new(headline), "web");
+        let lumo = crate::live::to_provider(ProviderId::Lumo, Ok(result), None, chrono::Utc::now());
+        let s = Settings {
+            enabled_providers: std::iter::once(lumo.id.clone()).collect(),
+            ..Settings::default()
+        };
+        let pills = pills(&[lumo], &s);
+        let labels: Vec<&str> = pills[0].segments.iter().map(|x| x.label.as_str()).collect();
+        assert_eq!(labels, ["$12.34"]);
+    }
 
     #[test]
     fn cost_tooltip_joins_items_with_name_and_estimate() {

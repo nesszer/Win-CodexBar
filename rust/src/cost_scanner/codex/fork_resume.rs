@@ -37,6 +37,10 @@ impl CodexForkResume {
             return None;
         };
         let saved = state.resume.as_ref()?;
+        // Saved before the replay position was tracked: it cannot be continued.
+        if saved.replay_skipped.is_none() || saved.replay_above_baseline.is_none() {
+            return None;
+        }
         // A cached-parent baseline is the saved state itself.
         let same_parent_baseline = match provenance {
             CodexBaselineProvenance::ValidatedParent { .. } => &saved.parse_baseline == baseline,
@@ -62,6 +66,7 @@ impl CodexForkResume {
                 paginated_continuation: *paginated_continuation,
                 inherited_totals: state.inherited_totals.clone()?,
                 remaining_inherited_totals: state.remaining_inherited_totals.clone(),
+                fork_timestamp: state.fork_timestamp.clone(),
                 last_model: entry.last_model.clone(),
                 last_totals: entry.last_totals.clone()?,
                 last_token_timestamp: entry.codex_last_token_timestamp.clone(),

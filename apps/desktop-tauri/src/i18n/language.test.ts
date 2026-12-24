@@ -4,7 +4,7 @@ import { isLanguage } from "./language";
 
 describe("isLanguage", () => {
   it("accepts every language the bridge sends", () => {
-    for (const value of ["english", "chinese", "chinesetraditional", "spanish", "ukrainian"]) {
+    for (const value of ["english", "chinese", "chinesetraditional", "spanish", "ukrainian", "czech"]) {
       expect(isLanguage(value)).toBe(true);
     }
   });

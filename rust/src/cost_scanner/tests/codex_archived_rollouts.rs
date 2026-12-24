@@ -548,6 +548,97 @@ fn an_unchanged_counted_child_of_an_archived_parent_keeps_its_tokens() {
 }
 
 #[test]
+fn an_unchanged_child_of_an_archived_parent_is_not_read_again() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    let total = before.input_tokens;
+    assert_eq!(total, 180);
+
+    archive_in_place(&parent, &codex.graveyard);
+    let (first, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, total);
+
+    let (second, stats, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(second.input_tokens, total);
+    assert!(
+        !stats.codex_history_read_paths.contains(&key(&child)),
+        "the cached child of an archived parent must not be read again"
+    );
+    assert!(stats.files_skipped >= 1);
+    assert!(!cached_file(&cache, &child).codex_unresolved_fork_parent);
+}
+
+#[test]
+fn an_unchanged_child_of_a_deleted_parent_is_not_read_again() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    let total = before.input_tokens;
+    assert_eq!(total, 180);
+
+    std::fs::remove_file(&parent).unwrap();
+    // The scanner prunes the deleted parent's cache row; the child keeps its
+    // validated fork state while its parent is absent.
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&codex.cache_root));
+    cache.files.remove(&key(&parent));
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&codex.cache_root));
+    let child_total = cached_input_total(cached_file(&cache, &child));
+    assert_eq!(child_total, 30);
+
+    let (first, first_stats, first_cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, 30);
+    assert!(
+        !first_stats.codex_history_read_paths.contains(&key(&child)),
+        "first scan read child: {:?}",
+        first_stats.codex_history_read_paths
+    );
+    assert_eq!(cached_input_total(cached_file(&first_cache, &child)), 30);
+    assert!(!cached_file(&first_cache, &child).codex_unresolved_fork_parent);
+    assert!(first_stats.files_skipped >= 1);
+
+    let (second, stats, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(second.input_tokens, 30);
+    assert!(
+        !stats.codex_history_read_paths.contains(&key(&child)),
+        "the cached child of a deleted parent must not be read again"
+    );
+    assert!(stats.files_skipped >= 1);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 30);
+    assert!(!cached_file(&cache, &child).codex_unresolved_fork_parent);
+}
+
+#[test]
+fn an_unchanged_child_of_a_deleted_parent_keeps_its_tokens_before_the_parent_row_is_pruned() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    let total = before.input_tokens;
+    assert_eq!(total, 180);
+
+    std::fs::remove_file(&parent).unwrap();
+    let (first, first_stats, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, total);
+    assert!(
+        !first_stats.codex_history_read_paths.contains(&key(&child)),
+        "the cached child of a deleted parent must not be read again"
+    );
+    assert!(first_stats.files_skipped >= 1);
+
+    let (second, stats, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(second.input_tokens, total);
+    assert!(
+        !stats.codex_history_read_paths.contains(&key(&child)),
+        "the cached child of a deleted parent must not be read again"
+    );
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 30);
+    assert!(!cached_file(&cache, &child).codex_unresolved_fork_parent);
+}
+
+#[test]
 fn a_legacy_entry_without_identity_resumes_on_append() {
     // Caches written before file identities existed have no identity. An append
     // must still resume from the cached offset rather than reparse the file.
@@ -883,15 +974,51 @@ fn archived_parent_multi_row_replays() {
         100
     );
     // Complete parent [40, 100]: the child replays [40, 100] and adds 20 (true 120).
-    // Its fork-point row matches the cached 100, so the baseline is accepted, but
-    // the parser marks a fork ambiguous when a replayed row is below its baseline
-    // (40 < 100) and leaves it unresolved. A live parent gives the same 100 (main
-    // parity). Gap: billing this child's 20 needs that parser rule to skip rows
-    // before the fork, which would change live forks too.
+    // Its fork-point row matches the cached 100, so the baseline is accepted. The
+    // replayed row below the baseline (40 < 100) is skipped as pre-fork history
+    // instead of marking the fork ambiguous, so the child's own 20 is billed.
     assert_eq!(
         archived_parent_total_with(&[40, 100], None, 1, false, &[40, 100]),
-        100
+        120
     );
+    // A pre-fork replay that goes above the baseline (150 > 120) and then below it
+    // (40 < 120) cannot be told apart from new work, so it stays unresolved.
+    assert_eq!(
+        archived_parent_total_with(&[120], None, 1, false, &[150, 40, 100, 120]),
+        120
+    );
+}
+
+/// A live parent's multi-row replay that starts below the baseline skips the
+/// inherited rows and bills only the child's own row after the fork.
+#[test]
+fn live_parent_multi_row_replay_below_baseline_bills_own_row() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[40, 100],
+    );
+    let fork_at = base + Duration::seconds(5);
+    let child = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-child.jsonl",
+        "child-session",
+        Some("parent-session"),
+        fork_at,
+        fork_at - Duration::seconds(1),
+        &[40, 100, 120],
+    );
+    let (summary, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(cached_input_total(cached_file(&cache, &parent)), 100);
+    assert_eq!(summary.input_tokens, 120);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 20);
+    assert!(!cached_file(&cache, &child).codex_unresolved_fork_parent);
 }
 
 /// A complete parent is archived, then a new child forks it. A rate-limit token
@@ -1053,18 +1180,35 @@ fn a_fork_replay_read_stays_within_its_byte_allowance() {
     let (meta, replay) = (lines[0], lines[1]);
 
     // Enough to read the replay row and the first row after the fork.
-    let (totals, bytes) = crate::core::codex_fork_inherited_totals(&child, &fork, None);
+    let (totals, bytes) = crate::core::codex_fork_inherited_totals(&child, &fork, None, None);
     assert_eq!(totals.map(|totals| totals.input), Some(100));
     assert_eq!(bytes, meta + replay + lines[2]);
     // The allowance ends inside the replay row: a cut row is not evidence, and
     // the read stops at the allowance.
     let (totals, bytes) =
-        crate::core::codex_fork_inherited_totals(&child, &fork, Some(meta + replay - 1));
+        crate::core::codex_fork_inherited_totals(&child, &fork, Some(meta + replay - 1), None);
     assert_eq!(totals, None);
     assert_eq!(bytes, meta + replay - 1);
     // The allowance ends before the row that closes the prefix.
-    let (totals, _) = crate::core::codex_fork_inherited_totals(&child, &fork, Some(meta + replay));
+    let (totals, _) =
+        crate::core::codex_fork_inherited_totals(&child, &fork, Some(meta + replay), None);
     assert_eq!(totals, None);
+}
+
+#[test]
+fn a_fork_replay_read_stops_when_cancelled() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let child = write_replaying_child(&codex.sessions, "parent-session", 0, fork_at, &[100], 20);
+    let cancel = AtomicBool::new(true);
+    let (totals, bytes) = crate::core::codex_fork_inherited_totals(
+        &child,
+        &fork_at.to_rfc3339(),
+        None,
+        Some(&cancel),
+    );
+    assert_eq!(totals, None);
+    assert_eq!(bytes, 0);
 }
 
 #[test]
@@ -1220,6 +1364,346 @@ fn a_failed_replay_is_not_progress_for_a_shrink_deferred_queue() {
         cache.codex_scan_pause_reason,
         Some(CodexScanPauseReason::NoProgress)
     );
+}
+
+#[test]
+fn a_runnable_fork_starved_by_a_failed_replay_is_not_no_progress() {
+    // The archived parent's cached baseline is 100. Child A replays 180 at its
+    // fork, so its replay fails and uses the whole refresh budget. Child B
+    // replays the cached baseline and is only starved by A's read. The scan
+    // must not pause as NoProgress: the next pass runs B first and counts its
+    // 20 tokens, leaving A unresolved.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100, 180],
+    );
+    archive_in_place(&parent, &codex.graveyard);
+    // B is written first and named lower so A, the failing replay, is newest
+    // and first by path: the pass always processes A before B.
+    let b = write_replaying_child(
+        &codex.sessions,
+        "parent-session",
+        0,
+        base + Duration::seconds(5),
+        &[100],
+        20,
+    );
+    let a = write_replaying_child(
+        &codex.sessions,
+        "parent-session",
+        1,
+        base + Duration::seconds(5),
+        &[40, 60, 80, 120, 180],
+        20,
+    );
+    let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();
+    let b_len = i64::try_from(std::fs::metadata(&b).unwrap().len()).unwrap();
+    assert!(a_len >= 2 * b_len, "A must leave room to parse B next pass");
+
+    let (first, _, cache) = budget_scan(&codex, a_len, false);
+    assert_eq!(first.input_tokens, 100);
+    assert!(cache.codex_scan_pause_reason.is_none());
+    assert!(cached_file(&cache, &a).codex_unresolved_fork_parent);
+
+    let (second, _, cache) = budget_scan(&codex, a_len, false);
+    assert_eq!(second.input_tokens, 120);
+    let b_entry = cached_file(&cache, &b);
+    assert!(!b_entry.codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(b_entry), 20);
+    assert!(cached_file(&cache, &a).codex_unresolved_fork_parent);
+}
+
+#[test]
+fn a_fork_whose_parent_arrives_later_is_not_starved_by_a_failed_replay() {
+    // A's replay of a stale archived parent fails and uses the whole budget on
+    // every pass. B was cached unresolved because its own parent was missing.
+    // Once that parent is scanned, B can finish, so A must not run ahead of it
+    // and the scan must not pause before B is counted.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let write_parent = |name: &str, session: &str, totals: &[i64]| {
+        write_codex_fork_session_fixture(&codex.sessions, name, session, None, base, base, totals)
+    };
+    let parent = write_parent("rollout-parent.jsonl", "parent-session", &[100]);
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    write_parent("rollout-parent.jsonl", "parent-session", &[100, 180]);
+    archive_in_place(&parent, &codex.graveyard);
+
+    let fork_at = base + Duration::seconds(5);
+    let b = write_replaying_child(&codex.sessions, "late-parent", 0, fork_at, &[100], 20);
+    let a = write_replaying_child(
+        &codex.sessions,
+        "parent-session",
+        1,
+        fork_at,
+        &[40, 60, 80, 120, 180],
+        20,
+    );
+    let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();
+    let b_waits = (0..3).any(|_| {
+        let cache = budget_scan(&codex, a_len, false).2;
+        cache
+            .files
+            .get(&key(&b))
+            .is_some_and(|usage| usage.codex_unresolved_fork_parent)
+    });
+    assert!(
+        b_waits,
+        "B must be cached unresolved before its parent arrives"
+    );
+
+    write_parent("rollout-z-late-parent.jsonl", "late-parent", &[100]);
+    // The new rollout is taken by an explicit refresh; the rest runs in the
+    // background, where a pause would leave B uncounted for good.
+    budget_scan(&codex, a_len, true);
+    for _ in 0..4 {
+        budget_scan(&codex, a_len, false);
+    }
+    let (summary, _, cache) = budget_scan(&codex, a_len, false);
+    let b_entry = cached_file(&cache, &b);
+    assert!(!b_entry.codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(b_entry), 20);
+    assert_eq!(summary.input_tokens, 220);
+    assert!(cached_file(&cache, &a).codex_unresolved_fork_parent);
+}
+
+#[test]
+fn an_ambiguous_fork_of_a_live_parent_does_not_starve_its_sibling() {
+    // A's own history goes backwards before the fork, so its live parent's
+    // baseline cannot settle it, and each read uses the whole budget. B is a
+    // healthy fork of the same parent and must still be counted.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    let fork_at = base + Duration::seconds(5);
+    let b = write_replaying_child(&codex.sessions, "parent-session", 0, fork_at, &[100], 20);
+    let a = write_replaying_child(
+        &codex.sessions,
+        "parent-session",
+        1,
+        fork_at,
+        &[120, 80, 100],
+        20,
+    );
+    let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();
+
+    let cache = budget_scan(&codex, a_len, false).2;
+    assert!(
+        cached_file(&cache, &a)
+            .codex_fork_rejected_baseline
+            .is_some()
+    );
+    assert!(!cache.files.contains_key(&key(&b)), "A must run first");
+
+    let (summary, _, cache) = budget_scan(&codex, a_len, false);
+    assert_eq!(cached_input_total(cached_file(&cache, &b)), 20);
+    assert_eq!(summary.input_tokens, 120);
+    assert!(cached_file(&cache, &a).codex_unresolved_fork_parent);
+}
+
+/// B, a fork of a live parent cached at 100, is read and rejected because its
+/// replay ends at 180. A, a fork of a stale archived parent, sorts first and uses
+/// the whole budget on every pass it leads. `change` then makes B billable. Returns
+/// B's cached input after a few budgeted scans, the first of them `first_app`.
+fn rejected_fork_input_after(change: impl Fn(&Path, DateTime<Utc>), first_app: bool) -> i64 {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let write_parent = |name: &str, session: &str, totals: &[i64]| {
+        write_codex_fork_session_fixture(&codex.sessions, name, session, None, base, base, totals)
+    };
+    let old = write_parent("rollout-old-parent.jsonl", "old-parent", &[100]);
+    write_parent("rollout-parent.jsonl", "parent-session", &[100]);
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    write_parent("rollout-old-parent.jsonl", "old-parent", &[100, 180]);
+    archive_in_place(&old, &codex.graveyard);
+
+    let fork_at = base + Duration::seconds(5);
+    let replay = [50, 100, 180];
+    let b = write_replaying_child(&codex.sessions, "parent-session", 0, fork_at, &replay, 20);
+    let a = write_replaying_child(
+        &codex.sessions,
+        "old-parent",
+        1,
+        fork_at,
+        &[40, 60, 80, 120, 180],
+        20,
+    );
+    let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();
+    let cache = explicit_scan(7, &codex.dirs(), &codex.cache_root).2;
+    assert!(cached_file(&cache, &a).codex_unresolved_fork_parent);
+    let rejected = cached_file(&cache, &b)
+        .codex_fork_rejected_baseline
+        .as_ref();
+    assert_eq!(rejected.map(|totals| totals.input), Some(100));
+
+    change(&codex.sessions, base);
+    budget_scan(&codex, a_len, first_app);
+    for _ in 0..4 {
+        budget_scan(&codex, a_len, false);
+    }
+    let cache = budget_scan(&codex, a_len, false).2;
+    cached_input_total(cached_file(&cache, &b))
+}
+
+fn grow_live_parent(sessions: &Path, base: DateTime<Utc>) {
+    let (name, id) = ("rollout-parent.jsonl", "parent-session");
+    write_codex_fork_session_fixture(sessions, name, id, None, base, base, &[100, 180]);
+}
+
+#[test]
+fn a_rejected_fork_is_read_again_once_its_parent_catches_up() {
+    assert_eq!(rejected_fork_input_after(grow_live_parent, true), 20);
+}
+
+#[test]
+fn a_rejected_fork_is_read_again_in_the_background_once_its_parent_catches_up() {
+    assert_eq!(rejected_fork_input_after(grow_live_parent, false), 20);
+}
+
+#[test]
+fn a_rejected_fork_is_read_again_once_its_file_is_replaced() {
+    let replace = |sessions: &Path, base: DateTime<Utc>| {
+        let fork_at = base + Duration::seconds(5);
+        let replay = [40, 60, 80, 100];
+        write_replaying_child(sessions, "parent-session", 0, fork_at, &replay, 20);
+    };
+    assert_eq!(rejected_fork_input_after(replace, true), 20);
+}
+
+#[test]
+fn an_ambiguous_fork_of_a_live_parent_does_not_starve_a_fork_whose_parent_arrives() {
+    // Both forks are cached unresolved and both parents are live in the end. A
+    // was already read against its parent and rejected; B never was, so B runs.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let write_parent = |name: &str, session: &str| {
+        write_codex_fork_session_fixture(&codex.sessions, name, session, None, base, base, &[100])
+    };
+    write_parent("rollout-parent.jsonl", "parent-session");
+    let fork_at = base + Duration::seconds(5);
+    let b = write_replaying_child(&codex.sessions, "late-parent", 0, fork_at, &[100], 20);
+    let a = write_replaying_child(
+        &codex.sessions,
+        "parent-session",
+        1,
+        fork_at,
+        &[120, 80, 100],
+        20,
+    );
+    let (_, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert!(
+        cached_file(&cache, &a)
+            .codex_fork_rejected_baseline
+            .is_some()
+    );
+    assert!(cached_file(&cache, &b).codex_unresolved_fork_parent);
+    assert!(
+        cached_file(&cache, &b)
+            .codex_fork_rejected_baseline
+            .is_none()
+    );
+
+    write_parent("rollout-z-late-parent.jsonl", "late-parent");
+    let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();
+    for _ in 0..4 {
+        budget_scan(&codex, a_len, true);
+    }
+    let (summary, _, cache) = budget_scan(&codex, a_len, true);
+    let b_entry = cached_file(&cache, &b);
+    assert!(!b_entry.codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(b_entry), 20);
+    assert_eq!(summary.input_tokens, 220);
+}
+
+#[test]
+fn a_child_of_an_unresolved_fork_does_not_keep_the_scan_retrying() {
+    // A's replay fails and uses the whole budget. B forks from A, so it cannot
+    // finish before A does: skipping it for budget must not hide the pause, and
+    // it must not run ahead of an unrelated rollout.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100, 180],
+    );
+    archive_in_place(&parent, &codex.graveyard);
+    let a = write_replaying_child(
+        &codex.sessions,
+        "parent-session",
+        1,
+        base + Duration::seconds(5),
+        &[40, 60, 80, 120, 180],
+        20,
+    );
+    write_replaying_child(
+        &codex.sessions,
+        "child-session-1",
+        0,
+        base + Duration::seconds(10),
+        &[200],
+        20,
+    );
+    let a_len = i64::try_from(std::fs::metadata(&a).unwrap().len()).unwrap();
+
+    let mut cache = budget_scan(&codex, a_len, false).2;
+    for _ in 0..3 {
+        if cache.codex_scan_pause_reason.is_some() {
+            break;
+        }
+        cache = budget_scan(&codex, a_len, false).2;
+    }
+    assert!(cached_file(&cache, &a).codex_unresolved_fork_parent);
+    assert_eq!(
+        cache.codex_scan_pause_reason,
+        Some(CodexScanPauseReason::NoProgress)
+    );
+
+    // An explicit refresh takes the unrelated rollout before the waiting forks.
+    write_codex_session_fixture(&codex.sessions, "unrelated.jsonl", 7);
+    let (summary, _, _) = budget_scan(&codex, a_len, true);
+    assert_eq!(summary.input_tokens, 107);
 }
 
 #[test]
@@ -1734,6 +2218,39 @@ fn an_archived_rollout_decodes_once_and_keeps_its_cached_entry() {
     assert_eq!(cached_file(&cache, &plain).codex_archived, Some(true));
 }
 
+/// An oversized cache is saved with its archived rollouts only. The save keeps
+/// the range they were read for, so a wider window decodes them again instead of
+/// taking the part an earlier, shorter window counted.
+#[test]
+fn a_reduced_cache_decodes_its_archives_again_for_a_wider_window() {
+    let codex = CodexHome::new();
+    let plain = write_archived_fixture_zst(&codex.sessions);
+    all_available_scan(&codex.dirs(), &codex.cache_root);
+
+    for pending in [false, true] {
+        let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&codex.cache_root));
+        // As a window that opened after the fixture's day would leave it.
+        cache.files.get_mut(&key(&plain)).unwrap().days.clear();
+        let since = Some((today() - Duration::days(8)).format("%Y-%m-%d").to_string());
+        let until = Some((today() + Duration::days(1)).format("%Y-%m-%d").to_string());
+        if pending {
+            (cache.scan_since_key, cache.scan_until_key) = (None, None);
+            cache.codex_pending_scan_since_key = since;
+            cache.codex_pending_scan_until_key = until;
+            cache.codex_scan_incomplete = true;
+        } else {
+            (cache.scan_since_key, cache.scan_until_key) = (since, until);
+        }
+        let mut reduced = crate::cost_scanner::reduced_codex_cache(&cache).unwrap();
+        assert!(reduced.codex_scan_incomplete);
+        JsonlScanner::save_cache(ProviderId::Codex, &mut reduced, Some(&codex.cache_root));
+
+        let (summary, stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+        assert!(stats.codex_history_read_paths.contains(&key(&plain)));
+        assert_eq!(summary.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    }
+}
+
 #[test]
 fn a_plain_rollout_wins_over_its_zst_twin() {
     let codex = CodexHome::new();
@@ -2126,4 +2643,30 @@ fn a_capped_archive_does_not_pause_background_scans() {
     let (summary, stats, _) = scan();
     assert!(stats.codex_history_read_paths.contains(&key(&healthy)));
     assert_eq!(summary.input_tokens, 107);
+}
+
+#[test]
+fn a_child_whose_deleted_parent_is_now_claimed_by_two_files_is_not_counted() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (_, child) = write_fork_pair(&codex.sessions, fork_at);
+    let (before, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(before.input_tokens, 180);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 30);
+
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent-copy.jsonl",
+        "parent-session",
+        None,
+        fork_at,
+        fork_at - Duration::minutes(5),
+        &[100, 170],
+    );
+    let (_, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(
+        cache.files.get(&key(&child)).map_or(0, cached_input_total),
+        0
+    );
+    assert!(cache.codex_pending_paths.contains(&key(&child)));
 }

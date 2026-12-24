@@ -3,7 +3,7 @@
 //! Store and manage multiple accounts/tokens per provider.
 //! Supports parallel fetching and account switching.
 
-use crate::core::{ProviderId, SourceMode};
+use crate::core::{ProviderId, SourceMode, TokenAccountRoute};
 use crate::process_environment::ProcessEnvironment;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,9 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 use uuid::Uuid;
+
+/// Identifies one saved token account, wherever it sits in the list.
+pub type TokenAccountId = Uuid;
 
 /// How to inject a token into a fetch request
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +53,8 @@ pub struct TokenAccountSupport {
     /// Minimum pause between two accounts' refreshes, for providers whose
     /// endpoint is rate limited per caller. `None` means no pause is needed.
     pub minimum_delay_between_account_refreshes: Option<std::time::Duration>,
+    /// Whether the `usage` command applies the selected saved account for this provider.
+    pub cli_projects_account: bool,
 }
 
 impl TokenAccountSupport {
@@ -62,6 +67,7 @@ impl TokenAccountSupport {
             requires_manual_cookie_source: true,
             cookie_name: None,
             minimum_delay_between_account_refreshes: None,
+            cli_projects_account: false,
         }
     }
 
@@ -81,6 +87,7 @@ impl TokenAccountSupport {
             requires_manual_cookie_source: false,
             cookie_name: None,
             minimum_delay_between_account_refreshes: None,
+            cli_projects_account: false,
         }
     }
 
@@ -313,6 +320,14 @@ impl TokenAccountSupport {
                 "Store multiple IBM Bob API keys.",
                 "Paste API key…",
             )),
+            ProviderId::WorkBuddy => Some(Self {
+                title: "Session cookies",
+                cli_projects_account: true,
+                ..Self::cookie(
+                    "All saved sessions use the same User-Agent.",
+                    "Cookie: \u{2026}",
+                )
+            }),
             // These providers don't support token accounts
             ProviderId::Codex
             | ProviderId::Pi
@@ -372,7 +387,6 @@ impl TokenAccountSupport {
             | ProviderId::LithosAI
             | ProviderId::Linkup
             | ProviderId::MuseAI
-            | ProviderId::WorkBuddy
             | ProviderId::SailResearch
             | ProviderId::Sofya
             | ProviderId::TinyApi
@@ -397,7 +411,8 @@ impl TokenAccountSupport {
             | ProviderId::OpenDesign
             | ProviderId::GoogleDeveloper
             | ProviderId::Meshy
-            | ProviderId::Higgsfield => None,
+            | ProviderId::Higgsfield
+            | ProviderId::Lumo => None,
         }
     }
 
@@ -893,15 +908,14 @@ impl TokenAccountOverride {
     /// Normalize source selection for account types whose credential requires
     /// a specific route. `None` leaves unrelated providers' source policy alone.
     pub fn effective_source_mode(&self, requested: SourceMode) -> Option<SourceMode> {
-        match (self.provider, self.kind, requested) {
-            (ProviderId::Kimi, _, _) => Some(SourceMode::Web),
-            (ProviderId::MiniMax, _, _) => Some(SourceMode::Web),
-            (ProviderId::Doubao, _, _) => Some(SourceMode::OAuth),
-            (ProviderId::OpenCodeGo, TokenAccountKind::Cookie, SourceMode::Auto) => {
+        match (self.provider.token_account_route(), self.kind, requested) {
+            (TokenAccountRoute::WebCookie, _, _) => Some(SourceMode::Web),
+            (TokenAccountRoute::OAuthApiKey, _, _) => Some(SourceMode::OAuth),
+            (TokenAccountRoute::LocalFirst, TokenAccountKind::Cookie, SourceMode::Auto) => {
                 Some(SourceMode::Web)
             }
-            (ProviderId::OpenCodeGo, _, _) => Some(requested),
-            _ => None,
+            (TokenAccountRoute::LocalFirst, _, _) => Some(requested),
+            (TokenAccountRoute::Unrouted, _, _) => None,
         }
     }
 }

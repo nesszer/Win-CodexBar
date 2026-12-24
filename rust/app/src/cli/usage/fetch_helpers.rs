@@ -177,7 +177,8 @@ pub async fn fetch_provider_result(
         },
         ManualCookies::load,
     )?;
-    let mut result = provider.fetch_usage(&ctx).await?;
+    let mut result =
+        crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await?;
     result.source_label.push_str(source_label_suffix);
     let status = if let Some(fut) = status_future {
         fut.await
@@ -200,7 +201,8 @@ pub(super) fn usage_fetch_context(
 ) -> anyhow::Result<crate::core::FetchContext> {
     let mut ctx = command.ctx.clone();
     let account_ref = command.account.as_deref();
-    let account_projected = project_cli_account(provider_id, accounts, account_ref, &mut ctx)?;
+    let account_projected =
+        project_cli_account(provider_id, settings, accounts, account_ref, &mut ctx)?;
     populate_api_region_from_settings(provider_id, settings, &mut ctx);
     let mut account_supplied_key = false;
     if !account_projected && ctx.api_key.is_none() {
@@ -264,7 +266,7 @@ pub(super) fn apply_credentials(
     stored_key: impl FnOnce() -> Option<String>,
     ctx: &mut crate::core::FetchContext,
 ) -> anyhow::Result<()> {
-    let account_projected = project_cli_account(provider_id, accounts, None, ctx)?;
+    let account_projected = project_cli_account(provider_id, settings, accounts, None, ctx)?;
     populate_api_region_from_settings(provider_id, settings, ctx);
     if !account_projected && ctx.api_key.is_none() {
         ctx.api_key = cli_api_key(provider_id, accounts, None, stored_key)?.0;
@@ -306,14 +308,21 @@ pub(super) fn populate_saved_organization(
 /// selection in addition to the shared credential injection.
 fn project_cli_account(
     provider: ProviderId,
+    settings: &Settings,
     accounts: Option<&crate::core::ProviderAccountData>,
     account_ref: Option<&str>,
     ctx: &mut crate::core::FetchContext,
 ) -> anyhow::Result<bool> {
+    let flagged = TokenAccountSupport::for_provider(provider)
+        .is_some_and(|support| support.cli_projects_account);
     if !matches!(
         provider,
         ProviderId::Kimi | ProviderId::Doubao | ProviderId::OpenCodeGo
-    ) {
+    ) && !flagged
+    {
+        return Ok(false);
+    }
+    if flagged && settings.cookie_source(provider) == "off" {
         return Ok(false);
     }
     let Some(data) = accounts else {
@@ -331,12 +340,21 @@ fn project_cli_account(
     let account = if let Some(account_ref) = account_ref {
         find_token_account(data, account_ref)?
     } else {
-        data.active_account().ok_or_else(|| {
+        let active = data.active_account().ok_or_else(|| {
             anyhow::anyhow!("No active token account for {}", provider.display_name())
-        })?
+        })?;
+        if settings.token_account_is_inactive(provider, active) {
+            return Ok(false);
+        }
+        active
     }
     .clone();
     project_token_account(provider, &account, ctx);
+    if flagged && instantiate_provider(provider).accepts_manual_user_agent() {
+        ctx.manual_user_agent = Some(settings.manual_user_agent(provider))
+            .filter(|agent| !agent.is_empty())
+            .map(str::to_owned);
+    }
     Ok(true)
 }
 

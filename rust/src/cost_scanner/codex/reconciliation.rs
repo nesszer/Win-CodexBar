@@ -262,6 +262,7 @@ mod tests {
             codex_lineage: CodexSessionLineage::Root,
             codex_fork_timestamp: None,
             codex_unresolved_fork_parent: false,
+            codex_fork_rejected_baseline: None,
             codex_request_ledger: None,
             codex_archived: None,
             codex_request_split: Default::default(),

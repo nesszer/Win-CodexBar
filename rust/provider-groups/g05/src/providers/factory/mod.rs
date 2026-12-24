@@ -351,7 +351,7 @@ pub fn resolve_factory_api_key_from(
 
 /// Resolve a Factory API key from context, encrypted store, env, and dotenv.
 pub fn resolve_factory_api_key(ctx_key: Option<&str>) -> Option<String> {
-    let mut env: HashMap<String, String> = std::env::vars().collect();
+    let mut env: HashMap<String, String> = crate::process_environment::unicode_vars().collect();
     // Ensure dotenv can resolve on machines where the process map is sparse.
     if !env.contains_key("USERPROFILE")
         && !env.contains_key("HOME")

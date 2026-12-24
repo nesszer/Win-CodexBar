@@ -259,7 +259,8 @@ fn test_enriched_path() {
         enriched
             .iter()
             .all(|entry| !entry.as_os_str().is_empty() && entry.is_absolute()),
-        "enriched PATH has a relative or empty entry: {path}"
+        "enriched PATH has a relative or empty entry: {}",
+        path.to_string_lossy()
     );
     if let Some(current) = std::env::var_os("PATH") {
         for entry in crate::host::helper_lookup::absolute_path_entries(&current) {
@@ -273,6 +274,54 @@ fn test_enriched_path() {
 }
 
 #[test]
+fn path_override_replaces_the_string_path() {
+    use std::ffi::{OsStr, OsString};
+    let mut env = std::collections::HashMap::new();
+    env.insert("PATH".to_string(), r"C:\unicode".to_string());
+    let custom = OsString::from(r"D:\tools");
+    assert_eq!(
+        super::resolved_child_path(&env, Some(&custom)).as_deref(),
+        Some(custom.as_os_str())
+    );
+    assert_eq!(
+        super::resolved_child_path(&env, None).as_deref(),
+        Some(OsStr::new(r"C:\unicode"))
+    );
+}
+
+/// The override is the value the child receives, not a lossy stand-in.
+#[cfg(windows)]
+#[test]
+fn non_unicode_path_override_is_kept() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    let raw = OsString::from_wide(&[u16::from(b'C'), u16::from(b':'), u16::from(b'\\'), 0xD800]);
+    let mut env = std::collections::HashMap::new();
+    env.insert("Path".to_string(), r"C:\dropped".to_string());
+    assert_eq!(
+        super::resolved_child_path(&env, Some(&raw)).as_deref(),
+        Some(raw.as_os_str())
+    );
+    assert!(super::is_path_env_key("Path"));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn non_unicode_path_override_is_kept() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let raw = OsString::from_vec(vec![b'/', b't', b'm', b'p', b'/', 0xff]);
+    let mut env = std::collections::HashMap::new();
+    env.insert("PATH".to_string(), "/dropped".to_string());
+    assert_eq!(
+        super::resolved_child_path(&env, Some(&raw)).as_deref(),
+        Some(raw.as_os_str())
+    );
+    assert!(super::is_path_env_key("PATH"));
+    assert!(!super::is_path_env_key("Path"));
+}
+
+#[test]
 fn which_does_not_fall_back_when_a_tool_locator_rejects() {
     let generic_hit = std::env::temp_dir().join("codexbar-generic-hit.exe");
     for tool in ["codex", "claude"] {
@@ -282,5 +331,115 @@ fn which_does_not_fall_back_when_a_tool_locator_rejects() {
     assert_eq!(
         super::which_with("other", || None, || None, |_| Some(generic_hit.clone())),
         Some(generic_hit.clone())
+    );
+}
+
+/// A graceful `/exit` gives the child time to finish saving after it prints
+/// its goodbye; output drained during the wait is not captured.
+#[cfg(unix)]
+#[test]
+fn reset_returns_while_the_child_saves_after_exit() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let marker = dir.path().join("saved");
+    let script_path = dir.path().join("save-after-exit.sh");
+    let script = format!(
+        "#!/bin/sh\n\
+         echo ready\n\
+         while IFS= read -r line; do\n\
+           case \"$line\" in *\"/exit\"*) break;; esac\n\
+         done\n\
+         echo bye\n\
+         dd if=/dev/zero bs=131072 count=1 2>/dev/null | tr '\\0' 'x'\n\
+         sleep 1\n\
+         echo saved > '{}'\n\
+         exit 0\n",
+        marker.display()
+    );
+    std::fs::write(&script_path, script).expect("write script");
+
+    let opts = TtyCommandOptions::new()
+        .with_timeout(15.0)
+        .with_idle_timeout(0.5)
+        .with_extra_args(vec![script_path.display().to_string()])
+        .with_graceful_exit("/exit", Duration::from_secs(3));
+    let result = TtyCommandRunner::new()
+        .run("sh", "", opts)
+        .expect("pty command should run");
+
+    assert!(marker.exists(), "child did not finish saving after /exit");
+    assert!(
+        !result.text.contains("bye"),
+        "output drained during the graceful wait leaked into the result: {}",
+        result.text
+    );
+}
+
+/// A child that ignores `/exit` is killed once the graceful wait expires.
+#[cfg(unix)]
+#[test]
+fn a_child_that_ignores_exit_is_killed_after_the_wait() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let marker = dir.path().join("after-sleep");
+    let script_path = dir.path().join("ignore-exit.sh");
+    let script = format!(
+        "#!/bin/sh\n\
+         echo ready\n\
+         sleep 3\n\
+         echo late > '{}'\n",
+        marker.display()
+    );
+    std::fs::write(&script_path, script).expect("write script");
+
+    let opts = TtyCommandOptions::new()
+        .with_timeout(15.0)
+        .with_idle_timeout(0.5)
+        .with_extra_args(vec![script_path.display().to_string()])
+        .with_graceful_exit("/exit", Duration::from_millis(300));
+    let started = Instant::now();
+    let result = TtyCommandRunner::new()
+        .run("sh", "", opts)
+        .expect("pty command should run");
+    let elapsed = started.elapsed();
+
+    assert!(result.text.contains("ready"), "{}", result.text);
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "run waited {elapsed:?} for a child that ignores /exit"
+    );
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(
+        !marker.exists(),
+        "the child outlived the graceful wait and wrote its marker"
+    );
+}
+
+/// Without a configured graceful exit the child never receives `/exit`.
+#[cfg(unix)]
+#[test]
+fn without_graceful_exit_the_child_gets_no_exit_command() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let marker = dir.path().join("got-exit");
+    let script_path = dir.path().join("watch-exit.sh");
+    let script = format!(
+        "#!/bin/sh\n\
+         echo ready\n\
+         while IFS= read -r line; do\n\
+           case \"$line\" in *\"/exit\"*) echo got > '{}'; break;; esac\n\
+         done\n",
+        marker.display()
+    );
+    std::fs::write(&script_path, script).expect("write script");
+
+    let opts = TtyCommandOptions::new()
+        .with_timeout(5.0)
+        .with_idle_timeout(0.5)
+        .with_extra_args(vec![script_path.display().to_string()]);
+    let _result = TtyCommandRunner::new()
+        .run("sh", "", opts)
+        .expect("pty command should run");
+
+    assert!(
+        !marker.exists(),
+        "the child received /exit without a configured graceful exit"
     );
 }

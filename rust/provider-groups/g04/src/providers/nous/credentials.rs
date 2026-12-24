@@ -45,7 +45,7 @@ pub(super) struct StoredCredential {
 pub(super) fn resolve_credential(
     explicit_token: Option<&str>,
 ) -> Result<Credential, ProviderError> {
-    let environment: HashMap<String, String> = std::env::vars().collect();
+    let environment: HashMap<String, String> = crate::process_environment::unicode_vars().collect();
     let home = dirs::home_dir().ok_or_else(missing_credentials)?;
     resolve_credential_from(explicit_token, &environment, &home, Utc::now())
 }

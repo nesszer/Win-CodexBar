@@ -110,6 +110,16 @@ pub struct ProviderDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub window_paces: Option<Vec<WindowPaceDetail>>,
+    /// True when the provider login button opens the provider's CLI sign-in
+    /// flow for the current usage source instead of the dashboard URL.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
+    pub opens_cli_login: bool,
+    /// Locale key for the Settings region picker heading (for example
+    /// `Account` for Gemini's account slot, otherwise `ProviderRegion`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub region_heading_key: Option<String>,
 }
 
 /// A named extra allowance the settings metric picker can offer.
@@ -303,6 +313,8 @@ pub(crate) fn build_provider_detail(
         manual_cookie_missing: manual_cookie_missing_for(id, &settings),
         accepts_manual_user_agent: provider.accepts_manual_user_agent(),
         window_paces: None,
+        opens_cli_login: provider.opens_cli_login(settings.usage_source(id)),
+        region_heading_key: Some(provider.api_region_heading().name().to_string()),
     };
 
     Ok((detail, settings, id))
@@ -436,26 +448,30 @@ pub fn revoke_provider_credentials(
     let mut failures: Vec<String> = Vec::new();
     let mut store_held_credentials = false;
 
-    let mut keys = ApiKeys::load();
-    let had_key = keys.keys.contains_key(provider_id);
-    keys.remove(provider_id);
-    match keys.save() {
+    let removed_key = ApiKeys::update(|keys| {
+        let had_key = keys.keys.contains_key(provider_id);
+        keys.remove(provider_id);
+        had_key
+    });
+    match removed_key {
         Err(error) => {
             failures.push(format!("API key: {error}"));
             store_held_credentials = true;
         }
-        Ok(()) => store_held_credentials |= had_key,
+        Ok(had_key) => store_held_credentials |= had_key,
     }
 
-    let mut cookies = ManualCookies::load();
-    let had_cookie = cookies.cookies.contains_key(provider_id);
-    cookies.remove(provider_id);
-    match cookies.save() {
+    let removed_cookie = ManualCookies::update(|cookies| {
+        let had_cookie = cookies.cookies.contains_key(provider_id);
+        cookies.remove(provider_id);
+        had_cookie
+    });
+    match removed_cookie {
         Err(error) => {
             failures.push(format!("Manual cookie: {error}"));
             store_held_credentials = true;
         }
-        Ok(()) => store_held_credentials |= had_cookie,
+        Ok(had_cookie) => store_held_credentials |= had_cookie,
     }
 
     let token_store = TokenAccountStore::new();

@@ -118,5 +118,6 @@ export const TEST_PROVIDER_CATALOG: Array<[string, string]> = [
   ["tripo", "Tripo"],
   ["meshy", "Meshy"],
   ["higgsfield", "Higgsfield"],
+  ["lumo", "Proton Lumo"],
   ["opendesign", "OpenDesign"],
 ];

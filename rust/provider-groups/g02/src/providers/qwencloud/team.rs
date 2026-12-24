@@ -299,7 +299,7 @@ fn login_method(spec: Option<&Value>) -> String {
 
 pub(super) fn to_result(team: &TeamUsage) -> ProviderFetchResult {
     let percent = (team.used / team.total * 100.0).clamp(0.0, 100.0);
-    let primary = RateWindow::with_details(percent, None, team.resets_at, Some("Team".into()));
+    let primary = RateWindow::with_details(percent, None, team.resets_at, None);
     let usage = UsageSnapshot::new(primary)
         .with_primary_label("Team")
         .with_login_method(team.login_method.clone());

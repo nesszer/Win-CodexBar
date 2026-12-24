@@ -388,6 +388,8 @@ ProviderCodexCreditsUnavailable = Кредити недоступні; не за
 ProviderCodexLastFetchFailedTitle = Не вдалося отримати дані Codex востаннє:
 ProviderCodexNotRunningHelp = Codex не запущено. Спершу виконайте будь-яку команду Codex.
 ProviderCookieSource = Джерело файлів cookie
+ProviderCookieBrowser = Браузер
+ProviderCookieBrowserUnavailable = { "{}" } (недоступно)
 CookieSourceManual = Вручну
 ProviderManualCookieMissing = Заголовок Cookie не вставлено.
 ProviderUseAutomaticCookies = Брати cookie автоматично
@@ -1912,6 +1914,8 @@ ProviderLabelRemainingCredit = Залишок кредиту
 ProviderLabelMonthlyReset = Щомісячне скидання
 ProviderLabelFiveHourWindow = 5-годинне вікно
 ProviderLabelTokenPass5Hour = Token Pass 5 год
+ProviderLabelMonthlyUsage = Використання за місяць
+ProviderLabelTokenPassMonthly = Token Pass за місяць
 # Claude optional usage rows and plan dates
 UsageItemPlanRenewalExpiry = Поновлення / завершення тарифу
 UsageItemHiddenByCostSummary = Приховано, поки показ вартості встановлено на «Приховано».

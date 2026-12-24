@@ -30,9 +30,14 @@ use crate::core::{
     RateWindow, SourceMode, UsageSnapshot,
 };
 use crate::providers::is_login_redirect;
-use billing::{MiniMaxBillingSummary, attach_billing_summary, parse_billing_summary};
+use billing::{
+    MiniMaxBillingRecord, MiniMaxBillingSummary, aggregate_billing, attach_billing_summary,
+    billing_record_predates_window, parse_billing_page, parse_billing_summary,
+};
 
 const JSON_ACCEPT: &str = "application/json, text/plain, */*";
+const BILLING_PAGE_LIMIT: usize = 200;
+const BILLING_TIME_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 const HTML_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
 /// The current China console's `base_resp` code for a session it does not know.
@@ -344,22 +349,14 @@ impl MiniMaxProvider {
         region: MiniMaxRegion,
     ) -> Result<MiniMaxBillingSummary, ProviderError> {
         let client = http_client()?;
-
-        let response = client
-            .get(region.billing_history_url())
-            .query(&[("page", "1"), ("limit", "100"), ("aggregate", "false")])
-            .header("Cookie", cookie_header)
-            .header("Accept", JSON_ACCEPT)
-            .header("X-Requested-With", "XMLHttpRequest")
-            .send()
-            .await?;
-        check_status(response.status(), "billing", false)?;
-
-        let json: serde_json::Value = response
-            .json()
-            .await
-            .map_err(|e| ProviderError::Parse(format!("Failed to parse MiniMax billing: {e}")))?;
-        parse_billing_summary(&json)
+        let url = region.billing_history_url();
+        let fetch = fetch_billing_history(&client, &url, cookie_header, Utc::now());
+        match tokio::time::timeout(BILLING_TIME_BUDGET, fetch).await {
+            Ok(result) => result,
+            Err(_) => Err(ProviderError::Other(
+                "MiniMax billing history timed out".into(),
+            )),
+        }
     }
 
     /// User-Agent string for coding-plan web requests (matches the upstream
@@ -708,6 +705,62 @@ impl MiniMaxProvider {
             ))
         }
     }
+}
+
+async fn fetch_billing_history(
+    client: &reqwest::Client,
+    url: &str,
+    cookie_header: &str,
+    now: DateTime<Utc>,
+) -> Result<MiniMaxBillingSummary, ProviderError> {
+    let mut records: Vec<MiniMaxBillingRecord> = Vec::new();
+    let mut total: Option<i64> = None;
+    let mut stopped = false;
+    for page in 1..=BILLING_PAGE_LIMIT {
+        let response = client
+            .get(url)
+            .query(&[
+                ("page", page.to_string()),
+                ("limit", "100".to_string()),
+                ("aggregate", "false".to_string()),
+            ])
+            .header("Cookie", cookie_header)
+            .header("Accept", JSON_ACCEPT)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .send()
+            .await?;
+        check_status(response.status(), "billing", false)?;
+        let json: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|e| ProviderError::Parse(format!("Failed to parse MiniMax billing: {e}")))?;
+        let parsed = parse_billing_page(&json)?;
+        total = parsed.total_cnt.or(total);
+        if parsed.records.is_empty() {
+            stopped = true;
+            break;
+        }
+        let predates = parsed
+            .records
+            .iter()
+            .any(|record| billing_record_predates_window(record, now));
+        records.extend(parsed.records);
+        if predates
+            || total.is_some_and(|total| i64::try_from(records.len()).is_ok_and(|len| len >= total))
+        {
+            stopped = true;
+            break;
+        }
+    }
+    if !stopped {
+        return Err(ProviderError::Other("Incomplete billing history".into()));
+    }
+    if records.is_empty() {
+        return Err(ProviderError::Parse(
+            "MiniMax billing records not present".to_string(),
+        ));
+    }
+    Ok(aggregate_billing(&records, now))
 }
 
 fn value_i64(value: Option<&serde_json::Value>) -> Option<i64> {

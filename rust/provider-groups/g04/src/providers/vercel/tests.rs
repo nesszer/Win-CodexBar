@@ -335,6 +335,211 @@ fn token_pass_active_reports_a_separate_five_hour_quota() {
     assert_eq!(result.usage.login_method.as_deref(), Some("API"));
 }
 
+fn token_pass_with_granted(granted_json: &str) -> String {
+    ACTIVE_TOKEN_PASS.replacen(
+        "\"remaining\"",
+        &format!("\"granted\":{granted_json},\"remaining\""),
+        1,
+    )
+}
+
+#[test]
+fn token_pass_granted_reports_monthly_usage_row_and_window() {
+    let monthly_reset = parse_timestamp("2026-12-01T00:00:00Z").unwrap();
+    let pass = token_pass_with_granted("\"20.00\"");
+    let body = token_pass_payload(&pass);
+    let result = build_result(parse_credits(body.as_bytes()).unwrap());
+    let rows: Vec<_> = result
+        .display_details()
+        .iter()
+        .map(|row| (row.section_title(), row.title(), row.value()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (None, "Available balance", "$95.50"),
+            (None, "Lifetime spend", "$4.50"),
+            (Some("Token Pass"), "Remaining credit", "$12.34"),
+            (Some("Token Pass"), "Monthly usage", "$7.66 / $20.00"),
+            (Some("Token Pass"), "Monthly reset", "Dec 1"),
+            (Some("Token Pass"), "5-hour window", "$1.25 / $4.00"),
+        ]
+    );
+    assert_eq!(result.usage.extra_rate_windows.len(), 1);
+    let extra = &result.usage.extra_rate_windows[0];
+    assert_eq!(extra.id, "token-pass-monthly");
+    assert_eq!(extra.title, "Token Pass monthly");
+    assert!(
+        (extra.window.used_percent - 38.3).abs() < 0.001,
+        "{}",
+        extra.window.used_percent
+    );
+    assert_eq!(extra.window.window_minutes, None);
+    assert_eq!(extra.window.resets_at, Some(monthly_reset));
+    assert_eq!(
+        extra.window.reset_description.as_deref(),
+        Some("$7.66 / $20.00")
+    );
+    assert!(extra.window.description_is_detail);
+    let primary = &result.usage.primary;
+    assert!(!primary.is_informational);
+    assert_eq!(primary.used_percent, 31.25);
+    assert_eq!(primary.window_minutes, Some(300));
+    assert_eq!(
+        primary.resets_at,
+        Some(parse_timestamp("2026-11-15T17:00:00Z").unwrap())
+    );
+}
+
+#[test]
+fn token_pass_granted_without_window_still_reports_monthly_usage() {
+    let monthly_reset = parse_timestamp("2026-12-01T00:00:00Z").unwrap();
+    let pass = token_pass_with_granted("\"20.00\"").replacen(
+        "\"window\":{\"limit\":\"4.00\",\"used\":\"1.25\",\"started_at\":\"2026-11-15T12:00:00.000Z\",\n\"resets_at\":\"2026-11-15T17:00:00.000Z\"}",
+        "\"window\":null",
+        1,
+    );
+    let body = token_pass_payload(&pass);
+    let result = build_result(parse_credits(body.as_bytes()).unwrap());
+    let rows: Vec<_> = result
+        .display_details()
+        .iter()
+        .map(|row| (row.section_title(), row.title(), row.value()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (None, "Available balance", "$95.50"),
+            (None, "Lifetime spend", "$4.50"),
+            (Some("Token Pass"), "Remaining credit", "$12.34"),
+            (Some("Token Pass"), "Monthly usage", "$7.66 / $20.00"),
+            (Some("Token Pass"), "Monthly reset", "Dec 1"),
+        ]
+    );
+    assert!(result.usage.primary.is_informational);
+    assert_eq!(result.usage.primary_label, None);
+    assert_eq!(result.usage.extra_rate_windows.len(), 1);
+    let extra = &result.usage.extra_rate_windows[0];
+    assert_eq!(extra.id, "token-pass-monthly");
+    assert_eq!(extra.title, "Token Pass monthly");
+    assert!((extra.window.used_percent - 38.3).abs() < 0.001);
+    assert_eq!(extra.window.window_minutes, None);
+    assert_eq!(extra.window.resets_at, Some(monthly_reset));
+    assert_eq!(
+        extra.window.reset_description.as_deref(),
+        Some("$7.66 / $20.00")
+    );
+    assert!(extra.window.description_is_detail);
+}
+
+#[test]
+fn token_pass_remaining_above_granted_clamps_monthly_usage_to_zero() {
+    let pass = ACTIVE_TOKEN_PASS
+        .replacen("\"12.34\"", "\"25.00\"", 1)
+        .replacen("\"remaining\"", "\"granted\":\"20.00\",\"remaining\"", 1);
+    let body = token_pass_payload(&pass);
+    let result = build_result(parse_credits(body.as_bytes()).unwrap());
+    let rows: Vec<_> = result
+        .display_details()
+        .iter()
+        .map(|row| (row.title(), row.value()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Available balance", "$95.50"),
+            ("Lifetime spend", "$4.50"),
+            ("Remaining credit", "$25.00"),
+            ("Monthly usage", "$0.00 / $20.00"),
+            ("Monthly reset", "Dec 1"),
+            ("5-hour window", "$1.25 / $4.00"),
+        ]
+    );
+    assert_eq!(result.usage.extra_rate_windows.len(), 1);
+    let extra = &result.usage.extra_rate_windows[0];
+    assert_eq!(extra.window.used_percent, 0.0);
+    assert_eq!(
+        extra.window.reset_description.as_deref(),
+        Some("$0.00 / $20.00")
+    );
+    assert!(extra.window.description_is_detail);
+    let primary = &result.usage.primary;
+    assert_eq_token_pass_primary(primary);
+}
+
+fn assert_eq_token_pass_primary(primary: &RateWindow) {
+    assert!(!primary.is_informational);
+    assert_eq!(primary.used_percent, 31.25);
+    assert_eq!(primary.window_minutes, Some(300));
+    assert_eq!(
+        primary.resets_at,
+        Some(parse_timestamp("2026-11-15T17:00:00Z").unwrap())
+    );
+    assert_eq!(primary.reset_description.as_deref(), Some("$1.25 / $4.00"));
+    assert!(primary.description_is_detail);
+}
+
+#[test]
+fn token_pass_invalid_granted_is_ignored_without_failing_parse() {
+    let overflow = format!("\"{}\"", "9".repeat(400));
+    let remaining_null = ACTIVE_TOKEN_PASS.replacen(
+        "\"remaining\":\"12.34\"",
+        "\"granted\":\"20.00\",\"remaining\":null",
+        1,
+    );
+    let cases: Vec<(&str, String, &str)> = vec![
+        ("absent", ACTIVE_TOKEN_PASS.to_owned(), "$12.34"),
+        ("null", token_pass_with_granted("null"), "$12.34"),
+        ("zero", token_pass_with_granted("\"0\""), "$12.34"),
+        ("negative", token_pass_with_granted("\"-1\""), "$12.34"),
+        (
+            "non-numeric",
+            token_pass_with_granted("\"private-response\""),
+            "$12.34",
+        ),
+        ("array", token_pass_with_granted("[\"20.00\"]"), "$12.34"),
+        ("number", token_pass_with_granted("20"), "$12.34"),
+        ("overflow", token_pass_with_granted(&overflow), "$12.34"),
+        ("remaining null", remaining_null, "Unavailable"),
+    ];
+    for (name, pass, expected_remaining) in cases {
+        let body = token_pass_payload(&pass);
+        let result = build_result(
+            parse_credits(body.as_bytes()).unwrap_or_else(|error| panic!("{name}: {error}")),
+        );
+        let rows: Vec<_> = result
+            .display_details()
+            .iter()
+            .map(|row| (row.title(), row.value()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Available balance", "$95.50"),
+                ("Lifetime spend", "$4.50"),
+                ("Remaining credit", expected_remaining),
+                ("Monthly reset", "Dec 1"),
+                ("5-hour window", "$1.25 / $4.00"),
+            ],
+            "{name}"
+        );
+        assert!(
+            result
+                .display_details()
+                .iter()
+                .all(|row| row.title() != "Monthly usage"),
+            "{name}"
+        );
+        assert!(result.usage.extra_rate_windows.is_empty(), "{name}");
+        assert_eq!(
+            result.usage.primary_label.as_deref(),
+            Some("Token Pass 5-hour"),
+            "{name}"
+        );
+        assert_eq_token_pass_primary(&result.usage.primary);
+    }
+}
+
 #[test]
 fn token_pass_availability_cannot_exceed_monthly_credit() {
     let monthly_reset = parse_timestamp("2026-12-01T00:00:00Z").unwrap();

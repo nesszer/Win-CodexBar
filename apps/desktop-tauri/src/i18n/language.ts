@@ -12,6 +12,7 @@ const LANGUAGES: Readonly<Record<Language, true>> = {
   russian: true,
   turkish: true,
   ukrainian: true,
+  czech: true,
 };
 
 /** Narrows a language the bridge sends as a plain string to a known `Language`. */

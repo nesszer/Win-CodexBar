@@ -13,7 +13,8 @@ use codexbar::codex_accounts::{
     AccountStore, AccountUsageSnapshot, CodexAccount, CodexAccountManager, SnapshotStore,
     UsageWindowSnapshot, display_names_by_id, ordinals_by_id,
 };
-use codexbar::core::{ProviderId, TokenAccountStore};
+use codexbar::core::{AccountList, ProviderAccountData, ProviderId, TokenAccountStore};
+use codexbar::providers::account_lists_for;
 use codexbar::providers::claude::claude_swap::ClaudeSwapAccountSource;
 use codexbar::settings::Settings;
 use serde_json::Value;
@@ -56,6 +57,19 @@ pub struct Sources {
     /// The claude-swap pool has no active account and is not tcr: a plain
     /// "Current" card leads the Claude rows (upstream #5693).
     pub claude_current_login: bool,
+}
+
+impl Sources {
+    /// Drops the cached account rows for one provider whose credentials changed.
+    pub fn clear(&mut self, provider: ProviderId) {
+        for list in account_lists_for(provider) {
+            match list {
+                AccountList::CodexManaged => self.codex.clear(),
+                AccountList::ClaudeSwapPool => self.claude_swap.clear(),
+                AccountList::ClaudeTokens => self.claude_tokens.clear(),
+            }
+        }
+    }
 }
 
 /// A card in the stack: a provider card, or one account's row.
@@ -104,7 +118,11 @@ pub fn expand(providers: &[Provider], sources: &Sources, hide: bool, words: &Wor
     providers
         .iter()
         .flat_map(|p| {
-            if p.id == "claude" && sources.claude_current_login && !sources.claude_swap.is_empty() {
+            let lists = ProviderId::from_cli_name(&p.id).map_or(&[][..], account_lists_for);
+            if lists.contains(&AccountList::ClaudeSwapPool)
+                && sources.claude_current_login
+                && !sources.claude_swap.is_empty()
+            {
                 let mut current = p.clone();
                 current.name = format!("{} · {}", p.name, words.current);
                 let mut rows = vec![Entry {
@@ -117,12 +135,14 @@ pub fn expand(providers: &[Provider], sources: &Sources, hide: bool, words: &Wor
                 }));
                 return rows;
             }
-            let accounts = match p.id.as_str() {
-                "codex" if sources.codex.len() > 1 => Some(&sources.codex),
-                "claude" if sources.claude_swap.len() > 1 => Some(&sources.claude_swap),
-                "claude" if sources.claude_tokens.len() > 1 => Some(&sources.claude_tokens),
-                _ => None,
-            };
+            let accounts = lists
+                .iter()
+                .map(|l| match l {
+                    AccountList::CodexManaged => &sources.codex,
+                    AccountList::ClaudeSwapPool => &sources.claude_swap,
+                    AccountList::ClaudeTokens => &sources.claude_tokens,
+                })
+                .find(|a| a.len() > 1);
             match accounts {
                 Some(list) => list
                     .iter()
@@ -174,7 +194,9 @@ fn account_card(base: &Provider, a: &Account, hide: bool, words: &Words) -> Prov
         organization: None,
         account_identity: None,
         balance_text: None,
+        balance_label: None,
         has_successful_claude_cli_quota: false,
+        retained: base.retained,
     }
 }
 
@@ -368,15 +390,18 @@ pub fn claude_account(
     }
 }
 
-fn load_claude_tokens() -> Vec<Account> {
-    let Ok(data) = TokenAccountStore::new().load_provider(ProviderId::Claude) else {
+/// No rows while Automatic leaves the selected cookie account inactive: the plain card shows the live login.
+fn claude_token_rows(
+    settings: &Settings,
+    data: &ProviderAccountData,
+    usage: Option<&Value>,
+) -> Vec<Account> {
+    if settings
+        .selected_token_account(ProviderId::Claude, Some(data))
+        .is_none()
+    {
         return Vec::new();
-    };
-    let usage = read_store("provider-account-usage-v1.json");
-    let usage = usage
-        .as_ref()
-        .and_then(|v| v.get("providers"))
-        .and_then(|p| p.get("claude"));
+    }
     data.accounts
         .iter()
         .enumerate()
@@ -386,6 +411,18 @@ fn load_claude_tokens() -> Vec<Account> {
             claude_account(id, a.label.clone(), Some(i as u32 + 1), entry)
         })
         .collect()
+}
+
+pub(crate) fn load_claude_tokens(settings: &Settings) -> Vec<Account> {
+    let Ok(data) = TokenAccountStore::new().load_provider(ProviderId::Claude) else {
+        return Vec::new();
+    };
+    let usage = read_store("provider-account-usage-v1.json");
+    let usage = usage
+        .as_ref()
+        .and_then(|v| v.get("providers"))
+        .and_then(|p| p.get("claude"));
+    claude_token_rows(settings, &data, usage)
 }
 
 /// Drops a window whose reset is at or before `now`, or that has no reset
@@ -468,10 +505,14 @@ fn load_claude_swap(
     (pool_accounts(&store, active, now), current)
 }
 
-fn claude_token_active() -> bool {
+fn claude_token_active(settings: &Settings) -> bool {
     TokenAccountStore::new()
         .load_provider(ProviderId::Claude)
-        .is_ok_and(|data| data.active_account().is_some())
+        .is_ok_and(|data| {
+            settings
+                .selected_token_account(ProviderId::Claude, Some(&data))
+                .is_some()
+        })
 }
 
 /// Every account source, or None while the setting is off. Blocking.
@@ -481,14 +522,17 @@ pub fn load(settings: &Settings, providers: &[Provider]) -> Option<Sources> {
     }
     let codex_updated = providers
         .iter()
-        .find(|p| p.id == "codex")
+        .find(|p| {
+            ProviderId::from_cli_name(&p.id)
+                .is_some_and(|id| account_lists_for(id).contains(&AccountList::CodexManaged))
+        })
         .and_then(|p| p.updated_at);
     let now = Utc::now();
     let (claude_swap, claude_current_login) =
-        load_claude_swap(settings, now, claude_token_active());
+        load_claude_swap(settings, now, claude_token_active(settings));
     Some(Sources {
         codex: load_codex(codex_updated),
-        claude_tokens: load_claude_tokens(),
+        claude_tokens: load_claude_tokens(settings),
         claude_swap,
         claude_current_login,
     })
@@ -569,7 +613,9 @@ mod tests {
             organization: None,
             account_identity: None,
             balance_text: None,
+            balance_label: None,
             has_successful_claude_cli_quota: false,
+            retained: false,
         }
     }
 
@@ -827,5 +873,24 @@ mod tests {
             Some((17.0, Some(10080.0)))
         );
         assert!(a.secondary.is_none());
+    }
+
+    #[test]
+    fn automatic_keeps_inactive_claude_cookie_accounts_out_of_overview() {
+        let mut data = ProviderAccountData::new();
+        data.add_account(codexbar::core::TokenAccount::new(
+            "Work",
+            "sessionKey=fixture-a",
+        ));
+        data.add_account(codexbar::core::TokenAccount::new(
+            "Home",
+            "sessionKey=fixture-b",
+        ));
+        let mut settings = Settings::default();
+        assert_eq!(claude_token_rows(&settings, &data, None).len(), 2);
+        settings.set_cookie_source(ProviderId::Claude, "auto");
+        assert!(claude_token_rows(&settings, &data, None).is_empty());
+        settings.set_cookie_source(ProviderId::Claude, "manual");
+        assert_eq!(claude_token_rows(&settings, &data, None).len(), 2);
     }
 }

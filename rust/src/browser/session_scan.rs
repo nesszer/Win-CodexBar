@@ -184,6 +184,7 @@ impl<S: BrowserCookieStore> BrowserCookieScan<S> {
     fn browsers(&mut self) -> &[DetectedBrowser] {
         if self.browsers.is_none() {
             let mut detected = self.store.detect_browsers();
+            detected.retain(|browser| super::choice::allows(browser.browser_type));
             if let Some(order) = &self.browser_order {
                 detected.retain(|browser| order.contains(&browser.browser_type));
                 detected.sort_by_key(|browser| {

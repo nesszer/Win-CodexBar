@@ -182,6 +182,17 @@ mod locale_tests {
     }
 
     #[test]
+    fn locale_strings_roundtrip_czech() {
+        let bundle = locale_strings_for(Language::Czech);
+        assert_eq!(bundle.language, "czech");
+        assert_eq!(
+            bundle.entries.get("TabGeneral").map(String::as_str),
+            Some("Obecné")
+        );
+        assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
+    }
+
+    #[test]
     fn locale_strings_roundtrip_brazilian_portuguese() {
         let bundle = locale_strings_for(Language::PortugueseBrazil);
         assert_eq!(bundle.language, "portuguesebrazil");
@@ -210,7 +221,8 @@ mod locale_tests {
                 "portuguesebrazil",
                 "russian",
                 "turkish",
-                "ukrainian"
+                "ukrainian",
+                "czech"
             ]
         );
         assert_eq!(
@@ -225,7 +237,8 @@ mod locale_tests {
                 "Português (Brasil)",
                 "Русский",
                 "Türkçe",
-                "Українська"
+                "Українська",
+                "Čeština"
             ]
         );
     }
@@ -331,6 +344,14 @@ mod locale_tests {
         assert!(matches!(
             parse_locale_language("Українська"),
             Some(Language::Ukrainian)
+        ));
+        assert!(matches!(
+            parse_locale_language("cs-CZ"),
+            Some(Language::Czech)
+        ));
+        assert!(matches!(
+            parse_locale_language("Čeština"),
+            Some(Language::Czech)
         ));
         assert!(parse_locale_language("klingon").is_none());
     }

@@ -20,35 +20,78 @@ thread_local! {
     static REVOKE_INFLIGHT: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
 }
 
-/// Removes this provider's app-managed credentials. Missing entries are ignored; I/O errors are returned.
+/// Removes this provider's app-managed credentials. Missing entries are ignored;
+/// I/O errors are collected and returned together. The bool is true when a store
+/// held something or clearing failed, so callers invalidate freshness.
 /// Runs on the background executor, so it must not touch GPUI state.
-fn revoke_stored_credentials(id: ProviderId) -> Result<(), String> {
+fn revoke_stored_credentials(id: ProviderId) -> (bool, Result<(), String>) {
     let cli_name = id.cli_name();
     crate::auto_resume::clear(id);
+    let mut failures: Vec<String> = Vec::new();
+    let mut store_held_credentials = false;
 
-    let mut keys = ApiKeys::load();
-    keys.remove(cli_name);
-    keys.save().map_err(|e| e.to_string())?;
+    let removed_key = ApiKeys::update(|keys| {
+        let had_key = keys.keys.contains_key(cli_name);
+        keys.remove(cli_name);
+        had_key
+    });
+    match removed_key {
+        Err(error) => {
+            failures.push(format!("API key: {error}"));
+            store_held_credentials = true;
+        }
+        Ok(had_key) => store_held_credentials |= had_key,
+    }
 
-    let mut cookies = ManualCookies::load();
-    cookies.remove(cli_name);
-    cookies.save().map_err(|e| e.to_string())?;
+    let removed_cookie = ManualCookies::update(|cookies| {
+        let had_cookie = cookies.cookies.contains_key(cli_name);
+        cookies.remove(cli_name);
+        had_cookie
+    });
+    match removed_cookie {
+        Err(error) => {
+            failures.push(format!("Manual cookie: {error}"));
+            store_held_credentials = true;
+        }
+        Ok(had_cookie) => store_held_credentials |= had_cookie,
+    }
 
     let token_store = TokenAccountStore::new();
-    let mut token_accounts = token_store.load().map_err(|e| e.to_string())?;
-    if token_accounts.remove(&id).is_some() {
-        token_store
-            .save(&token_accounts)
-            .map_err(|e| e.to_string())?;
+    match token_store.load() {
+        Ok(mut token_accounts) => {
+            let removed_accounts = token_accounts.remove(&id);
+            if removed_accounts.is_some() {
+                store_held_credentials = true;
+                if let Err(error) = token_store.save(&token_accounts) {
+                    failures.push(format!("Token accounts: {error}"));
+                    store_held_credentials = true;
+                }
+            }
+        }
+        Err(error) => {
+            failures.push(format!("Token accounts: {error}"));
+            store_held_credentials = true;
+        }
     }
 
     let _write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     if settings.management_api_token(id).is_some() {
+        store_held_credentials = true;
         settings.set_management_api_token(id, None);
-        settings.save().map_err(|e| e.to_string())?;
+        if let Err(error) = settings.save() {
+            failures.push(format!("Access token: {error}"));
+        }
     }
-    Ok(())
+    drop(_write_guard);
+
+    let changed = store_held_credentials || !failures.is_empty();
+    let result = if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join(" "))
+    };
+    (changed, result)
 }
 
 impl SettingsView {
@@ -65,19 +108,21 @@ impl SettingsView {
             .background_executor()
             .spawn(async move { revoke_stored_credentials(id) });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let (changed, result) = task.await;
             REVOKE_INFLIGHT.with(|f| f.borrow_mut().remove(cli_name));
-            this.update(cx, |view, cx| {
-                match result {
-                    Ok(()) => {
-                        // Access tokens may have left settings.json: reload and resync, as update() does.
-                        view.settings = Settings::load();
-                        crate::tray::sync(cx);
-                        crate::settings_changed(cx);
-                        crate::credentials_changed(cx, id);
-                    }
-                    Err(e) => view.prov_error_set(&error_key, Some(e)),
+            // Access tokens may have left settings.json, also when another store
+            // failed: resync and reload, as update() does. The app hears about it
+            // even when Settings has closed.
+            cx.update(|cx| {
+                crate::tray::sync(cx);
+                crate::settings_changed(cx);
+                if changed {
+                    crate::credentials_changed(cx, id);
                 }
+            });
+            this.update(cx, |view, cx| {
+                view.settings = Settings::load();
+                view.prov_error_set(&error_key, result.err());
                 cx.notify();
             })
             .ok();
@@ -212,7 +257,7 @@ mod tests {
         slow.tray_panel_keep_height = true;
         let (done, finished) = mpsc::channel();
         let revoke = std::thread::spawn(move || {
-            let result = revoke_stored_credentials(id);
+            let (_, result) = revoke_stored_credentials(id);
             done.send(()).ok();
             result
         });

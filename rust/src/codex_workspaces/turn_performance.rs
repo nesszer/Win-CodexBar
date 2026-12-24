@@ -8,8 +8,6 @@
 //! turns. They are not a measure of model generation speed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs::File;
-use std::io::BufReader;
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -20,7 +18,7 @@ use crate::codex_costs::identified_requests::{
     JsonlLine, Usage, non_empty_str, read_line, request_usage, timestamp_unix_ms, totals_at_least,
     turn_id,
 };
-use crate::core::{CostUsageDayRange, CostUsagePricing};
+use crate::core::{CostUsageDayRange, CostUsagePricing, open_codex_rollout};
 
 /// Nearest-rank P95 needs this many observations (upstream).
 const P95_MIN_SAMPLES: usize = 20;
@@ -252,15 +250,16 @@ fn nearest_rank(values: &[f64], fraction: f64, minimum: usize) -> Option<f64> {
 ///
 /// Returns nothing when the file cannot be read or when a turn-relevant line is
 /// too large to inspect: a partial record could change the outcome of any turn.
+/// An archived `.jsonl.zst` rollout is read through its compressed twin; a
+/// stream cut by the decompressed-byte cap is treated as partial.
 pub(crate) fn scan_session_turns(
     path: &Path,
     session_id: &str,
     range: &CostUsageDayRange,
 ) -> Vec<TurnSample> {
-    let Ok(file) = File::open(path) else {
+    let Ok(mut reader) = open_codex_rollout(path) else {
         return Vec::new();
     };
-    let mut reader = BufReader::new(file);
     let mut consumed = 0_u64;
     let mut scan = TurnScan::new(session_id);
     loop {
@@ -278,6 +277,9 @@ pub(crate) fn scan_session_turns(
             Ok(None) => break,
             Err(_) => return Vec::new(),
         }
+    }
+    if reader.truncated() {
+        return Vec::new();
     }
     scan.finish(range)
 }

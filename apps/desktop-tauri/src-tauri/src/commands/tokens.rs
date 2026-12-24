@@ -5,7 +5,8 @@
 //! against the current list size before each response.
 
 use codexbar::core::{
-    ProviderAccountData, ProviderId, TokenAccount, TokenAccountStore, TokenAccountSupport,
+    ProviderAccountData, ProviderId, TokenAccount, TokenAccountId, TokenAccountStore,
+    TokenAccountSupport,
 };
 use codexbar::providers::claude::cost_account;
 use serde::Serialize;
@@ -48,6 +49,11 @@ pub struct ProviderTokenAccountsBridge {
     pub support: TokenAccountSupportBridge,
     pub accounts: Vec<TokenAccountBridge>,
     pub active_index: usize,
+    /// Set when the account was saved but its cookie source stayed Automatic,
+    /// so the account is not in use yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub activation_error: Option<String>,
 }
 
 fn format_token_account_date(ts: i64) -> String {
@@ -62,6 +68,7 @@ fn build_provider_token_accounts(
     accounts: Vec<TokenAccount>,
     active_index: usize,
 ) -> ProviderTokenAccountsBridge {
+    let settings = codexbar::settings::Settings::load();
     let support_bridge = TokenAccountSupportBridge {
         provider_id: provider_id.cli_name().to_string(),
         display_name: provider_id.display_name().to_string(),
@@ -77,7 +84,7 @@ fn build_provider_token_accounts(
             label: a.label.clone(),
             added_at: format_token_account_date(a.added_at),
             last_used: a.last_used.map(format_token_account_date),
-            is_active: i == active_index,
+            is_active: i == active_index && !settings.token_account_is_inactive(provider_id, a),
             claude_config_directory: a.claude_config_directory.clone(),
             claude_config_directory_available: a
                 .claude_config_directory
@@ -90,6 +97,7 @@ fn build_provider_token_accounts(
         support: support_bridge,
         accounts: account_bridges,
         active_index,
+        activation_error: None,
     }
 }
 
@@ -127,6 +135,62 @@ pub fn get_token_accounts(provider_id: String) -> Result<ProviderTokenAccountsBr
     ))
 }
 
+/// What activating a saved account did. The account stays saved either way.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Activation {
+    settings_changed: bool,
+    error: Option<String>,
+}
+
+impl Activation {
+    fn from_result(result: Result<bool, String>) -> Self {
+        match result {
+            Ok(settings_changed) => Self {
+                settings_changed,
+                error: None,
+            },
+            Err(error) => Self {
+                settings_changed: false,
+                error: Some(format!(
+                    "The account is saved, but its cookie source couldn't be switched to Manual: {error}. Set it active to try again."
+                )),
+            },
+        }
+    }
+}
+
+/// Selecting an account that Automatic leaves inactive switches its cookie
+/// source back to Manual, unless another account was selected meanwhile.
+fn activate_saved_account(
+    store: &TokenAccountStore,
+    id: ProviderId,
+    account_id: TokenAccountId,
+) -> Result<bool, String> {
+    codexbar::settings::Settings::activate_saved_token_account(store, id, account_id)
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Save `account` as a new entry. The first account also becomes active. A
+/// failed activation keeps the entry, because taking it out again could undo
+/// what another window or the CLI saved since.
+fn save_new_account(
+    store: &TokenAccountStore,
+    id: ProviderId,
+    data: &mut ProviderAccountData,
+    account: TokenAccount,
+    activate: impl FnOnce(TokenAccountId) -> Result<bool, String>,
+) -> Result<Activation, String> {
+    let first = data.accounts.is_empty();
+    let account_id = account.id;
+    data.add_account(account);
+    store.save_provider(id, data).map_err(|e| e.to_string())?;
+    Ok(if first {
+        Activation::from_result(activate(account_id))
+    } else {
+        Activation::default()
+    })
+}
+
 /// Add a token account for a provider.
 #[tauri::command]
 pub fn add_token_account(
@@ -144,18 +208,18 @@ pub fn add_token_account(
     let store = TokenAccountStore::new();
     let mut data = store.load_provider(id).map_err(|e| e.to_string())?;
     let before = active_credentials(&data);
-    data.add_account(TokenAccount::new(label, token.trim()));
-    store.save_provider(id, &data).map_err(|e| e.to_string())?;
-    if active_credentials(&data) != before {
+    let account = TokenAccount::new(label, token.trim());
+    let activation = save_new_account(&store, id, &mut data, account, |account_id| {
+        activate_saved_account(&store, id, account_id)
+    })?;
+    if activation.settings_changed || active_credentials(&data) != before {
         super::provider_refresh::credentials_changed(&app, id);
     }
     let active = data.clamped_active_index();
-    Ok(build_provider_token_accounts(
-        id,
-        &support,
-        data.accounts,
-        active,
-    ))
+    Ok(ProviderTokenAccountsBridge {
+        activation_error: activation.error,
+        ..build_provider_token_accounts(id, &support, data.accounts, active)
+    })
 }
 
 /// Remove a token account by UUID string.
@@ -204,19 +268,23 @@ pub fn set_active_token_account(
     let mut data = store.load_provider(id).map_err(|e| e.to_string())?;
     let before = mapped_cost_directory(id, &data);
     let active_before = active_credentials(&data);
-    data.set_active_by_id(uuid);
+    let found = data.set_active_by_id(uuid);
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
     clear_costs_if_mapping_changed(id, before, &data);
-    if active_credentials(&data) != active_before {
+    // An account removed meanwhile must not switch the cookie source for another one.
+    let activation = if found {
+        Activation::from_result(activate_saved_account(&store, id, uuid))
+    } else {
+        Activation::default()
+    };
+    if activation.settings_changed || active_credentials(&data) != active_before {
         super::provider_refresh::credentials_changed(&app, id);
     }
     let active = data.clamped_active_index();
-    Ok(build_provider_token_accounts(
-        id,
-        &support,
-        data.accounts,
-        active,
-    ))
+    Ok(ProviderTokenAccountsBridge {
+        activation_error: activation.error,
+        ..build_provider_token_accounts(id, &support, data.accounts, active)
+    })
 }
 
 /// Edit a saved token account in place. `label` replaces the saved label
@@ -355,6 +423,43 @@ pub fn set_token_account_claude_config_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_account_that_cannot_be_activated_stays_saved_with_a_warning() {
+        let dir = std::env::temp_dir().join(format!("codexbar-tokens-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let store = TokenAccountStore::with_path(dir.join("token-accounts.json"));
+        let id = ProviderId::Kimi;
+        let account = |label: &str| TokenAccount::new(label, "kimi-auth=fixture");
+        let labels = || -> Vec<String> {
+            let data = store.load_provider(id).unwrap();
+            data.accounts.into_iter().map(|a| a.label).collect()
+        };
+        let mut data = store.load_provider(id).unwrap();
+
+        let activation = save_new_account(&store, id, &mut data, account("Work"), |_| {
+            // The CLI adds an account before the settings save fails.
+            let mut other = store.load_provider(id).unwrap();
+            other.add_account(account("From the CLI"));
+            store.save_provider(id, &other).unwrap();
+            Err("settings are read-only".to_string())
+        })
+        .expect("the account is saved");
+        assert!(!activation.settings_changed);
+        let warning = activation.error.expect("a warning");
+        assert!(warning.contains("The account is saved"), "{warning}");
+        assert!(warning.contains("settings are read-only"), "{warning}");
+        assert_eq!(labels(), ["Work", "From the CLI"]);
+
+        // Later accounts don't become active, so nothing is activated.
+        let mut data = store.load_provider(id).unwrap();
+        let later = save_new_account(&store, id, &mut data, account("Later"), |_| {
+            panic!("only the first account is activated")
+        });
+        assert_eq!(later, Ok(Activation::default()));
+        assert_eq!(labels(), ["Work", "From the CLI", "Later"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn only_a_change_to_the_active_account_credentials_counts() {

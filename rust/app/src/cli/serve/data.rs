@@ -146,10 +146,11 @@ pub(super) async fn usage_response(
     let providers = selection.as_list();
     let active_accounts: HashMap<ProviderId, Option<String>> = tokio::task::spawn_blocking({
         let providers = providers.clone();
+        let settings = settings.clone();
         move || {
             providers
                 .into_iter()
-                .map(|provider_id| (provider_id, active_token_account_id(provider_id)))
+                .map(|provider_id| (provider_id, active_token_account_id(provider_id, &settings)))
                 .collect()
         }
     })
@@ -292,7 +293,7 @@ async fn fetch_usage_row(
     pace_work_days: Option<u8>,
 ) -> Value {
     let provider = instantiate_provider(provider_id);
-    match provider.fetch_usage(&ctx).await {
+    match crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await {
         Ok(result) => usage_row(provider_id, result, pace_work_days),
         Err(error) => provider_error_row(provider.as_ref(), &error),
     }
@@ -345,16 +346,18 @@ fn usage_operation_key(
 }
 
 /// The id of the provider's active token account, which a plain fetch runs
-/// with. `None` when the provider has no token accounts or the store is
-/// unreadable (the fetch then keys on the provider alone).
-fn active_token_account_id(provider_id: ProviderId) -> Option<String> {
+/// with under the request's `settings`. `None` when the provider has no token
+/// accounts or the store is unreadable (the fetch then keys on the provider alone).
+fn active_token_account_id(provider_id: ProviderId, settings: &Settings) -> Option<String> {
     if !crate::core::TokenAccountSupport::is_supported(provider_id) {
         return None;
     }
     let data = crate::core::TokenAccountStore::new()
         .load_provider(provider_id)
         .ok()?;
-    data.active_account().map(|account| account.id.to_string())
+    settings
+        .selected_token_account(provider_id, Some(&data))
+        .map(|account| account.id.to_string())
 }
 
 /// `/usage` rows in `providers` order (upstream `serveCollectUsageOutputs`).

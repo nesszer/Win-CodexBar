@@ -8,6 +8,7 @@ use crate::host::helper_lookup::{absolute_path_entries, find_helper, join_absolu
 use crate::process_environment::ProcessEnvironment;
 use regex_lite::Regex;
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{LazyLock, mpsc};
@@ -33,7 +34,7 @@ impl TtyCommandResult {
 }
 
 mod options;
-pub use options::TtyCommandOptions;
+pub use options::{GracefulExit, TtyCommandOptions};
 
 /// Errors from TTY command execution
 #[derive(Debug, Error)]
@@ -129,8 +130,19 @@ impl TtyCommandRunner {
 
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        // An explicit PATH override, including one that is not valid Unicode,
+        // replaces every string PATH entry so a lossy copy cannot win.
+        let replacing_path = options.path.is_some();
         for (key, value) in &options.env {
+            if replacing_path && is_path_env_key(key) {
+                continue;
+            }
             cmd.env(key, value);
+        }
+        if replacing_path
+            && let Some(path) = resolved_child_path(&options.env, options.path.as_deref())
+        {
+            cmd.env("PATH", &path);
         }
 
         let mut child = pair
@@ -148,7 +160,7 @@ impl TtyCommandRunner {
         &self,
         master: Box<dyn portable_pty::MasterPty + Send>,
         child: &mut Box<dyn portable_pty::Child + Send + Sync>,
-        session_tree: SessionTree,
+        mut session_tree: SessionTree,
         script: &str,
         options: &TtyCommandOptions,
     ) -> Result<TtyCommandResult, TtyCommandError> {
@@ -411,7 +423,37 @@ impl TtyCommandRunner {
             }
         }
 
-        if child.try_wait().ok().flatten().is_none() {
+        let mut running = child.try_wait().ok().flatten().is_none();
+        if running && let Some(graceful) = options.graceful_exit {
+            tracing::trace!(
+                elapsed_ms = elapsed_ms(start),
+                command = graceful.command,
+                "tty session: asking child to exit gracefully"
+            );
+            // On Windows ConPTY reads ESC followed at once by text as Alt, so
+            // send the ESC alone and pause before the command.
+            let _esc_written = write!(writer, "\x1b");
+            let _esc_flushed = writer.flush();
+            std::thread::sleep(Duration::from_millis(150));
+            let _command_written = write!(writer, "{}\r", graceful.command);
+            let _command_flushed = writer.flush();
+            let deadline = Instant::now() + graceful.wait;
+            loop {
+                while let Ok(chunk) = rx.try_recv() {
+                    answer_cursor_query(&chunk, &mut writer);
+                }
+                running = child.try_wait().ok().flatten().is_none();
+                if !running || Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            // The launcher may have exited while a grandchild still holds the
+            // session; tear down the whole tree even after a clean exit.
+            session_tree.terminate();
+            running = child.try_wait().ok().flatten().is_none();
+        }
+        if running {
             tracing::trace!(
                 elapsed_ms = elapsed_ms(start),
                 "tty session: killing child tree"
@@ -444,7 +486,7 @@ impl TtyCommandRunner {
     ///
     /// Only absolute entries survive. A relative or empty entry resolves against
     /// the working directory, so a helper planted in a project folder could win.
-    pub fn enriched_path() -> String {
+    pub fn enriched_path() -> OsString {
         let mut paths = Vec::new();
 
         if let Some(home) = dirs::home_dir() {
@@ -473,9 +515,18 @@ impl TtyCommandRunner {
 
     /// Get enriched environment for CLI commands
     pub fn enriched_environment() -> HashMap<String, String> {
-        let mut env: HashMap<String, String> = std::env::vars().collect();
+        let mut env: HashMap<String, String> = crate::process_environment::unicode_vars().collect();
 
-        env.insert("PATH".to_string(), Self::enriched_path());
+        // A non-Unicode PATH cannot live in this string map. Drop any PATH the
+        // process already had so the caller can pass the OsString separately.
+        match Self::enriched_path().into_string() {
+            Ok(path) => {
+                env.insert("PATH".to_string(), path);
+            }
+            Err(_) => {
+                env.retain(|key, _| !is_path_env_key(key));
+            }
+        }
         env.entry("TERM".to_string())
             .or_insert_with(|| "xterm-256color".to_string());
         env.entry("COLORTERM".to_string())
@@ -510,6 +561,29 @@ fn which_with(
         "claude" => claude(),
         _ => generic(tool),
     }
+}
+
+/// `PATH` on Windows is case-insensitive. Unix keeps the exact name.
+fn is_path_env_key(key: &str) -> bool {
+    #[cfg(windows)]
+    {
+        key.eq_ignore_ascii_case("PATH")
+    }
+    #[cfg(not(windows))]
+    {
+        key == "PATH"
+    }
+}
+
+/// PATH handed to the child. An explicit [`OsStr`] override wins, including a
+/// value the string environment cannot store.
+fn resolved_child_path(env: &HashMap<String, String>, path: Option<&OsStr>) -> Option<OsString> {
+    if let Some(path) = path {
+        return Some(path.to_os_string());
+    }
+    env.iter()
+        .find(|(key, _)| is_path_env_key(key))
+        .map(|(_, value)| OsString::from(value.as_str()))
 }
 
 /// Milliseconds since `start`, saturating, for trace fields.
@@ -588,9 +662,9 @@ impl SessionTree {
     }
 
     /// Terminate every contained process (closing the kill-on-close job).
-    fn terminate(self) {
+    fn terminate(&mut self) {
         #[cfg(windows)]
-        drop(self.job);
+        drop(self.job.take());
     }
 }
 

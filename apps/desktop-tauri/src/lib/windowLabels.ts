@@ -143,6 +143,8 @@ const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   "monthly reset": "ProviderLabelMonthlyReset",
   "5-hour window": "ProviderLabelFiveHourWindow",
   "token pass 5-hour": "ProviderLabelTokenPass5Hour",
+  "monthly usage": "ProviderLabelMonthlyUsage",
+  "token pass monthly": "ProviderLabelTokenPassMonthly",
   "reset credits": "ProviderLabelResetCredits",
   "additional credits": "ProviderLabelAdditionalCredits",
   "overage usage": "ProviderLabelOverageUsage",

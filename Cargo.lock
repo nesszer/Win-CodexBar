@@ -1172,7 +1172,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-base"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1261,7 +1261,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-desktop-tauri"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "chrono",
  "codexbar",
@@ -1283,7 +1283,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-provider-kit"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "chrono",
  "codexbar-base",
@@ -1299,7 +1299,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-providers"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1341,7 +1341,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-providers-antigravity"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1374,7 +1374,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-providers-claude"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1404,7 +1404,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-providers-g01"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1437,7 +1437,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-providers-g02"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1470,7 +1470,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-providers-g03"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1503,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-providers-g04"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1536,7 +1536,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-providers-g05"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1569,7 +1569,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-providers-g06"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1602,7 +1602,7 @@ dependencies = [
 
 [[package]]
 name = "codexbar-providers-g07"
-version = "0.87.0"
+version = "0.88.3"
 dependencies = [
  "aes-gcm",
  "anyhow",

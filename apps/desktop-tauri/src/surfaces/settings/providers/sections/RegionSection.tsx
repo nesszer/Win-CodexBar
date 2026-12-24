@@ -5,6 +5,7 @@ import { setProviderRegion } from "../../../../lib/tauri";
 
 interface Props {
   providerId: string;
+  headingKey?: string;
   currentValue: string | null;
   options: RegionOption[];
   t: (key: LocaleKey) => string;
@@ -20,6 +21,7 @@ interface Props {
  */
 export function RegionSection({
   providerId,
+  headingKey,
   currentValue,
   options,
   t,
@@ -28,9 +30,7 @@ export function RegionSection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Gemini's region picker is the account slot, so its heading reads "Account".
-  const labelKey: LocaleKey =
-    providerId === "gemini" ? "Account" : "ProviderRegion";
+  const labelKey = (headingKey ?? "ProviderRegion") as LocaleKey;
 
   if (options.length === 0) return null;
 

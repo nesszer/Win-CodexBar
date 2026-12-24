@@ -147,7 +147,8 @@ export type Language =
   | "portuguesebrazil"
   | "russian"
   | "turkish"
-  | "ukrainian";
+  | "ukrainian"
+  | "czech";
 
 export type LowPowerModePreference = "off" | "on" | "automatic";
 

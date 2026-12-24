@@ -28,7 +28,7 @@ Win-CodexBar は、複数の AI コーディングツールの使用量を Windo
 - **インストーラー / ポータブルビルド**: WebView2 Runtime、VC++ Runtime、SHA-256 チェックサムを含みます。
 
 > [!WARNING]
-> **Windows Defender や SmartScreen が Win-CodexBar を警告またはブロックすることがあります。** リリースはまだコード署名されていません。SignPath Foundation はプロジェクトを承認済みで、Release 証明書の発行後に署名が有効になります。また、ブラウザーの Cookie インポート機能（マルウェアと同じく Windows DPAPI で Cookie を読み取る）により、`Trojan:Win32/Wacatac.B!ml` のような機械学習ベースの検出が出ることがあります。これらは誤検知です。実行する前に、ダウンロードしたフォルダーで、ダウンロードしたファイルに対して `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) を実行し（例: `Get-FileHash .\CodexBar-0.87.0-Setup.exe`）、対応する `.sha256` ファイルのハッシュと比較してください。一致しない場合はファイルを削除してください。一致した場合にのみ、「Windows によって PC が保護されました」と表示されたら、**詳細情報**、**実行** の順にクリックしてください。新しいリリースは公開後に VirusTotal でスキャンされ、スキャンが完了するとリンクがリリースノートの末尾に追加されます。最新情報と報告: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356)。
+> **Windows Defender や SmartScreen が Win-CodexBar を警告またはブロックすることがあります。** リリースはまだコード署名されていません。SignPath Foundation はプロジェクトを承認済みで、Release 証明書の発行後に署名が有効になります。また、ブラウザーの Cookie インポート機能（マルウェアと同じく Windows DPAPI で Cookie を読み取る）により、`Trojan:Win32/Wacatac.B!ml` のような機械学習ベースの検出が出ることがあります。これらは誤検知です。実行する前に、ダウンロードしたフォルダーで、ダウンロードしたファイルに対して `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) を実行し（例: `Get-FileHash .\CodexBar-0.88.3-Setup.exe`）、対応する `.sha256` ファイルのハッシュと比較してください。一致しない場合はファイルを削除してください。一致した場合にのみ、「Windows によって PC が保護されました」と表示されたら、**詳細情報**、**実行** の順にクリックしてください。新しいリリースは公開後に VirusTotal でスキャンされ、スキャンが完了するとリンクがリリースノートの末尾に追加されます。最新情報と報告: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356)。
 
 > [!IMPORTANT]
 > 公式のダウンロード元は [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) と `winget install Finesssee.Win-CodexBar` のみです。他のサイトから CodexBar をインストールしたり、誰かが「修正」として投稿したコマンドを貼り付けたりしないでください。

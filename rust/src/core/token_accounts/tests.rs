@@ -68,6 +68,7 @@ const EXPECTED_SUPPORT_ROWS: &[&str] = &[
     "OpenCodeGo|API keys or sessions|Store labeled OpenCode Go API keys or Cookie headers.|API key or Cookie: ...|env_or_cookie:OPENCODE_API_KEY|false|None",
     "Aixy|API keys|Store multiple Aixy API keys.|Paste Aixy API key…|env:AIXY_API_KEY|false|None",
     "IBMBob|API keys|Store multiple IBM Bob API keys.|Paste API key…|env:BOBSHELL_API_KEY|false|None",
+    "WorkBuddy|Session cookies|All saved sessions use the same User-Agent.|Cookie: …|cookie|true|None",
 ];
 
 #[test]
@@ -86,6 +87,19 @@ fn test_token_account_support() {
     assert!(!TokenAccountSupport::is_supported(ProviderId::Hyper));
     assert!(!TokenAccountSupport::is_supported(ProviderId::GitKraken));
     assert!(!TokenAccountSupport::is_supported(ProviderId::Bifrost));
+}
+
+#[test]
+fn workbuddy_is_the_only_provider_whose_usage_command_projects_a_saved_account() {
+    let projecting: Vec<ProviderId> = ProviderId::all()
+        .iter()
+        .copied()
+        .filter(|&provider| {
+            TokenAccountSupport::for_provider(provider)
+                .is_some_and(|support| support.cli_projects_account)
+        })
+        .collect();
+    assert_eq!(projecting, vec![ProviderId::WorkBuddy]);
 }
 
 #[test]
@@ -156,6 +170,45 @@ fn upstream_account_sources_normalize_and_classify_selected_credentials() {
             .as_deref(),
         Some("go_key")
     );
+}
+
+#[test]
+fn effective_source_mode_matches_the_provider_rules() {
+    let kinds = [TokenAccountKind::Cookie, TokenAccountKind::ApiKey];
+    let requested_modes = [
+        SourceMode::Auto,
+        SourceMode::Web,
+        SourceMode::Cli,
+        SourceMode::OAuth,
+    ];
+    for &provider in ProviderId::all() {
+        for kind in kinds {
+            for requested in requested_modes {
+                let mut account = TokenAccountOverride::from_account(
+                    provider,
+                    TokenAccount::new("selected", "fixture-token"),
+                );
+                account.kind = kind;
+                let expected = match provider {
+                    ProviderId::Kimi | ProviderId::MiniMax => Some(SourceMode::Web),
+                    ProviderId::Doubao => Some(SourceMode::OAuth),
+                    ProviderId::OpenCodeGo => {
+                        if kind == TokenAccountKind::Cookie && requested == SourceMode::Auto {
+                            Some(SourceMode::Web)
+                        } else {
+                            Some(requested)
+                        }
+                    }
+                    _ => None,
+                };
+                assert_eq!(
+                    account.effective_source_mode(requested),
+                    expected,
+                    "{provider:?} {kind:?} {requested:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

@@ -123,7 +123,7 @@ pnpm run tauri:build
 ### Working from a Mac
 
 - Edit, commit and push on the Mac. The PowerShell scripts and Windows-only code need Windows.
-- Builds and tests: push the branch, open the PR as a draft, read its CircleCI result, and mark it ready once that is green. Don't use a remote Linux box (`box run`, `fco-heavy`) for this repo; clippy with `-D warnings` fails there on `cfg(windows)` code.
+- Builds and tests: push the branch, open the PR as a draft, read its CircleCI result, and mark it ready once that is green. On Linux, clippy with `-D warnings` fails on `cfg(windows)` code.
 - Desktop proof (tray, DPAPI, WebView2, CUA): use the Parallels VM through `scripts/vm.sh`. Start with `scripts/vm.sh doctor`, push, then `sync` and `build`. See [docs/WINDOWS_PROOF.md](docs/WINDOWS_PROOF.md#windows-vm-on-a-mac-parallels).
 - `pnpm proof:check` runs on the Mac.
 - Before each push, run `scripts/precheck.sh` (it picks checks from the diff; `--list` shows them).
@@ -136,7 +136,7 @@ pnpm run tauri:build
 - Errors: `thiserror` (`ProviderError`), and `anyhow` where it is already used. Keep user-facing messages friendly.
 - Logging: `tracing` only. Never log secrets, cookies, tokens or raw API keys.
 - Frontend tests sit next to the code as `*.test.ts` / `*.test.tsx`. `types/bridge.ts` must match the Rust command payloads, including the settings tab ids.
-- **User-visible text** needs a locale key, including labels built in Rust (window names, tray rows). Add the key to `locale_keys!` in `rust/src/locale.rs`, to all 10 `rust/src/locale/*.ftl` files with a real translation and the same placeholders, and to `apps/desktop-tauri/src/i18n/keyGroups/`. `pnpm run check-locale` compares only the Rust and TypeScript key lists; the Rust locale tests check the translations.
+- **User-visible text** needs a locale key, including labels built in Rust (window names, tray rows). Add the key to `locale_keys!` in `rust/src/locale.rs`, to all 11 `rust/src/locale/*.ftl` files with a real translation and the same placeholders, and to `apps/desktop-tauri/src/i18n/keyGroups/`. `pnpm run check-locale` compares only the Rust and TypeScript key lists; the Rust locale tests check the translations.
 - **Settings tab ids** are case-sensitive: `general`, `providers`, `notifications`, `menuBar`, `menu`, `usageSpend`, `advanced`, `hooks`, `about`. The backend whitelist in `surface_target.rs` must match the frontend `SettingsTabId` and `TAB_META`. Unknown ids fall back to General in the UI. The old ids `display`, `apiKeys` and `cookies` are not settings tabs.
 - Cookie import uses **explicit browser selection** in Settings. Don't assume Chrome.
 - Claude CLI output is user-configurable. Don't treat a customizable status line as the usage source of truth.

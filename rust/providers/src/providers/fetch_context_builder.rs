@@ -4,7 +4,7 @@
 
 use crate::core::{
     FetchContext, ManualEmptyCookiePolicy, Provider, ProviderId, SourceMode, TokenAccount,
-    TokenAccountOverride,
+    TokenAccountOverride, TokenAccountRoute,
 };
 use crate::providers::instantiate_provider;
 use crate::settings::{ApiKeys, ManualCookies, Settings};
@@ -41,8 +41,6 @@ pub fn build_fetch_context(
     let api_key = active_token_api_key.clone().or(stored_api_key);
     let has_kimi_code_api_key =
         id == ProviderId::Kimi && api_key.as_deref().is_some_and(|key| !key.trim().is_empty());
-    let has_opencodego_api_key = id == ProviderId::OpenCodeGo
-        && api_key.as_deref().is_some_and(|key| !key.trim().is_empty());
 
     // Providers whose cookies only enrich an API result keep the configured
     // usage source. Off and the default manual-without-cookie state never read
@@ -54,7 +52,9 @@ pub fn build_fetch_context(
     // authoritative. Do not let an active OAuth token account silently
     // replace it; this keeps tray refresh behavior aligned with diagnose,
     // whose Claude Auto path tries the supplied Web cookie before OAuth.
+    // A selected cookie account is itself a manual choice, so it keeps its own cookie.
     let manual_cookie_wins = cookie_source == "manual"
+        && active_token_cookie.is_none()
         && provider.manual_cookie_precedes_token_account()
         && stored_cookie
             .as_deref()
@@ -169,8 +169,9 @@ pub fn build_fetch_context(
             }
             // OpenCode Go discovers browser sessions inside the provider; the
             // missing-cookie flag tells it that Off forbids that discovery.
+            // Auto can still use the API key or the CLI login.
             "off" if id == ProviderId::OpenCodeGo => {
-                let source_mode = if has_opencodego_api_key && usage_source == SourceMode::Auto {
+                let source_mode = if usage_source == SourceMode::Auto {
                     SourceMode::Auto
                 } else {
                     SourceMode::Cli
@@ -194,17 +195,14 @@ pub fn build_fetch_context(
                     cookie_header.as_deref(),
                     usage_source,
                 );
-                let source_mode = if (has_kimi_code_api_key || has_opencodego_api_key)
-                    && usage_source == SourceMode::Auto
-                {
+                let source_mode = if has_kimi_code_api_key && usage_source == SourceMode::Auto {
                     SourceMode::Auto
                 } else if let Some(mode) = grok_source_mode_for_manual_cookie(id, usage_source) {
                     // Grok Switch writes ~/.grok/auth.json. Leftover grok.com
                     // cookies must not force Web, or Weekly/notifications keep
                     // showing the previous browser account.
                     mode
-                } else if cookie_header.is_some()
-                    && provider.manual_cookie_keeps_usage_source()
+                } else if provider.manual_cookie_keeps_usage_source()
                     && provider.available_sources().contains(&usage_source)
                 {
                     usage_source
@@ -298,26 +296,37 @@ pub fn build_fetch_context(
         .map(str::to_owned);
     // Local-first Auto providers (OpenCode Go) flip to web-first when a
     // token account or manual cookie source scopes the session to web creds.
-    let auto_prefer_web = token_override.is_some() || cookie_source == "manual";
+    // Manual is also the default cookie source, so for a provider that keeps
+    // its usage source an empty one scopes nothing.
+    let has_cookie = cookie_header
+        .as_deref()
+        .is_some_and(|header| !header.trim().is_empty());
+    let auto_prefer_web = token_override.is_some()
+        || (cookie_source == "manual"
+            && (has_cookie || !provider.manual_cookie_keeps_usage_source()));
 
     // These upstream account types are explicit identity selections. Keep the
     // provider's saved region/source settings intact, but project the selected
     // credential into the route required by that account.
-    let (cookie_header, api_key) = match (id, token_account_kind, usage_source) {
-        (ProviderId::Kimi, Some(_), _) => (active_token_cookie.clone(), None),
-        (ProviderId::MiniMax, Some(_), _) => (active_token_cookie.clone(), None),
-        (ProviderId::Doubao, Some(_), _) => (None, active_token_api_key.clone()),
-        (ProviderId::OpenCodeGo, Some(crate::core::TokenAccountKind::ApiKey), SourceMode::Auto) => {
-            (None, active_token_api_key.clone())
-        }
-        (ProviderId::OpenCodeGo, Some(crate::core::TokenAccountKind::ApiKey), _) => {
-            (cookie_header, api_key)
-        }
-        (ProviderId::OpenCodeGo, Some(crate::core::TokenAccountKind::Cookie), SourceMode::Auto) => {
-            (active_token_cookie.clone(), api_key)
-        }
-        _ => (cookie_header, api_key),
-    };
+    let (cookie_header, api_key) =
+        match (id.token_account_route(), token_account_kind, usage_source) {
+            (TokenAccountRoute::WebCookie, Some(_), _) => (active_token_cookie.clone(), None),
+            (TokenAccountRoute::OAuthApiKey, Some(_), _) => (None, active_token_api_key.clone()),
+            (
+                TokenAccountRoute::LocalFirst,
+                Some(crate::core::TokenAccountKind::ApiKey),
+                SourceMode::Auto,
+            ) => (None, active_token_api_key.clone()),
+            (TokenAccountRoute::LocalFirst, Some(crate::core::TokenAccountKind::ApiKey), _) => {
+                (cookie_header, api_key)
+            }
+            (
+                TokenAccountRoute::LocalFirst,
+                Some(crate::core::TokenAccountKind::Cookie),
+                SourceMode::Auto,
+            ) => (active_token_cookie.clone(), api_key),
+            _ => (cookie_header, api_key),
+        };
     let source_mode = token_override
         .as_ref()
         .and_then(|account| account.effective_source_mode(usage_source))
@@ -367,6 +376,43 @@ pub fn manual_cookie_fails_closed(
         && !(provider.web_is_opt_in() && source_mode != SourceMode::Web)
 }
 
+/// Whether the per-provider browser picker applies to `id` under `settings`:
+/// a fetch would read a browser. An empty Manual source can (see
+/// `build_fetch_context`); one with a saved cookie, which
+/// `manual_cookie_saved` reports, never does.
+pub fn browser_choice_applies(
+    id: ProviderId,
+    settings: &Settings,
+    manual_cookie_saved: impl FnOnce() -> bool,
+) -> bool {
+    if !id.imports_browser_cookies() {
+        return false;
+    }
+    let usage = SourceMode::parse(settings.usage_source(id)).unwrap_or_default();
+    let provider = instantiate_provider(id);
+    if provider.web_is_opt_in() && usage != SourceMode::Web {
+        return false;
+    }
+    match settings.cookie_source(id) {
+        "auto" | "browser" | "web" => true,
+        "manual" => {
+            provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::Fallback
+                && !provider.cookie_source_scopes_session_only()
+                && !provider.cookies_only_enrich_usage()
+                && !provider_uses_oauth_without_cookies(id, usage)
+                && !manual_cookie_saved()
+        }
+        _ => false,
+    }
+}
+
+/// `browser_choice_applies`'s `manual_cookie_saved` for the saved cookies.
+pub fn manual_cookie_saved(id: ProviderId) -> bool {
+    ManualCookies::load()
+        .get(id.cli_name())
+        .is_some_and(|cookie| !cookie.trim().is_empty())
+}
+
 /// Whether a selected token account's saved session is inactive for `id` under
 /// the current settings. A provider that owns its credential lane (Command
 /// Code) uses the saved session only under the `manual` cookie source with a
@@ -391,9 +437,11 @@ fn browser_cookie_header(id: ProviderId, settings: &Settings) -> Option<String> 
         return Some(header);
     }
     provider_cookie_domain(id, settings).and_then(|domain| {
-        crate::browser::cookies::get_cookie_header(domain)
-            .ok()
-            .filter(|h| !h.is_empty())
+        crate::browser::choice::sync_scoped(settings.browser_id(id).to_string(), || {
+            crate::browser::cookies::get_cookie_header(domain)
+                .ok()
+                .filter(|h| !h.is_empty())
+        })
     })
 }
 
@@ -424,21 +472,8 @@ fn grok_source_mode_for_manual_cookie(
 }
 
 pub fn provider_cookie_domain(id: ProviderId, settings: &Settings) -> Option<&'static str> {
-    if id == ProviderId::MiniMax {
-        return Some(
-            crate::provider_config::minimax_region::cookie_domain_for_region(Some(
-                settings.api_region(id),
-            )),
-        );
-    }
-    if id == ProviderId::Alibaba {
-        return Some(
-            crate::provider_config::alibaba_region::cookie_domain_for_region(Some(
-                settings.api_region(id),
-            )),
-        );
-    }
-    id.cookie_domain()
+    id.region_cookie_domain(Some(settings.api_region(id)))
+        .or_else(|| id.cookie_domain())
 }
 
 /// Test-only stand-in for the browser cookie store, so tests can make the
@@ -466,6 +501,100 @@ pub(crate) mod test_browser_cookie {
     impl Drop for Guard {
         fn drop(&mut self) {
             HEADER.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picker_applies(id: ProviderId, settings: &Settings) -> bool {
+        browser_choice_applies(id, settings, || false)
+    }
+
+    #[test]
+    fn empty_manual_source_offers_the_browser_it_falls_back_to() {
+        let _browser = test_browser_cookie::set("session=browser");
+        for id in [ProviderId::Perplexity, ProviderId::Alibaba] {
+            // Never chosen and explicitly saved Manual fetch the same way.
+            let mut saved = Settings::default();
+            saved.set_cookie_source(id, "manual");
+            for settings in [Settings::default(), saved] {
+                let ctx = build_fetch_context(
+                    id,
+                    &settings,
+                    &ManualCookies::default(),
+                    &ApiKeys::default(),
+                    None,
+                );
+                assert!(!ctx.manual_cookie_missing, "{id:?}");
+                assert_eq!(ctx.source_mode, SourceMode::Web, "{id:?}");
+                assert!(browser_choice_applies(id, &settings, || false), "{id:?}");
+                assert!(!browser_choice_applies(id, &settings, || true), "{id:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn browser_choice_applies_for_automatic_and_opt_in_web_providers() {
+        let settings = Settings::default();
+        assert!(picker_applies(ProviderId::Perplexity, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Perplexity, "auto");
+        assert!(picker_applies(ProviderId::Perplexity, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Gemini, "web");
+        settings.set_cookie_source(ProviderId::Gemini, "auto");
+        assert!(picker_applies(ProviderId::Gemini, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Zed, "web");
+        settings.set_cookie_source(ProviderId::Zed, "auto");
+        assert!(picker_applies(ProviderId::Zed, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Manus, "auto");
+        assert!(picker_applies(ProviderId::Manus, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Venice, "web");
+        assert!(picker_applies(ProviderId::Venice, &settings));
+    }
+
+    #[test]
+    fn browser_choice_applies_rejects_manual_off_and_non_importing_providers() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Perplexity, "off");
+        assert!(!picker_applies(ProviderId::Perplexity, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Gemini, "web");
+        assert!(!picker_applies(ProviderId::Gemini, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Gemini, "auto");
+        settings.set_cookie_source(ProviderId::Gemini, "auto");
+        assert!(!picker_applies(ProviderId::Gemini, &settings));
+
+        let settings = Settings::default();
+        assert!(!picker_applies(ProviderId::Manus, &settings));
+        assert!(!picker_applies(ProviderId::Venice, &settings));
+        assert!(!picker_applies(ProviderId::Claude, &settings));
+
+        for id in [
+            ProviderId::Codex,
+            ProviderId::Antigravity,
+            ProviderId::Kiro,
+            ProviderId::Augment,
+            ProviderId::KimiK2,
+            ProviderId::Lumo,
+        ] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(id, "auto");
+            assert!(!picker_applies(id, &settings), "{id:?}");
         }
     }
 }

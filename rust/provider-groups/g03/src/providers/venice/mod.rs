@@ -424,6 +424,12 @@ impl Provider for VeniceProvider {
         vec![SourceMode::Auto, SourceMode::OAuth, SourceMode::Web]
     }
 
+    /// Auto is the API-key lane; a cookie must never turn it into the browser
+    /// session.
+    fn web_is_opt_in(&self) -> bool {
+        true
+    }
+
     fn owns_browser_cookie_resolution(&self) -> bool {
         true
     }

@@ -10,13 +10,13 @@ pub struct ErrorReportingConfigBridge {
     pub available: bool,
 }
 
-/// What the webview needs to start its own error reporting: the switch as it
-/// stood at launch (a settings change applies on the next start) and the
-/// release tag, so both sides file the same release.
+/// What the webview needs to start its own error reporting: whether it may, as
+/// of launch (a settings change applies on the next start), and the release
+/// tag, so both sides file the same release.
 #[tauri::command]
 pub fn get_error_reporting_config() -> ErrorReportingConfigBridge {
     ErrorReportingConfigBridge {
-        enabled: codexbar::error_reporting::enabled_at_launch(),
+        enabled: codexbar::error_reporting::webview_enabled(),
         release: codexbar::error_reporting::release_name(env!("CARGO_PKG_VERSION")),
         available: dsn_available(option_env!("CODEXBAR_SENTRY_DSN")),
     }

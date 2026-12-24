@@ -4,6 +4,7 @@ import type { SpendContract, UsageSpendRow, UsageSpendSummary } from "../types/b
 import {
   formatCompactTokens,
   normalizeHiddenSourceIds,
+  overviewPeriodSpend,
   spendSources,
   spendTotalsByCurrency,
   toggleHiddenSource,
@@ -86,6 +87,21 @@ describe("spendTotalsByCurrency", () => {
     expect(exact.costIsLowerBound).toBeUndefined();
   });
 
+  it("marks a known subtotal as a lower bound when the partial flag is absent", () => {
+    const [usd] = spendTotalsByCurrency([
+      row("codex", 20, 100),
+      {
+        ...row("grok", null, 50),
+        periodEstimate: {
+          knownSubtotalUsd: 5,
+          coverage: { priced: 0, unpriced: 1, unmetered: 0, estimated: 1 },
+        },
+      },
+    ]);
+    expect(usd.cost).toBe(25);
+    expect(usd.costIsLowerBound).toBe(true);
+  });
+
   it("counts a partial local history's known subtotal and marks the total as a lower bound", () => {
     const [usd] = spendTotalsByCurrency([
       row("codex", 20, 100),
@@ -109,6 +125,12 @@ describe("spendTotalsByCurrency", () => {
     ]);
     expect(usd.cost).toBe(20);
     expect(usd.costIsLowerBound).toBe(true);
+  });
+
+  it("marks a row with no cost from an incomplete scan as a lower bound in the Overview total", () => {
+    const partial = { ...row("muse", null, null), periodCostIsPartial: true };
+    expect(overviewPeriodSpend(partial)).toEqual({ amount: null, currency: "USD", isLowerBound: true });
+    expect(overviewPeriodSpend(row("muse", null, null)).isLowerBound).toBe(false);
   });
 
   it("marks a token total as a lower bound when a contributing row is flagged", () => {

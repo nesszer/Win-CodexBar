@@ -486,3 +486,7 @@ Higgsfield cli=higgsfield display="Higgsfield" cookie=None color=#C4FF38 depreca
   map=["higgsfield"]
   metadata=ProviderMetadata { id: Higgsfield, display_name: "Higgsfield", session_label: "Credits", weekly_label: "Credits", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://higgsfield.ai/me/settings"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, OAuth] oauth=false web=false cli=false
+Lumo cli=lumo display="Proton Lumo" cookie=Some("lumo.proton.me") color=#6D4AFF deprecated=false blocking=None
+  map=["lumo", "lumo-code", "proton-lumo"]
+  metadata=ProviderMetadata { id: Lumo, display_name: "Proton Lumo", session_label: "Balance", weekly_label: "Balance", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://lumo.proton.me/docs/api#api-usage"), status_page_url: None, tertiary_label_key: None }
+  sources=[Auto, Web] oauth=false web=true cli=false

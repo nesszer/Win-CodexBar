@@ -12,5 +12,5 @@ pub use context::*;
 pub use error::*;
 pub use id::*;
 pub use setup::*;
-pub use spec::ProviderMetadata;
+pub use spec::{ProviderMetadata, TokenAccountRoute};
 pub use traits::*;

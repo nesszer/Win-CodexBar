@@ -29,6 +29,7 @@ pub mod providers {
     pub mod infini;
     pub mod linkup;
     pub mod longcat;
+    pub mod lumo;
     pub mod meshy;
     pub mod meta;
     pub mod nanogpt;
@@ -59,6 +60,7 @@ pub mod providers {
     pub use infini::InfiniProvider;
     pub use linkup::LinkupProvider;
     pub use longcat::LongCatProvider;
+    pub use lumo::LumoProvider;
     pub use meshy::MeshyProvider;
     pub use meta::MetaProvider;
     pub use nanogpt::NanoGPTProvider;

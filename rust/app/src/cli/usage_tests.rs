@@ -484,6 +484,64 @@ fn usage_sends_the_saved_user_agent_only_with_the_saved_manual_cookie() {
 }
 
 #[test]
+fn usage_sends_the_selected_workbuddy_account_with_the_shared_user_agent() {
+    let mut settings = Settings::default();
+    settings.set_cookie_source(ProviderId::WorkBuddy, "manual");
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, "Mozilla/5.0 Edge fixture");
+    let mut data = ProviderAccountData::new();
+    data.add_account(TokenAccount::new("Work", "session=work-fixture; locale=zh"));
+    data.add_account(TokenAccount::new(
+        "Personal",
+        "session=personal-fixture; locale=zh",
+    ));
+    data.set_active(0);
+
+    let context = |settings: &Settings, account: Option<&str>| {
+        super::fetch_helpers::usage_fetch_context(
+            ProviderId::WorkBuddy,
+            &usage_command(ProviderId::WorkBuddy, SourceMode::Auto, account, false),
+            settings,
+            Some(&data),
+            || None,
+            crate::settings::ManualCookies::default,
+        )
+        .unwrap()
+    };
+
+    let active = context(&settings, None);
+    assert_eq!(
+        active.manual_cookie_header.as_deref(),
+        Some("session=work-fixture; locale=zh")
+    );
+    assert_eq!(
+        active.manual_user_agent.as_deref(),
+        Some("Mozilla/5.0 Edge fixture")
+    );
+
+    let other = context(&settings, Some("Personal"));
+    assert_eq!(
+        other.manual_cookie_header.as_deref(),
+        Some("session=personal-fixture; locale=zh")
+    );
+    assert_eq!(
+        other.manual_user_agent.as_deref(),
+        Some("Mozilla/5.0 Edge fixture")
+    );
+
+    settings.set_cookie_source(ProviderId::WorkBuddy, "off");
+    for account in [None, Some("Work")] {
+        let off = context(&settings, account);
+        assert_eq!(off.manual_cookie_header, None, "{account:?}");
+        assert_eq!(off.manual_user_agent, None, "{account:?}");
+    }
+
+    settings.set_cookie_source(ProviderId::WorkBuddy, "auto");
+    let automatic = context(&settings, None);
+    assert_eq!(automatic.manual_cookie_header, None);
+    assert_eq!(automatic.manual_user_agent, None);
+}
+
+#[test]
 fn usage_fails_closed_without_a_saved_manual_cookie() {
     let context = |provider: ProviderId,
                    cookie_source: &str,
@@ -715,6 +773,46 @@ fn kimi_account_projection_forces_isolated_web_and_preserves_region() {
     assert_eq!(ctx.api_key, None);
     assert_eq!(ctx.api_region.as_deref(), Some("international"));
     assert!(ctx.token_account_isolated);
+}
+
+#[test]
+fn explicit_auto_leaves_a_kimi_cookie_account_unprojected_unless_requested() {
+    let mut settings = Settings::default();
+    settings.set_cookie_source(ProviderId::Kimi, "auto");
+    let mut data = ProviderAccountData::new();
+    data.add_account(TokenAccount::new("Work", "selected-kimi-auth"));
+    data.set_active(0);
+
+    let plain = super::fetch_helpers::usage_fetch_context(
+        ProviderId::Kimi,
+        &usage_command(ProviderId::Kimi, SourceMode::Auto, None, false),
+        &settings,
+        Some(&data),
+        || None,
+        crate::settings::ManualCookies::default,
+    )
+    .unwrap();
+    assert_eq!(plain.token_account_kind, None);
+    assert!(!plain.token_account_isolated);
+    assert_eq!(plain.manual_cookie_header, None);
+    assert_eq!(plain.source_mode, SourceMode::Auto);
+
+    let requested = super::fetch_helpers::usage_fetch_context(
+        ProviderId::Kimi,
+        &usage_command(ProviderId::Kimi, SourceMode::Auto, Some("Work"), false),
+        &settings,
+        Some(&data),
+        || None,
+        crate::settings::ManualCookies::default,
+    )
+    .unwrap();
+    assert_eq!(requested.token_account_kind, Some(TokenAccountKind::Cookie));
+    assert!(requested.token_account_isolated);
+    assert_eq!(
+        requested.manual_cookie_header.as_deref(),
+        Some("kimi-auth=selected-kimi-auth")
+    );
+    assert_eq!(requested.source_mode, SourceMode::Web);
 }
 
 #[test]
@@ -1637,4 +1735,164 @@ fn serve_usage_runs_a_provider_with_its_active_token_account_or_stored_key() {
     )
     .unwrap();
     assert_eq!(ctx.api_key.as_deref(), Some("sk-or-v1-stored"));
+}
+
+// Value places: every provider's value reaches the CLI text, brief and JSON output.
+// Loops over `ProviderId::all()`, so a new provider is covered without edits here.
+fn value_places_short(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ")
+        .chars()
+        .take(160)
+        .collect()
+}
+
+fn value_places_metered() -> ProviderFetchResult {
+    let window = RateWindow {
+        window_minutes: Some(300),
+        // The renderers read the real clock, so the reset is relative to it.
+        resets_at: Some(Utc::now() + chrono::Duration::hours(2)),
+        ..RateWindow::new(37.0)
+    };
+    fetch_result(UsageSnapshot::new(window))
+}
+
+fn value_places_balance(id: ProviderId) -> ProviderFetchResult {
+    let headline = RateWindow::informational("$12.34")
+        .hidden_on_card()
+        .with_description_as_detail();
+    let detail = id
+        .balance_display_detail_ids()
+        .first()
+        .and_then(|key| ProviderDisplayDetail::new(*key, "Balance", "$12.34"));
+    fetch_result(UsageSnapshot::new(headline)).with_display_detail(detail)
+}
+
+fn value_places_probe() -> ProviderFetchResult {
+    value_places_metered().with_display_detail(ProviderDisplayDetail::new(
+        "probe",
+        "Probe detail",
+        "42 probes",
+    ))
+}
+
+#[test]
+fn every_provider_value_reaches_every_cli_place() {
+    let mut misses: Vec<String> = Vec::new();
+    let mut check =
+        |name: &str, case: &str, place: &str, expected: &str, got: &str, shown: bool| {
+            if !shown {
+                misses.push(format!(
+                    "{name} / {case} / {place}: expected \"{expected}\", got \"{}\"",
+                    value_places_short(got)
+                ));
+            }
+        };
+    for &id in ProviderId::all() {
+        let name = id.cli_name();
+        let metered = value_places_metered();
+        let text = render_text_with_status(id, &metered, None, false, None);
+        let brief = render_brief_text(id, &metered);
+        let json = render_json_result(id, metered, None, None).to_string();
+        let shows_metered = |s: &str| s.contains("37%") || s.contains("63%");
+        check(
+            name,
+            "metered",
+            "cli text",
+            "37 or 63",
+            &text,
+            shows_metered(&text),
+        );
+        check(
+            name,
+            "metered",
+            "cli brief",
+            "37 or 63",
+            &brief,
+            shows_metered(&brief),
+        );
+        check(
+            name,
+            "metered",
+            "cli json",
+            "37.0",
+            &json,
+            json.contains("\"used_percent\":37.0") || json.contains("\"usedPercent\":37.0"),
+        );
+
+        if id.is_balance_only() || !id.balance_display_detail_ids().is_empty() {
+            let balance = value_places_balance(id);
+            let text = render_text_with_status(id, &balance, None, false, None);
+            let brief = render_brief_text(id, &balance);
+            let json = render_json_result(id, balance, None, None).to_string();
+            check(
+                name,
+                "balance",
+                "cli text",
+                "$12.34",
+                &text,
+                text.contains("$12.34"),
+            );
+            check(
+                name,
+                "balance",
+                "cli brief",
+                "$12.34",
+                &brief,
+                brief.contains("$12.34"),
+            );
+            check(
+                name,
+                "balance",
+                "cli json",
+                "$12.34",
+                &json,
+                json.contains("$12.34"),
+            );
+        }
+
+        // The amount can also sit only in the declared detail row (Nous top-up
+        // credits). The brief line has no detail rows, so it is not checked here.
+        if let Some(key) = id.balance_display_detail_ids().first() {
+            let headline = RateWindow::informational("Portal credits").hidden_on_card();
+            let result = fetch_result(UsageSnapshot::new(headline))
+                .with_display_detail(ProviderDisplayDetail::new(*key, "Balance", "$12.34"));
+            let text = render_text_with_status(id, &result, None, false, None);
+            let json = render_json_result(id, result, None, None).to_string();
+            for (place, got) in [("cli text", &text), ("cli json", &json)] {
+                check(
+                    name,
+                    "detail balance",
+                    place,
+                    "$12.34",
+                    got,
+                    got.contains("$12.34"),
+                );
+            }
+        }
+
+        let probe = value_places_probe();
+        let text = render_text_with_status(id, &probe, None, false, None);
+        let json = render_json_result(id, probe, None, None).to_string();
+        check(
+            name,
+            "detail",
+            "cli text",
+            "Probe detail: 42 probes",
+            &text,
+            text.contains("Probe detail: 42 probes"),
+        );
+        check(
+            name,
+            "detail",
+            "cli json",
+            "42 probes",
+            &json,
+            json.contains("42 probes"),
+        );
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
 }

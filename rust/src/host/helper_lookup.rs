@@ -6,7 +6,7 @@
 //! in place of the installed CLI. Lookups here keep only absolute PATH entries
 //! and return absolute paths.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
 /// Absolute PATH entries only. Relative entries, `.` and empty entries are dropped.
@@ -17,14 +17,15 @@ pub fn absolute_path_entries(path_var: &OsStr) -> Vec<PathBuf> {
 }
 
 /// Join PATH entries into one value, keeping only absolute entries that can be joined.
-pub fn join_absolute_path(entries: Vec<PathBuf>) -> String {
+///
+/// The result stays an [`OsString`]. A non-Unicode directory is a real PATH entry, and
+/// replacing it with a lossy string would point the child at a different directory.
+pub fn join_absolute_path(entries: Vec<PathBuf>) -> OsString {
     let entries: Vec<PathBuf> = entries
         .into_iter()
         .filter(|entry| entry.is_absolute() && std::env::join_paths([entry]).is_ok())
         .collect();
-    std::env::join_paths(entries)
-        .map(|joined| joined.to_string_lossy().to_string())
-        .unwrap_or_default()
+    std::env::join_paths(entries).unwrap_or_default()
 }
 
 /// The first absolute match for a bare helper name on the process PATH.
@@ -267,6 +268,44 @@ mod tests {
             std::env::split_paths(&joined).collect::<Vec<_>>(),
             vec![absolute]
         );
+    }
+
+    /// A non-Unicode absolute directory must survive the join. A lossy string
+    /// replacement would not compare equal to the original path.
+    #[test]
+    fn joined_path_keeps_a_non_unicode_absolute_entry() {
+        let entry = non_unicode_absolute_dir();
+        let joined = join_absolute_path(vec![PathBuf::from("relative-bin"), entry.clone()]);
+        assert_eq!(
+            std::env::split_paths(&joined).collect::<Vec<_>>(),
+            vec![entry]
+        );
+    }
+
+    fn non_unicode_absolute_dir() -> PathBuf {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::{OsStrExt, OsStringExt};
+            let mut wide: Vec<u16> = std::env::temp_dir().as_os_str().encode_wide().collect();
+            if !wide.ends_with(&[u16::from(b'\\')]) {
+                wide.push(u16::from(b'\\'));
+            }
+            wide.extend("tool".encode_utf16());
+            // An unpaired surrogate is not a path separator and is not Unicode.
+            wide.push(0xD800);
+            PathBuf::from(OsString::from_wide(&wide))
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::ffi::{OsStrExt, OsStringExt};
+            let mut bytes = std::env::temp_dir().as_os_str().as_bytes().to_vec();
+            if !bytes.ends_with(b"/") {
+                bytes.push(b'/');
+            }
+            bytes.extend(b"tool");
+            bytes.push(0xff);
+            PathBuf::from(OsString::from_vec(bytes))
+        }
     }
 
     #[test]

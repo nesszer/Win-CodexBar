@@ -150,6 +150,39 @@ fn login_payload_maps_to_auth_required() {
 }
 
 #[test]
+fn expired_and_login_payloads_map_to_auth_required() {
+    for body in [
+        r#"{"errorMsg":"Your request has expired. Please refresh page."}"#,
+        r#"{"code":"PostonlyOrTokenError","successResponse":false}"#,
+        r#"{"code":"ConsoleNeedLogin","successResponse":false}"#,
+    ] {
+        let err = QwenCloudProvider::parse(body.as_bytes(), None, None).unwrap_err();
+        assert!(
+            matches!(err, ProviderError::AuthRequired),
+            "expected AuthRequired for {body}, got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn unrelated_login_error_message_is_not_auth_required() {
+    let err = QwenCloudProvider::parse(
+        br#"{"success":false,"errorMessage":"login backend unavailable"}"#,
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert!(!matches!(err, ProviderError::AuthRequired));
+    assert!(matches!(err, ProviderError::Other(_)));
+}
+
+#[test]
+fn non_login_html_maps_to_parse_error() {
+    let err = QwenCloudProvider::parse(b"<html>Bad gateway</html>", None, None).unwrap_err();
+    assert!(matches!(err, ProviderError::Parse(_)));
+}
+
+#[test]
 fn attaches_plan_name_from_subscription() {
     let usage_payload = serde_json::json!({
         "data": {
@@ -221,6 +254,31 @@ fn weekly_only_shape_promotes_weekly_to_primary() {
     assert!(usage.secondary.is_none());
 }
 
+#[test]
+fn http_login_redirects_and_auth_statuses_map_to_auth_required() {
+    let url = reqwest::Url::parse("https://cs-data.qwencloud.com/data/api.json").unwrap();
+    let status = |code: u16| reqwest::StatusCode::from_u16(code).unwrap();
+
+    for (code, location) in [
+        (302, "https://signin.aliyun.com/x"),
+        (307, "https://login.qwencloud.com/x"),
+    ] {
+        let error = http_status_error(status(code), Some(location), &url).unwrap();
+        assert!(
+            matches!(error, ProviderError::AuthRequired),
+            "expected AuthRequired for {code} to {location}, got {error:?}"
+        );
+    }
+
+    let error = http_status_error(status(307), Some("https://other.example/x"), &url).unwrap();
+    assert!(matches!(error, ProviderError::Other(_)));
+
+    let error = http_status_error(status(401), None, &url).unwrap();
+    assert!(matches!(error, ProviderError::AuthRequired));
+
+    assert!(http_status_error(status(200), None, &url).is_none());
+}
+
 /// Pins the console `params` payload: the cornerstone fields, the optional
 /// `cna` anonymous id, and the caller's data parameters.
 #[test]
@@ -256,5 +314,42 @@ fn params_json_wraps_data_with_cornerstone_fields() {
             "Data": {"commodityCode": "sfm_tokenplan_public_cn", "cornerstoneParam": cornerstone},
         });
         assert_eq!(params, expected.to_string());
+    }
+}
+
+#[test]
+fn error_message_asking_to_log_in_is_signed_out() {
+    for message in ["Please log in", "NeedLogin"] {
+        let body = format!(r#"{{"success":false,"errorMessage":"{message}"}}"#);
+        let err = QwenCloudProvider::parse(body.as_bytes(), None, None).unwrap_err();
+        assert!(matches!(err, ProviderError::AuthRequired), "{message}");
+    }
+}
+
+#[test]
+fn every_message_key_tells_a_sign_out_from_a_login_outage() {
+    for key in ["message", "errorMessage"] {
+        for status in [
+            serde_json::json!({ "statusCode": 500 }),
+            serde_json::json!({ "success": false }),
+        ] {
+            let parse = |text: &str| {
+                let mut body = status.clone();
+                body[key] = text.into();
+                QwenCloudProvider::parse(body.to_string().as_bytes(), None, None).unwrap_err()
+            };
+            let outage = parse("login backend unavailable");
+            assert!(
+                matches!(outage, ProviderError::Other(_)),
+                "{key}: {outage:?}"
+            );
+            for text in ["login expired", "Please log in", "NeedLogin"] {
+                let error = parse(text);
+                assert!(
+                    matches!(error, ProviderError::AuthRequired),
+                    "{key} {text}: {error:?}"
+                );
+            }
+        }
     }
 }

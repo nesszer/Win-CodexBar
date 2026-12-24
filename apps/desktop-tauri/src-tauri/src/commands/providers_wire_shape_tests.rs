@@ -99,6 +99,8 @@ fn empty_provider_detail() -> ProviderDetail {
         manual_cookie_missing: false,
         accepts_manual_user_agent: false,
         window_paces: None,
+        opens_cli_login: false,
+        region_heading_key: None,
     }
 }
 
@@ -214,6 +216,8 @@ fn full_provider_detail() -> ProviderDetail {
         region: Some("global".to_string()),
         manual_cookie_missing: true,
         accepts_manual_user_agent: true,
+        opens_cli_login: false,
+        region_heading_key: None,
         window_paces: Some(vec![WindowPaceDetail {
             window_id: "primary".to_string(),
             budget: Some(PaceBudgetSnapshot {
@@ -313,6 +317,7 @@ fn full_provider_chart_data_wire_shape() {
             tokens_are_lower_bound: false,
             today_unpriced_request_count: None,
             period_unpriced_request_count: None,
+            tokens_only_until_priced: false,
         }),
         tokens_history: vec![DailyTokenPoint {
             date: "2026-11-28".to_string(),
@@ -463,6 +468,7 @@ fn empty_provider_token_accounts_wire_shape() {
         support: token_support(),
         accounts: Vec::new(),
         active_index: 0,
+        activation_error: None,
     };
     assert_wire(
         &accounts,
@@ -496,6 +502,7 @@ fn full_provider_token_accounts_wire_shape() {
             },
         ],
         active_index: 0,
+        activation_error: None,
     };
     assert_wire(
         &accounts,

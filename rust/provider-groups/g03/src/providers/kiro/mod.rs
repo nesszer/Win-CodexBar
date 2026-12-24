@@ -19,8 +19,8 @@ use std::process::{Output, Stdio};
 use tokio::process::Command;
 
 use crate::core::{
-    FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
-    RefreshInteraction, SourceMode, UsageSnapshot, current_refresh_interaction,
+    FetchContext, Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
+    RateWindow, RefreshInteraction, SourceMode, UsageSnapshot, current_refresh_interaction,
 };
 
 /// `kiro-cli chat` arguments for the usage report, before harness selection.
@@ -97,26 +97,33 @@ where
 async fn resolve_usage<L, LF, C, CF>(
     mut fetch_limits: L,
     run_cli: C,
-) -> Result<UsageSnapshot, ProviderError>
+) -> Result<CliReport, ProviderError>
 where
     L: FnMut() -> LF,
     LF: Future<Output = Option<usage_limits::KiroUsageLimits>>,
     C: FnOnce() -> CF,
-    CF: Future<Output = Result<UsageSnapshot, ProviderError>>,
+    CF: Future<Output = Result<CliReport, ProviderError>>,
 {
     let mut limits = fetch_limits().await;
     if let Some(usage) = limits.as_ref().and_then(api_only_usage) {
-        return Ok(usage);
+        return Ok(usage.into());
     }
 
     match run_cli().await {
-        Ok(usage) => {
+        Ok(report) => {
             if limits.is_none() {
                 limits = fetch_limits().await;
             }
             Ok(match &limits {
-                Some(limits) => usage_limits::apply_usage_limits(usage, limits),
-                None => usage,
+                Some(limits) if limits.has_plan_metrics() => CliReport {
+                    usage: usage_limits::apply_usage_limits(report.usage, limits),
+                    credits_used_row: None,
+                },
+                Some(limits) => CliReport {
+                    usage: usage_limits::apply_usage_limits(report.usage, limits),
+                    credits_used_row: report.credits_used_row,
+                },
+                None => report,
             })
         }
         Err(error)
@@ -131,7 +138,11 @@ where
             if limits.is_none() {
                 limits = fetch_limits().await;
             }
-            limits.as_ref().and_then(api_only_usage).ok_or(error)
+            limits
+                .as_ref()
+                .and_then(api_only_usage)
+                .map(CliReport::from)
+                .ok_or(error)
         }
     }
 }
@@ -161,6 +172,21 @@ async fn fetch_limits_best_effort() -> Option<usage_limits::KiroUsageLimits> {
 /// Kiro provider (AWS AI assistant)
 #[derive(Default)]
 pub struct KiroProvider;
+
+struct CliReport {
+    usage: UsageSnapshot,
+    credits_used_row: Option<ProviderDisplayDetail>,
+}
+
+impl From<UsageSnapshot> for CliReport {
+    fn from(usage: UsageSnapshot) -> Self {
+        Self {
+            usage,
+            credits_used_row: None,
+        }
+    }
+}
+
 struct KiroCliUsage {
     plan_name: String,
     matched_new_format: bool,
@@ -170,6 +196,7 @@ struct KiroCliUsage {
     credits_percent: f64,
     matched_percent: bool,
     matched_credits: bool,
+    credits_used_without_total: Option<f64>,
     bonus_window: Option<RateWindow>,
     overages_enabled: bool,
     overage_credits_used: Option<f64>,
@@ -226,7 +253,7 @@ impl KiroProvider {
     }
 
     /// Fetch usage via kiro-cli
-    async fn fetch_via_cli(&self) -> Result<UsageSnapshot, ProviderError> {
+    async fn fetch_via_cli(&self) -> Result<CliReport, ProviderError> {
         let cli_path = cli_path::find_kiro_cli().ok_or_else(|| {
             ProviderError::NotInstalled(
                 "kiro-cli not found. Install from https://kiro.dev".to_string(),
@@ -263,12 +290,16 @@ impl KiroProvider {
             return Err(ProviderError::AuthRequired);
         }
 
-        self.parse_cli_output(combined)
+        self.parse_cli_report(combined)
     }
 
     /// Parse CLI output to extract usage information
     #[doc(hidden)]
     pub fn parse_cli_output(&self, output: &str) -> Result<UsageSnapshot, ProviderError> {
+        self.parse_cli_report(output).map(|report| report.usage)
+    }
+
+    fn parse_cli_report(&self, output: &str) -> Result<CliReport, ProviderError> {
         let stripped = Self::strip_ansi(output);
         let trimmed = stripped.trim();
         Self::validate_cli_output(trimmed, &stripped)?;
@@ -291,7 +322,23 @@ impl KiroProvider {
             usage = usage.with_secondary(bonus);
         }
 
-        Ok(usage)
+        let credits_used_row = parsed.credits_used_without_total.and_then(|used| {
+            let value = if (used - used.round()).abs() < 0.005 {
+                format!("{:.0}", used.round())
+            } else {
+                format!("{:.2}", used)
+            };
+            let row = ProviderDisplayDetail::new("kiro-credits-used", "Credits used", value)?;
+            match parsed.reset_date {
+                Some(date) => row.with_secondary_value(format!("Resets {}", date.format("%b %-d"))),
+                None => Some(row),
+            }
+        });
+
+        Ok(CliReport {
+            usage,
+            credits_used_row,
+        })
     }
 
     fn validate_cli_output(trimmed: &str, stripped: &str) -> Result<(), ProviderError> {
@@ -316,7 +363,9 @@ impl KiroProvider {
     fn usage_without_metrics(parsed: &KiroCliUsage) -> Option<UsageSnapshot> {
         if parsed.matched_percent
             || parsed.matched_credits
-            || !(parsed.is_summary || (parsed.matched_new_format && parsed.is_managed_plan))
+            || !(parsed.is_summary
+                || parsed.credits_used_without_total.is_some()
+                || (parsed.matched_new_format && parsed.is_managed_plan))
         {
             return None;
         }
@@ -349,6 +398,14 @@ impl KiroProvider {
             Self::parse_credit_usage(stripped);
         let (overages_enabled, overage_credits_used, estimated_overage_cost) =
             Self::parse_overages(stripped);
+        let credits_used_without_total = if matched_percent || matched_credits {
+            None
+        } else {
+            Self::capture_number(
+                stripped,
+                r"(?m)^[ \t]*Credits[ \t]*\((\d+\.?\d*)[ \t]+used\)",
+            )
+        };
 
         KiroCliUsage {
             plan_name,
@@ -365,6 +422,7 @@ impl KiroProvider {
             credits_percent,
             matched_percent,
             matched_credits,
+            credits_used_without_total,
             bonus_window: Self::parse_bonus_window(stripped),
             overages_enabled,
             overage_credits_used,
@@ -589,9 +647,10 @@ impl Provider for KiroProvider {
                 // Web has no independent Kiro transport; it intentionally shares
                 // the API-first read with the CLI report fallback. The source label
                 // stays "cli" like upstream: the CLI owns the token in both paths.
-                let usage =
+                let report =
                     resolve_usage(fetch_limits_best_effort, || self.fetch_via_cli()).await?;
-                Ok(ProviderFetchResult::new(usage, "cli"))
+                Ok(ProviderFetchResult::new(report.usage, "cli")
+                    .with_display_detail(report.credits_used_row))
             }
             SourceMode::OAuth => Err(ProviderError::UnsupportedSource(SourceMode::OAuth)),
         }

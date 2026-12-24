@@ -128,7 +128,7 @@ async fn grok_usage_for(id: &str) -> GrokAccountUsage {
 }
 
 impl GrokAction {
-    fn run(self) -> Result<(), String> {
+    fn run(self, invalidate: &mut bool) -> Result<(), String> {
         match self {
             GrokAction::Switch(id) => {
                 {
@@ -137,6 +137,7 @@ impl GrokAction {
                         .and_then(|m| m.switch(&id))
                         .map_err(|e| e.to_string())?;
                 }
+                *invalidate = true;
                 // Tauri selects the Orca account after the local switch. The local switch stands if this fails.
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -179,7 +180,7 @@ impl GrokAction {
                 // Lock only after the browser login finishes, as Tauri does.
                 let _guard = grok_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 AccountManager::new()
-                    .and_then(|m| m.reauthenticate(&id, login))
+                    .and_then(|m| m.reauthenticate_with_wrote(&id, login, &mut *invalidate))
                     .map_err(|e| e.to_string())
             }
         }
@@ -221,20 +222,40 @@ fn grok_run(cx: &mut Context<SettingsView>, op: Option<GrokOp>) {
         cx.notify();
     }
     let task = cx.background_executor().spawn(async move {
+        let mut invalidate = false;
         let result = match op {
-            Some(op) => op.action.run(),
+            Some(op) => op.action.run(&mut invalidate),
             None => Ok(()),
         };
-        let listed = load_grok_rows();
-        let usage = match &listed {
-            Ok(rows) => fetch_grok_usage(rows),
-            Err(_) => HashMap::new(),
-        };
-        (result, listed, usage)
+        (result, invalidate)
     });
+    let bg = cx.background_executor().clone();
     cx.spawn(async move |this, cx| {
-        let (result, listed, usage) = task.await;
+        let (result, invalidate) = task.await;
         let ok = result.is_ok();
+        // On the app and before the usage loads, so the change counts at once, also
+        // when Settings has closed.
+        cx.update(|cx| {
+            if invalidate {
+                crate::account_changed(cx, ProviderId::Grok);
+            } else if switched {
+                crate::refresh_all(cx);
+            }
+            if switched || (store_changed && ok) {
+                crate::tray::sync(cx);
+                crate::settings_changed(cx);
+            }
+        });
+        let (listed, usage) = bg
+            .spawn(async move {
+                let listed = load_grok_rows();
+                let usage = match &listed {
+                    Ok(rows) => fetch_grok_usage(rows),
+                    Err(_) => HashMap::new(),
+                };
+                (listed, usage)
+            })
+            .await;
         GROK_SECTION.with(|s| {
             let mut s = s.borrow_mut();
             s.busy = false;
@@ -249,17 +270,7 @@ fn grok_run(cx: &mut Context<SettingsView>, op: Option<GrokOp>) {
             }
             s.usage = usage;
         });
-        this.update(cx, |_, cx| {
-            if switched {
-                crate::refresh_all(cx);
-            }
-            if switched || (store_changed && ok) {
-                crate::tray::sync(cx);
-                crate::settings_changed(cx);
-            }
-            cx.notify();
-        })
-        .ok();
+        this.update(cx, |_, cx| cx.notify()).ok();
     })
     .detach();
 }

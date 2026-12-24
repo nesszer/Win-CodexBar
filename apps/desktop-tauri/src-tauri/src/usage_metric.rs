@@ -302,9 +302,7 @@ fn automatic_window(
 
     // Qoder's Automatic keeps the session window while it has room, then the
     // credits window, so an exhausted session does not hide spare credits.
-    if provider.is_some_and(|id| {
-        codexbar::providers::instantiate_provider(id).automatic_prefers_window_with_room()
-    }) {
+    if provider.is_some_and(ProviderId::automatic_prefers_window_with_room) {
         let primary = non_informational(Some(&snapshot.primary));
         let secondary = non_informational(snapshot.secondary.as_ref());
         let preferred = primary
@@ -420,6 +418,18 @@ fn automatic_window(
                 // Fallback lanes (e.g. a seat-credit allowance) only fill in
                 // when the provider reports no real core quota window.
                 .filter(|extra| !extra.fallback_lane || !has_core_window)
+                // An expired longer-pool window (Kimi's monthly allowance) no
+                // longer drives Automatic; explicit metric choices keep it.
+                .filter(|extra| {
+                    let expired_blocking_window = Some(extra.id.as_str())
+                        == provider.and_then(|id| id.blocking_quota_window_id())
+                        && extra
+                            .window
+                            .to_rate_window()
+                            .resets_at
+                            .is_some_and(|reset| reset <= now);
+                    !expired_blocking_window
+                })
                 .map(|extra| &extra.window),
         );
     }

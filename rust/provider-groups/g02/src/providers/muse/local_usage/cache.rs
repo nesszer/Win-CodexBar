@@ -8,7 +8,7 @@ pub struct FileStamp {
     pub length: u64,
     pub modified_ms: u128,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CachedFile {
     pub stamp: Option<FileStamp>,
     pub events: Vec<Event>,

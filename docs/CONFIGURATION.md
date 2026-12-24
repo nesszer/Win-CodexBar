@@ -139,7 +139,7 @@ General also has the **Portable preferences** group with **Export Preferences...
 2. `Control Panel\International\User Profile` `Languages`
 3. `Control Panel\Desktop\MuiCached` `MachinePreferredUILanguages`
 
-If none match, it uses English. The app ships 10 languages: English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish, Brazilian Portuguese, Russian, Turkish and Ukrainian.
+If none match, it uses English. The app ships 11 languages: English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish, Brazilian Portuguese, Russian, Turkish, Ukrainian and Czech.
 
 **Refresh interval.** The options are Manual (0), 1, 2, 5, 15, 30 and 60 minutes, and Adaptive. Adaptive sets `adaptive_refresh` to true. Any other choice sets it to false. A settings file without `adaptive_refresh` gets false.
 
@@ -276,7 +276,7 @@ The float bar section is on this pane too. Every control except the first is dis
 
 The proxy password is stored in `settings.json`, which is DPAPI-wrapped. Advanced also has a button that copies diagnostics.
 
-**Network proxy** supports `http`, `https` and `socks5` URLs; a bare `host:port` means `http://`. Optional username and password fields provide proxy authentication. Local destinations (`localhost`, `127.0.0.0/8`, `::1`, `169.254.0.0/16`, `fe80::/10` and `.local`) connect directly. An unusable or unreachable proxy fails requests with no direct fallback. With the setting off, `http_proxy`, `https_proxy`, `all_proxy` and `no_proxy` (lowercase first, then uppercase) are honored, otherwise the Windows system proxy is used. Error reports use an HTTP(S) proxy and are not sent when the setting is SOCKS5.
+**Network proxy** supports `http`, `https` and `socks5` URLs; a bare `host:port` means `http://`. Optional username and password fields provide proxy authentication. Local destinations (`localhost`, `127.0.0.0/8`, `::1`, `169.254.0.0/16`, `fe80::/10` and `.local`) connect directly. An unusable or unreachable proxy fails requests with no direct fallback. With the setting off, `http_proxy`, `https_proxy`, `all_proxy` and `no_proxy` (lowercase first, then uppercase) are honored, otherwise the Windows system proxy is used. Error reports from the Rust side use an HTTP(S) proxy and are not sent when the setting is SOCKS5 or unusable. The webview can't use this proxy, so it sends no error reports while the setting is on.
 
 **HTTP server** runs the same server as `codexbar serve` inside the desktop app. It is off by default. Its settings live in `http_server.json`, not in `settings.json`, so they stay on this PC and are not part of portable preferences.
 

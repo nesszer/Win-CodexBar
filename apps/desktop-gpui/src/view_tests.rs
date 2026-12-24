@@ -26,15 +26,18 @@ use crate::model;
 use crate::settings_window::{Pane, SettingsView};
 
 /// Held by every test that saves settings, because all view tests share one temp settings file.
+/// Isolates the settings first, so a test can't save to the real file by calling
+/// this before `test_cx`.
 pub(super) fn save_lock() -> MutexGuard<'static, ()> {
+    isolate_settings();
     static SAVE_LOCK: Mutex<()> = Mutex::new(());
     SAVE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// A test app context whose settings live in a per-process temp file.
-pub(super) fn test_cx() -> TestAppContext {
+/// Points this process's settings, and the stores beside them, at a temp folder.
+pub(super) fn isolate_settings() {
     static ISOLATE: Once = Once::new();
     ISOLATE.call_once(|| {
         let dir =
@@ -48,6 +51,11 @@ pub(super) fn test_cx() -> TestAppContext {
             "Settings::load must read the temp file"
         );
     });
+}
+
+/// A test app context whose settings live in a per-process temp file.
+pub(super) fn test_cx() -> TestAppContext {
+    isolate_settings();
     TestAppContext::single()
 }
 

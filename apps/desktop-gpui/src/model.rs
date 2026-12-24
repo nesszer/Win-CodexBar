@@ -16,6 +16,7 @@ use codexbar::codex_accounts::AccountUsageSnapshot;
 use codexbar::core::ProviderStateKind;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 pub const SESSION_MINUTES: f64 = 300.0;
@@ -64,6 +65,14 @@ pub struct RateWindow {
     pub block: Option<Option<chrono::DateTime<chrono::Utc>>>,
 }
 
+impl Provider {
+    /// The balance text when it has any content.
+    pub fn balance(&self) -> Option<&str> {
+        let text = self.balance_text.as_deref()?.trim();
+        (!text.is_empty()).then_some(text)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lane {
     Primary,
@@ -78,8 +87,10 @@ pub struct Provider {
     pub name: String,
     pub plan: Option<String>,
     pub email: Option<String>,
-    /// Short balance text for a balance-only provider (bridge `balanceText`).
+    /// Short balance text for a provider whose headline is not a meter.
     pub balance_text: Option<String>,
+    /// The balance row's own title when the text came from a detail row.
+    pub balance_label: Option<String>,
     pub updated_at: Option<f64>,
     pub error: Option<String>,
     /// The fetch allows pace (bridge `paceAuthoritative`, default true).
@@ -102,6 +113,9 @@ pub struct Provider {
     pub account_identity: Option<String>,
     /// Core `has_successful_claude_cli_quota`: Claude's CLI quota was proven, so it may auto-resume.
     pub has_successful_claude_cli_quota: bool,
+    /// This row is the kept last-good reading after a failed refresh. Set from the same result as
+    /// the row, so an overlapping refresh round cannot change it.
+    pub retained: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -346,6 +360,7 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
         plan: string(v, "planName"),
         email: string(v, "accountEmail").or_else(|| string(v, "accountLabel")),
         balance_text: string(v, "balanceText"),
+        balance_label: None,
         updated_at: string(v, "updatedAt").and_then(|s| parse_rfc3339(&s)),
         error: string(v, "error"),
         pace_authoritative: v
@@ -365,6 +380,7 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
         organization: string(v, "accountOrganization"),
         account_identity: None,
         has_successful_claude_cli_quota: flag(v, "hasSuccessfulClaudeCliQuota"),
+        retained: false,
     })
 }
 
@@ -482,11 +498,25 @@ pub fn is_stale(id: &str) -> bool {
     stale_providers().read().is_ok_and(|set| set.contains(id))
 }
 
+/// Drops one provider's stale marker after its credentials changed.
+pub fn remove_stale_provider(id: &str) {
+    if let Ok(mut set) = stale_providers().write() {
+        set.remove(id);
+    }
+}
+
 /// Replaces the live-fetch details after a fetch round, so a provider that
 /// was disabled since the last round drops out.
 pub fn set_live_details(entries: Vec<(String, LiveDetail)>) {
     if let Ok(mut map) = live_details().write() {
         *map = entries.into_iter().collect();
+    }
+}
+
+/// Drops one provider's live detail after its credentials changed.
+pub fn remove_live_detail(id: &str) {
+    if let Ok(mut map) = live_details().write() {
+        map.remove(id);
     }
 }
 
@@ -534,31 +564,57 @@ pub fn next_lane_state<T>(previous: Option<LaneState<T>>, outcome: LaneOutcome<T
     }
 }
 
-static CODEX_LANES: OnceLock<RwLock<HashMap<String, LaneState<AccountUsageSnapshot>>>> =
-    OnceLock::new();
+#[derive(Default)]
+struct CodexLanes {
+    /// The fetch round the states came from.
+    round: u64,
+    lanes: HashMap<String, LaneState<AccountUsageSnapshot>>,
+}
 
-fn codex_lanes() -> &'static RwLock<HashMap<String, LaneState<AccountUsageSnapshot>>> {
-    CODEX_LANES.get_or_init(|| RwLock::new(HashMap::new()))
+impl CodexLanes {
+    fn replace(&mut self, round: u64, entries: Vec<(String, LaneState<AccountUsageSnapshot>)>) {
+        if round < self.round {
+            return;
+        }
+        self.round = round;
+        self.lanes = entries.into_iter().collect();
+    }
+}
+
+static CODEX_LANES: OnceLock<RwLock<CodexLanes>> = OnceLock::new();
+
+fn codex_lanes() -> &'static RwLock<CodexLanes> {
+    CODEX_LANES.get_or_init(Default::default)
+}
+
+/// Numbers fetch rounds in the order they start.
+pub fn next_codex_lane_round() -> u64 {
+    static ROUND: AtomicU64 = AtomicU64::new(1);
+    ROUND.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Replaces the per-account Codex lane states after a refresh round, so an
-/// account removed since the last round drops out.
-pub fn set_codex_lanes(entries: Vec<(String, LaneState<AccountUsageSnapshot>)>) {
-    if let Ok(mut map) = codex_lanes().write() {
-        *map = entries.into_iter().collect();
+/// account removed since the last round drops out. Rounds can overlap: one that
+/// started before the round already stored is ignored.
+pub fn set_codex_lanes(round: u64, entries: Vec<(String, LaneState<AccountUsageSnapshot>)>) {
+    if let Ok(mut lanes) = codex_lanes().write() {
+        lanes.replace(round, entries);
     }
 }
 
 /// The last lane state for a Codex account, if a refresh round has set one.
 pub fn codex_lane(account_id: &str) -> Option<LaneState<AccountUsageSnapshot>> {
-    codex_lanes().read().ok()?.get(account_id).cloned()
+    codex_lanes().read().ok()?.lanes.get(account_id).cloned()
 }
 
 /// Whether a Codex account's lane was rejected for sign-in on the last round.
 pub fn codex_lane_needs_auth(account_id: &str) -> bool {
-    codex_lanes()
-        .read()
-        .is_ok_and(|map| map.get(account_id).is_some_and(|lane| lane.needs_auth))
+    codex_lanes().read().is_ok_and(|state| {
+        state
+            .lanes
+            .get(account_id)
+            .is_some_and(|lane| lane.needs_auth)
+    })
 }
 
 fn details() -> &'static RwLock<HashMap<String, ProviderDetail>> {
@@ -1057,6 +1113,28 @@ fn bare(label: &str, kind: RowKind, d: &Display) -> Row {
         markers: Vec::new(),
         high_contrast_ticks: d.high_contrast_ticks,
     }
+}
+
+/// A balance as its own row, when no other row shows the amount: the only window
+/// is hidden (Proton Lumo), or the headline is text without it (Nous top-up credits).
+pub fn balance_row(p: &Provider, d: &Display) -> Option<Row> {
+    let primary = p.balance()?.to_string();
+    let label = match (p.windows.as_slice(), p.balance_label.as_deref()) {
+        ([], Some(title)) => title,
+        ([], None) => &p.hidden_windows.first()?.0,
+        ([(_, w, Lane::Primary)], Some(title))
+            if w.informational
+                && !w
+                    .reset
+                    .as_deref()
+                    .is_some_and(|t| t.split_whitespace().any(|word| word == primary)) =>
+        {
+            title
+        }
+        _ => return None,
+    };
+    let secondary = None;
+    Some(bare(label, RowKind::Info { primary, secondary }, d))
 }
 
 /// CardMetricRow.tsx plus metricRowModel.ts `metricRowPresentation`.
@@ -1784,6 +1862,23 @@ mod detail_tests {
 #[cfg(test)]
 mod codex_lane_tests {
     use super::*;
+
+    #[test]
+    fn a_late_older_round_keeps_the_newer_lanes() {
+        let lane = |needs_auth| LaneState {
+            needs_auth,
+            snapshot: None,
+        };
+        let (older, newer) = (next_codex_lane_round(), next_codex_lane_round());
+        assert!(older < newer);
+        let mut lanes = CodexLanes::default();
+        lanes.replace(newer, vec![("new".into(), lane(false))]);
+        lanes.replace(older, vec![("old".into(), lane(true))]);
+        assert!(lanes.lanes.contains_key("new"));
+        assert!(!lanes.lanes.contains_key("old"));
+        lanes.replace(next_codex_lane_round(), Vec::new());
+        assert!(lanes.lanes.is_empty());
+    }
 
     #[test]
     fn lane_outcome_keeps_last_good_snapshot_unless_fetched() {
