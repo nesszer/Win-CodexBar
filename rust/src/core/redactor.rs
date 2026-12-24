@@ -415,11 +415,14 @@ fn hide_missed_secrets(original: &str, masked: &mut Masked) {
         let closed = original[range.end..]
             .trim_start_matches('\\')
             .starts_with('"');
-        // A marker in the value does not mean the rest of it is hidden.
+        // In an escaped value, a marker does not mean the rest is hidden. A
+        // plain one is left to the rules: when a marker ends it, this range
+        // runs on into the next fields.
+        let escaped = original[..range.start].ends_with("\\\"");
         let has_text = value
             .split(MARKER)
             .any(|part| part.chars().any(char::is_alphanumeric));
-        if closed && has_text {
+        if closed && has_text && (escaped || !value.contains(MARKER)) {
             secret[range.clone()].fill(true);
             quoted[range].fill(true);
         }
@@ -1193,6 +1196,18 @@ mod tests {
         assert_eq!(
             SecretRedactor::redact("password=x-goog-api-key:abc next"),
             "password=[REDACTED] next"
+        );
+    }
+
+    /// Bug #1300 review: a marker at the end of a plain quoted value once hid
+    /// the fields after it.
+    #[test]
+    fn keeps_the_fields_after_a_value_that_ends_with_a_marker() {
+        assert_eq!(
+            SecretRedactor::redact(
+                r#"password="abc [REDACTED]" status=timeout detail="retry later""#
+            ),
+            r#"password=[REDACTED] status=timeout detail="retry later""#
         );
     }
 
