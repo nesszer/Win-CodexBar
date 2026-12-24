@@ -263,9 +263,9 @@ const CLAUDE_CLI_PROBE_TIMEOUT: Duration = Duration::from_secs(24);
 /// Upstream #4155 (`cliRetryProbeTimeout`): a retry after a transient CLI
 /// timeout gets the longer window. Capped by the remaining fetch budget.
 const CLAUDE_CLI_RETRY_PROBE_TIMEOUT: Duration = Duration::from_secs(60);
-/// Shell per-provider budget for Claude (`SLOW_PROVIDER_FETCH_TIMEOUT` in
-/// `apps/desktop-tauri/src-tauri/src/commands/providers.rs`). The shell drops
-/// the whole fetch future at this point, so a retry must end before it.
+/// Shell per-provider budget for Claude (returned by `Provider::fetch_timeout`).
+/// The shell drops the whole fetch future at this point, so a retry must end
+/// before it.
 const CLAUDE_FETCH_BUDGET: Duration = Duration::from_secs(75);
 /// Reserved after the last probe for the summary and stale-cache fallback.
 const CLAUDE_FETCH_BUDGET_MARGIN: Duration = Duration::from_secs(5);
@@ -410,6 +410,10 @@ impl Provider for ClaudeProvider {
 
     fn retains_last_good_on_transport_failure(&self) -> bool {
         true
+    }
+
+    fn fetch_timeout(&self, _ctx: &FetchContext) -> Duration {
+        CLAUDE_FETCH_BUDGET
     }
 
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {

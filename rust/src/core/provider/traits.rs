@@ -1,11 +1,16 @@
 //! The [`Provider`] trait and the shell policies a provider can select.
 
+use std::time::Duration;
+
 use async_trait::async_trait;
 
 use super::{FetchContext, ProviderError, ProviderId, ProviderMetadata, ProviderSetup, SourceMode};
 use crate::core::ProviderFetchResult;
 use crate::core::ProviderStateKind;
 use crate::settings::Settings;
+
+const DEFAULT_FETCH_TIMEOUT: Duration = Duration::from_secs(35);
+const MAX_CONTEXT_FETCH_TIMEOUT: Duration = Duration::from_secs(65);
 
 /// One API region a provider offers in Settings: the saved value and its
 /// localized label.
@@ -88,6 +93,23 @@ pub trait Provider: Send + Sync {
 
     /// Fetch usage data from this provider
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError>;
+
+    /// Minimum wall-clock timeout this provider's fetch needs before the shell
+    /// applies the request-context timeout floor (`ctx.web_timeout + 5s`,
+    /// capped at 65s). Defaults to 35 seconds; slower authenticated or
+    /// optional-details providers override this in their own module.
+    fn fetch_timeout(&self, _ctx: &FetchContext) -> Duration {
+        DEFAULT_FETCH_TIMEOUT
+    }
+
+    /// Wall-clock timeout the shell enforces around [`Self::fetch_usage`]: the
+    /// larger of [`Self::fetch_timeout`] and `ctx.web_timeout + 5s` (capped at
+    /// 65s).
+    fn effective_fetch_timeout(&self, ctx: &FetchContext) -> Duration {
+        let context_timeout =
+            Duration::from_secs(ctx.web_timeout.saturating_add(5)).min(MAX_CONTEXT_FETCH_TIMEOUT);
+        self.fetch_timeout(ctx).max(context_timeout)
+    }
 
     /// Get the available source modes for this provider
     fn available_sources(&self) -> Vec<SourceMode> {

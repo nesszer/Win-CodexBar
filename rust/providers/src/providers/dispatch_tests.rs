@@ -1,7 +1,9 @@
 //! Dispatch tests that need real provider instances. They live beside the
 //! providers so `core` never has to name `crate::providers`.
 
-use crate::core::ProviderId;
+use std::time::Duration;
+
+use crate::core::{FetchContext, ProviderId};
 use crate::providers::{instantiate_provider, providers_with_changed_inputs};
 use crate::settings::Settings;
 
@@ -110,6 +112,72 @@ fn instantiated_provider_metadata_matches_the_registry() {
             format!("{:?}", provider.metadata()),
             format!("{:?}", id.metadata()),
             "{id:?}"
+        );
+    }
+}
+
+#[test]
+fn fetch_timeout_matches_each_providers_budget() {
+    let default_ctx = FetchContext {
+        web_timeout: 30,
+        ..FetchContext::default()
+    };
+    let optional_ctx = FetchContext {
+        optional_details_enabled: true,
+        ..default_ctx.clone()
+    };
+
+    for &id in ProviderId::all() {
+        let provider = instantiate_provider(id);
+        let expected_default = match id {
+            ProviderId::Claude | ProviderId::Codex | ProviderId::Copilot => Duration::from_secs(75),
+            _ => Duration::from_secs(35),
+        };
+        assert_eq!(
+            provider.effective_fetch_timeout(&default_ctx),
+            expected_default,
+            "{id:?} default timeout"
+        );
+
+        let expected_optional = match id {
+            ProviderId::Claude | ProviderId::Codex | ProviderId::Copilot => Duration::from_secs(75),
+            ProviderId::LiteLLM => Duration::from_secs(40),
+            _ => Duration::from_secs(35),
+        };
+        assert_eq!(
+            provider.effective_fetch_timeout(&optional_ctx),
+            expected_optional,
+            "{id:?} optional-details timeout"
+        );
+    }
+}
+
+#[test]
+fn effective_fetch_timeout_respects_web_timeout_floor_and_cap() {
+    let deepseek = instantiate_provider(ProviderId::DeepSeek);
+    let claude = instantiate_provider(ProviderId::Claude);
+
+    for (web_timeout, expected_default, expected_claude) in [
+        (0, 35, 75),
+        (30, 35, 75),
+        (45, 50, 75),
+        (60, 65, 75),
+        (120, 65, 75),
+        (u64::MAX, 65, 75),
+    ] {
+        let ctx = FetchContext {
+            web_timeout,
+            ..FetchContext::default()
+        };
+        assert_eq!(
+            deepseek.effective_fetch_timeout(&ctx),
+            Duration::from_secs(expected_default),
+            "web_timeout={web_timeout} (default provider)"
+        );
+        assert_eq!(
+            claude.effective_fetch_timeout(&ctx),
+            Duration::from_secs(expected_claude),
+            "web_timeout={web_timeout} (slow provider)"
         );
     }
 }

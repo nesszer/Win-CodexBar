@@ -209,6 +209,10 @@ impl Provider for CodexProvider {
         true
     }
 
+    fn fetch_timeout(&self, _ctx: &FetchContext) -> std::time::Duration {
+        std::time::Duration::from_secs(75)
+    }
+
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         tracing::debug!("Fetching Codex usage");
 

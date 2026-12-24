@@ -57,6 +57,14 @@ impl Provider for LiteLLMProvider {
         true
     }
 
+    fn fetch_timeout(&self, ctx: &FetchContext) -> std::time::Duration {
+        if ctx.optional_details_enabled {
+            std::time::Duration::from_secs(40)
+        } else {
+            std::time::Duration::from_secs(35)
+        }
+    }
+
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         match ctx.source_mode {
             SourceMode::Auto | SourceMode::OAuth => {
