@@ -6,8 +6,8 @@ use crate::core::{
     codex_listing_rollout_path, codex_rollout_source, codex_zst_decompressed_len,
 };
 
+mod archive_length;
 mod cache_days;
-mod cross_home;
 pub use cache_days::hydrate_request_splits;
 mod flat_sources;
 mod fork_resume;
@@ -16,8 +16,8 @@ mod pending_range;
 mod priority_trace;
 mod reconciliation;
 mod scan;
+use archive_length::measure_codex_archive;
 pub(crate) use cache_days::rebuild_cache_days;
-use cross_home::{CodexTwinChoice, CodexTwinFallback, CodexTwins, measure_codex_archive};
 use flat_sources::{
     CodexFlatListing, CodexPhysicalKeys, codex_dated_roots, drop_codex_cache_path,
     earliest_archived_codex_day, earliest_flat_codex_day, is_flat_codex_path_in_scan_window,
@@ -259,6 +259,9 @@ struct CodexFileScanOutcome {
     /// A fork's archived-parent baseline was accepted and saved. That is
     /// progress even when no byte was left to parse.
     baseline_established: bool,
+    /// An archive that grew was measured, and its decode waits for a refresh
+    /// with room for it. That is progress: the next refresh skips measuring.
+    archive_measured: bool,
 }
 
 /// Cost usage scanner
@@ -328,7 +331,6 @@ impl CostScanner {
         cancel: Option<&AtomicBool>,
         stats: &mut CostScanStats,
         copies: &mut Vec<String>,
-        twins: &mut CodexTwins,
     ) -> (Vec<CodexScanCandidate>, bool) {
         let mut candidates = Vec::new();
         let mut seen = HashSet::new();
@@ -343,7 +345,7 @@ impl CostScanner {
             dates.reverse();
         }
 
-        for (home, sessions_dir) in sessions_dirs.iter().enumerate() {
+        for sessions_dir in sessions_dirs {
             if !sessions_dir.is_dir() {
                 if cache_has_codex_path_under(cache, sessions_dir)
                     || (sessions_dirs.len() == 1 && cache_has_validated_state)
@@ -390,11 +392,6 @@ impl CostScanner {
                         copies.push(path_key.clone());
                         continue;
                     }
-                    if codex_rollout_source(&path).is_some_and(|(source, _)| source != path)
-                        && let Some(file_name) = path.file_name().and_then(|name| name.to_str())
-                    {
-                        twins.add_archived(file_name, home, &path_key);
-                    }
                     let mtime_unix_ms = system_time_to_unix_ms(metadata.modified().ok());
                     let unchanged_complete =
                         cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
@@ -416,7 +413,7 @@ impl CostScanner {
 
         // Archived and legacy flat rollouts, listed once per pass.
         discovery_complete &= flat_listing.complete;
-        for (path, mtime_unix_ms, home) in &flat_listing.files {
+        for (path, mtime_unix_ms) in &flat_listing.files {
             if is_cancelled(cancel) {
                 return (candidates, false);
             }
@@ -429,36 +426,6 @@ impl CostScanner {
             if !seen_physical.insert(physical_keys.key(path)) {
                 copies.push(path_key.clone());
                 continue;
-            }
-            let choice = twins.choose(
-                path,
-                *home,
-                &physical_keys,
-                self.options
-                    .codex_zst_max_decompressed_bytes
-                    .unwrap_or(CODEX_ZST_MAX_DECOMPRESSED_BYTES),
-                cancel,
-            );
-            let mut skip_archived = |dated_key: &str| {
-                candidates.retain(|c: &CodexScanCandidate| c.path.to_string_lossy() != dated_key);
-            };
-            match choice {
-                Some(CodexTwinChoice::KeepPlain(dated_key)) => {
-                    skip_archived(&dated_key);
-                    twins.decided.push((path_key.clone(), dated_key));
-                }
-                Some(CodexTwinChoice::KeepArchived(dated_key)) => {
-                    twins.decided.push((dated_key, path_key));
-                    continue;
-                }
-                // Neither copy is read, so the session cannot count twice, and
-                // whatever is saved for it stays.
-                Some(CodexTwinChoice::Undecided(dated_key)) => {
-                    skip_archived(&dated_key);
-                    twins.undecided.push(dated_key);
-                    continue;
-                }
-                None => {}
             }
             let unchanged_complete =
                 cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
@@ -617,6 +584,7 @@ impl CostScanner {
             archived_source.is_none()
                 || cached_archive_is_reusable(cache, planner, &path_key, range)
         });
+        let mut archive_grew = false;
         if let Some(zst_path) = archived_source.as_deref()
             && let Some(entry) = cached
                 .as_ref()
@@ -669,6 +637,18 @@ impl CostScanner {
                             ..CodexFileScanOutcome::default()
                         };
                     }
+                    // Measuring used part of the allowance. When the decode does
+                    // not fit in the rest, the remembered length lets the next
+                    // refresh decode without measuring again.
+                    let decode_bytes = i64::try_from(len).unwrap_or(i64::MAX);
+                    if max_bytes_to_read
+                        .is_some_and(|limit| decode_bytes > limit.saturating_sub(*measured_bytes))
+                    {
+                        return CodexFileScanOutcome {
+                            archive_measured: *measured_bytes > 0,
+                            ..CodexFileScanOutcome::default()
+                        };
+                    }
                 }
                 CodexZstLength::Unreadable => {
                     return CodexFileScanOutcome {
@@ -679,8 +659,9 @@ impl CostScanner {
             }
             // The archive grew: decode it whole into the existing parse path,
             // never replacing the cached entry with a truncated decode. The
-            // old source rows describe the smaller plain file.
-            cache.codex_source_rows.remove(&path_key);
+            // old source rows describe the smaller plain file and go with the
+            // cached entry, once its replacement has been read.
+            archive_grew = true;
             cached = None;
         }
         if archived_source.is_some() && cached.is_some() {
@@ -715,6 +696,7 @@ impl CostScanner {
                 is_complete: false,
                 replay_bytes: 0,
                 baseline_established: false,
+                archive_measured: false,
             };
         }
         let cache_entry_is_fresh = |entry: &CostUsageFileUsage| {
@@ -822,6 +804,9 @@ impl CostScanner {
             // Priority evidence lives in `codex_fork_rows`; a fork whose parent
             // baseline is unresolved or ambiguous must not keep stale rows.
             cache.codex_fork_rows.remove(&path_key);
+            if archive_grew {
+                cache.codex_source_rows.remove(&path_key);
+            }
             cache.files.insert(
                 path_key,
                 CostUsageFileUsage {
@@ -852,6 +837,7 @@ impl CostScanner {
                 is_complete: false,
                 replay_bytes: 0,
                 baseline_established: false,
+                archive_measured: false,
             }
         };
         let is_fork = codex_lineage.uses_parent_baseline();
@@ -914,6 +900,7 @@ impl CostScanner {
             is_complete: false,
             replay_bytes: bytes,
             baseline_established: false,
+            archive_measured: false,
         };
         let cached_inherited =
             matching_cached_fork_state.and_then(|state| state.inherited_totals.as_ref());
@@ -1142,6 +1129,7 @@ impl CostScanner {
                     is_complete: parse_result.is_complete,
                     replay_bytes: 0,
                     baseline_established: false,
+                    archive_measured: false,
                 };
                 cache.files.insert(
                     path_key,
@@ -1366,6 +1354,7 @@ impl CostScanner {
             // with its new identity, so the next scan resumes from it even when
             // the check used the whole allowance.
             baseline_established: accepted_archived_replay || kept_by_current_file,
+            archive_measured: false,
         });
         let locally_resolved = parse_result.fork_baseline_locally_resolved;
         let codex_fork_accounting_state = if is_fork
@@ -1386,6 +1375,9 @@ impl CostScanner {
         } else {
             None
         };
+        if archive_grew {
+            cache.codex_source_rows.remove(&path_key);
+        }
         cache.files.insert(
             path_key,
             CostUsageFileUsage {
@@ -1463,6 +1455,7 @@ fn skip_fresh_codex_file(
         is_complete: true,
         replay_bytes: 0,
         baseline_established: false,
+        archive_measured: false,
     }
 }
 

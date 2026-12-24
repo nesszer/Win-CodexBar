@@ -110,66 +110,78 @@ fn apply_codex_source_row_plan(
         .insert(key.to_string(), source_cache);
 }
 
-fn codex_candidate_cached_unresolved(cache: &CostUsageCache, path: &Path) -> bool {
-    cache
-        .files
-        .get(&path.to_string_lossy().to_string())
-        .is_some_and(|usage| usage.codex_unresolved_fork_parent)
+/// For each candidate, whether it is a cached unresolved fork or descends from one
+/// in the same queue. Running it cannot help until that fork resolves.
+fn codex_candidates_behind_unresolved_forks(
+    work_queue: &[CodexPreparedCandidate],
+    cache: &CostUsageCache,
+) -> Vec<bool> {
+    let cached: Vec<Option<&CostUsageFileUsage>> = work_queue
+        .iter()
+        .map(|candidate| cache.files.get(candidate.path.to_string_lossy().as_ref()))
+        .collect();
+    let mut waiting: Vec<bool> = cached
+        .iter()
+        .map(|usage| usage.is_some_and(|usage| usage.codex_unresolved_fork_parent))
+        .collect();
+    if !waiting.contains(&true) {
+        return waiting;
+    }
+    let ids: Vec<(Option<&str>, Option<&str>)> = work_queue
+        .iter()
+        .zip(&cached)
+        .map(|(candidate, usage)| {
+            let metadata = &candidate.session_metadata;
+            let session = metadata
+                .session_id
+                .as_deref()
+                .or_else(|| usage.and_then(|usage| usage.codex_session_id.as_deref()));
+            let parent = metadata
+                .forked_from_id
+                .as_deref()
+                .or_else(|| usage.and_then(|usage| usage.codex_forked_from_id.as_deref()));
+            (session, parent)
+        })
+        .collect();
+    let mut waiting_sessions: HashSet<&str> = ids
+        .iter()
+        .zip(&waiting)
+        .filter_map(|((session, _), waits)| waits.then_some(*session).flatten())
+        .collect();
+    // Parents usually come first, so one round settles most queues.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for ((session, parent), waits) in ids.iter().zip(&mut waiting) {
+            if !*waits && parent.is_some_and(|parent| waiting_sessions.contains(parent)) {
+                *waits = true;
+                changed = true;
+                waiting_sessions.extend(session);
+            }
+        }
+    }
+    waiting
 }
 
-/// Process cached unresolved forks after runnable candidates, unless the fork is
-/// the parent of another candidate queued this pass (its child may resolve
-/// against it). Stable: both groups keep their lineage order.
+/// Process cached unresolved forks, and the candidates that descend from them,
+/// after everything else, so a fork that cannot resolve never uses the budget
+/// ahead of work that can finish. Stable: both groups keep their lineage order.
 fn defer_codex_unresolved_fork_candidates(
     work_queue: &mut Vec<CodexPreparedCandidate>,
     cache: &CostUsageCache,
 ) {
-    if work_queue.len() < 2 {
-        return;
-    }
-    let mut queued_children = HashMap::<String, Vec<usize>>::new();
-    for (index, candidate) in work_queue.iter().enumerate() {
-        let parent_id = candidate
-            .session_metadata
-            .forked_from_id
-            .clone()
-            .or_else(|| {
-                cache
-                    .files
-                    .get(&candidate.path.to_string_lossy().to_string())
-                    .and_then(|usage| usage.codex_forked_from_id.clone())
-            });
-        if let Some(parent_id) = parent_id {
-            queued_children.entry(parent_id).or_default().push(index);
-        }
-    }
-    let mut other = Vec::with_capacity(work_queue.len());
-    let mut deferred = Vec::with_capacity(work_queue.len());
-    for (index, candidate) in work_queue.drain(..).enumerate() {
-        let key = candidate.path.to_string_lossy().to_string();
-        let cached_unresolved = cache
-            .files
-            .get(&key)
-            .is_some_and(|usage| usage.codex_unresolved_fork_parent);
-        let session_id = candidate.session_metadata.session_id.clone().or_else(|| {
-            cache
-                .files
-                .get(&key)
-                .and_then(|usage| usage.codex_session_id.clone())
-        });
-        let parent_of_another = session_id.as_deref().is_some_and(|session_id| {
-            queued_children
-                .get(session_id)
-                .is_some_and(|children| children.iter().any(|child| *child != index))
-        });
-        if cached_unresolved && !parent_of_another {
+    let waiting = codex_candidates_behind_unresolved_forks(work_queue, cache);
+    let mut deferred = Vec::new();
+    let mut runnable = Vec::with_capacity(work_queue.len());
+    for (candidate, waits) in work_queue.drain(..).zip(waiting) {
+        if waits {
             deferred.push(candidate);
         } else {
-            other.push(candidate);
+            runnable.push(candidate);
         }
     }
-    other.extend(deferred);
-    *work_queue = other;
+    runnable.extend(deferred);
+    *work_queue = runnable;
 }
 
 /// Artifact one Codex home reads and writes: its own when it has a scope, else the
@@ -426,10 +438,6 @@ pub(super) fn scan_codex_detailed_with_cache(
         scanner.options.codex_max_scan_bytes_per_refresh
     };
     let mut alias_copies = Vec::new();
-    let mut twins = CodexTwins::new(
-        std::mem::take(&mut cache.codex_archive_lengths),
-        refresh_byte_limit,
-    );
     let (mut candidates, discovery_complete) = scanner.collect_codex_candidates(
         &sessions_dirs,
         scan_range,
@@ -439,19 +447,12 @@ pub(super) fn scan_codex_detailed_with_cache(
         cancel,
         &mut stats,
         &mut alias_copies,
-        &mut twins,
     );
-    cache.codex_archive_lengths = twins.lengths;
-    let twin_fallbacks: Vec<CodexTwinFallback> = twins
-        .decided
-        .into_iter()
-        .map(|(counted, other)| CodexTwinFallback::set_aside(&mut cache, counted, other))
-        .collect();
     // A cached entry under a path that aliases a file already queued this pass
     // (a root that is now a link to another root) is a stale copy from before
     // the alias existed. Dropping it keeps each physical file counted once, and
     // the lineage planner is rebuilt so it no longer sees the dropped entries.
-    let cached_lineage = if alias_copies.is_empty() && twin_fallbacks.is_empty() {
+    let cached_lineage = if alias_copies.is_empty() {
         cached_lineage
     } else {
         for copy in &alias_copies {
@@ -469,14 +470,11 @@ pub(super) fn scan_codex_detailed_with_cache(
     } else {
         scanner.options.codex_max_session_file_bytes
     };
-    let mut bytes_read_this_refresh = twins.bytes_read;
-    stats.codex_bytes_read = stats
-        .codex_bytes_read
-        .saturating_add(u64::try_from(twins.bytes_read).unwrap_or(0));
-    // Parse bytes, a newly saved fork baseline or a newly measured archive count
-    // as progress; fork replay checks are budgeted but are not progress on their
-    // own.
-    let mut made_progress = twins.made_progress;
+    let mut bytes_read_this_refresh = 0_i64;
+    // Parse bytes, a newly saved fork baseline or an archive measured for the
+    // next refresh count as progress; fork replay checks are budgeted but are
+    // not progress on their own.
+    let mut made_progress = false;
     let mut pending_next = cache.codex_pending_paths.clone();
     let pending_paths_before_pass = cache.codex_pending_paths.clone();
     let mut invalidated_unsafe_lineage = false;
@@ -583,7 +581,7 @@ pub(super) fn scan_codex_detailed_with_cache(
     let mut live_bytes_read = 0_i64;
     let mut incomplete_processed = Vec::new();
     let mut replay_bytes_this_pass = 0_i64;
-    let mut budget_skipped_runnable = false;
+    let mut budget_skipped = Vec::new();
     for (index, candidate) in work_queue.iter().enumerate() {
         let refresh_remaining = refresh_byte_limit.saturating_sub(bytes_read_this_refresh);
         let is_live = has_history && live_paths.contains(&candidate.path);
@@ -596,16 +594,12 @@ pub(super) fn scan_codex_detailed_with_cache(
         };
         if is_cancelled(cancel) || allowance <= 0 {
             if is_live && refresh_remaining > 0 && !is_cancelled(cancel) {
-                if !codex_candidate_cached_unresolved(&cache, &candidate.path) {
-                    budget_skipped_runnable = true;
-                }
+                budget_skipped.push(index);
                 unprocessed.push(candidate.path.clone());
                 continue;
             }
             if !is_cancelled(cancel) {
-                budget_skipped_runnable |= work_queue[index..]
-                    .iter()
-                    .any(|skipped| !codex_candidate_cached_unresolved(&cache, &skipped.path));
+                budget_skipped.extend(index..work_queue.len());
             }
             unprocessed.extend(
                 work_queue[index..]
@@ -631,7 +625,9 @@ pub(super) fn scan_codex_detailed_with_cache(
         if is_live {
             live_bytes_read = live_bytes_read.saturating_add(outcome.bytes_read.max(0));
         }
-        made_progress |= outcome.bytes_read > outcome.replay_bytes || outcome.baseline_established;
+        made_progress |= outcome.bytes_read > outcome.replay_bytes
+            || outcome.baseline_established
+            || outcome.archive_measured;
         stats.codex_bytes_read = stats
             .codex_bytes_read
             .saturating_add(u64::try_from(outcome.bytes_read.max(0)).unwrap_or(u64::MAX));
@@ -652,7 +648,10 @@ pub(super) fn scan_codex_detailed_with_cache(
             apply_codex_source_row_plan(&mut cache, &key, plan, scan_range);
         }
     }
-    let starved_runnable = budget_skipped_runnable && replay_bytes_this_pass > 0;
+    let starved_runnable = replay_bytes_this_pass > 0 && {
+        let waiting = codex_candidates_behind_unresolved_forks(&work_queue, &cache);
+        budget_skipped.iter().any(|index| !waiting[*index])
+    };
     unprocessed.extend(deferred_paths);
     stats.files_deferred = stats.files_deferred.saturating_add(
         u32::try_from(unprocessed.len().min(u32::MAX as usize)).unwrap_or(u32::MAX),
@@ -664,13 +663,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         }
     }
     pending_next.extend(incomplete_processed);
-    pending_next.extend(twins.undecided);
-    let pass_finished = discovery_complete && !is_cancelled(cancel);
-    for fallback in twin_fallbacks {
-        let was_tried = pass_finished && !pending_next.iter().any(|path| fallback.counts(path));
-        pending_next.extend(fallback.settle(&mut cache, was_tried));
-    }
-    if pass_finished {
+    if discovery_complete && !is_cancelled(cancel) {
         cache
             .codex_archive_lengths
             .retain(|path, _| codex_archive_state(Path::new(path)) == CodexArchiveState::Archived);

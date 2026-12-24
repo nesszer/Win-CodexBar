@@ -661,3 +661,58 @@ fn fork_total_only_rows_keep_the_aggregate_price() {
         "a total-only fork keeps the day bucket on the aggregate rule"
     );
 }
+
+#[test]
+fn fork_rows_without_a_usable_request_input_keep_the_aggregate_price() {
+    // The first value is absent, the second is one the fast parser rejects.
+    for bad_input in [None, Some("unknown")] {
+        let (_root, sessions, cache_root) = codex_scan_dirs();
+        let base = recent_codex_fixture_time();
+        write_astra_lines(
+            &sessions,
+            base,
+            "parent-astra-d.jsonl",
+            &[
+                astra_meta("parent-d", None, base),
+                astra_token_row(base + Duration::seconds(1), 100_000, None),
+            ],
+        );
+        let scanner = app_scanner(7, &cache_root, &sessions);
+        scanner.scan_codex_detailed_with_cache(None);
+
+        let row = astra_token_row(base + Duration::seconds(3), 400_000, Some(0));
+        let mut row: serde_json::Value = serde_json::from_str(&row).unwrap();
+        let last = row["payload"]["info"]["last_token_usage"]
+            .as_object_mut()
+            .unwrap();
+        last.remove("input_tokens");
+        if let Some(bad_input) = bad_input {
+            last.insert("input_tokens".into(), json!(bad_input));
+        }
+        let child = write_astra_lines(
+            &sessions,
+            base,
+            "child-astra-d.jsonl",
+            &[
+                astra_meta("child-d", Some("parent-d"), base + Duration::seconds(2)),
+                row.to_string(),
+            ],
+        );
+        let (_, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+        let child_usage = cached_file(&cache, &child);
+        assert_eq!(cached_input_total(child_usage), 300_000, "{bad_input:?}");
+        let day_key = base
+            .with_timezone(&Local)
+            .date_naive()
+            .format("%Y-%m-%d")
+            .to_string();
+        assert!(
+            child_usage
+                .codex_request_split
+                .get(&day_key)
+                .and_then(|models| models.get("gpt-6-astra"))
+                .is_none(),
+            "an unknown request size must not be saved as a short request: {bad_input:?}"
+        );
+    }
+}

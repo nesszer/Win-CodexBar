@@ -744,9 +744,10 @@ impl CodexParserState {
             turn_id,
             source_end_offset,
         );
-        if counted && let Some(last) = info.and_then(|info| info.get("last_token_usage")) {
-            self.full_request_inputs
-                .insert(source_end_offset, read_token_totals(last).input);
+        if counted {
+            let last = info.and_then(|info| info.get("last_token_usage"));
+            let full_input = last.and_then(|last| last.get("input_tokens")?.as_i64());
+            self.note_full_request_input(full_input, source_end_offset);
         }
         self.note_legacy_row(counted, observation, source_end_offset);
     }
@@ -823,11 +824,20 @@ impl CodexParserState {
             turn_id,
             source_end_offset,
         );
-        if counted && let Some(last) = info.and_then(|info| info.last_token_usage) {
-            self.full_request_inputs
-                .insert(source_end_offset, codex_totals_from_fast(last).input);
+        if counted {
+            let last = info.and_then(|info| info.last_token_usage);
+            let full_input = last.and_then(|last| last.input_tokens);
+            self.note_full_request_input(full_input, source_end_offset);
         }
         self.note_legacy_row(counted, observation, source_end_offset);
+    }
+
+    /// Records the full input a counted row states for its request. A row without a
+    /// usable count is left out, so its request keeps whole-total pricing.
+    fn note_full_request_input(&mut self, full_input: Option<i64>, source_end_offset: i64) {
+        if let Some(input) = full_input.filter(|input| *input >= 0) {
+            self.full_request_inputs.insert(source_end_offset, input);
+        }
     }
 
     #[allow(

@@ -64,7 +64,7 @@ pub(super) struct CodexFastInfo<'a> {
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub(super) struct CodexFastTotals {
     #[serde(default)]
-    pub(super) input_tokens: i64,
+    pub(super) input_tokens: Option<i64>,
     #[serde(default)]
     pub(super) cached_input_tokens: Option<i64>,
     #[serde(default)]
@@ -624,7 +624,7 @@ pub(super) fn read_token_totals(value: &Value) -> CodexTotals {
 }
 
 pub(super) fn codex_totals_from_fast(value: CodexFastTotals) -> CodexTotals {
-    let input = value.input_tokens.max(0);
+    let input = value.input_tokens.unwrap_or(0).max(0);
     let cached = value
         .cached_input_tokens
         .unwrap_or(0)
