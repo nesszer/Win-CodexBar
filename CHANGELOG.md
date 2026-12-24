@@ -2,7 +2,7 @@
 
 ## [Windows] 0.88.3 - 2026-12-25
 
-Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a new native desktop app (GPUI), opt-in error reports, a Minimal Overview layout and much faster Claude history scans. Five upstream items are not ported yet: Muse's Usage source choice (upstream #5714), the plugin secret CLI (upstream #5464), Google AI Ultra (upstream #5514), the Codex "No cap" credits row (upstream #5550) and Mistral's fallback to a saved API key (upstream #5804). Six upstream cost-history changes also wait for timings on Windows (upstream #5754, #5737, #5741, #5837, #5843, #5862).
+Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a new native desktop app (GPUI), opt-in error reports, a Minimal Overview layout and much faster Claude history scans. Four upstream items are not ported yet: Muse's Usage source choice (upstream #5714), the plugin secret CLI (upstream #5464), Google AI Ultra (upstream #5514) and the Codex "No cap" credits row (upstream #5550). Six upstream cost-history changes also wait for timings on Windows (upstream #5754, #5737, #5741, #5837, #5843, #5862).
 
 ### Added
 
@@ -39,6 +39,7 @@ Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a new native deskt
 - Czech language. The translation was made by a model and has not been checked by a native speaker. Versions before 0.88.3 can't read settings saved in Czech and reset them, so pick another language before going back to one. (upstream #5801, #1463; #1464)
 - WorkBuddy: several saved accounts when the cookie source is Manual. (upstream #5842, #5860, #1463)
 - Vercel AI Gateway: Token Pass shows its monthly credit. (upstream #5835, #1463)
+- Mistral: a saved API key or `MISTRAL_API_KEY` shows the plan's allowances. Auto uses it when the web session fails or cookies are Off, never in place of a selected cookie account; choose Auto, API or Browser cookies in Settings. Key-based results show no spend. (upstream #5804, #1470)
 
 ### Fixed
 
@@ -60,6 +61,7 @@ Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a new native deskt
 - Settings: an old revoke error is cleared on the next reload. (#1324)
 - Refresh: a provider that fails counts as checked, so one signed-out provider no longer makes every provider refetch. (#1323)
 - Redaction: JSON passwords, API-key headers, Basic auth, and JSON tokens, keys and passwords escaped inside another string are removed from logs and errors, and redacting twice gives the same text. (#1295, #1301, #1318)
+- Redaction: secrets that follow another key, repeated API-key headers and escaped Basic auth are removed too. Contributed by @hedge2004. (#1441)
 - Xiaomi MiMo: balance and Token Plan follow the console's move to mimo.mi.com. Replace a saved manual Cookie header with one from the new console; browser import now takes its cookies from one profile. (upstream #5501, #1424)
 - Xiaomi MiMo: `MIMO_TOKEN_PLAN_REGION` accepts quoted, padded and uppercase values. (upstream #5707, #1424)
 - Helmcode, NaN Builders and Zed: browser sessions send only the cookies their API host would receive. (upstream #5692, #1424)

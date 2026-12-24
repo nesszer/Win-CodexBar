@@ -118,7 +118,7 @@ For Claude, browser cookies (the `sessionKey`) are preferred, because they match
 | Infini | API Key | Session, Weekly, Quota |
 | Perplexity | Cookies | Credits, Plan |
 | Abacus AI | Cookies | Credits |
-| Mistral | Cookies | Billing, Usage |
+| Mistral | API Key / Cookies | Billing, Usage |
 | OpenCode Go | Cookies | Usage, Zen Balance |
 | Kilo | API Key / CLI | Usage |
 | Codebuff | API Key / Local Config | Credits, Weekly |

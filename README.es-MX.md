@@ -100,7 +100,7 @@ Consulta el historial completo en [CHANGELOG.md](CHANGELOG.md).
 | Infini | Clave API | Sesión, Semanal, Cuota |
 | Perplexity | Cookies | Créditos, Plan |
 | Abacus AI | Cookies | Créditos |
-| Mistral | Cookies | Facturación, Uso |
+| Mistral | API / Cookies | Facturación, Uso |
 | OpenCode Go | Cookies | Uso, Saldo Zen |
 | Kilo | Clave API / CLI | Uso |
 | Codebuff | Clave API / Configuración local | Créditos, Semanal |

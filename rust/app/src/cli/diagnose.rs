@@ -22,7 +22,7 @@ pub struct DiagnoseArgs {
     #[arg(short, long, default_value = "all")]
     pub provider: String,
 
-    /// Data source: auto, web, cli, oauth
+    /// Data source: auto, web, cli, oauth (auto follows a saved Mistral usage source)
     #[arg(long, default_value = "auto", value_parser = ["auto", "web", "cli", "oauth"])]
     pub source: String,
 
@@ -179,13 +179,10 @@ fn diagnostic_fetch_context(
     let manual_cookie_missing = if saved_cookie {
         cookies_off
     } else {
-        (manual_source || cookies_off)
-            && manual_cookie_fails_closed(
-                instantiate_provider(provider_id).as_ref(),
-                "manual",
-                None,
-                source_mode,
-            )
+        let provider = instantiate_provider(provider_id);
+        (cookies_off && provider.cookies_off_keeps_key_lane())
+            || (manual_source || cookies_off)
+                && manual_cookie_fails_closed(provider.as_ref(), "manual", None, source_mode)
     };
     FetchContext {
         source_mode,
@@ -227,7 +224,7 @@ async fn collect_provider_diagnostic(
 ) -> ProviderDiagnosticExport {
     let provider = instantiate_provider(provider_id);
     let source_mode = configured_source_mode(provider_id, settings, source_mode);
-    let ctx = diagnostic_fetch_context(
+    let mut ctx = diagnostic_fetch_context(
         provider_id,
         settings,
         api_keys,
@@ -235,6 +232,7 @@ async fn collect_provider_diagnostic(
         source_mode,
         web_timeout,
     );
+    super::usage::scope_key_lane(provider_id, settings, &mut ctx);
     let fetch_result =
         crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await;
     let (usage, source, error, fetch_attempts) = match fetch_result {
@@ -657,6 +655,15 @@ mod tests {
                 "{provider:?}"
             );
             assert!(!ctx.manual_cookie_missing, "{provider:?}");
+        }
+    }
+
+    #[test]
+    fn diagnose_cookies_off_bars_the_browser_for_mistral() {
+        for saved in [None, Some("ory_session_synthetic=abc")] {
+            let ctx = manual_cookie_context(ProviderId::Mistral, "off", saved, SourceMode::Auto);
+            assert_eq!(ctx.manual_cookie_header, None);
+            assert!(ctx.manual_cookie_missing);
         }
     }
 

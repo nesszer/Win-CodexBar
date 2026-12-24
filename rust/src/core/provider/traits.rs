@@ -357,6 +357,15 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether cookies Off still leaves an API-key lane in Auto and API.
+    ///
+    /// When true, Off keeps the usage source (Web excepted) and sets
+    /// [`FetchContext::manual_cookie_missing`], so the provider reads no
+    /// browser and uses its key.
+    fn cookies_off_keeps_key_lane(&self) -> bool {
+        false
+    }
+
     /// Request host whose cookies browser import reads, for providers whose
     /// session cookies live on a parent domain shared with unrelated sites.
     /// `None` imports every cookie under [`ProviderId::cookie_domain`].

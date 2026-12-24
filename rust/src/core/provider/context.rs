@@ -112,6 +112,13 @@ pub struct FetchContext {
     /// (upstream `OPENAI_LIVE_MINUTES`). The app sets it from settings (default on);
     /// paths with no throughput consumer leave it off to save the request.
     pub live_usage_enabled: bool,
+
+    /// A provider whose key may belong to another account than the selected one
+    /// (`Provider::cookies_off_keeps_key_lane`) may use its key. Off by default:
+    /// only a path that applied the saved source, cookie choice and account
+    /// selection turns it on, so a path that forgets reports an error instead of
+    /// another account's usage.
+    pub key_lane_allowed: bool,
 }
 
 impl Default for FetchContext {
@@ -137,6 +144,7 @@ impl Default for FetchContext {
             requires_optional_usage_completeness: false,
             optional_details_enabled: false,
             live_usage_enabled: false,
+            key_lane_allowed: false,
         }
     }
 }

@@ -433,9 +433,9 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
     let ids = settings.get_enabled_provider_ids();
     let cookies = ManualCookies::load();
     let keys = ApiKeys::load();
-    let accounts = codexbar::core::TokenAccountStore::new()
-        .load()
-        .unwrap_or_default();
+    let loaded = codexbar::core::TokenAccountStore::new().load();
+    let accounts_unreadable = loaded.is_err();
+    let accounts = loaded.unwrap_or_default();
     let work_days = settings.weekly_progress_work_days;
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(MAX_CONCURRENT)
@@ -458,7 +458,8 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
         .iter()
         .map(|&id| {
             let account = settings.selected_token_account(id, accounts.get(&id));
-            let ctx = build_fetch_context(id, &settings, &cookies, &keys, account);
+            let mut ctx = build_fetch_context(id, &settings, &cookies, &keys, account);
+            codexbar::providers::admit_key_lane(id, &settings, !accounts_unreadable, &mut ctx);
             let permits = permits.clone();
             rt.spawn(async move {
                 let _permit = permits.acquire_owned().await;

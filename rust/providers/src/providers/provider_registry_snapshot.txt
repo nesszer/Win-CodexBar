@@ -117,7 +117,7 @@ Abacus cli=abacus display="Abacus AI" cookie=Some("apps.abacus.ai") color=#814EE
 Mistral cli=mistral display="Mistral" cookie=Some("admin.mistral.ai") color=#FF5229 deprecated=false blocking=None
   map=["mistral", "mistral-ai"]
   metadata=ProviderMetadata { id: Mistral, display_name: "Mistral", session_label: "Monthly", weekly_label: "", supports_opus: false, supports_credits: true, default_enabled: false, is_primary: false, dashboard_url: Some("https://admin.mistral.ai/organization/usage"), status_page_url: Some("https://status.mistral.ai"), tertiary_label_key: None }
-  sources=[Auto, Web] oauth=false web=true cli=false
+  sources=[Auto, Web, OAuth] oauth=false web=true cli=false
 OpenCodeGo cli=opencodego display="OpenCode Go" cookie=Some("opencode.ai") color=#3B82F6 deprecated=false blocking=None
   map=["opencode-go", "opencodego"]
   metadata=ProviderMetadata { id: OpenCodeGo, display_name: "OpenCode Go", session_label: "5-hour", weekly_label: "Weekly", supports_opus: true, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://opencode.ai"), status_page_url: None, tertiary_label_key: Some("ProviderMonthly") }

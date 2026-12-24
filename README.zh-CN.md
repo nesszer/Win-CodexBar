@@ -215,7 +215,7 @@ codexbar cost  -p codex           # 本地成本（JSONL 日志）
 | Infini | API Key | 会话、周用量、配额 |
 | Perplexity | Cookies | Credits、套餐 |
 | Abacus AI | Cookies | Credits |
-| Mistral | Cookies | 账单、用量 |
+| Mistral | API / Cookies | 账单、用量 |
 | OpenCode Go | Cookies | 用量、Zen 余额 |
 | Kilo | API Key / CLI | 用量 |
 | Codebuff | API Key / 本地配置 | Credits、周用量 |
