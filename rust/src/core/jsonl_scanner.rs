@@ -442,7 +442,7 @@ pub struct CostUsageFileUsage {
     /// Request-level long-context split of `days`, built from the same parsed
     /// records. Pricing uses it only when the file has no stored source rows (a
     /// file still being written) and only for buckets it matches exactly. Forks
-    /// keep it empty. Old caches load without it and keep the aggregate rule.
+    /// record only requests whose full input is known. Old caches load without it and keep the aggregate rule.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub codex_request_split: CodexFileRequestSplits,
 }
