@@ -622,6 +622,82 @@ fn renaming_a_claude_token_account_updates_its_row_without_a_refresh() {
     std::fs::remove_file(file).expect("temp token accounts removed");
 }
 
+/// Saves one Claude token account named `label` in the temp token-account file.
+fn save_claude_token_account(label: &str) -> std::path::PathBuf {
+    use codexbar::core::{ProviderAccountData, ProviderId, TokenAccount, TokenAccountStore};
+    let file = TokenAccountStore::default_path();
+    assert_eq!(
+        file.parent(),
+        Settings::settings_path()
+            .as_deref()
+            .and_then(|p| p.parent()),
+        "the test must not touch the real token accounts"
+    );
+    let mut data = ProviderAccountData::new();
+    data.add_account(TokenAccount::new(label, "test-token"));
+    TokenAccountStore::new()
+        .save_provider(ProviderId::Claude, &data)
+        .expect("token accounts save");
+    file
+}
+
+fn loaded_claude_accounts() -> crate::accounts::Sources {
+    crate::accounts::Sources {
+        claude_tokens: crate::accounts::load_claude_tokens(),
+        ..Default::default()
+    }
+}
+
+fn claude_account_labels(app: &gpui::App) -> Vec<String> {
+    let accounts = crate::store(app).read(app).accounts.as_ref();
+    let rows = &accounts.expect("account sources are stored").claude_tokens;
+    rows.iter().map(|a| a.label.clone()).collect()
+}
+
+#[test]
+fn a_rename_before_the_first_account_load_is_not_lost() {
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    save_claude_token_account("Old name");
+    cx.update(|app| {
+        let loaded = loaded_claude_accounts();
+        crate::install_store(Vec::new(), None, None, app);
+        save_claude_token_account("New name");
+        crate::claude_token_accounts_edited(app);
+        crate::store_account_sources(crate::store(app), 0, 0, Some(loaded), app);
+        assert_eq!(claude_account_labels(app), ["New name"]);
+    });
+    std::fs::remove_file(codexbar::core::TokenAccountStore::default_path())
+        .expect("temp token accounts removed");
+}
+
+#[test]
+fn a_rename_while_claude_waits_for_a_refresh_keeps_its_rows_cleared() {
+    use codexbar::core::ProviderId;
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let _settings = set_enabled(&[ProviderId::Claude]);
+    save_claude_token_account("Old name");
+    cx.update(|app| {
+        let loaded = loaded_claude_accounts();
+        let row = crate::live::pending_provider(ProviderId::Claude);
+        crate::install_store(vec![row], None, Some(loaded.clone()), app);
+        // A running round keeps the test from starting a real fetch.
+        crate::store(app).update(app, |s, _| s.refreshing = true);
+        crate::credentials_changed(app, ProviderId::Claude);
+        let edits = crate::store(app).read(app).token_account_edits;
+        save_claude_token_account("New name");
+        crate::claude_token_accounts_edited(app);
+        assert!(claude_account_labels(app).is_empty());
+
+        let round = crate::store(app).read(app).round;
+        crate::store_account_sources(crate::store(app), round, edits, Some(loaded), app);
+        assert_eq!(claude_account_labels(app), ["New name"]);
+    });
+    std::fs::remove_file(codexbar::core::TokenAccountStore::default_path())
+        .expect("temp token accounts removed");
+}
+
 #[test]
 fn changing_a_fetch_setting_invalidates_only_that_provider() {
     let mut cx = super::test_cx();

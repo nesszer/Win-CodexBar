@@ -177,6 +177,20 @@ impl AutoResumeState {
         }
     }
 
+    /// Finishes a capture started in `round`. Once a newer round has been observed the
+    /// result is outdated: the capture ends, but nothing is armed.
+    fn finish_capture_in_round(
+        &mut self,
+        round: u64,
+        provider: ProviderId,
+        op: InFlightOp,
+        still_enabled: bool,
+        arm: Option<ResumeArm>,
+    ) {
+        let current = self.accept_round(round);
+        self.finish_capture(provider, op, still_enabled && current, arm);
+    }
+
     fn begin_resume_attempt(
         &mut self,
         provider: ProviderId,
@@ -337,7 +351,7 @@ fn observe(
         blocked_slots: blocked,
         account_identity: Some(identity),
     });
-    cache().finish_capture(id, op, still_enabled, arm);
+    cache().finish_capture_in_round(round, id, op, still_enabled, arm);
 }
 
 /// A managed lane (an active token account) cannot be matched to a local process, so it never arms.
@@ -1084,6 +1098,24 @@ mod tests {
         // The newest round still clears an arm whose setting is off.
         observe(&settings, &store, claude, &row, newer);
         assert!(!cache().arms.contains_key(&claude));
+    }
+
+    #[test]
+    fn a_capture_overtaken_by_a_newer_round_arms_nothing() {
+        let codex = ProviderId::Codex;
+        let mut state = AutoResumeState::default();
+        assert!(state.accept_round(1));
+        let op = state.new_op(codex);
+        state.captures_in_progress.insert(codex, op);
+        assert!(state.accept_round(2));
+        state.finish_capture_in_round(1, codex, op, true, Some(arm(codex)));
+        assert!(!state.arms.contains_key(&codex));
+        assert!(!state.captures_in_progress.contains_key(&codex));
+
+        let op = state.new_op(codex);
+        state.captures_in_progress.insert(codex, op);
+        state.finish_capture_in_round(2, codex, op, true, Some(arm(codex)));
+        assert!(state.arms.contains_key(&codex));
     }
 
     #[test]

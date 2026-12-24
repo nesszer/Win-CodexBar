@@ -520,7 +520,7 @@ fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: 
 }
 
 /// Stores account sources from `round`, unless a newer round has started since.
-/// Token accounts edited after `edits` was read keep the rows the edit loaded.
+/// Token accounts edited after `edits` was read are loaded again.
 fn store_account_sources(
     store: Entity<Store>,
     round: u64,
@@ -533,9 +533,9 @@ fn store_account_sources(
             return;
         }
         if s.token_account_edits != edits
-            && let (Some(loaded), Some(current)) = (&mut sources, &mut s.accounts)
+            && let Some(loaded) = &mut sources
         {
-            loaded.claude_tokens = std::mem::take(&mut current.claude_tokens);
+            loaded.claude_tokens = accounts::load_claude_tokens();
         }
         s.accounts = sources;
         cx.notify();
@@ -544,13 +544,18 @@ fn store_account_sources(
 
 /// Reloads the Claude token-account rows after an edit that kept the credentials
 /// the next fetch uses, such as a new label or order. Nothing is fetched again.
+/// While Claude waits for a refresh its rows stay cleared; that refresh loads them.
 pub(crate) fn claude_token_accounts_edited(cx: &mut App) {
     if seed_mode() {
         return;
     }
     store(cx).update(cx, |s, cx| {
         s.token_account_edits = s.token_account_edits.wrapping_add(1);
-        if let Some(sources) = &mut s.accounts {
+        let waiting = s
+            .providers
+            .iter()
+            .any(|p| p.id == ProviderId::Claude.cli_name() && live::is_pending(p));
+        if !waiting && let Some(sources) = &mut s.accounts {
             sources.claude_tokens = accounts::load_claude_tokens();
             cx.notify();
         }
