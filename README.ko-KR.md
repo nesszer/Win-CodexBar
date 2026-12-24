@@ -28,7 +28,7 @@ Win-CodexBar는 여러 AI 코딩 도구의 사용량을 Windows 시스템 트레
 - **설치형 / 포터블 빌드**: WebView2 Runtime, VC++ Runtime 부트스트랩, SHA-256 체크섬 파일을 포함합니다.
 
 > [!WARNING]
-> **Windows Defender 또는 SmartScreen이 Win-CodexBar를 경고하거나 차단할 수 있습니다.** 릴리스는 아직 코드 서명되지 않았습니다. SignPath Foundation이 프로젝트를 승인했으며, Release 인증서가 발급되면 서명이 켜집니다. 일부 백신 엔진은 브라우저 쿠키 가져오기 기능(악성코드처럼 Windows DPAPI로 쿠키를 읽음) 때문에 `Trojan:Win32/Wacatac.B!ml` 같은 머신러닝 탐지를 표시하기도 합니다. 모두 오탐입니다. 실행하기 전에 다운로드 폴더에서 받은 파일에 `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`)를 실행하고(예: `Get-FileHash .\CodexBar-0.87.0-Setup.exe`) 해당 `.sha256` 파일의 해시와 비교하세요. 다르면 파일을 삭제하세요. 해시가 같을 때만 "Windows의 PC 보호" 화면이 나오면 **추가 정보**, **실행**을 차례로 누르세요. 새 릴리스는 게시 후 VirusTotal에서 검사되며, 검사가 끝나면 링크가 릴리스 노트 끝에 추가됩니다. 소식과 신고: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
+> **Windows Defender 또는 SmartScreen이 Win-CodexBar를 경고하거나 차단할 수 있습니다.** 릴리스는 아직 코드 서명되지 않았습니다. SignPath Foundation이 프로젝트를 승인했으며, Release 인증서가 발급되면 서명이 켜집니다. 일부 백신 엔진은 브라우저 쿠키 가져오기 기능(악성코드처럼 Windows DPAPI로 쿠키를 읽음) 때문에 `Trojan:Win32/Wacatac.B!ml` 같은 머신러닝 탐지를 표시하기도 합니다. 모두 오탐입니다. 실행하기 전에 다운로드 폴더에서 받은 파일에 `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`)를 실행하고(예: `Get-FileHash .\CodexBar-0.88.2-Setup.exe`) 해당 `.sha256` 파일의 해시와 비교하세요. 다르면 파일을 삭제하세요. 해시가 같을 때만 "Windows의 PC 보호" 화면이 나오면 **추가 정보**, **실행**을 차례로 누르세요. 새 릴리스는 게시 후 VirusTotal에서 검사되며, 검사가 끝나면 링크가 릴리스 노트 끝에 추가됩니다. 소식과 신고: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
 
 > [!IMPORTANT]
 > 공식 다운로드 경로는 [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases)와 `winget install Finesssee.Win-CodexBar`뿐입니다. 다른 사이트에서 CodexBar를 설치하지 말고, 누군가 "해결 방법"이라며 올린 명령어도 붙여 넣지 마세요.

@@ -27,7 +27,7 @@
 - **WSL 支援** — CLI 開箱即用，桌面殼層透過 WSLg 執行
 
 > [!WARNING]
-> **Windows Defender 或 SmartScreen 可能會警告或封鎖 Win-CodexBar。** 發行版本尚未進行程式碼簽署：SignPath Foundation 已核准本專案，Release 憑證核發後即會啟用簽署。部分防毒引擎也會因瀏覽器 Cookie 匯入功能（與惡意軟體一樣使用 Windows DPAPI 讀取 Cookie）而觸發機器學習偵測，例如 `Trojan:Win32/Wacatac.B!ml`。這些都是誤判。執行前請先驗證：在下載資料夾中對您下載的檔案執行 `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`)（例如 `Get-FileHash .\CodexBar-0.87.0-Setup.exe`），並與對應 `.sha256` 檔案中的雜湊比較；不一致請刪除該檔案。只有一致時，在看到「Windows 已保護您的電腦」時，按一下**其他資訊**，再按**仍要執行**。新版本發行後會在 VirusTotal 上掃描，掃描完成後連結會附在發行說明末尾。更新與回報：[#1356](https://github.com/nesszer/Win-CodexBar/issues/1356)。
+> **Windows Defender 或 SmartScreen 可能會警告或封鎖 Win-CodexBar。** 發行版本尚未進行程式碼簽署：SignPath Foundation 已核准本專案，Release 憑證核發後即會啟用簽署。部分防毒引擎也會因瀏覽器 Cookie 匯入功能（與惡意軟體一樣使用 Windows DPAPI 讀取 Cookie）而觸發機器學習偵測，例如 `Trojan:Win32/Wacatac.B!ml`。這些都是誤判。執行前請先驗證：在下載資料夾中對您下載的檔案執行 `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`)（例如 `Get-FileHash .\CodexBar-0.88.2-Setup.exe`），並與對應 `.sha256` 檔案中的雜湊比較；不一致請刪除該檔案。只有一致時，在看到「Windows 已保護您的電腦」時，按一下**其他資訊**，再按**仍要執行**。新版本發行後會在 VirusTotal 上掃描，掃描完成後連結會附在發行說明末尾。更新與回報：[#1356](https://github.com/nesszer/Win-CodexBar/issues/1356)。
 
 > [!IMPORTANT]
 > 唯一官方下載來源是 [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) 和 `winget install Finesssee.Win-CodexBar`。請勿從其他網站安裝 CodexBar，也不要貼上他人發布的所謂「修復」指令。
@@ -154,7 +154,7 @@ Winget 分發已透過 [microsoft/winget-pkgs](https://github.com/microsoft/wing
 在 Windows 機器上做本機釋出構建時，使用快取版構建指令碼：
 
 ```powershell
-.\scripts\windows-release-build.ps1 -Ref v0.32.2
+.\scripts\windows-release-build.ps1 -Ref v0.88.2
 ```
 
 指令碼會在 `C:\code\Win-CodexBar-release\source` 維護乾淨原始碼簽出，在 `C:\code\Win-CodexBar-release\cache\cargo-target` 複用 Rust 構建輸出，在 `C:\code\Win-CodexBar-release\cache\pnpm-store` 複用 pnpm 包，並複用已簽名的 WebView2/VC++ 載入程式下載。它仍會構建真實 release 二進位制、校驗 Microsoft 簽名、用 Inno Setup 打包，並在 `C:\code\Win-CodexBar-release\assets` 輸出 GitHub Release 使用的四個資產。
