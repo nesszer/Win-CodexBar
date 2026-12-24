@@ -161,6 +161,7 @@ pub(crate) fn to_provider(
         organization: None,
         account_identity: None,
         balance_text: None,
+        balance_label: None,
         has_successful_claude_cli_quota: false,
         retained: false,
     };
@@ -190,6 +191,20 @@ pub(crate) fn to_provider(
                 .map(str::to_owned)
         })
         .flatten();
+    // tray_presentation::balance_status_label: with no meter in the headline, the
+    // first declared balance detail row is the balance (Nous, Meshy).
+    if p.balance_text.is_none()
+        && u.primary.is_informational
+        && let Some(row) = id.balance_display_detail_ids().iter().find_map(|key| {
+            result
+                .display_details()
+                .iter()
+                .find(|row| row.id() == *key && !row.value().trim().is_empty())
+        })
+    {
+        p.balance_text = Some(row.value().trim().to_owned());
+        p.balance_label = Some(row.title().to_owned());
+    }
     let allows = result.pace_authoritative;
     p.pace_authoritative = allows;
     let blocked = BlockedWindows::evaluate(id, u, now);
