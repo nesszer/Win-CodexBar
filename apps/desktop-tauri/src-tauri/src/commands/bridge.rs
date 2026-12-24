@@ -1025,7 +1025,7 @@ fn quota_burndown_for(
     session: &RateWindow,
     weekly: Option<&RateWindow>,
 ) -> Option<QuotaBurndownSnapshot> {
-    if !matches!(id, ProviderId::Claude | ProviderId::Codex) {
+    if !codexbar::providers::records_quota_burndown(id) {
         return None;
     }
     let now = chrono::Utc::now();

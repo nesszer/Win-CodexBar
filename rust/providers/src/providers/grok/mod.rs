@@ -12,6 +12,7 @@ mod local_pricing;
 pub mod local_sessions;
 mod product_usage;
 mod usage_command;
+pub mod usage_views;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};

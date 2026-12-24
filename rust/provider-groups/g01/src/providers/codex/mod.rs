@@ -12,12 +12,36 @@ use async_trait::async_trait;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+use crate::agent_sessions::AgentSessionProvider;
 use crate::core::{
-    FetchContext, Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
-    ResetCreditsObservation, SourceMode, UpcomingResetWeekly,
+    AccountList, AutoResumeRules, FetchContext, Provider, ProviderDisplayDetail, ProviderError,
+    ProviderFetchResult, ProviderId, ResetCreditsObservation, ResumeSource, SourceMode,
+    UpcomingResetWeekly,
 };
 
 pub use api::CodexApi;
+
+/// Account lists the Overview expands Codex over.
+pub const ACCOUNT_LISTS: &[AccountList] = &[AccountList::CodexManaged];
+
+/// Auto-resume rules for the Codex CLI session: PAT and OAuth snapshots
+/// reopen the Codex CLI with `codex resume <id>`.
+pub static AUTO_RESUME_RULES: AutoResumeRules = AutoResumeRules {
+    quota_source: auto_resume_quota_source,
+    session_provider: AgentSessionProvider::Codex,
+    locate_cli: crate::codex_cli::locate_codex_binary,
+    resume_arg: "resume",
+    current_identity: None,
+    resumes_from_transcript: false,
+};
+
+fn auto_resume_quota_source(source_label: &str, _has_cli_quota: bool) -> Option<ResumeSource> {
+    match source_label.trim().to_ascii_lowercase().as_str() {
+        "pat" => Some(ResumeSource::CodexPat),
+        "oauth" => Some(ResumeSource::CodexOAuth),
+        _ => None,
+    }
+}
 
 /// Codex provider for fetching AI usage limits
 pub struct CodexProvider {

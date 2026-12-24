@@ -14,14 +14,11 @@ use codexbar::cost_scanner::{
 pub(crate) use codexbar::local_usage_summary::{
     CostFetchFailure, ProviderLocalUsageSummary, cached_provider_local_usage_summary,
     clear_provider_local_usage_cache, codex_opencode_history_enabled, cost_tracking_enabled,
-    current_reporting_period, grok_local_usage_summary, grok_period_summary,
-    grok_token_history_slots, load_local_usage_summary_cached, load_provider_local_usage_summary,
-    local_usage_summary_from_cost_summary, muse_local_usage_summary, muse_period_report,
-    period_summary_for, record_local_usage_fetch_failure, refresh_provider_local_usage_cache,
-    store_local_usage_summary,
+    current_reporting_period, load_local_usage_summary_cached, load_provider_local_usage_summary,
+    local_usage_summary_from_cost_summary, period_summary_for, record_local_usage_fetch_failure,
+    refresh_provider_local_usage_cache, store_local_usage_summary,
 };
-use codexbar::locale;
-use codexbar::providers::muse::local_usage as muse_local_usage;
+use codexbar::providers::dispatch::own_log_usage;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -222,7 +219,7 @@ fn snapshot_around_local_scan<S, L>(
 /// `tokens_incomplete` the log scan's own coverage; elsewhere it can be set
 /// while the costs are whole.
 fn cost_history_incomplete(provider_id: &str, tokens_incomplete: bool) -> bool {
-    tokens_incomplete && matches!(provider_id, "grok" | "muse")
+    tokens_incomplete && own_log_usage(provider_id).is_some()
 }
 
 fn build_provider_chart_data_with_cancel(
@@ -300,84 +297,26 @@ fn build_provider_chart_data_with_cancel(
                     snapshot.tokens_incomplete,
                     local_usage,
                 )
-            } else if provider_id == "muse" {
-                if cancel
-                    .as_ref()
-                    .is_some_and(|flag| flag.load(Ordering::Relaxed))
-                {
-                    (Vec::new(), Vec::new(), true, None)
-                } else {
-                    let report = muse_local_usage::scan(30, cancel.as_deref());
-                    let cost_history = report
-                        .daily
-                        .iter()
-                        .map(|day| {
-                            DailyCostPoint::local_estimate(
-                                &day.day,
-                                day.cost_usd,
-                                day.unpriced_count,
-                            )
-                        })
-                        .collect();
-                    let tokens_history = muse_local_usage::token_history_slots(&report, 30)
-                        .into_iter()
-                        .map(|(date, tokens)| DailyTokenPoint { date, tokens })
-                        .collect();
-                    let period = current_reporting_period();
-                    let period_report = muse_period_report(period, &report, cancel.as_deref());
-                    let local_usage = muse_local_usage_summary(
-                        &report,
-                        &period_report,
-                        period,
-                        locale::current_language(),
-                    );
-                    (
-                        cost_history,
-                        tokens_history,
-                        !report.is_complete(),
-                        local_usage,
-                    )
-                }
-            } else if provider_id == "grok" {
-                if cancel
-                    .as_ref()
-                    .is_some_and(|flag| flag.load(Ordering::Relaxed))
-                {
-                    (Vec::new(), Vec::new(), true, None)
-                } else {
-                    let report = codexbar::providers::grok::local_sessions::summarize(30);
-                    let today = codexbar::providers::grok::local_sessions::summarize(1);
-                    let cost_history = report
-                        .daily
-                        .iter()
-                        .map(|day| {
-                            DailyCostPoint::local_estimate(
-                                &day.day,
-                                day.cost_usd,
-                                day.unpriced_count,
-                            )
-                        })
-                        .collect();
-                    let tokens_history = grok_token_history_slots(&report, 30)
-                        .into_iter()
-                        .map(|(date, tokens)| DailyTokenPoint { date, tokens })
-                        .collect();
-                    let period = current_reporting_period();
-                    let period_report = grok_period_summary(period, &report, cancel.as_deref());
-                    let local_usage = grok_local_usage_summary(
-                        &report,
-                        &today,
-                        &period_report,
-                        period,
-                        locale::current_language(),
-                    );
-                    (
-                        cost_history,
-                        tokens_history,
-                        report.coverage != codexbar::spend_contract::LocalHistoryCoverage::Complete,
-                        local_usage,
-                    )
-                }
+            } else if let Some(logs) = own_log_usage(&provider_id) {
+                let chart = logs.chart(current_reporting_period(), cancel.as_deref());
+                let cost_history = chart
+                    .days
+                    .into_iter()
+                    .map(|day| {
+                        DailyCostPoint::local_estimate(&day.date, day.cost_usd, day.unpriced_count)
+                    })
+                    .collect();
+                let tokens_history = chart
+                    .tokens
+                    .into_iter()
+                    .map(|(date, tokens)| DailyTokenPoint { date, tokens })
+                    .collect();
+                (
+                    cost_history,
+                    tokens_history,
+                    chart.incomplete,
+                    chart.summary,
+                )
             } else {
                 let mut raw_cost = get_daily_cost_history(&provider_id, 30);
                 let (mut raw_tokens, mut tokens_incomplete) =
