@@ -116,7 +116,8 @@ fn blocked_proxy() -> Proxy {
 
 /// Resolve a reqwest [`Proxy`] from settings.
 ///
-/// - Disabled → `Ok(None)`, leaving reqwest's Windows/macOS system-proxy path intact.
+/// - Disabled → `Ok(None)`; see [`apply_proxy_to_builder`] for the environment
+///   and system proxies that apply then.
 /// - Empty or invalid URL when enabled → `Err(...)`.
 /// - Supports `http`, `https`, `socks5` and `socks5h` proxy schemes.
 /// - Local destinations ([`LOCAL`]) always connect directly.
@@ -177,10 +178,15 @@ fn windows_system_proxy() -> Option<(String, String)> {
 /// - Enabled and usable: all non-local requests go through that proxy.
 /// - Enabled but unusable: remote requests are blocked (they never fall back to
 ///   a direct connection); local destinations still connect directly.
-/// - Disabled: honor `all_proxy`, `http_proxy` and `https_proxy` (lowercase
-///   first, then uppercase) with `no_proxy`/`NO_PROXY`. Any scheme the env
-///   variables do not cover falls back to the Windows system proxy
-///   (`ProxyServer`/`ProxyOverride`); local destinations stay direct.
+/// - Disabled, with a proxy environment variable set: honor `all_proxy`,
+///   `http_proxy` and `https_proxy` (lowercase first, then uppercase) with
+///   `no_proxy`/`NO_PROXY`. An unusable value blocks its scheme and logs the
+///   variable name. A scheme no variable covers uses the Windows system proxy
+///   (`ProxyServer`/`ProxyOverride`) when `ProxyServer` is one plain address;
+///   per-protocol lists (`http=...;https=...`) are not read. Local
+///   destinations stay direct.
+/// - Disabled, with none set: the builder is returned unchanged, so reqwest's
+///   own system-proxy detection applies, with its own bypass rules.
 pub fn apply_proxy_to_builder(
     builder: ClientBuilder,
     settings: &HttpProxySettings,
@@ -215,10 +221,12 @@ fn apply_proxy_with_sources(
             builder.proxy(blocked_proxy())
         }
         Ok(None) => {
-            let first_non_blank = |names: &[&str]| -> Option<String> {
-                names
-                    .iter()
-                    .find_map(|name| env(name).filter(|value| !value.trim().is_empty()))
+            let first_non_blank = |names: &[&'static str]| -> Option<(&'static str, String)> {
+                names.iter().find_map(|name| {
+                    env(name)
+                        .filter(|value| !value.trim().is_empty())
+                        .map(|value| (*name, value))
+                })
             };
             let all = first_non_blank(&["all_proxy", "ALL_PROXY"]);
             let http = if env("REQUEST_METHOD").is_some() {
@@ -230,14 +238,25 @@ fn apply_proxy_with_sources(
             if http.is_none() && https.is_none() {
                 return builder;
             }
-            let extra_no_proxy = first_non_blank(&["no_proxy", "NO_PROXY"]);
+            let extra_no_proxy = first_non_blank(&["no_proxy", "NO_PROXY"]).map(|(_, value)| value);
             let no_proxy = match &extra_no_proxy {
                 Some(extra) => format!("{LOCAL},{}", extra.trim()),
                 None => LOCAL.to_string(),
             };
-            let scheme_proxy = |raw: Option<String>, https: bool| -> Option<Proxy> {
-                let raw = raw?;
-                let proxy = match (parse_proxy_url(&raw), https) {
+            let scheme_proxy = |raw: Option<(&'static str, String)>,
+                                https: bool|
+             -> Option<Proxy> {
+                let (variable, raw) = raw?;
+                let parsed = parse_proxy_url(&raw);
+                if parsed.is_err() {
+                    // Name the variable only: its value may hold credentials.
+                    tracing::warn!(
+                        variable,
+                        scheme = if https { "https" } else { "http" },
+                        "proxy environment variable is not a usable proxy address; blocking remote requests"
+                    );
+                }
+                let proxy = match (parsed, https) {
                     (Ok(url), false) => Proxy::http(url.as_str()),
                     (Ok(url), true) => Proxy::https(url.as_str()),
                     (Err(_), false) => Proxy::http("http://127.0.0.1:0"),
@@ -759,5 +778,27 @@ mod tests {
         assert_eq!(local.status(), 200);
         assert_eq_conns(&origin_conns, 1);
         assert_eq_conns(&proxy_conns, 1);
+    }
+
+    #[test]
+    fn unusable_env_proxy_logs_the_variable_but_not_its_value() {
+        let logs = crate::logging::DiagnosticBuffer::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(logs.clone())
+            .with_ansi(false)
+            .finish();
+        let settings = HttpProxySettings::from_parts(false, "", "", "");
+        tracing::subscriber::with_default(subscriber, || {
+            apply_proxy_with_env(reqwest::Client::builder(), &settings, |name| {
+                (name == "HTTPS_PROXY").then(|| "http://alice:secret@proxy.test:8080/path".into())
+            })
+            .build()
+            .unwrap();
+        });
+        let logs = logs.contents();
+        assert!(logs.contains("HTTPS_PROXY"), "{logs}");
+        for hidden in ["alice", "secret", "proxy.test"] {
+            assert!(!logs.contains(hidden), "{logs}");
+        }
     }
 }
