@@ -126,7 +126,8 @@ export interface CurrencyTotals {
 /**
  * A row's spend in the History window for the Overview total. Without a
  * complete cost, the priced part of a local estimate (always USD) counts as a
- * lower bound; so does a cost whose scan stopped short.
+ * lower bound; so does a row whose scan stopped short, even with no cost to
+ * show.
  */
 export function overviewPeriodSpend(row: UsageSpendRow): {
   amount: number | null;
@@ -143,7 +144,11 @@ export function overviewPeriodSpend(row: UsageSpendRow): {
   const subtotal = row.periodEstimate?.knownSubtotalUsd;
   return subtotal != null && Number.isFinite(subtotal)
     ? { amount: subtotal, currency: "USD", isLowerBound: true }
-    : { amount: null, currency: row.currency || "USD", isLowerBound: false };
+    : {
+        amount: null,
+        currency: row.currency || "USD",
+        isLowerBound: row.periodCostIsPartial === true,
+      };
 }
 
 /** Stat-strip totals over the selected window, one entry per currency (USD first). */

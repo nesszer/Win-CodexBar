@@ -4,6 +4,7 @@ import type { SpendContract, UsageSpendRow, UsageSpendSummary } from "../types/b
 import {
   formatCompactTokens,
   normalizeHiddenSourceIds,
+  overviewPeriodSpend,
   spendSources,
   spendTotalsByCurrency,
   toggleHiddenSource,
@@ -124,6 +125,12 @@ describe("spendTotalsByCurrency", () => {
     ]);
     expect(usd.cost).toBe(20);
     expect(usd.costIsLowerBound).toBe(true);
+  });
+
+  it("marks a row with no cost from an incomplete scan as a lower bound in the Overview total", () => {
+    const partial = { ...row("muse", null, null), periodCostIsPartial: true };
+    expect(overviewPeriodSpend(partial)).toEqual({ amount: null, currency: "USD", isLowerBound: true });
+    expect(overviewPeriodSpend(row("muse", null, null)).isLowerBound).toBe(false);
   });
 
   it("marks a token total as a lower bound when a contributing row is flagged", () => {
