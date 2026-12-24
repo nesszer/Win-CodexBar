@@ -47,8 +47,7 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | `docs/` | Windows port docs and ADRs. Upstream macOS docs there are read-only reference. |
 | `.circleci/config.yml` | Primary hosted Windows PR and push gate |
 | `.github/workflows/frontend-check.yml` | Frontend slice on Blacksmith Linux, skipped when no frontend input changed |
-| `.github/workflows/pr-check.yml` | Manual Blacksmith Windows reserve |
-| `.github/workflows/interaction-guard.yml` | Lightweight GitHub-hosted policy guard |
+| `.github/workflows/unsigned-release-build.yml` | Manual GitHub-hosted Windows build of the six unsigned release files, kept as a workflow artifact; it can't publish |
 | `.github/workflows/virustotal.yml` | GitHub-hosted Ubuntu job, on release publish or manual dispatch for a tag; reads `VT_API_KEY` and appends VirusTotal report links to the release notes |
 
 ## Important files
@@ -68,7 +67,7 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | `apps/desktop-tauri/src-tauri/src/surface_target.rs` | Proof and settings tab whitelist |
 | `apps/desktop-tauri/src-tauri/tauri.conf.json` | Active Tauri config |
 | `scripts/local-check.ps1` | Local CI slice |
-| `.circleci/config.yml` | Primary hosted PR and push gate (`.github/workflows/pr-check.yml` is the manual Blacksmith reserve) |
+| `.circleci/config.yml` | Primary hosted PR and push gate |
 | `CONTEXT.md` | CI roles and budget glossary (Blacksmith pool, `CI_BUDGET_MODE`) |
 
 ## Commands
@@ -186,7 +185,7 @@ These need the user's confirmation, because they are hard to undo or affect shar
 - In `codexbar-base` unit tests, and in tests of the `codexbar-provider-kit`, the `codexbar-providers-<group>` crates under `rust/provider-groups/`, `codexbar-providers` and `codexbar` (their dev-dependencies turn on base's `test-support` feature), `credentialed_http_client_builder()` and `apply_app_proxy()` connect direct: no saved app proxy, no OS proxy. Any other client a test builds for a mock server adds `.no_proxy()`, because reqwest's `system-proxy` feature can send loopback through the OS proxy. Release builds (the desktop app, the CLI) never enable `test-support`, so there those two functions read the saved app proxy, which applies even to loopback.
 - Tests with expiry or reset dates pass in a fixed `now`. A fixed future date checked against `Utc::now()` starts failing when that date passes.
 - Run the checks that fit the change. There are no coverage thresholds; don't invent any.
-- **Hosted PR check.** CircleCI Windows is the primary gate. It runs `scripts/local-check.ps1 -Slice ci` split over three parallel nodes (`ci-rust-checks`, `ci-tests-a` and `ci-tests-b`, one status) for same-repository ordinary and canonical PRs and for `main`, and never for fork PRs. A `main` or merge-queue push whose tree already passed as a PR head skips; see `.github/CI.md`. Micro PRs that target `port/upstream-*` skip hosted Windows compute on purpose; a micro-named PR that targets `main` does not. The `ci-frontend` slice runs on a Blacksmith Linux runner in `.github/workflows/frontend-check.yml` (required status "Frontend check"), only when frontend inputs change; when Blacksmith minutes run out, set the Actions variable `FRONTEND_CHECK_RUNNER` to `ubuntu-latest`. `.github/workflows/pr-check.yml` is a manual Blacksmith Windows reserve only. Budget details are in `CONTEXT.md`, `.github/CI.md` and `docs/adr/`.
+- **Hosted PR check.** CircleCI Windows is the primary gate. It runs `scripts/local-check.ps1 -Slice ci` split over three parallel nodes (`ci-rust-checks`, `ci-tests-a` and `ci-tests-b`, one status) for same-repository ordinary and canonical PRs and for `main`, and never for fork PRs. A `main` or merge-queue push whose tree already passed as a PR head skips; see `.github/CI.md`. Micro PRs that target `port/upstream-*` skip hosted Windows compute on purpose; a micro-named PR that targets `main` does not. The `ci-frontend` slice runs on a Blacksmith Linux runner in `.github/workflows/frontend-check.yml` (required status "Frontend check"), only when frontend inputs change; when Blacksmith minutes run out, set the Actions variable `FRONTEND_CHECK_RUNNER` to `ubuntu-latest`. Budget details are in `CONTEXT.md`, `.github/CI.md` and `docs/adr/`.
 - **Local mirror.** `.\scripts\local-check.ps1 -Slice ci` mirrors the hosted check. The default developer slice, with no parameters, doesn't run the full installer or smoke test unless asked.
 - **Fork PRs and reviews.** CircleCI never runs on fork PRs, and this project adds no CircleCI API token. Read the full diff. Then run the `-Slice ci` steps from main's copy of `scripts/local-check.ps1` against the fork head (`pull/<number>/head`) in a disposable, credential-free Windows environment (Windows Sandbox or a throwaway VM; a worktree is not isolation), and post the result (see `.github/CI.md`).
 - **CodeRabbit** (`.coderabbit.yaml`) reviews non-draft PRs into `main` against these rules. Fix or answer its findings before merging. Its review budget, how to request a review, and the merge gate (including PRs it never reviews) are defined once in `.github/CI.md` (Code review); follow that section. When its free review limit is reached, don't wait: have a fresh Opus agent review the PR instead, as that section describes.
@@ -228,7 +227,7 @@ Cloudflare runtimes are Linux, so they can't prove the Tauri shell, WebView2, th
 
 - Short imperative commit messages, for example `Fix Claude CLI parser` or `Improve cookie import errors`. One change per commit.
 - A PR includes: a summary of behavior changes, the commands you ran (`cargo test`, `pnpm test`, `.\scripts\local-check.ps1` ...), Windows screenshots or GIFs for UI changes, and the linked issue or reference.
-- `ci/circleci: pr-check` is the primary Windows gate and "Frontend check" the Linux frontend gate; `.github/workflows/pr-check.yml` is the manual Blacksmith backup. Porting micro PRs that target `port/upstream-*` use focused local evidence and skip automatic hosted Windows CI on purpose. Same-repository PRs to `main` always get the hosted gate; fork PRs never do (see Fork PRs and reviews).
+- `ci/circleci: pr-check` is the primary Windows gate and "Frontend check" the Linux frontend gate. Porting micro PRs that target `port/upstream-*` use focused local evidence and skip automatic hosted Windows CI on purpose. Same-repository PRs to `main` always get the hosted gate; fork PRs never do (see Fork PRs and reviews).
 - Webview-only UI PRs may attach `pnpm proof:check` output and screenshots instead (see [Browser proof](#browser-proof-pnpm-proofcheck)).
 - Other UI, tray, Settings, float-bar and visual PRs need hybrid proof by default: CDP for actions and state, CUA for real pixels and native checks, after a fresh local rebuild. See [UI validation with CUA](#ui-validation-with-cua-trycuacua).
 - Before a non-trivial merge, run the thermo-nuclear structure review when the project process requires it.

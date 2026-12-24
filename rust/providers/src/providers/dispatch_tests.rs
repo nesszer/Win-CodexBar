@@ -90,6 +90,12 @@ fn changed_settings_inputs_map_to_the_providers_that_read_them() {
         ("vercel_management_api_token", ProviderId::Vercel, |s| {
             s.set_management_api_token(ProviderId::Vercel, Some("test-token".into()))
         }),
+        ("codex_openai_web_extras", ProviderId::Codex, |s| {
+            s.set_openai_web_extras(ProviderId::Codex, !s.codex_openai_web_extras())
+        }),
+        ("manual_user_agent", ProviderId::WorkBuddy, |s| {
+            s.set_manual_user_agent(ProviderId::WorkBuddy, "Agent/1.0")
+        }),
     ];
 
     for (name, expected, change) in cases {

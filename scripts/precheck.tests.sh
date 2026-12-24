@@ -38,7 +38,10 @@ check_scope "vm.sh runs fmt and vmsh" $'fmt\nvmsh' "scripts/vm.sh"
 check_scope "JS lockfile runs fmt, notices and frontend" $'fmt\nnotices\nfrontend' "apps/desktop-tauri/pnpm-lock.yaml"
 check_scope "NOTICE runs fmt, notices and frontend" $'fmt\nnotices\nfrontend' "NOTICE"
 check_scope "mixed docs and lockfile union the steps" $'fmt\nnotices\nfrontend' "docs/X.md" "Cargo.lock"
-check_scope ".github script runs fmt, frontend and interaction" $'fmt\nfrontend\ninteraction' ".github/scripts/interaction-guard.mjs"
+check_scope ".github script runs fmt, frontend and ghscripts" $'fmt\nfrontend\nghscripts' ".github/scripts/frontend-check-scope.mjs"
+check_scope "provider group generator runs fmt and split" $'fmt\nsplit' "rust/provider-groups/split.mjs"
+check_scope "generator test runs fmt and split" $'fmt\nsplit' "rust/provider-groups/split.test.mjs"
+check_scope "groups.json alone runs fmt only" "fmt" "rust/provider-groups/groups.json"
 check_scope "empty diff fails open to frontend" $'fmt\nfrontend'
 
 # Cleanup in run_side_by_side, with fake steps only. A fake step that is left

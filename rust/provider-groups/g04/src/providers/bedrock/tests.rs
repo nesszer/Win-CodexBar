@@ -149,3 +149,20 @@ fn hmac_sha256_matches_rfc_4231_case_1() {
         "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
     );
 }
+
+#[test]
+fn a_changed_secret_or_session_token_never_reuses_a_cached_cost() {
+    let key = |secret: &str, token: Option<&str>| {
+        let credentials = AwsCredentials {
+            access_key_id: "AKIDEXAMPLE".into(),
+            secret_access_key: secret.into(),
+            session_token: token.map(str::to_owned),
+        };
+        cost_cache_key(&credentials, "us-east-1", "2026-04-01", "2026-04-07")
+    };
+    let saved = key("first-secret", None);
+    assert_eq!(saved, key("first-secret", None));
+    assert_ne!(saved, key("second-secret", None));
+    assert_ne!(saved, key("first-secret", Some("token")));
+    assert!(!format!("{saved:?}").contains("first-secret"));
+}
