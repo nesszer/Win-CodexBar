@@ -115,11 +115,22 @@ fn find_account<'a>(listed: &'a [CodexAccount], id: &str) -> Result<&'a CodexAcc
         .ok_or_else(|| "Codex account not found.".to_string())
 }
 
+/// Runs a step that replaces the login Codex fetches with. It can fail after the
+/// new `auth.json` is in place, so usage is invalidated whether or not it succeeds.
+fn replace_login<T>(
+    invalidate: &mut bool,
+    step: impl FnOnce() -> Result<T, CodexAccountManagerError>,
+) -> Result<T, String> {
+    *invalidate = true;
+    step().map_err(user_message)
+}
+
 /// Runs one action. Blocking; called only from the background executor.
 /// `auth` receives the needs-sign-in flag for the account, when the action sets one.
 fn run_codex_action(
     act: CodexAct,
     auth: &mut Option<(String, bool)>,
+    invalidate: &mut bool,
 ) -> Result<Option<SwitchNote>, String> {
     let runtime = CodexAccountRuntime::new();
     let _lock = if matches!(act, CodexAct::Fetch(_)) {
@@ -141,9 +152,9 @@ fn run_codex_action(
             let persisted = AccountStore::new()
                 .load_accounts()
                 .map_err(|error| error.to_string())?;
-            let result = manager
-                .switch_active_account(&target, &persisted)
-                .map_err(user_message)?;
+            let result = replace_login(invalidate, || {
+                manager.switch_active_account(&target, &persisted)
+            })?;
             runtime.remember_restart(&result).map_err(user_message)?;
             if let Some(materialized) = &result.materialized_account {
                 // The Tauri shell logs a failed save here and carries on.
@@ -162,9 +173,26 @@ fn run_codex_action(
             let saved = AccountStore::new()
                 .load_accounts()
                 .map_err(|error| error.to_string())?;
-            manager
+            // Codex fetches from CODEX_HOME when set; removing that home changes the account.
+            let fetched_auth =
+                codexbar::codex_accounts::file_locations::resolve_fetched_codex_auth_path(
+                    std::env::var("CODEX_HOME").ok().as_deref(),
+                    codexbar::codex_accounts::file_locations::ambient_codex_home(),
+                );
+            let fetched_auth_existed = fetched_auth.is_file();
+            let removal = manager
                 .remove_managed_files_if_owned(&target, &saved)
-                .map_err(user_message)?;
+                .map_err(user_message);
+            let (fetched_auth_removed, removal) =
+                codexbar::codex_accounts::file_locations::codex_account_remove_outcome(
+                    fetched_auth_existed,
+                    fetched_auth.is_file(),
+                    removal,
+                );
+            if fetched_auth_removed {
+                *invalidate = true;
+            }
+            removal?;
             runtime
                 .invalidate_restart_for_removed_account(&target)
                 .map_err(user_message)?;
@@ -240,9 +268,7 @@ fn run_codex_action(
         CodexAct::Reauth(id) => {
             let listed = load_codex_accounts()?;
             let target = find_account(&listed, &id)?.clone();
-            manager
-                .reauthenticate(&target, None)
-                .map_err(user_message)?;
+            replace_login(invalidate, || manager.reauthenticate(&target, None))?;
             *auth = Some((target.id.to_string(), false));
             refresh_persisted(RegistryOperation::AddOrReauth)?;
             Ok(None)
@@ -293,17 +319,26 @@ fn codex_action(act: CodexAct, cx: &mut Context<SettingsView>) {
             u.switch = None;
         }
     });
+    let signed_in = matches!(act, CodexAct::Switch(_) | CodexAct::Reauth(_));
     let bg = cx.background_executor().clone();
     cx.notify();
     cx.spawn(async move |this, cx| {
-        let (outcome, auth) = bg
+        let (outcome, auth, invalidate) = bg
             .spawn(async move {
                 let mut auth = None;
-                let outcome = run_codex_action(act, &mut auth);
-                (outcome, auth)
+                let mut invalidate = false;
+                let outcome = run_codex_action(act, &mut auth, &mut invalidate);
+                (outcome, auth, invalidate)
             })
             .await;
-        this.update(cx, |_, cx| {
+        // On the app, so the change counts and the section stops being busy when
+        // Settings has closed.
+        cx.update(|cx| {
+            if invalidate && signed_in {
+                crate::account_changed(cx, ProviderId::Codex);
+            } else if invalidate {
+                crate::credentials_changed(cx, ProviderId::Codex);
+            }
             codex_state(|u| {
                 u.busy = false;
                 if let Some((id, needs)) = auth {
@@ -326,9 +361,8 @@ fn codex_action(act: CodexAct, cx: &mut Context<SettingsView>) {
                 }
                 Err(message) => codex_state(|u| u.error = Some(message)),
             }
-            cx.notify();
-        })
-        .ok();
+        });
+        this.update(cx, |_, cx| cx.notify()).ok();
     })
     .detach();
 }
@@ -655,5 +689,18 @@ mod tests {
         assert!(!set.contains("b"));
         apply_needs_auth(&mut set, "a", false);
         assert!(set.is_empty());
+    }
+
+    #[test]
+    fn a_login_step_that_fails_still_invalidates_usage() {
+        let mut invalidate = false;
+        let result: Result<(), String> = super::replace_login(&mut invalidate, || {
+            // What a switch returns when it fails after `auth.json` was replaced.
+            Err(super::CodexAccountManagerError::Message(
+                "late failure".into(),
+            ))
+        });
+        assert_eq!(result.unwrap_err(), "late failure");
+        assert!(invalidate);
     }
 }

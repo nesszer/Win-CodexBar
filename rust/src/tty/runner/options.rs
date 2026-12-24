@@ -1,5 +1,7 @@
 //! `TtyCommandOptions`: terminal size, timeouts, scripted input and stop markers.
 
+use std::ffi::OsString;
+
 use super::*;
 
 /// Ask a running interactive CLI to exit gracefully before the session is killed.
@@ -62,6 +64,9 @@ pub struct TtyCommandOptions {
     pub env: ProcessEnvironment<HashMap<String, String>>,
     /// Gracefully ask the child to exit before the session is torn down
     pub graceful_exit: Option<GracefulExit>,
+    /// PATH for the child when it cannot be stored as Unicode. Wins over any
+    /// PATH entry in `env`.
+    pub path: Option<OsString>,
 }
 
 impl Default for TtyCommandOptions {
@@ -88,6 +93,7 @@ impl Default for TtyCommandOptions {
             idle_timeout_after_done_secs: None,
             env: ProcessEnvironment::default(),
             graceful_exit: None,
+            path: None,
         }
     }
 }

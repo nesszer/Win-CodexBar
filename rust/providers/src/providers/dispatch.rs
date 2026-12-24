@@ -5,7 +5,7 @@
 //! only requires editing `ProviderId`, the matching `providers/` module, and
 //! this one match arm.
 
-use crate::core::{CostCliExtension, Provider, ProviderId};
+use crate::core::{AccountList, AutoResumeRules, CostCliExtension, Provider, ProviderId};
 use crate::providers::AbliterationProvider;
 use crate::providers::AerostackProvider;
 use crate::providers::AtlasCloudProvider;
@@ -190,6 +190,58 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
     }
 }
 
+/// Account lists the Overview expands `id` over, in preference order.
+pub fn account_lists_for(id: ProviderId) -> &'static [AccountList] {
+    match id {
+        ProviderId::Codex => crate::providers::codex::ACCOUNT_LISTS,
+        ProviderId::Claude => crate::providers::claude::ACCOUNT_LISTS,
+        _ => &[],
+    }
+}
+
+/// Whether the provider records remaining-quota burndown history.
+pub fn records_quota_burndown(id: ProviderId) -> bool {
+    matches!(id, ProviderId::Codex | ProviderId::Claude)
+}
+
+/// Shared auto-resume rules for providers that support reopening a CLI session.
+pub fn auto_resume_rules_for(id: ProviderId) -> Option<&'static AutoResumeRules> {
+    match id {
+        ProviderId::Codex => Some(&crate::providers::codex::AUTO_RESUME_RULES),
+        ProviderId::Claude => Some(&crate::providers::claude::AUTO_RESUME_RULES),
+        _ => None,
+    }
+}
+
+/// Providers that support auto-resume, in [`ProviderId::all`] order.
+pub fn auto_resume_providers() -> Vec<ProviderId> {
+    ProviderId::all()
+        .iter()
+        .copied()
+        .filter(|id| auto_resume_rules_for(*id).is_some())
+        .collect()
+}
+
+/// Provider-owned local log views for providers with their own log scanner.
+pub fn own_log_usage_for(
+    id: ProviderId,
+) -> Option<&'static dyn crate::local_usage_summary::OwnLogUsage> {
+    match id {
+        ProviderId::Muse => Some(&crate::providers::muse_usage_views::MUSE_USAGE_VIEWS),
+        ProviderId::Grok => Some(&crate::providers::grok::usage_views::GROK_USAGE_VIEWS),
+        _ => None,
+    }
+}
+
+/// Same as [`own_log_usage_for`], accepting only an exact provider CLI name.
+pub fn own_log_usage(
+    provider_id: &str,
+) -> Option<&'static dyn crate::local_usage_summary::OwnLogUsage> {
+    ProviderId::from_cli_name(provider_id)
+        .filter(|id| id.cli_name() == provider_id)
+        .and_then(own_log_usage_for)
+}
+
 /// `codexbar cost` extension declared by a provider's module. Exhaustive over
 /// [`ProviderId`]: a new variant is a compile error until it is listed here,
 /// and providers without extra cost modes map to `None`.
@@ -328,7 +380,12 @@ pub fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn CostCliExte
 fn has_extra_fetch_inputs(id: ProviderId) -> bool {
     matches!(
         id,
-        ProviderId::Claude | ProviderId::Codex | ProviderId::JetBrains | ProviderId::WorkBuddy
+        ProviderId::Claude
+            | ProviderId::Codex
+            | ProviderId::JetBrains
+            | ProviderId::OpenRouter
+            | ProviderId::Vercel
+            | ProviderId::WorkBuddy
     )
 }
 
@@ -520,5 +577,167 @@ mod tests {
             );
         }
         assert_eq!(cost_cli_extensions().count(), 4);
+    }
+
+    #[test]
+    fn provider_cookie_domain_matches_the_region_rules() {
+        use crate::providers::provider_cookie_domain;
+
+        let settings = Settings::default();
+        for &id in ProviderId::all() {
+            let expected = match id {
+                ProviderId::MiniMax => Some(
+                    crate::provider_config::minimax_region::cookie_domain_for_region(Some(
+                        settings.api_region(id),
+                    )),
+                ),
+                ProviderId::Alibaba => Some(
+                    crate::provider_config::alibaba_region::cookie_domain_for_region(Some(
+                        settings.api_region(id),
+                    )),
+                ),
+                _ => id.cookie_domain(),
+            };
+            assert_eq!(provider_cookie_domain(id, &settings), expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn account_lists_and_burndown_match_the_provider_rules() {
+        for &id in ProviderId::all() {
+            let expected_lists: &[AccountList] = match id {
+                ProviderId::Codex => &[AccountList::CodexManaged],
+                ProviderId::Claude => &[AccountList::ClaudeSwapPool, AccountList::ClaudeTokens],
+                _ => &[],
+            };
+            assert_eq!(account_lists_for(id), expected_lists, "{id}");
+            assert_eq!(
+                records_quota_burndown(id),
+                matches!(id, ProviderId::Codex | ProviderId::Claude),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn provider_login_region_and_automatic_window_rules_match_the_provider_traits() {
+        use crate::locale::LocaleKey;
+
+        for &id in ProviderId::all() {
+            let provider = instantiate(id);
+            assert_eq!(
+                provider.opens_cli_login("auto"),
+                id == ProviderId::Antigravity,
+                "{id}"
+            );
+            assert!(!provider.opens_cli_login("cli"), "{id}");
+            let expected_heading = if id == ProviderId::Gemini {
+                LocaleKey::Account
+            } else {
+                LocaleKey::ProviderRegion
+            };
+            assert_eq!(provider.api_region_heading(), expected_heading, "{id}");
+            assert_eq!(
+                id.automatic_prefers_window_with_room(),
+                id == ProviderId::Qoder,
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn own_log_usage_is_only_grok_and_muse() {
+        for &id in ProviderId::all() {
+            let expected = matches!(id, ProviderId::Grok | ProviderId::Muse);
+            let logs = own_log_usage_for(id);
+            assert_eq!(logs.is_some(), expected, "{id}");
+            assert_eq!(own_log_usage(id.cli_name()).is_some(), expected, "{id}");
+            let expected_source = match id {
+                ProviderId::Grok => Some("local Grok sessions"),
+                ProviderId::Muse => Some("local Muse logs"),
+                _ => None,
+            };
+            assert_eq!(logs.map(|logs| logs.spend_source_name()), expected_source);
+        }
+        assert!(own_log_usage("Grok").is_none());
+        assert!(own_log_usage("groks").is_none());
+        assert!(own_log_usage("").is_none());
+    }
+
+    #[test]
+    fn auto_resume_rules_exist_only_for_codex_and_claude() {
+        use crate::core::auto_resume::{ResumeSource, ResumeTarget, resume_command};
+        use std::path::PathBuf;
+
+        for &id in ProviderId::all() {
+            let expected = matches!(id, ProviderId::Codex | ProviderId::Claude);
+            assert_eq!(auto_resume_rules_for(id).is_some(), expected, "{id}");
+        }
+        assert_eq!(
+            auto_resume_providers(),
+            vec![ProviderId::Codex, ProviderId::Claude]
+        );
+
+        let codex = auto_resume_rules_for(ProviderId::Codex).expect("codex rules");
+        assert_eq!(codex.resume_arg, "resume");
+        assert_eq!(
+            (codex.quota_source)("pat", true),
+            Some(ResumeSource::CodexPat)
+        );
+        assert_eq!(
+            (codex.quota_source)(" OAuth ", true),
+            Some(ResumeSource::CodexOAuth)
+        );
+        assert_eq!(
+            (codex.quota_source)("pat", false),
+            Some(ResumeSource::CodexPat)
+        );
+        assert_eq!((codex.quota_source)("web", true), None);
+
+        let claude = auto_resume_rules_for(ProviderId::Claude).expect("claude rules");
+        assert_eq!(claude.resume_arg, "--resume");
+        assert_eq!(
+            (claude.quota_source)("cli", true),
+            Some(ResumeSource::ClaudeCli)
+        );
+        assert_eq!(
+            (claude.quota_source)(" CLI (reduced fidelity) ", true),
+            Some(ResumeSource::ClaudeCli)
+        );
+        assert_eq!((claude.quota_source)("cli", false), None);
+        assert_eq!((claude.quota_source)("web", true), None);
+
+        let target = |provider, quota_source| ResumeTarget {
+            provider,
+            quota_source,
+            session_id: "12345678-1234-1234-1234-123456789abc".to_string(),
+            cwd: PathBuf::from(if cfg!(windows) {
+                r"C:\work space"
+            } else {
+                "/tmp/work space"
+            }),
+            transcript_path: None,
+            token_account_id: None,
+        };
+        let codex_command = resume_command(
+            codex,
+            &target(ProviderId::Codex, ResumeSource::CodexOAuth),
+            PathBuf::from("codex"),
+        )
+        .expect("codex command");
+        assert_eq!(
+            codex_command.args,
+            vec!["resume", "12345678-1234-1234-1234-123456789abc"]
+        );
+        let claude_command = resume_command(
+            claude,
+            &target(ProviderId::Claude, ResumeSource::ClaudeCli),
+            PathBuf::from("claude"),
+        )
+        .expect("claude command");
+        assert_eq!(
+            claude_command.args,
+            vec!["--resume", "12345678-1234-1234-1234-123456789abc"]
+        );
     }
 }

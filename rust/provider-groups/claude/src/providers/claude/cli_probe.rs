@@ -555,6 +555,9 @@ async fn run_claude_pty_probe(
                 );
             }
             options.env = env.into();
+            // The string map drops a non-Unicode PATH. This override is the
+            // enriched value itself, so the probe still searches that directory.
+            options.path = Some(TtyCommandRunner::enriched_path());
 
             TtyCommandRunner::new()
                 .run(&claude_path.to_string_lossy(), probe.script, options)

@@ -1,5 +1,10 @@
 use super::*;
 use crate::provider_config::defaults::*;
+use std::sync::{Mutex, PoisonError};
+
+/// Serializes every load -> change -> save of the API keys in this process. Two that
+/// overlap would both load the same file, and the later save would drop the earlier change.
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 /// API key storage for providers that need tokens
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -66,6 +71,26 @@ impl ApiKeys {
         crate::secure_file::write_string(path, &json)?;
 
         Ok(())
+    }
+
+    /// Loads, changes and saves the API keys under one lock, so changes for two providers
+    /// can't drop each other. Returns what `change` returns, once it is saved. `change` must
+    /// not load or save API keys itself. Other processes (the CLI) don't see the lock.
+    pub fn update<T>(change: impl FnOnce(&mut Self) -> T) -> anyhow::Result<T> {
+        let path = Self::keys_path()
+            .ok_or_else(|| anyhow::anyhow!("Could not determine API keys path"))?;
+        Self::update_at_path(&path, change)
+    }
+
+    pub(super) fn update_at_path<T>(
+        path: &std::path::Path,
+        change: impl FnOnce(&mut Self) -> T,
+    ) -> anyhow::Result<T> {
+        let _write_guard = WRITE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut store = Self::load_from_path(path);
+        let result = change(&mut store);
+        store.save_to_path(path)?;
+        Ok(result)
     }
 
     /// Get API key for a provider

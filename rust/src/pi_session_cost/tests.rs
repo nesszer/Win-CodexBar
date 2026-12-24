@@ -1,5 +1,7 @@
 use super::*;
+use std::ffi::OsString;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
 fn empty_pricing() -> ModelsDevPricingSnapshot {
@@ -895,6 +897,140 @@ fn session_roots_include_pi_and_omp() {
             .iter()
             .any(|p| p.ends_with(".omp/agent/sessions") || p.ends_with(".omp\\agent\\sessions"))
     );
+}
+
+fn path_has_component(path: &Path, name: &str) -> bool {
+    path.components()
+        .any(|component| component.as_os_str() == name)
+}
+
+fn non_unicode_os(label: &str) -> OsString {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        let mut wide: Vec<u16> = label.encode_utf16().collect();
+        wide.push(0xD800);
+        OsString::from_wide(&wide)
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let mut bytes = label.as_bytes().to_vec();
+        bytes.push(0xff);
+        OsString::from_vec(bytes)
+    }
+}
+
+fn non_unicode_child(parent: &Path, name: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let mut wide: Vec<u16> = parent.as_os_str().encode_wide().collect();
+        wide.push(u16::from(b'\\'));
+        wide.extend(name.encode_utf16());
+        wide.push(0xD800);
+        PathBuf::from(OsString::from_wide(&wide))
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let mut bytes = parent.as_os_str().as_bytes().to_vec();
+        bytes.push(b'/');
+        bytes.extend(name.as_bytes());
+        bytes.push(0xff);
+        PathBuf::from(OsString::from_vec(bytes))
+    }
+}
+
+#[test]
+fn non_unicode_omp_profile_does_not_scan_every_profile() {
+    let home = tempdir().unwrap();
+    let cwd = home.path().to_path_buf();
+    for name in ["work", "other"] {
+        std::fs::create_dir_all(home.path().join("config").join("profiles").join(name)).unwrap();
+    }
+    let config = (OsString::from("PI_CONFIG_DIR"), OsString::from("config"));
+    let open =
+        pi_compatible_session_roots_from_os(home.path(), &cwd, std::slice::from_ref(&config));
+    assert!(
+        open.iter().any(|root| path_has_component(root, "work")),
+        "an absent selector still reads profile roots: {open:?}"
+    );
+
+    let closed = pi_compatible_session_roots_from_os(
+        home.path(),
+        &cwd,
+        &[
+            config,
+            (OsString::from("OMP_PROFILE"), non_unicode_os("selector")),
+        ],
+    );
+    assert!(
+        closed
+            .iter()
+            .all(|root| !path_has_component(root, "work") && !path_has_component(root, "other")),
+        "a non-Unicode selector must not fall open: {closed:?}"
+    );
+}
+
+#[test]
+fn non_unicode_session_dir_is_used_instead_of_the_default_root() {
+    let home = tempdir().unwrap();
+    let cwd = home.path().to_path_buf();
+    let session = non_unicode_child(home.path(), "pi-sessions");
+    let roots = pi_compatible_session_roots_from_os(
+        home.path(),
+        &cwd,
+        &[(
+            OsString::from("PI_CODING_AGENT_SESSION_DIR"),
+            session.as_os_str().to_os_string(),
+        )],
+    );
+    assert!(
+        roots.iter().any(|root| root == &session),
+        "configured session dir was dropped: {roots:?}"
+    );
+    assert!(
+        roots.iter().all(|root| {
+            !root.ends_with(".pi/agent/sessions") && !root.ends_with(".pi\\agent\\sessions")
+        }),
+        "the default root replaced the configured one: {roots:?}"
+    );
+}
+
+#[test]
+fn agent_dir_override_still_selects_the_omp_root() {
+    for custom in [OsString::from("omp-agent"), non_unicode_os("omp-agent")] {
+        let home = tempdir().unwrap();
+        let cwd = home.path().to_path_buf();
+        let roots = pi_compatible_session_roots_from_os(
+            home.path(),
+            &cwd,
+            &[
+                (
+                    OsString::from("PI_CODING_AGENT_SESSION_DIR"),
+                    OsString::from("pi-history"),
+                ),
+                (OsString::from("PI_CODING_AGENT_DIR"), custom.clone()),
+            ],
+        );
+        assert!(roots.contains(&cwd.join("pi-history")), "{roots:?}");
+        assert!(
+            roots
+                .iter()
+                .any(|root| path_has_os_component(root, &custom) && root.ends_with("sessions")),
+            "the custom OMP root was dropped: {roots:?}"
+        );
+        assert!(
+            roots.iter().all(|root| !path_has_component(root, ".omp")),
+            "the default OMP root replaced the custom one: {roots:?}"
+        );
+    }
+}
+
+fn path_has_os_component(path: &Path, name: &OsString) -> bool {
+    path.components()
+        .any(|component| component.as_os_str() == name.as_os_str())
 }
 
 // --- U85-071: per-session and per-project Pi rows (upstream #5025) ---

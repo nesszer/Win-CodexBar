@@ -222,6 +222,62 @@ fn fetch_context_resolves_each_case() {
             },
         ),
         (
+            // Venice web mode is opt-in: the default manual cookie source with no
+            // cookie must not turn Auto into Web, or a VENICE_API_KEY or Credential
+            // Manager key is never tried.
+            "fetch_context_venice_default_keeps_api_key_lane",
+            ProviderId::Venice,
+            CtxInput::default(),
+            Expect {
+                source: Some(Auto),
+                cookie: Some(None),
+                missing: Some(false),
+                ..Default::default()
+            },
+        ),
+        (
+            "fetch_context_venice_stored_cookie_keeps_api_key_lane",
+            ProviderId::Venice,
+            CtxInput {
+                manual_cookie: Some("__session=stored"),
+                ..Default::default()
+            },
+            Expect {
+                source: Some(Auto),
+                cookie: Some(None),
+                ..Default::default()
+            },
+        ),
+        (
+            "fetch_context_venice_api_source_survives_cookie_off",
+            ProviderId::Venice,
+            CtxInput {
+                cookie_source: Some("off"),
+                usage_source: Some("oauth"),
+                ..Default::default()
+            },
+            Expect {
+                source: Some(OAuth),
+                cookie: Some(None),
+                ..Default::default()
+            },
+        ),
+        (
+            "fetch_context_venice_explicit_web_uses_stored_cookie",
+            ProviderId::Venice,
+            CtxInput {
+                usage_source: Some("web"),
+                manual_cookie: Some("__session=stored"),
+                api_key: Some("venice-key"),
+                ..Default::default()
+            },
+            Expect {
+                source: Some(Web),
+                cookie: Some(Some("__session=stored")),
+                ..Default::default()
+            },
+        ),
+        (
             // The Gemini app source is opt-in: a stored cookie or Automatic
             // cookies never turn the CLI source into the browser account.
             "fetch_context_gemini_stored_cookie_keeps_cli_source",
@@ -1124,7 +1180,9 @@ fn opencodego_cookie_source_off_forbids_provider_browser_discovery() {
         &ApiKeys::default(),
         &no_accounts,
     );
-    assert_eq!(without_key.source_mode, SourceMode::Cli);
+    // Auto can still use the CLI login, which Off doesn't disable.
+    assert_eq!(without_key.source_mode, SourceMode::Auto);
+    assert!(!without_key.auto_prefer_web);
     assert!(without_key.manual_cookie_header.is_none());
     assert!(without_key.manual_cookie_missing);
 

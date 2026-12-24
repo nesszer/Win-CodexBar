@@ -16,6 +16,7 @@ pub mod groq;
 pub mod mimo;
 pub mod minimax;
 pub mod mistral;
+pub mod muse_usage_views;
 pub mod openaiapi;
 pub mod opencode;
 pub mod opencodego;
@@ -182,8 +183,8 @@ pub use codexbar_provider_kit::providers::*;
 // Provider dispatch and fetch-context orchestration
 pub use dispatch::instantiate as instantiate_provider;
 pub use dispatch::{
-    cost_cli_extension_for, cost_cli_extensions, provider_data_settings_differ,
-    providers_with_changed_inputs,
+    account_lists_for, cost_cli_extension_for, cost_cli_extensions, provider_data_settings_differ,
+    providers_with_changed_inputs, records_quota_burndown,
 };
 #[cfg(test)]
 pub(crate) use fetch_context_builder::test_browser_cookie;

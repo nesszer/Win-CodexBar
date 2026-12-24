@@ -4,9 +4,10 @@
 //! the recorded `cost` field.
 
 use serde_json::{Map, Value, json};
+use std::sync::atomic::AtomicBool;
 
 use crate::core::{CostCliExtension, format_count};
-use crate::cost_scanner::CostSummary;
+use crate::cost_scanner::{CostScanner, CostSummary};
 
 /// Provider key for the shared total rule (cache counts are separate from input).
 const PROVIDER: &str = "opencodego";
@@ -27,6 +28,14 @@ fn unknown_rows(summary: &CostSummary, model: &str) -> u32 {
 }
 
 impl CostCliExtension for OpenCodeGoCostCli {
+    fn local_cost_scan(
+        &self,
+        scanner: CostScanner,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<CostSummary> {
+        Some(scanner.scan_opencodego_with_cancel(cancel))
+    }
+
     fn model_token_detail(&self, summary: &CostSummary, model: &str) -> Option<String> {
         let unknown = unknown_rows(summary, model);
         if unknown > 0 {

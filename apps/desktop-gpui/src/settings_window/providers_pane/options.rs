@@ -11,6 +11,7 @@
 use super::*;
 
 use codexbar::providers::OpenAIApiProvider;
+use codexbar::providers::dispatch::auto_resume_rules_for;
 use codexbar::providers::openaiapi::live::{
     LIVE_WINDOW_MINUTES, LiveModelFilter, LiveModelRow, LiveSummary, LiveUsageError,
 };
@@ -65,9 +66,12 @@ fn openai_limit_rows(rows: &[(String, String, String)]) -> Result<Vec<ModelRateL
 }
 
 /// Tauri is_auto_resume_available: the switch shows only while the lane is unmanaged (the token
-/// store has no active account; a load error counts as managed). Claude also needs a local
-/// identity.
+/// store has no active account; a load error counts as managed). A provider whose rules name a
+/// local identity also needs it.
 fn auto_resume_available(id: ProviderId) -> bool {
+    let Some(rules) = auto_resume_rules_for(id) else {
+        return false;
+    };
     let unmanaged = codexbar::core::TokenAccountStore::new()
         .load_provider(id)
         .map(|data| {
@@ -76,13 +80,10 @@ fn auto_resume_available(id: ProviderId) -> bool {
                 .is_none()
         })
         .unwrap_or(false);
-    if !unmanaged {
-        return false;
-    }
-    match id {
-        ProviderId::Claude => codexbar::providers::claude::auto_resume_identity().is_some(),
-        _ => true,
-    }
+    unmanaged
+        && rules
+            .current_identity
+            .is_none_or(|current| current().is_some())
 }
 
 impl SettingsView {
@@ -680,31 +681,24 @@ impl SettingsView {
             ));
         }
 
-        // AutoResumeSection comes last; Codex and Claude only, while the lane is unmanaged.
-        if matches!(id, ProviderId::Codex) && auto_resume_available(ProviderId::Codex) {
+        // AutoResumeSection comes last; providers with resume rules only, while the lane is unmanaged.
+        if auto_resume_available(id) {
             fields.push(self.option_row(
                 K::ProviderAutoResumeAfterQuotaReset,
                 K::ProviderAutoResumeAfterQuotaResetHelper,
-                "auto-resume-codex",
-                s.auto_resume_after_quota_reset(ProviderId::Codex),
+                "auto-resume",
+                s.auto_resume_after_quota_reset(id),
                 |this, on, cx| {
+                    let Some(id) = this
+                        .nav
+                        .provider
+                        .as_deref()
+                        .and_then(ProviderId::from_cli_name)
+                    else {
+                        return;
+                    };
                     this.update(cx, |st| {
-                        st.set_auto_resume_after_quota_reset(ProviderId::Codex, on);
-                    });
-                },
-                false,
-                cx,
-            ));
-        }
-        if matches!(id, ProviderId::Claude) && auto_resume_available(ProviderId::Claude) {
-            fields.push(self.option_row(
-                K::ProviderAutoResumeAfterQuotaReset,
-                K::ProviderAutoResumeAfterQuotaResetHelper,
-                "auto-resume-claude",
-                s.auto_resume_after_quota_reset(ProviderId::Claude),
-                |this, on, cx| {
-                    this.update(cx, |st| {
-                        st.set_auto_resume_after_quota_reset(ProviderId::Claude, on);
+                        st.set_auto_resume_after_quota_reset(id, on);
                     });
                 },
                 false,

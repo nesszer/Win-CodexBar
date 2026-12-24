@@ -163,25 +163,30 @@ fn diagnostic_fetch_context(
     source_mode: SourceMode,
     web_timeout: u64,
 ) -> FetchContext {
-    // The saved cookie is passed under every cookie source. Without one, Manual
-    // and off fail closed by the provider's rule, so neither scans browsers.
-    let manual_cookie_header = manual_cookies
-        .get(provider_id.cli_name())
-        .map(ToOwned::to_owned);
-    let saved_cookie = manual_cookie_header
-        .as_deref()
-        .is_some_and(|cookie| !cookie.trim().is_empty());
+    // The saved cookie is passed under every cookie source except off, as in
+    // the app and `usage`. Without one, Manual and off fail closed by the
+    // provider's rule. A cookie withheld by off always fails closed, so the
+    // fetch never reads a browser in its place.
     let cookie_source = settings.cookie_source(provider_id);
+    let cookies_off = cookie_source == "off";
+    let stored_cookie = manual_cookies.get(provider_id.cli_name());
+    let saved_cookie = stored_cookie.is_some_and(|cookie| !cookie.trim().is_empty());
+    let manual_cookie_header = stored_cookie
+        .filter(|_| !cookies_off)
+        .map(ToOwned::to_owned);
     let manual_source = cookie_source == "manual";
     let saved_manual_cookie = manual_source && saved_cookie;
-    let manual_cookie_missing = (manual_source || cookie_source == "off")
-        && !saved_cookie
-        && manual_cookie_fails_closed(
-            instantiate_provider(provider_id).as_ref(),
-            "manual",
-            None,
-            source_mode,
-        );
+    let manual_cookie_missing = if saved_cookie {
+        cookies_off
+    } else {
+        (manual_source || cookies_off)
+            && manual_cookie_fails_closed(
+                instantiate_provider(provider_id).as_ref(),
+                "manual",
+                None,
+                source_mode,
+            )
+    };
     FetchContext {
         source_mode,
         web_timeout,
@@ -267,12 +272,15 @@ async fn collect_provider_diagnostic(
         }
     };
 
+    let environment: std::collections::HashMap<String, String> =
+        crate::process_environment::unicode_vars().collect();
     let auth = auth_summary(
         provider_id,
         settings,
         api_keys,
         manual_cookies,
         source.as_deref(),
+        &environment,
     );
 
     ProviderDiagnosticExport {
@@ -308,6 +316,7 @@ fn auth_summary(
     api_keys: &ApiKeys,
     manual_cookies: &ManualCookies,
     resolved_source: Option<&str>,
+    environment: &std::collections::HashMap<String, String>,
 ) -> ProviderDiagnosticAuthSummary {
     let mut modes = Vec::new();
     let cli_name = provider_id.cli_name();
@@ -328,14 +337,13 @@ fn auth_summary(
     {
         modes.push("manual_cookie".to_string());
     }
-    let env: std::collections::HashMap<String, String> = std::env::vars().collect();
     let env_config = EnvAuthConfig {
         api_region: settings
             .provider_config(provider_id)
             .and_then(|config| config.api_region.as_deref()),
         cookie_source: settings.cookie_source(provider_id),
     };
-    let env_modes = provider.env_auth_modes(&env, env_config);
+    let env_modes = provider.env_auth_modes(environment, env_config);
     for mode in &env_modes {
         if !modes.iter().any(|existing| existing.as_str() == *mode) {
             modes.push(mode.to_string());
@@ -547,16 +555,15 @@ mod tests {
         )
     }
 
-    /// Cookies off: diagnose keeps the requested source and sends no saved
-    /// User-Agent. A saved cookie is passed, so WorkBuddy reads only that
-    /// header; without one the gate is set. Either way it never scans browsers.
+    /// Cookies off: diagnose keeps the requested source, sends neither the
+    /// saved cookie nor its User-Agent, and sets the gate, so WorkBuddy never
+    /// scans browsers.
     fn assert_workbuddy_cookies_off_reads_no_browser(saved: Option<&str>, requested: SourceMode) {
         let ctx = manual_cookie_context(ProviderId::WorkBuddy, "off", saved, requested);
         assert_eq!(ctx.source_mode, requested);
         assert_eq!(ctx.manual_user_agent, None);
-        assert_eq!(ctx.manual_cookie_header.as_deref(), saved);
-        assert_eq!(ctx.manual_cookie_missing, saved.is_none());
-        assert!(ctx.manual_cookie_header.is_some() || ctx.manual_cookie_missing);
+        assert_eq!(ctx.manual_cookie_header, None);
+        assert!(ctx.manual_cookie_missing);
     }
 
     #[test]
@@ -653,6 +660,17 @@ mod tests {
     }
 
     #[test]
+    fn diagnose_cookies_off_withholds_a_saved_kimi_cookie() {
+        for source in [SourceMode::Auto, SourceMode::Web] {
+            let ctx =
+                manual_cookie_context(ProviderId::Kimi, "off", Some("kimi-auth=synthetic"), source);
+            assert_eq!(ctx.source_mode, source);
+            assert_eq!(ctx.manual_cookie_header, None, "{source:?}");
+            assert!(ctx.manual_cookie_missing, "{source:?}");
+        }
+    }
+
+    #[test]
     fn diagnostic_context_sends_the_user_agent_only_with_the_saved_manual_cookie() {
         let manual = manual_cookie_context(
             ProviderId::WorkBuddy,
@@ -676,13 +694,13 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_context_passes_the_saved_cookie_under_every_source() {
+    fn diagnostic_context_passes_the_saved_cookie_unless_cookies_are_off() {
         for (cookie_source, expected) in [
             ("manual", Some("synthetic-workbuddy-cookie")),
             ("auto", Some("synthetic-workbuddy-cookie")),
             ("browser", Some("synthetic-workbuddy-cookie")),
             ("web", Some("synthetic-workbuddy-cookie")),
-            ("off", Some("synthetic-workbuddy-cookie")),
+            ("off", None),
         ] {
             let ctx = manual_cookie_context(
                 ProviderId::WorkBuddy,
@@ -808,6 +826,7 @@ mod tests {
             &keys,
             &ManualCookies::default(),
             None,
+            &std::collections::HashMap::new(),
         );
         assert!(!summary.modes.iter().any(|mode| mode == "api_key"));
         assert!(!summary.configured);
@@ -823,6 +842,7 @@ mod tests {
             &keys,
             &ManualCookies::default(),
             None,
+            &std::collections::HashMap::new(),
         );
         let serialized = serde_json::to_string(&summary).unwrap();
         assert!(!serialized.contains("fixture"));

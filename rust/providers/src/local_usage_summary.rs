@@ -3,11 +3,12 @@
 //! The pure loader and its process-wide cache, shared by the Tauri shell and GPUI.
 
 use chrono::{DateTime, Local, Utc};
-use codexbar_base::core::CostScanOptions;
+use codexbar_base::core::{CostCliExtension, ProviderId};
 use codexbar_base::cost_reporting_period::{CostReportingPeriod, CostTimeZone};
 use codexbar_base::cost_scanner::{CostScanner, CostSummary, TodayUsage};
 use codexbar_base::locale;
 use codexbar_base::locale::LocaleKey;
+use codexbar_base::spend_contract::LocalTokenHistorySummary;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,6 +61,10 @@ pub struct ProviderLocalUsageSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub period_unpriced_request_count: Option<u32>,
+    // Tokens are available before dollar pricing; omitted when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub tokens_only_until_priced: bool,
 }
 
 impl ProviderLocalUsageSummary {
@@ -78,6 +83,33 @@ impl ProviderLocalUsageSummary {
                 .period_unpriced_request_count
                 .is_some_and(|count| count > 0)
     }
+}
+
+/// A provider-owned local log scanner used by the shared local usage loader.
+pub trait OwnLogUsage: Sync {
+    fn spend_source_name(&self) -> &'static str;
+    fn history(&self, days: u32) -> LocalTokenHistorySummary;
+    fn summary(
+        &self,
+        period: CostReportingPeriod,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<ProviderLocalUsageSummary>;
+    fn chart(&self, period: CostReportingPeriod, cancel: Option<&AtomicBool>) -> OwnLogChart;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OwnLogDay {
+    pub date: String,
+    pub cost_usd: Option<f64>,
+    pub unpriced_count: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OwnLogChart {
+    pub days: Vec<OwnLogDay>,
+    pub tokens: Vec<(String, u64)>,
+    pub incomplete: bool,
+    pub summary: Option<ProviderLocalUsageSummary>,
 }
 
 const LOCAL_USAGE_TTL: Duration = Duration::from_secs(30);
@@ -132,11 +164,14 @@ pub fn local_usage_summary_from_cost_summary(
         // The note sits under the selected-period totals, so count that window.
         incomplete_request_count: period_summary
             .and_then(|s| non_zero_u32(s.incomplete_request_count)),
-        tokens_are_lower_bound: provider_id == "codex"
-            && (!summary.history_coverage_established
-                || period_summary.is_some_and(|s| !s.history_coverage_established)),
+        tokens_are_lower_bound: cost_cli_extension(provider_id).is_some_and(|extension| {
+            extension.tokens_are_floor_without_history_coverage()
+                && (!summary.history_coverage_established
+                    || period_summary.is_some_and(|s| !s.history_coverage_established))
+        }),
         today_unpriced_request_count: None,
         period_unpriced_request_count: None,
+        tokens_only_until_priced: false,
     })
 }
 
@@ -155,32 +190,8 @@ fn load_local_usage_summary_with_unknown_models(
         return (None, HashSet::new());
     }
     let period = current_reporting_period();
-    if provider_id == "muse" {
-        let summary = if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            None
-        } else {
-            let report = crate::providers::muse::local_usage::scan(30, cancel);
-            let period_report = muse_period_report(period, &report, cancel);
-            muse_local_usage_summary(&report, &period_report, period, locale::current_language())
-        };
-        return (summary, HashSet::new());
-    }
-    if provider_id == "grok" {
-        let summary = if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            None
-        } else {
-            let thirty_day = crate::providers::grok::local_sessions::summarize(30);
-            let today = crate::providers::grok::local_sessions::summarize(1);
-            let period_report = grok_period_summary(period, &thirty_day, cancel);
-            grok_local_usage_summary(
-                &thirty_day,
-                &today,
-                &period_report,
-                period,
-                locale::current_language(),
-            )
-        };
-        return (summary, HashSet::new());
+    if let Some(logs) = crate::providers::dispatch::own_log_usage(provider_id) {
+        return (logs.summary(period, cancel), HashSet::new());
     }
     let Some(thirty_day) = scan_local_cost(provider_id, CostReportingPeriod::Rolling(30), cancel)
     else {
@@ -231,13 +242,16 @@ fn load_local_usage_summary_with_unknown_models(
             incomplete_request_count: period_summary
                 .as_ref()
                 .and_then(|s| non_zero_u32(s.incomplete_request_count)),
-            tokens_are_lower_bound: provider_id == "codex"
-                && (!thirty_day.history_coverage_established
-                    || period_summary
-                        .as_ref()
-                        .is_some_and(|s| !s.history_coverage_established)),
+            tokens_are_lower_bound: cost_cli_extension(provider_id).is_some_and(|extension| {
+                extension.tokens_are_floor_without_history_coverage()
+                    && (!thirty_day.history_coverage_established
+                        || period_summary
+                            .as_ref()
+                            .is_some_and(|s| !s.history_coverage_established))
+            }),
             today_unpriced_request_count: None,
             period_unpriced_request_count: None,
+            tokens_only_until_priced: false,
         }),
         unknown_models,
     )
@@ -310,7 +324,10 @@ pub fn muse_local_usage_summary(
         today_cost,
         thirty_day_cost: report.cost_estimate.known_subtotal_usd,
         thirty_day_tokens: Some(total_tokens),
-        period_cost: period_report.cost_estimate.known_subtotal_usd,
+        period_cost: period_report
+            .is_available()
+            .then_some(period_report.cost_estimate.known_subtotal_usd)
+            .flatten(),
         period_tokens,
         reporting_period: period.raw(),
         latest_tokens: report.today_tokens,
@@ -330,6 +347,7 @@ pub fn muse_local_usage_summary(
             .find(|day| day.day == today)
             .and_then(|day| non_zero_u32(day.unpriced_count)),
         period_unpriced_request_count: non_zero_u32(period_report.cost_estimate.coverage.unpriced),
+        tokens_only_until_priced: true,
     })
 }
 
@@ -384,10 +402,13 @@ pub fn grok_local_usage_summary(
         ),
         token_cost_updated_at_ms: current_unix_ms(),
         incomplete_request_count: None,
-        tokens_are_lower_bound: thirty_day.coverage != LocalHistoryCoverage::Complete
-            || period_report.coverage != LocalHistoryCoverage::Complete,
+        // A finished scan with no turns in the period reports `Unavailable`;
+        // nothing was left out, so only a partial scan makes a floor.
+        tokens_are_lower_bound: thirty_day.coverage == LocalHistoryCoverage::Partial
+            || period_report.coverage == LocalHistoryCoverage::Partial,
         today_unpriced_request_count: non_zero_u32(today.cost_estimate.coverage.unpriced),
         period_unpriced_request_count: non_zero_u32(period_report.cost_estimate.coverage.unpriced),
+        tokens_only_until_priced: true,
     })
 }
 
@@ -425,11 +446,22 @@ pub fn grok_token_history_slots(
         .collect()
 }
 
+fn cost_cli_extension(provider_id: &str) -> Option<&'static dyn CostCliExtension> {
+    ProviderId::from_cli_name(provider_id)
+        .filter(|id| id.cli_name() == provider_id)
+        .and_then(crate::providers::dispatch::cost_cli_extension_for)
+}
+
+fn unknown_model_pricing_provider(provider_id: &str) -> Option<&'static str> {
+    cost_cli_extension(provider_id).and_then(|extension| extension.unknown_model_pricing_provider())
+}
+
 fn localized_estimate_note(provider_id: &str, lang: codexbar_base::settings::Language) -> String {
-    match provider_id {
-        "claude" => locale::get_text(lang, LocaleKey::PanelEstimatedFromLocalLogsClaude),
-        _ => locale::get_text(lang, LocaleKey::PanelEstimatedFromLocalLogs),
-    }
+    let key = cost_cli_extension(provider_id)
+        .map_or(LocaleKey::PanelEstimatedFromLocalLogs, |extension| {
+            extension.local_estimate_note_key()
+        });
+    locale::get_text(lang, key)
 }
 
 /// Recorded OpenCode spend is not a list-price estimate, so a summary that
@@ -459,19 +491,7 @@ fn scan_local_cost(
     cancel: Option<&AtomicBool>,
 ) -> Option<CostSummary> {
     let scanner = CostScanner::for_period(period);
-    match provider_id {
-        "codex" => {
-            let options = CostScanOptions {
-                include_opencode_history: codex_opencode_history_enabled(),
-                ..CostScanOptions::default()
-            };
-            Some(scanner.with_options(options).scan_codex_with_cancel(cancel))
-        }
-        "claude" => Some(scanner.scan_claude_with_cancel(cancel)),
-        "pi" => Some(scanner.scan_pi_with_cancel(cancel)),
-        "opencodego" => Some(scanner.scan_opencodego_with_cancel(cancel)),
-        _ => None,
-    }
+    cost_cli_extension(provider_id)?.local_cost_scan(scanner, cancel)
 }
 
 pub fn total_tokens(provider_id: &str, summary: &CostSummary) -> u64 {
@@ -578,12 +598,7 @@ pub async fn refresh_provider_local_usage_cache(provider_ids: Vec<String>) {
     };
 
     for (provider_id, mut summary, unknown_models) in scans {
-        let pricing_provider = match provider_id.as_str() {
-            "codex" => Some("openai"),
-            "claude" => Some("anthropic"),
-            _ => None,
-        };
-        if let Some(pricing_provider) = pricing_provider
+        if let Some(pricing_provider) = unknown_model_pricing_provider(&provider_id)
             && codexbar_base::core::refresh_unknown_models_if_needed(
                 pricing_provider,
                 &unknown_models,

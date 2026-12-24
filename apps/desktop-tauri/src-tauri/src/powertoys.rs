@@ -223,6 +223,7 @@ mod tests {
                 tokens_are_lower_bound: false,
                 today_unpriced_request_count: None,
                 period_unpriced_request_count: None,
+                tokens_only_until_priced: false,
             }),
         );
 
@@ -272,6 +273,7 @@ mod tests {
             tokens_are_lower_bound,
             today_unpriced_request_count: None,
             period_unpriced_request_count: None,
+            tokens_only_until_priced: false,
         }
     }
 

@@ -10,8 +10,21 @@
 //! list.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsString;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
+
+/// This process's environment variables, without those whose name or value is
+/// not valid Unicode. `std::env::vars()` panics on such a variable.
+pub fn unicode_vars() -> impl Iterator<Item = (String, String)> {
+    unicode_entries(std::env::vars_os())
+}
+
+fn unicode_entries(
+    entries: impl Iterator<Item = (OsString, OsString)>,
+) -> impl Iterator<Item = (String, String)> {
+    entries.filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+}
 
 /// A stored process environment whose `Debug` output is `ProcessEnvironment(N entries; redacted)`.
 ///

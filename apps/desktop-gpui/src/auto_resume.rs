@@ -7,43 +7,26 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use codexbar::agent_sessions::{
-    AgentSession, AgentSessionProvider, AgentSessionSource, AgentSessionState,
-    LocalAgentSessionScanner, request_session_attention,
+use codexbar::agent_sessions::{AgentSession, LocalAgentSessionScanner, request_session_attention};
+use codexbar::core::auto_resume::{
+    self as shared, QuotaSlot, ResumeSource, ResumeStep, ResumeTarget,
 };
 use codexbar::core::{ProviderId, ProviderStateKind, TokenAccountStore};
-use codexbar::providers::claude::auto_resume_identity;
+use codexbar::providers::dispatch::{auto_resume_providers, auto_resume_rules_for};
 use codexbar::settings::Settings;
 
 use crate::model::{Lane, Provider, RateWindow};
 use crate::settings_window;
-
-/// Longest session id accepted from the CLI's session list.
-const MAX_SESSION_ID_LEN: usize = 256;
 
 /// How often the watcher checks for a reset while auto-resume is on.
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Under Low Power the watcher checks no more often than this.
 const LOW_POWER_MIN_INTERVAL: Duration = Duration::from_secs(30 * 60);
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum QuotaSlot {
-    Primary,
-    Secondary,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum ResumeSource {
-    CodexPat,
-    CodexOAuth,
-    ClaudeCli,
-}
 
 /// One capture or resume attempt. The generation detects a clear that happened
 /// while the attempt ran; the token tells two attempts in the same generation apart.
@@ -53,13 +36,19 @@ struct InFlightOp {
     token: u64,
 }
 
+/// A running session scan, with the quota source and account it was started for.
 #[derive(Clone, PartialEq, Eq, Debug)]
-struct ResumeTarget {
-    provider: ProviderId,
-    quota_source: ResumeSource,
-    session_id: String,
-    cwd: PathBuf,
-    transcript_path: Option<PathBuf>,
+struct InFlightCapture {
+    op: InFlightOp,
+    source: ResumeSource,
+    identity: String,
+}
+
+/// A running resume attempt. Once `launched` it can no longer be taken back.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct InFlightResume {
+    op: InFlightOp,
+    launched: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -69,21 +58,33 @@ struct ResumeArm {
     account_identity: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct ResumeCommand {
-    program: PathBuf,
-    args: Vec<String>,
-}
-
+/// A newer round alone doesn't end in-flight work; what it observed can:
+/// - another account, another source or the setting turned off clears the provider;
+/// - the same account still blocked takes back a resume that hasn't launched, and
+///   keeps the arm and a running capture;
+/// - the same account restored keeps a running capture, which arms for the next round.
 #[derive(Default)]
 struct AutoResumeState {
     arms: HashMap<ProviderId, ResumeArm>,
-    captures_in_progress: HashMap<ProviderId, InFlightOp>,
-    resumes_in_progress: HashMap<ProviderId, InFlightOp>,
+    captures_in_progress: HashMap<ProviderId, InFlightCapture>,
+    resumes_in_progress: HashMap<ProviderId, InFlightResume>,
     capture_generations: HashMap<ProviderId, u64>,
+    newest_observed_round: Option<u64>,
 }
 
 impl AutoResumeState {
+    /// Remembers the newest observed round; an older round is ignored.
+    fn accept_round(&mut self, round: u64) -> bool {
+        if self
+            .newest_observed_round
+            .is_some_and(|newest| round < newest)
+        {
+            return false;
+        }
+        self.newest_observed_round = Some(round);
+        true
+    }
+
     fn generation(&self, provider: ProviderId) -> u64 {
         self.capture_generations
             .get(&provider)
@@ -109,7 +110,7 @@ impl AutoResumeState {
     }
 
     fn clear_disabled(&mut self, enabled: &[ProviderId]) {
-        for provider in [ProviderId::Codex, ProviderId::Claude] {
+        for provider in auto_resume_providers() {
             if !enabled.contains(&provider) {
                 self.clear_provider(provider);
             }
@@ -117,11 +118,34 @@ impl AutoResumeState {
     }
 
     fn clear_provider_if_resume_owner(&mut self, provider: ProviderId, op: InFlightOp) {
-        if self.resumes_in_progress.get(&provider) == Some(&op) {
+        if self.owns_resume(provider, op) {
             self.clear_provider(provider);
         }
     }
 
+    fn owns_resume(&self, provider: ProviderId, op: InFlightOp) -> bool {
+        self.resumes_in_progress
+            .get(&provider)
+            .is_some_and(|resume| resume.op == op)
+    }
+
+    /// Clears the provider when its running capture is for another source or account.
+    fn clear_capture_for_other_binding(
+        &mut self,
+        provider: ProviderId,
+        source: ResumeSource,
+        identity: &str,
+    ) {
+        if self
+            .captures_in_progress
+            .get(&provider)
+            .is_some_and(|capture| capture.source != source || capture.identity != identity)
+        {
+            self.clear_provider(provider);
+        }
+    }
+
+    /// Called for a blocked observation.
     fn begin_capture(
         &mut self,
         provider: ProviderId,
@@ -130,15 +154,30 @@ impl AutoResumeState {
     ) -> Option<InFlightOp> {
         if let Some(arm) = self.arms.get(&provider) {
             if resume_binding_matches(arm, source, Some(identity)) {
+                if self
+                    .resumes_in_progress
+                    .get(&provider)
+                    .is_some_and(|resume| !resume.launched)
+                {
+                    self.resumes_in_progress.remove(&provider);
+                }
                 return None;
             }
             self.clear_provider(provider);
         }
+        self.clear_capture_for_other_binding(provider, source, identity);
         if self.captures_in_progress.contains_key(&provider) {
             return None;
         }
         let op = self.new_op(provider);
-        self.captures_in_progress.insert(provider, op);
+        self.captures_in_progress.insert(
+            provider,
+            InFlightCapture {
+                op,
+                source,
+                identity: identity.to_owned(),
+            },
+        );
         Some(op)
     }
 
@@ -149,7 +188,11 @@ impl AutoResumeState {
         still_enabled: bool,
         arm: Option<ResumeArm>,
     ) {
-        if self.captures_in_progress.get(&provider) != Some(&op) {
+        if self
+            .captures_in_progress
+            .get(&provider)
+            .is_none_or(|capture| capture.op != op)
+        {
             return;
         }
         self.captures_in_progress.remove(&provider);
@@ -164,6 +207,7 @@ impl AutoResumeState {
         }
     }
 
+    /// Called for a restored observation.
     fn begin_resume_attempt(
         &mut self,
         provider: ProviderId,
@@ -172,6 +216,7 @@ impl AutoResumeState {
         primary: Option<&RateWindow>,
         secondary: Option<&RateWindow>,
     ) -> Option<(InFlightOp, ResumeTarget)> {
+        self.clear_capture_for_other_binding(provider, source, identity);
         let arm = self.arms.get(&provider)?.clone();
         if !resume_binding_matches(&arm, source, Some(identity)) {
             self.clear_provider(provider);
@@ -181,8 +226,37 @@ impl AutoResumeState {
             return None;
         }
         let op = self.new_op(provider);
-        self.resumes_in_progress.insert(provider, op);
+        self.resumes_in_progress.insert(
+            provider,
+            InFlightResume {
+                op,
+                launched: false,
+            },
+        );
         Some((op, arm.target))
+    }
+
+    /// The last check before a session is reopened. The check and the mark share one
+    /// lock, so an observation either takes the attempt back first or comes too late.
+    fn mark_launched(
+        &mut self,
+        provider: ProviderId,
+        op: InFlightOp,
+        target: &ResumeTarget,
+        identity: &str,
+    ) -> bool {
+        let current = self.generation(provider) == op.generation
+            && self.arms.get(&provider).is_some_and(|arm| {
+                arm.target == *target
+                    && resume_binding_matches(arm, target.quota_source, Some(identity))
+            });
+        match self.resumes_in_progress.get_mut(&provider) {
+            Some(resume) if current && resume.op == op && !resume.launched => {
+                resume.launched = true;
+                true
+            }
+            _ => false,
+        }
     }
 
     fn finish_resume_attempt(
@@ -192,7 +266,7 @@ impl AutoResumeState {
         target: &ResumeTarget,
         succeeded: bool,
     ) {
-        if self.resumes_in_progress.get(&provider) != Some(&op) {
+        if !self.owns_resume(provider, op) {
             return;
         }
         self.resumes_in_progress.remove(&provider);
@@ -217,6 +291,19 @@ fn cache() -> MutexGuard<'static, AutoResumeState> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The state, only while `round` is still the newest observed one. Every change an
+/// observation makes goes through this, so the check and the change share one lock.
+fn cache_for_round(round: u64) -> Option<MutexGuard<'static, AutoResumeState>> {
+    let mut state = cache();
+    state.accept_round(round).then_some(state)
+}
+
+fn clear_for_round(round: u64, provider: ProviderId) {
+    if let Some(mut state) = cache_for_round(round) {
+        state.clear_provider(provider);
+    }
+}
+
 fn next_token() -> u64 {
     static TOKEN: AtomicU64 = AtomicU64::new(1);
     TOKEN.fetch_add(1, Ordering::Relaxed)
@@ -236,36 +323,70 @@ pub fn clear(provider: ProviderId) {
 }
 
 /// Runs after every live refresh, off the UI thread.
-pub fn observe_all(providers: &[Provider]) {
+pub fn observe_all(providers: &[Provider], round: u64) {
     let settings = Settings::load();
     let store = TokenAccountStore::new();
-    cache().clear_disabled(&settings.get_enabled_provider_ids());
+    let Some(mut state) = cache_for_round(round) else {
+        return;
+    };
+    state.clear_disabled(&settings.get_enabled_provider_ids());
+    drop(state);
     for provider in providers {
-        if let Some(id) = ProviderId::from_cli_name(&provider.id) {
-            observe(&settings, &store, id, provider);
+        if observes_snapshot(provider)
+            && let Some(id) = ProviderId::from_cli_name(&provider.id)
+        {
+            observe(&settings, &store, id, provider, round);
         }
     }
 }
 
-fn observe(settings: &Settings, store: &TokenAccountStore, id: ProviderId, snapshot: &Provider) {
-    if !matches!(id, ProviderId::Codex | ProviderId::Claude) {
+/// A pending row was never fetched, so it must not clear an arm.
+fn observes_snapshot(provider: &Provider) -> bool {
+    !crate::live::is_pending(provider)
+}
+
+/// Reads "retained" from the row itself: a later round may already have changed the
+/// shared set of stale providers.
+fn row_is_live(row: &Provider) -> bool {
+    snapshot_is_live(
+        row.retained,
+        row.error.is_some(),
+        row.error_state,
+        &row.source_label,
+    )
+}
+
+/// A newer round may start observing at any point, so each change checks `round` again.
+fn observe(
+    settings: &Settings,
+    store: &TokenAccountStore,
+    id: ProviderId,
+    snapshot: &Provider,
+    round: u64,
+) {
+    if auto_resume_rules_for(id).is_none() {
         return;
     }
-    if !settings.auto_resume_after_quota_reset(id) || !lane_is_available(store, id) {
-        cache().clear_provider(id);
+    if !settings.auto_resume_after_quota_reset(id)
+        || !lane_is_available(store, id)
+        || !snapshot_is_eligible(snapshot.token_account_id.as_deref())
+    {
+        clear_for_round(round, id);
         return;
     }
-    let Some(identity) = normalize_identity(snapshot.account_identity.as_deref()) else {
-        cache().clear_provider(id);
+    let Some(identity) = shared::normalize_identity(snapshot.account_identity.as_deref()) else {
+        clear_for_round(round, id);
         return;
     };
-    let Some(source) = resume_source(
+    let live = row_is_live(snapshot);
+    let Some(source) = snapshot_resume_source(
         id,
+        live,
         &snapshot.source_label,
         snapshot.has_successful_claude_cli_quota,
     ) else {
-        if is_live_snapshot(snapshot) {
-            cache().clear_provider(id);
+        if live {
+            clear_for_round(round, id);
         }
         return;
     };
@@ -273,13 +394,17 @@ fn observe(settings: &Settings, store: &TokenAccountStore, id: ProviderId, snaps
     let secondary = lane_window(snapshot, Lane::Secondary);
     let blocked = blocking_slots(primary, secondary);
     if blocked.is_empty() {
-        let attempt = cache().begin_resume_attempt(id, source, &identity, primary, secondary);
+        let attempt = cache_for_round(round).and_then(|mut state| {
+            state.begin_resume_attempt(id, source, &identity, primary, secondary)
+        });
         if let Some((op, target)) = attempt {
             block_on(resume_captured_session(id, op, target, identity));
         }
         return;
     }
-    let Some(op) = cache().begin_capture(id, source, &identity) else {
+    let Some(op) =
+        cache_for_round(round).and_then(|mut state| state.begin_capture(id, source, &identity))
+    else {
         return;
     };
     let captured = block_on(capture_session(id, source)).flatten();
@@ -312,37 +437,45 @@ fn lane_is_eligible(managed: bool, unmanaged: bool) -> bool {
 fn lane_is_available(store: &TokenAccountStore, provider: ProviderId) -> bool {
     let (managed, unmanaged) = lane_flags(store, provider);
     lane_is_eligible(managed, unmanaged)
-        && (provider != ProviderId::Claude || auto_resume_identity().is_some())
+        && auto_resume_rules_for(provider)
+            .and_then(|rules| rules.current_identity)
+            .is_none_or(|current| current().is_some())
 }
 
 fn resume_source(
     provider: ProviderId,
     source_label: &str,
-    has_successful_claude_cli_quota: bool,
+    has_cli_quota: bool,
 ) -> Option<ResumeSource> {
-    let label = source_label.trim();
-    match provider {
-        ProviderId::Codex if label.eq_ignore_ascii_case("oauth") => Some(ResumeSource::CodexOAuth),
-        ProviderId::Codex if label.eq_ignore_ascii_case("pat") => Some(ResumeSource::CodexPat),
-        ProviderId::Claude
-            if has_successful_claude_cli_quota && label.eq_ignore_ascii_case("cli") =>
-        {
-            Some(ResumeSource::ClaudeCli)
-        }
-        _ => None,
+    let rules = auto_resume_rules_for(provider)?;
+    (rules.quota_source)(source_label.trim(), has_cli_quota)
+}
+
+/// A row kept from an earlier refresh after a failed fetch carries no error, so it is told
+/// apart by `retained`. It neither arms, resumes nor clears anything.
+fn snapshot_is_live(
+    retained: bool,
+    has_error: bool,
+    error_state: ProviderStateKind,
+    source_label: &str,
+) -> bool {
+    !retained && shared::is_live(has_error, error_state, source_label)
+}
+
+fn snapshot_resume_source(
+    provider: ProviderId,
+    live: bool,
+    source_label: &str,
+    has_cli_quota: bool,
+) -> Option<ResumeSource> {
+    if !live {
+        return None;
     }
+    resume_source(provider, source_label, has_cli_quota)
 }
 
-fn normalize_identity(raw: Option<&str>) -> Option<String> {
-    raw.map(str::trim)
-        .filter(|identity| !identity.is_empty())
-        .map(str::to_string)
-}
-
-fn is_live_snapshot(snapshot: &Provider) -> bool {
-    snapshot.error.is_none()
-        && matches!(snapshot.error_state, ProviderStateKind::Ready)
-        && !snapshot.source_label.trim().eq_ignore_ascii_case("offline")
+fn snapshot_is_eligible(token_account_id: Option<&str>) -> bool {
+    token_account_id.is_none()
 }
 
 fn lane_window(snapshot: &Provider, lane: Lane) -> Option<&RateWindow> {
@@ -369,11 +502,11 @@ fn blocking_slots(primary: Option<&RateWindow>, secondary: Option<&RateWindow>) 
 }
 
 fn is_blocking_window(window: &RateWindow) -> bool {
-    !window.informational && (window.exhausted || window.used >= 100.0)
+    shared::window_blocks(window.informational, window.exhausted, window.used)
 }
 
 fn is_available_window(window: Option<&RateWindow>) -> bool {
-    window.is_some_and(|w| !w.informational && !w.exhausted && w.used < 100.0)
+    window.is_some_and(|w| shared::window_available(w.informational, w.exhausted, w.used))
 }
 
 fn restored(arm: &ResumeArm, primary: Option<&RateWindow>, secondary: Option<&RateWindow>) -> bool {
@@ -401,123 +534,16 @@ fn capture_target_from_sessions(
     if managed {
         return None;
     }
-    let mut candidates = sessions
-        .iter()
-        .filter_map(|session| target_from_active_session(provider, source, session));
-    let target = candidates.next()?;
-    // Two live candidates cannot be told apart, so neither is captured.
-    candidates.next().is_none().then_some(target)
+    let rules = auto_resume_rules_for(provider)?;
+    shared::sole_active_target(rules, provider, source, sessions)
 }
 
-fn target_from_active_session(
-    provider: ProviderId,
-    source: ResumeSource,
-    session: &AgentSession,
-) -> Option<ResumeTarget> {
-    if session.state != AgentSessionState::Active || session.pid.is_none() {
-        return None;
-    }
-    target_from_session(provider, source, session)
+fn provider_arms_watcher(setting_on: bool, lane_available: bool) -> bool {
+    setting_on && lane_available
 }
 
-fn target_from_session(
-    provider: ProviderId,
-    source: ResumeSource,
-    session: &AgentSession,
-) -> Option<ResumeTarget> {
-    let expected = match provider {
-        ProviderId::Codex => AgentSessionProvider::Codex,
-        ProviderId::Claude => AgentSessionProvider::Claude,
-        _ => return None,
-    };
-    if session.provider != expected
-        || session.source != AgentSessionSource::Cli
-        || !is_local_host(&session.host)
-    {
-        return None;
-    }
-    let session_id = valid_session_id(&session.id)?.to_string();
-    let cwd = canonical_workspace(session.workspace.cwd.as_deref())?;
-    let transcript_path = session
-        .transcript_path
-        .as_deref()
-        .and_then(canonical_transcript);
-    Some(ResumeTarget {
-        provider,
-        quota_source: source,
-        session_id,
-        cwd,
-        transcript_path,
-    })
-}
-
-fn matching_session<'a>(
-    target: &ResumeTarget,
-    sessions: &'a [AgentSession],
-) -> Option<&'a AgentSession> {
-    sessions.iter().find(|session| {
-        target_from_session(target.provider, target.quota_source, session).is_some_and(
-            |candidate| {
-                candidate.provider == target.provider
-                    && candidate.session_id == target.session_id
-                    && candidate.cwd == target.cwd
-            },
-        )
-    })
-}
-
-fn is_local_host(host: &str) -> bool {
-    let host = host.trim();
-    if host.eq_ignore_ascii_case("localhost") {
-        return true;
-    }
-    std::env::var("COMPUTERNAME").is_ok_and(|name| {
-        let name = name.trim();
-        !name.is_empty() && name.eq_ignore_ascii_case(host)
-    })
-}
-
-fn canonical_workspace(raw: Option<&str>) -> Option<PathBuf> {
-    let raw = raw?.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    let path = Path::new(raw);
-    if !path.is_absolute() {
-        return None;
-    }
-    std::fs::canonicalize(path)
-        .ok()
-        .filter(|canonical| canonical.is_dir())
-}
-
-fn canonical_transcript(raw: &str) -> Option<PathBuf> {
-    let path = Path::new(raw.trim());
-    path.is_file()
-        .then(|| std::fs::canonicalize(path).ok())
-        .flatten()
-}
-
-fn transcript_is_still_present(target: &ResumeTarget) -> bool {
-    target.provider == ProviderId::Claude
-        && target
-            .transcript_path
-            .as_ref()
-            .is_some_and(|path| path.is_file())
-}
-
-fn valid_session_id(raw: &str) -> Option<&str> {
-    let id = raw.trim();
-    let valid = !id.is_empty()
-        && id.len() <= MAX_SESSION_ID_LEN
-        && !id.starts_with("pid:")
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'));
-    valid.then_some(id)
-}
-
-fn resume_attempt_is_still_valid(
+/// Checks the attempt again and marks it launched. False means nothing may be reopened.
+fn start_launch(
     provider: ProviderId,
     op: InFlightOp,
     target: &ResumeTarget,
@@ -529,18 +555,13 @@ fn resume_attempt_is_still_valid(
     {
         return false;
     }
-    if provider == ProviderId::Claude
-        && normalize_identity(auto_resume_identity().as_deref()).as_deref() != Some(identity)
-    {
+    let Some(rules) = auto_resume_rules_for(provider) else {
+        return false;
+    };
+    if !shared::identity_is_current(rules, Some(identity)) {
         return false;
     }
-    let state = cache();
-    state.resumes_in_progress.get(&provider) == Some(&op)
-        && state.generation(provider) == op.generation
-        && state.arms.get(&provider).is_some_and(|arm| {
-            arm.target == *target
-                && resume_binding_matches(arm, target.quota_source, Some(identity))
-        })
+    cache().mark_launched(provider, op, target, identity)
 }
 
 async fn resume_captured_session(
@@ -549,83 +570,51 @@ async fn resume_captured_session(
     target: ResumeTarget,
     identity: String,
 ) {
+    let Some(rules) = auto_resume_rules_for(provider) else {
+        cache().clear_provider_if_resume_owner(provider, op);
+        return;
+    };
     let result = LocalAgentSessionScanner::default().scan().await;
     if result.error.is_some() {
         cache().finish_resume_attempt(provider, op, &target, false);
         return;
     }
-    if let Some(session) = matching_session(&target, &result.sessions).filter(|s| s.pid.is_some()) {
-        if !resume_attempt_is_still_valid(provider, op, &target, &identity) {
-            cache().clear_provider_if_resume_owner(provider, op);
-            return;
+    let matched = shared::matching_session(rules, &target, &result.sessions);
+    match shared::resume_step(rules, &target, matched) {
+        ResumeStep::Attention => {
+            let Some(session) = matched else {
+                cache().finish_resume_attempt(provider, op, &target, false);
+                return;
+            };
+            if !start_launch(provider, op, &target, &identity) {
+                cache().clear_provider_if_resume_owner(provider, op);
+                return;
+            }
+            // This runs after a background refresh, not a user action: flash the window's
+            // taskbar button rather than restoring and activating it over the app the user is working in.
+            let attention = request_session_attention(session);
+            cache().finish_resume_attempt(provider, op, &target, attention.is_ok());
         }
-        // This runs after a background refresh, not a user action: flash the window's
-        // taskbar button rather than restoring and activating it over the app the user is working in.
-        let attention = request_session_attention(session);
-        cache().finish_resume_attempt(provider, op, &target, attention.is_ok());
-        return;
+        ResumeStep::Launch => {
+            if !start_launch(provider, op, &target, &identity) {
+                cache().clear_provider_if_resume_owner(provider, op);
+                return;
+            }
+            let succeeded = shared::launch_resume(rules, &target).is_ok();
+            cache().finish_resume_attempt(provider, op, &target, succeeded);
+        }
+        ResumeStep::Abandon => cache().finish_resume_attempt(provider, op, &target, false),
     }
-    if !transcript_is_still_present(&target) {
-        cache().finish_resume_attempt(provider, op, &target, false);
-        return;
-    }
-    if !resume_attempt_is_still_valid(provider, op, &target, &identity) {
-        cache().clear_provider_if_resume_owner(provider, op);
-        return;
-    }
-    let succeeded = launch_resume(&target).is_ok();
-    cache().finish_resume_attempt(provider, op, &target, succeeded);
-}
-
-fn launch_resume(target: &ResumeTarget) -> Result<(), String> {
-    let executable = match target.provider {
-        ProviderId::Codex => codexbar::codex_cli::locate_codex_binary(),
-        ProviderId::Claude => codexbar::claude_cli::locate_claude_binary(),
-        _ => return Err("provider does not support auto-resume".to_string()),
-    };
-    let executable = executable
-        .ok_or_else(|| format!("{} CLI was not found", target.provider.display_name()))?;
-    let command = build_resume_command(target, &executable)?;
-    // The console starts minimized and inactive, so it waits on the taskbar instead of
-    // taking focus from the app the user is working in.
-    codexbar::host::console_launch::spawn_minimized_console(
-        &command.program,
-        &command.args,
-        &target.cwd,
-    )
-    .map_err(|error| {
-        format!(
-            "failed to launch {} CLI: {error}",
-            target.provider.display_name()
-        )
-    })
-}
-
-fn build_resume_command(target: &ResumeTarget, executable: &Path) -> Result<ResumeCommand, String> {
-    let id = valid_session_id(&target.session_id)
-        .ok_or_else(|| "captured session id is invalid".to_string())?
-        .to_string();
-    if !target.cwd.is_absolute() {
-        return Err("captured session workspace must be absolute".to_string());
-    }
-    let args = match target.provider {
-        ProviderId::Codex => vec!["resume".to_string(), id],
-        ProviderId::Claude => vec!["--resume".to_string(), id],
-        _ => return Err("provider does not support auto-resume".to_string()),
-    };
-    // Batch shims such as npm's `claude.cmd` stay the program here; spawn_minimized_console
-    // runs them through cmd.exe with quoting cmd.exe parses.
-    Ok(ResumeCommand {
-        program: executable.to_path_buf(),
-        args,
-    })
 }
 
 /// The watcher's cadence: None when no enabled provider has auto-resume on.
 pub fn watcher_interval(settings: &Settings) -> Option<Duration> {
     let armed = settings.get_enabled_provider_ids().into_iter().any(|id| {
-        matches!(id, ProviderId::Codex | ProviderId::Claude)
-            && settings.auto_resume_after_quota_reset(id)
+        auto_resume_rules_for(id).is_some()
+            && provider_arms_watcher(
+                settings.auto_resume_after_quota_reset(id),
+                lane_is_available(&TokenAccountStore::new(), id),
+            )
     });
     if !armed {
         return None;
@@ -648,10 +637,22 @@ fn automatic_interval(requested: Duration, low_power: bool) -> Duration {
 mod tests {
     use super::*;
     use codexbar::agent_sessions::{
-        AgentSessionActivity, AgentSessionFocusTarget, AgentSessionWorkspace,
+        AgentSessionActivity, AgentSessionFocusTarget, AgentSessionProvider, AgentSessionSource,
+        AgentSessionState, AgentSessionWorkspace,
     };
+    use codexbar::core::auto_resume::{ResumeCommand, normalize_identity, valid_session_id};
+    use std::path::{Path, PathBuf};
 
     const SESSION_ID: &str = "12345678-1234-1234-1234-123456789abc";
+
+    fn build_resume_command(
+        target: &ResumeTarget,
+        executable: &Path,
+    ) -> Result<ResumeCommand, String> {
+        let rules = auto_resume_rules_for(target.provider)
+            .ok_or_else(|| "provider does not support auto-resume".to_string())?;
+        shared::resume_command(rules, target, executable.to_path_buf())
+    }
 
     fn window(used: f64, exhausted: bool, informational: bool) -> RateWindow {
         RateWindow {
@@ -697,6 +698,7 @@ mod tests {
             session_id: SESSION_ID.to_string(),
             cwd: PathBuf::from(cwd),
             transcript_path: None,
+            token_account_id: None,
         }
     }
 
@@ -705,6 +707,21 @@ mod tests {
             target: target(provider),
             blocked_slots: vec![QuotaSlot::Primary],
             account_identity: Some("acct-a".to_string()),
+        }
+    }
+
+    fn capture(op: InFlightOp) -> InFlightCapture {
+        InFlightCapture {
+            op,
+            source: ResumeSource::CodexOAuth,
+            identity: "acct-a".to_string(),
+        }
+    }
+
+    fn resume(op: InFlightOp) -> InFlightResume {
+        InFlightResume {
+            op,
+            launched: false,
         }
     }
 
@@ -916,7 +933,9 @@ mod tests {
             token: 1,
         };
         state.arms.insert(ProviderId::Codex, arm(ProviderId::Codex));
-        state.resumes_in_progress.insert(ProviderId::Codex, op);
+        state
+            .resumes_in_progress
+            .insert(ProviderId::Codex, resume(op));
         state.finish_resume_attempt(ProviderId::Codex, op, &target(ProviderId::Codex), false);
         assert!(state.arms.contains_key(&ProviderId::Codex));
         assert!(!state.resumes_in_progress.contains_key(&ProviderId::Codex));
@@ -933,13 +952,17 @@ mod tests {
             generation: 1,
             token: 2,
         };
-        state.captures_in_progress.insert(ProviderId::Codex, first);
+        state
+            .captures_in_progress
+            .insert(ProviderId::Codex, capture(first));
         state.clear_provider(ProviderId::Codex);
-        state.captures_in_progress.insert(ProviderId::Codex, second);
+        state
+            .captures_in_progress
+            .insert(ProviderId::Codex, capture(second));
         state.finish_capture(ProviderId::Codex, first, true, None);
         assert_eq!(
             state.captures_in_progress.get(&ProviderId::Codex),
-            Some(&second)
+            Some(&capture(second))
         );
         assert!(state.arms.is_empty());
     }
@@ -956,14 +979,18 @@ mod tests {
             token: 2,
         };
         state.arms.insert(ProviderId::Codex, arm(ProviderId::Codex));
-        state.resumes_in_progress.insert(ProviderId::Codex, first);
+        state
+            .resumes_in_progress
+            .insert(ProviderId::Codex, resume(first));
         state.clear_provider(ProviderId::Codex);
         state.arms.insert(ProviderId::Codex, arm(ProviderId::Codex));
-        state.resumes_in_progress.insert(ProviderId::Codex, second);
+        state
+            .resumes_in_progress
+            .insert(ProviderId::Codex, resume(second));
         state.finish_resume_attempt(ProviderId::Codex, first, &target(ProviderId::Codex), true);
         assert_eq!(
             state.resumes_in_progress.get(&ProviderId::Codex),
-            Some(&second)
+            Some(&resume(second))
         );
         assert!(state.arms.contains_key(&ProviderId::Codex));
     }
@@ -981,12 +1008,14 @@ mod tests {
         };
         state.clear_provider(ProviderId::Codex);
         state.arms.insert(ProviderId::Codex, arm(ProviderId::Codex));
-        state.resumes_in_progress.insert(ProviderId::Codex, second);
+        state
+            .resumes_in_progress
+            .insert(ProviderId::Codex, resume(second));
         state.clear_provider_if_resume_owner(ProviderId::Codex, first);
         assert!(state.arms.contains_key(&ProviderId::Codex));
         assert_eq!(
             state.resumes_in_progress.get(&ProviderId::Codex),
-            Some(&second)
+            Some(&resume(second))
         );
         assert_eq!(state.capture_generations.get(&ProviderId::Codex), Some(&1));
     }
@@ -999,11 +1028,157 @@ mod tests {
             token: 1,
         };
         state.arms.insert(ProviderId::Codex, arm(ProviderId::Codex));
-        state.resumes_in_progress.insert(ProviderId::Codex, op);
+        state
+            .resumes_in_progress
+            .insert(ProviderId::Codex, resume(op));
         state.clear_provider(ProviderId::Codex);
         assert!(state.arms.is_empty());
         assert!(state.resumes_in_progress.is_empty());
         assert_eq!(state.capture_generations.get(&ProviderId::Codex), Some(&1));
+    }
+
+    #[test]
+    fn a_late_round_observation_keeps_the_newer_arm() {
+        let mut state = AutoResumeState::default();
+        state.arms.insert(ProviderId::Codex, arm(ProviderId::Codex));
+        assert!(state.accept_round(2));
+        assert!(!state.accept_round(1));
+        assert!(state.arms.contains_key(&ProviderId::Codex));
+    }
+
+    #[test]
+    fn an_observation_overtaken_by_a_newer_round_changes_nothing() {
+        // Other tests clear arms in the shared state while they hold this lock.
+        let _guard = crate::view_tests::save_lock();
+        let claude = ProviderId::Claude;
+        let settings = Settings::default();
+        assert!(!settings.auto_resume_after_quota_reset(claude));
+        let store = TokenAccountStore::with_path(PathBuf::from("unused"));
+        let row = crate::live::pending_provider(claude);
+        let newer = {
+            let mut state = cache();
+            let newer = state.newest_observed_round.unwrap_or(0) + 1;
+            assert!(state.accept_round(newer));
+            state.arms.insert(claude, arm(claude));
+            newer
+        };
+        // The older round passed its first check before the newer one arrived.
+        observe(&settings, &store, claude, &row, newer - 1);
+        assert!(cache().arms.contains_key(&claude));
+        assert!(cache_for_round(newer - 1).is_none());
+        // The newest round still clears an arm whose setting is off.
+        observe(&settings, &store, claude, &row, newer);
+        assert!(!cache().arms.contains_key(&claude));
+    }
+
+    const CODEX: ProviderId = ProviderId::Codex;
+    const OAUTH: ResumeSource = ResumeSource::CodexOAuth;
+
+    /// An arm for `acct-a` with a resume attempt that hasn't launched.
+    fn resuming_state() -> (AutoResumeState, InFlightOp, ResumeTarget) {
+        let mut state = AutoResumeState::default();
+        state.arms.insert(CODEX, arm(CODEX));
+        let available = window(20.0, false, false);
+        let (op, target) = state
+            .begin_resume_attempt(CODEX, OAUTH, "acct-a", Some(&available), None)
+            .expect("the restored window starts an attempt");
+        (state, op, target)
+    }
+
+    #[test]
+    fn a_newer_round_for_the_same_account_keeps_a_running_capture() {
+        let available = window(20.0, false, false);
+        for restored in [false, true] {
+            let mut state = AutoResumeState::default();
+            assert!(state.accept_round(1));
+            let op = state.begin_capture(CODEX, OAUTH, "acct-a").unwrap();
+            assert!(state.accept_round(2));
+            if restored {
+                let attempt =
+                    state.begin_resume_attempt(CODEX, OAUTH, "acct-a", Some(&available), None);
+                assert!(attempt.is_none());
+            } else {
+                assert!(state.begin_capture(CODEX, OAUTH, "acct-a").is_none());
+            }
+            state.finish_capture(CODEX, op, true, Some(arm(CODEX)));
+            assert!(state.arms.contains_key(&CODEX), "restored: {restored}");
+        }
+    }
+
+    #[test]
+    fn a_newer_round_for_another_account_or_source_drops_a_running_capture() {
+        let available = window(20.0, false, false);
+        for (source, identity) in [(OAUTH, "acct-b"), (ResumeSource::CodexPat, "acct-a")] {
+            for restored in [false, true] {
+                let mut state = AutoResumeState::default();
+                let op = state.begin_capture(CODEX, OAUTH, "acct-a").unwrap();
+                if restored {
+                    let attempt =
+                        state.begin_resume_attempt(CODEX, source, identity, Some(&available), None);
+                    assert!(attempt.is_none());
+                } else {
+                    let newer = state.begin_capture(CODEX, source, identity);
+                    assert!(newer.is_some_and(|newer| newer != op));
+                }
+                state.finish_capture(CODEX, op, true, Some(arm(CODEX)));
+                assert!(state.arms.is_empty(), "{identity} restored: {restored}");
+                assert_eq!(state.captures_in_progress.contains_key(&CODEX), !restored);
+            }
+        }
+    }
+
+    #[test]
+    fn a_newer_blocked_round_takes_back_a_resume_that_has_not_launched() {
+        let (mut state, op, target) = resuming_state();
+        assert!(state.begin_capture(CODEX, OAUTH, "acct-a").is_none());
+        assert!(!state.mark_launched(CODEX, op, &target, "acct-a"));
+        // The attempt ends without touching the arm, which waits for the next reset.
+        state.clear_provider_if_resume_owner(CODEX, op);
+        assert!(state.arms.contains_key(&CODEX));
+        let available = window(20.0, false, false);
+        assert!(
+            state
+                .begin_resume_attempt(CODEX, OAUTH, "acct-a", Some(&available), None)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_launched_resume_is_neither_taken_back_nor_started_twice() {
+        let (mut state, op, target) = resuming_state();
+        assert!(state.mark_launched(CODEX, op, &target, "acct-a"));
+        assert!(!state.mark_launched(CODEX, op, &target, "acct-a"));
+        assert!(state.begin_capture(CODEX, OAUTH, "acct-a").is_none());
+        let available = window(20.0, false, false);
+        assert!(
+            state
+                .begin_resume_attempt(CODEX, OAUTH, "acct-a", Some(&available), None)
+                .is_none()
+        );
+        state.finish_resume_attempt(CODEX, op, &target, true);
+        assert!(state.arms.is_empty());
+        assert!(state.resumes_in_progress.is_empty());
+    }
+
+    #[test]
+    fn a_resume_for_an_account_that_changed_cannot_launch() {
+        let (mut state, op, target) = resuming_state();
+        assert!(state.begin_capture(CODEX, OAUTH, "acct-b").is_some());
+        assert!(!state.mark_launched(CODEX, op, &target, "acct-a"));
+        assert!(state.arms.is_empty());
+    }
+
+    #[test]
+    fn a_pending_row_observation_keeps_the_arm() {
+        let pending = crate::live::pending_provider(ProviderId::Codex);
+        assert!(!observes_snapshot(&pending));
+        let mut state = AutoResumeState::default();
+        state.arms.insert(ProviderId::Codex, arm(ProviderId::Codex));
+        assert!(state.accept_round(1));
+        if observes_snapshot(&pending) {
+            state.clear_provider(ProviderId::Codex);
+        }
+        assert!(state.arms.contains_key(&ProviderId::Codex));
     }
 
     #[test]
@@ -1016,5 +1191,82 @@ mod tests {
             automatic_interval(REFRESH_INTERVAL, true),
             Duration::from_secs(1800)
         );
+    }
+
+    #[test]
+    fn claude_reduced_fidelity_cli_label_arms_with_proven_quota() {
+        assert!(matches!(
+            resume_source(ProviderId::Claude, "cli (reduced fidelity)", true),
+            Some(ResumeSource::ClaudeCli)
+        ));
+        assert!(resume_source(ProviderId::Claude, "cli (reduced fidelity)", false).is_none());
+    }
+
+    #[test]
+    fn snapshot_that_is_not_live_yields_no_resume_source() {
+        use ProviderStateKind::{Ready, Unknown};
+
+        // (retained, has_error, state, label, live)
+        let cases = [
+            (false, false, Ready, "cli (reduced fidelity)", true),
+            (true, false, Ready, "cli (reduced fidelity)", false),
+            (true, false, Ready, "cli", false),
+            (false, true, Ready, "cli", false),
+            (false, false, Unknown, "cli", false),
+            (false, false, Ready, "offline", false),
+        ];
+        for (retained, has_error, state, label, expected) in cases {
+            let live = snapshot_is_live(retained, has_error, state, label);
+            assert_eq!(live, expected, "{retained} {has_error} {label}");
+            assert_eq!(
+                snapshot_resume_source(ProviderId::Claude, live, label, true).is_some(),
+                expected,
+                "{retained} {has_error} {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_round_does_not_change_whether_a_row_is_live() {
+        let _guard = crate::view_tests::save_lock();
+        let mut row = Provider {
+            hidden_windows: Vec::new(),
+            id: ProviderId::Claude.cli_name().into(),
+            name: "Claude".into(),
+            plan: None,
+            email: None,
+            updated_at: None,
+            error: None,
+            pace_authoritative: false,
+            windows: Vec::new(),
+            source_label: "cli".into(),
+            cost: None,
+            error_state: ProviderStateKind::Ready,
+            token_account_id: None,
+            organization: None,
+            account_identity: None,
+            balance_text: None,
+            has_successful_claude_cli_quota: false,
+            retained: false,
+        };
+
+        crate::model::set_stale_providers([row.id.clone()].into());
+        assert!(row_is_live(&row), "a fresh row stays live");
+        row.retained = true;
+        crate::model::set_stale_providers(Default::default());
+        assert!(!row_is_live(&row), "a retained row stays not live");
+    }
+
+    #[test]
+    fn snapshot_with_token_account_is_not_eligible() {
+        assert!(!snapshot_is_eligible(Some("account")));
+        assert!(snapshot_is_eligible(None));
+    }
+
+    #[test]
+    fn watcher_arms_only_with_setting_and_available_lane() {
+        assert!(provider_arms_watcher(true, true));
+        assert!(!provider_arms_watcher(true, false));
+        assert!(!provider_arms_watcher(false, true));
     }
 }

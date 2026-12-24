@@ -4,13 +4,17 @@
 //! report fresh usage; this module decides whether a captured Codex or Claude
 //! session may be reopened after its blocking window becomes available.
 
-use codexbar::agent_sessions::{
-    AgentSession, AgentSessionProvider, AgentSessionSource, AgentSessionState,
-    LocalAgentSessionScanner,
-};
+use codexbar::agent_sessions::{AgentSession, LocalAgentSessionScanner};
+#[cfg(test)]
+use codexbar::agent_sessions::{AgentSessionProvider, AgentSessionSource, AgentSessionState};
+#[cfg(test)]
+use codexbar::core::auto_resume::ResumeCommand;
+use codexbar::core::auto_resume::{self, QuotaSlot, ResumeSource, ResumeTarget};
 use codexbar::core::{ProviderId, TokenAccountStore};
+use codexbar::providers::dispatch::{auto_resume_providers, auto_resume_rules_for};
 use codexbar::settings::Settings;
 use std::collections::HashMap;
+#[cfg(test)]
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -21,35 +25,10 @@ use tauri::Manager;
 mod session_target;
 use session_target::*;
 
-const MAX_SESSION_ID_LEN: usize = 256;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum QuotaSlot {
-    Primary,
-    Secondary,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ResumeSource {
-    CodexPat,
-    CodexOAuth,
-    ClaudeCli,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct InFlightOp {
     generation: u64,
     token: uuid::Uuid,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ResumeTarget {
-    pub provider: ProviderId,
-    quota_source: ResumeSource,
-    pub session_id: String,
-    pub cwd: PathBuf,
-    pub transcript_path: Option<PathBuf>,
-    pub token_account_id: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,19 +58,12 @@ impl AutoResumeState {
     }
 
     pub(crate) fn clear_disabled(&mut self, enabled_ids: &[ProviderId]) {
-        for provider in [ProviderId::Codex, ProviderId::Claude] {
+        for provider in auto_resume_providers() {
             if !enabled_ids.contains(&provider) {
                 self.clear_provider(provider);
             }
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ResumeCommand {
-    pub program: PathBuf,
-    pub args: Vec<String>,
-    pub cwd: PathBuf,
 }
 
 /// Observe one successful, live provider snapshot after it has been committed
@@ -192,7 +164,7 @@ pub(crate) fn clear(app: &tauri::AppHandle, provider: ProviderId) {
 }
 
 pub(crate) fn supports_auto_resume(provider: ProviderId) -> bool {
-    matches!(provider, ProviderId::Codex | ProviderId::Claude)
+    auto_resume_rules_for(provider).is_some()
 }
 
 /// Managed token-account lanes cannot be correlated with the local process
@@ -208,10 +180,9 @@ pub(crate) fn is_auto_resume_available(provider: ProviderId) -> bool {
         })
         .unwrap_or(false);
     unmanaged
-        && match provider {
-            ProviderId::Claude => codexbar::providers::claude::auto_resume_identity().is_some(),
-            _ => true,
-        }
+        && auto_resume_rules_for(provider)
+            .and_then(|rules| rules.current_identity)
+            .is_none_or(|current_identity| current_identity().is_some())
 }
 
 fn auto_resume_lane_is_available(
@@ -234,16 +205,15 @@ pub(crate) fn enabled_provider_ids(settings: &Settings) -> Vec<ProviderId> {
 }
 
 fn is_live_snapshot(snapshot: &ProviderUsageSnapshot) -> bool {
-    snapshot.error.is_none()
-        && snapshot.error_state == codexbar::core::ProviderStateKind::Ready
-        && !snapshot.source_label.trim().eq_ignore_ascii_case("offline")
+    auto_resume::is_live(
+        snapshot.error.is_some(),
+        snapshot.error_state,
+        &snapshot.source_label,
+    )
 }
 
 fn normalize_account_identity(identity: Option<&str>) -> Option<String> {
-    identity
-        .map(str::trim)
-        .filter(|identity| !identity.is_empty())
-        .map(str::to_owned)
+    auto_resume::normalize_identity(identity)
 }
 
 fn resume_binding_matches(
@@ -258,24 +228,11 @@ fn resume_source(provider: ProviderId, snapshot: &ProviderUsageSnapshot) -> Opti
     if !is_live_snapshot(snapshot) {
         return None;
     }
-    match provider {
-        ProviderId::Codex => match snapshot.source_label.trim().to_ascii_lowercase().as_str() {
-            "pat" => Some(ResumeSource::CodexPat),
-            "oauth" => Some(ResumeSource::CodexOAuth),
-            _ => None,
-        },
-        ProviderId::Claude
-            if snapshot.has_successful_claude_cli_quota
-                && snapshot
-                    .source_label
-                    .trim()
-                    .to_ascii_lowercase()
-                    .starts_with("cli") =>
-        {
-            Some(ResumeSource::ClaudeCli)
-        }
-        _ => None,
-    }
+    let rules = auto_resume_rules_for(provider)?;
+    (rules.quota_source)(
+        &snapshot.source_label,
+        snapshot.has_successful_claude_cli_quota,
+    )
 }
 
 fn blocking_slots(
@@ -283,23 +240,23 @@ fn blocking_slots(
     secondary: Option<&RateWindowSnapshot>,
 ) -> Vec<QuotaSlot> {
     let mut slots = Vec::with_capacity(2);
-    if is_blocking_window(primary) {
+    if auto_resume::window_blocks(
+        primary.is_informational,
+        primary.is_exhausted,
+        primary.used_percent,
+    ) {
         slots.push(QuotaSlot::Primary);
     }
-    if secondary.is_some_and(is_blocking_window) {
+    if secondary.is_some_and(|window| {
+        auto_resume::window_blocks(
+            window.is_informational,
+            window.is_exhausted,
+            window.used_percent,
+        )
+    }) {
         slots.push(QuotaSlot::Secondary);
     }
     slots
-}
-
-fn is_blocking_window(window: &RateWindowSnapshot) -> bool {
-    !window.is_informational && (window.is_exhausted || window.used_percent >= 100.0)
-}
-
-fn is_available_window(window: Option<&RateWindowSnapshot>) -> bool {
-    window.is_some_and(|window| {
-        !window.is_informational && !window.is_exhausted && window.used_percent < 100.0
-    })
 }
 
 fn restored(
@@ -308,8 +265,18 @@ fn restored(
     secondary: Option<&RateWindowSnapshot>,
 ) -> bool {
     arm.blocked_slots.iter().all(|slot| match slot {
-        QuotaSlot::Primary => is_available_window(Some(primary)),
-        QuotaSlot::Secondary => is_available_window(secondary),
+        QuotaSlot::Primary => auto_resume::window_available(
+            primary.is_informational,
+            primary.is_exhausted,
+            primary.used_percent,
+        ),
+        QuotaSlot::Secondary => secondary.is_some_and(|window| {
+            auto_resume::window_available(
+                window.is_informational,
+                window.is_exhausted,
+                window.used_percent,
+            )
+        }),
     })
 }
 
@@ -529,13 +496,19 @@ async fn resume_captured_session(
         finish_resume_attempt(app, &target, operation, false);
         return;
     }
-    if let Some(session) = matching_session(&target, &result.sessions) {
-        // A live process already owns this exact session. Reopening it would
-        // create a duplicate terminal, so point the user at the existing
-        // window instead. This runs after a background refresh, not a user
-        // action: flash the window's taskbar button rather than restoring and
-        // activating it over the app the user is working in.
-        if session.pid.is_some() {
+    let Some(rules) = auto_resume_rules_for(target.provider) else {
+        finish_resume_attempt(app, &target, operation, false);
+        return;
+    };
+    let matched = matching_session(&target, &result.sessions);
+    match auto_resume::resume_step(rules, &target, matched) {
+        auto_resume::ResumeStep::Attention => {
+            // A live process already owns this exact session. Reopening it would
+            // create a duplicate terminal, so point the user at the existing
+            // window instead. This runs after a background refresh, not a user
+            // action: flash the window's taskbar button rather than restoring and
+            // activating it over the app the user is working in.
+            let session = matched.expect("attention step has a matched session");
             if !resume_attempt_is_still_valid(app, &target, operation, account_identity) {
                 clear_provider_if_resume_owner(app, target.provider, operation);
                 return;
@@ -551,13 +524,15 @@ async fn resume_captured_session(
             finish_resume_attempt(app, &target, operation, succeeded);
             return;
         }
-    } else if !transcript_is_still_present(&target) {
-        tracing::debug!(
-            provider = target.provider.cli_name(),
-            "captured auto-resume session disappeared or could not be revalidated"
-        );
-        finish_resume_attempt(app, &target, operation, false);
-        return;
+        auto_resume::ResumeStep::Abandon => {
+            tracing::debug!(
+                provider = target.provider.cli_name(),
+                "captured auto-resume session disappeared or could not be revalidated"
+            );
+            finish_resume_attempt(app, &target, operation, false);
+            return;
+        }
+        auto_resume::ResumeStep::Launch => {}
     }
 
     if !resume_attempt_is_still_valid(app, &target, operation, account_identity) {
@@ -565,7 +540,7 @@ async fn resume_captured_session(
         return;
     }
 
-    let launch_result = launch_resume(&target);
+    let launch_result = auto_resume::launch_resume(rules, &target);
     let succeeded = launch_result.is_ok();
     match launch_result {
         Ok(()) => tracing::info!(
@@ -596,11 +571,10 @@ fn resume_attempt_is_still_valid(
     {
         return false;
     }
-    if target.provider == ProviderId::Claude
-        && normalize_account_identity(
-            codexbar::providers::claude::auto_resume_identity().as_deref(),
-        ) != normalize_account_identity(account_identity)
-    {
+    let Some(rules) = auto_resume_rules_for(target.provider) else {
+        return false;
+    };
+    if !auto_resume::identity_is_current(rules, account_identity) {
         return false;
     }
 
