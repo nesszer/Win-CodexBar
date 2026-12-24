@@ -182,6 +182,7 @@ fn account_card(base: &Provider, a: &Account, hide: bool, words: &Words) -> Prov
         account_identity: None,
         balance_text: None,
         has_successful_claude_cli_quota: false,
+        retained: base.retained,
     }
 }
 
@@ -580,6 +581,7 @@ mod tests {
             account_identity: None,
             balance_text: None,
             has_successful_claude_cli_quota: false,
+            retained: false,
         }
     }
 

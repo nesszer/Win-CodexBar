@@ -161,6 +161,7 @@ fn to_provider(
         account_identity: None,
         balance_text: None,
         has_successful_claude_cli_quota: false,
+        retained: false,
     };
     let result = match result {
         Ok(r) => r,
@@ -420,6 +421,7 @@ pub fn fetch_all() -> Vec<Provider> {
                 now,
             );
             p.token_account_id = account_ids[idx].clone();
+            p.retained = is_stale;
             details.push((id.cli_name().to_string(), detail));
             if is_stale {
                 stale.insert(id.cli_name().to_string());

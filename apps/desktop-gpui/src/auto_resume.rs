@@ -215,6 +215,17 @@ pub fn observe_all(providers: &[Provider]) {
     }
 }
 
+/// Reads "retained" from the row itself: a later round may already have changed the
+/// shared set of stale providers.
+fn row_is_live(row: &Provider) -> bool {
+    snapshot_is_live(
+        row.retained,
+        row.error.is_some(),
+        row.error_state,
+        &row.source_label,
+    )
+}
+
 fn observe(settings: &Settings, store: &TokenAccountStore, id: ProviderId, snapshot: &Provider) {
     if auto_resume_rules_for(id).is_none() {
         return;
@@ -230,12 +241,7 @@ fn observe(settings: &Settings, store: &TokenAccountStore, id: ProviderId, snaps
         cache().clear_provider(id);
         return;
     };
-    let live = snapshot_is_live(
-        crate::model::is_stale(&snapshot.id),
-        snapshot.error.is_some(),
-        snapshot.error_state,
-        &snapshot.source_label,
-    );
+    let live = row_is_live(snapshot);
     let Some(source) = snapshot_resume_source(
         id,
         live,
@@ -907,6 +913,37 @@ mod tests {
                 "{retained} {has_error} {label}"
             );
         }
+    }
+
+    #[test]
+    fn a_later_round_does_not_change_whether_a_row_is_live() {
+        let _guard = crate::view_tests::save_lock();
+        let mut row = Provider {
+            hidden_windows: Vec::new(),
+            id: ProviderId::Claude.cli_name().into(),
+            name: "Claude".into(),
+            plan: None,
+            email: None,
+            updated_at: None,
+            error: None,
+            pace_authoritative: false,
+            windows: Vec::new(),
+            source_label: "cli".into(),
+            cost: None,
+            error_state: ProviderStateKind::Ready,
+            token_account_id: None,
+            organization: None,
+            account_identity: None,
+            balance_text: None,
+            has_successful_claude_cli_quota: false,
+            retained: false,
+        };
+
+        crate::model::set_stale_providers([row.id.clone()].into());
+        assert!(row_is_live(&row), "a fresh row stays live");
+        row.retained = true;
+        crate::model::set_stale_providers(Default::default());
+        assert!(!row_is_live(&row), "a retained row stays not live");
     }
 
     #[test]

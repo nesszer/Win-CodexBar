@@ -569,6 +569,7 @@ mod tests {
             account_identity: None,
             balance_text: None,
             has_successful_claude_cli_quota: false,
+            retained: false,
         }
     }
 
