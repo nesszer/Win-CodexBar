@@ -28,7 +28,7 @@ Win-CodexBar es una aplicación de bandeja del sistema para Windows que mantiene
 - **Compilaciones con instalador y portable** con arranque de WebView2 Runtime, arranque de VC++ Runtime y archivos de suma de verificación SHA-256.
 
 > [!WARNING]
-> **Windows Defender o SmartScreen pueden advertir sobre Win-CodexBar o bloquearlo.** Las versiones aún no tienen firma de código: SignPath Foundation aprobó el proyecto y la firma se activará cuando emita el certificado Release. Algunos antivirus también marcan la importación de cookies del navegador (lee las cookies con Windows DPAPI, igual que el malware) con detecciones de aprendizaje automático como `Trojan:Win32/Wacatac.B!ml`. Son falsos positivos. Antes de ejecutarlo, en tu carpeta de descargas corre `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) sobre el archivo que descargaste (por ejemplo `Get-FileHash .\CodexBar-0.88.2-Setup.exe`) y compara el hash con el de su archivo `.sha256`; si no coinciden, borra el archivo. Solo si coinciden: si ves "Windows protegió tu PC", haz clic en **Más información** y luego en **Ejecutar de todas formas**. Las versiones nuevas se analizan en VirusTotal al publicarse; cuando termina el análisis, los enlaces quedan al final de las notas de la versión. Novedades y reportes: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
+> **Windows Defender o SmartScreen pueden advertir sobre Win-CodexBar o bloquearlo.** Las versiones aún no tienen firma de código: SignPath Foundation aprobó el proyecto y la firma se activará cuando emita el certificado Release. Algunos antivirus también marcan la importación de cookies del navegador (lee las cookies con Windows DPAPI, igual que el malware) con detecciones de aprendizaje automático como `Trojan:Win32/Wacatac.B!ml`. Son falsos positivos. Antes de ejecutarlo, en tu carpeta de descargas corre `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) sobre el archivo que descargaste (por ejemplo `Get-FileHash .\CodexBar-0.88.3-Setup.exe`) y compara el hash con el de su archivo `.sha256`; si no coinciden, borra el archivo. Solo si coinciden: si ves "Windows protegió tu PC", haz clic en **Más información** y luego en **Ejecutar de todas formas**. Las versiones nuevas se analizan en VirusTotal al publicarse; cuando termina el análisis, los enlaces quedan al final de las notas de la versión. Novedades y reportes: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
 
 > [!IMPORTANT]
 > Las únicas descargas oficiales son [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) y `winget install Finesssee.Win-CodexBar`. No instales CodexBar desde otros sitios ni pegues comandos que alguien publique como "solución".
@@ -154,7 +154,7 @@ Las compilaciones con instalador incluyen `codexbar.exe` como la CLI de consola 
 Para compilaciones de versión locales en Windows, usa el constructor de versiones en caché:
 
 ```powershell
-.\scripts\windows-release-build.ps1 -Ref v0.88.2 -SmokeInstall
+.\scripts\windows-release-build.ps1 -Ref v0.88.3 -SmokeInstall
 ```
 
 El script compila el binario real de versión de Tauri más la CLI de consola, verifica las dependencias firmadas del instalador, empaqueta con Inno Setup, genera los archivos de instalador/portable, genera los archivos SHA-256 complementarios y puede ejecutar una prueba de instalación/desinstalación silenciosa.
