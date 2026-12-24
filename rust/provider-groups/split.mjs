@@ -128,11 +128,22 @@ export function listGroupCrates(root) {
   return out;
 }
 
-/** `pub mod <name>;` members inside a group crate's `pub mod providers { ... }`. */
+/**
+ * `pub mod <name>;` members declared directly inside a group crate's
+ * top-level `pub mod providers { ... }`. Comments, literals and the contents
+ * of nested blocks declare no members, and neither do macro arguments:
+ * a declaration only a macro expansion would produce is not a member.
+ */
 export function groupCrateMembers(libText) {
-  const block = libText.match(/pub mod providers\s*\{([\s\S]*?)\n\}/);
+  const code = blankNonCode(libText);
+  const topLevel = blankDelimited(code);
+  const block = topLevel.match(/\bpub\s+mod\s+providers\s*\{/);
   if (!block) return [];
-  return [...block[1].matchAll(/^\s*pub mod ([A-Za-z_]\w*)\s*;/gm)].map((m) => m[1]);
+  const start = block.index + block[0].length;
+  const end = topLevel.indexOf("}", start);
+  if (end < 0) return [];
+  const body = blankDelimited(code.slice(start, end));
+  return [...body.matchAll(/\bpub\s+mod\s+([A-Za-z_]\w*)\s*;/g)].map((m) => m[1]);
 }
 
 /** All module names a group crate declares (providers + satellites). */
@@ -255,6 +266,25 @@ function blankNonCode(text) {
     if (end > i) out += " ".repeat(end - i);
     else out += text[i];
     i = Math.max(end, i + 1);
+  }
+  return out;
+}
+
+/**
+ * Replace everything inside braces, parentheses or brackets with spaces,
+ * keeping the outermost delimiters and every other character's index.
+ * Macro arguments are delimited too, so a declaration a macro would expand
+ * to is not a direct declaration here. Attributes and `pub use` lists sit
+ * inside delimiters as well; masking them leaves the `pub mod <name>;`
+ * they decorate or sit beside visible. `code` must come from `blankNonCode`.
+ */
+function blankDelimited(code) {
+  let out = "";
+  let depth = 0;
+  for (const c of code) {
+    if ("})]".includes(c) && depth > 0) depth--;
+    out += depth > 0 ? " ".repeat(c.length) : c;
+    if ("{([".includes(c)) depth++;
   }
   return out;
 }
@@ -1274,6 +1304,11 @@ export function apply(root, { dryRun = false } = {}) {
   const git = (args) =>
     execFileSync("git", ["-C", root, ...args], { stdio: ["ignore", "pipe", "pipe"] });
 
+  // -z keeps paths verbatim; without it git quotes non-ASCII paths, so they
+  // would neither end in `.rs` nor name the real file.
+  const gitLsFiles = (...args) =>
+    git(["ls-files", "-z", ...args]).toString().split("\0").filter(Boolean);
+
   const doMv = (src, dst) => {
     actions.push({ kind: "mv", from: src, to: dst });
     if (!dryRun) {
@@ -1449,19 +1484,15 @@ export function apply(root, { dryRun = false } = {}) {
   for (const mv of plan.moves) {
     // git mv carries untracked files in a directory along but never stages
     // them, so a commit would miss them.
-    const untracked = git(["ls-files", "--others", "--exclude-standard", "--", mv.src])
-      .toString()
-      .split("\n")
-      .filter(Boolean);
+    const untracked = gitLsFiles("--others", "--exclude-standard", "--", mv.src);
     // Ignored sources are left behind the same way; other ignored files
     // (build output, OS metadata) may stay.
     untracked.push(
-      ...git(["ls-files", "--others", "--ignored", "--exclude-standard", "--", mv.src])
-        .toString()
-        .split("\n")
-        .filter((p) => p.endsWith(".rs")),
+      ...gitLsFiles("--others", "--ignored", "--exclude-standard", "--", mv.src).filter(
+        (p) => p.endsWith(".rs"),
+      ),
     );
-    if (untracked.length === 0 && git(["ls-files", "--", mv.src]).length === 0) {
+    if (untracked.length === 0 && gitLsFiles("--", mv.src).length === 0) {
       untracked.push(mv.src);
     }
     for (const p of untracked) {
