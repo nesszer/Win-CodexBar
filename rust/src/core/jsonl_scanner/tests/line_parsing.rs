@@ -456,6 +456,7 @@ fn test_codex_scan_counts_unterminated_last_row_ending_exactly_at_allowance() {
         &mut std::io::Cursor::new(bytes.as_bytes()),
         Some(i64::try_from(bytes.len()).unwrap()),
         true,
+        None,
         |obj, _| {
             seen.push(
                 obj.get("timestamp")
@@ -487,6 +488,7 @@ fn test_codex_scan_drops_unterminated_row_cut_by_allowance_with_bytes_after() {
         &mut std::io::Cursor::new(bytes.as_bytes()),
         Some(i64::try_from(limit).unwrap()),
         true,
+        None,
         |obj, _| {
             seen.push(
                 obj.get("timestamp")
@@ -516,6 +518,7 @@ fn test_codex_scan_keeps_dropping_a_row_at_the_allowance_when_eof_may_be_a_cap()
         &mut std::io::Cursor::new(bytes.as_bytes()),
         Some(i64::try_from(bytes.len()).unwrap()),
         false,
+        None,
         |obj, _| {
             seen.push(
                 obj.get("timestamp")
@@ -529,4 +532,28 @@ fn test_codex_scan_keeps_dropping_a_row_at_the_allowance_when_eof_may_be_a_cap()
 
     assert_eq!(consumed, i64::try_from(bytes.len()).unwrap());
     assert_eq!(seen, vec![first_ts]);
+}
+
+#[test]
+fn a_cancelled_token_row_scan_stops_before_its_next_line() {
+    let first = token_row_json("2026-05-31T10:00:01.000Z");
+    let second = token_row_json("2026-05-31T10:00:02.000Z");
+    let bytes = format!("{first}\n{second}\n");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut rows = 0;
+    let (result, consumed) = scan_codex_token_rows_with(
+        &mut std::io::Cursor::new(bytes.as_bytes()),
+        None,
+        true,
+        Some(&cancel),
+        |_, _| {
+            rows += 1;
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            std::ops::ControlFlow::Continue(())
+        },
+    );
+
+    assert!(result.is_none());
+    assert_eq!(rows, 1);
+    assert_eq!(consumed, i64::try_from(first.len() + 1).unwrap());
 }

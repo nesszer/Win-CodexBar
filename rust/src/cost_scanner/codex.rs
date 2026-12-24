@@ -758,6 +758,10 @@ impl CostScanner {
             replay_bytes: bytes,
             baseline_established: false,
         };
+        // A read stopped by the allowance or by cancellation proves nothing.
+        let read_cut_short = |bytes: i64| {
+            is_cancelled(cancel) || max_bytes_to_read.is_some_and(|limit| bytes >= limit)
+        };
         let cached_inherited =
             matching_cached_fork_state.and_then(|state| state.inherited_totals.as_ref());
         let mut replay_bytes = 0_i64;
@@ -770,8 +774,8 @@ impl CostScanner {
             }
             if paginated_continuation {
                 let (implied, bytes) =
-                    crate::core::codex_paginated_implied_baseline(path, max_bytes_to_read);
-                if implied.is_none() && max_bytes_to_read.is_some_and(|limit| bytes >= limit) {
+                    crate::core::codex_paginated_implied_baseline(path, max_bytes_to_read, cancel);
+                if implied.is_none() && read_cut_short(bytes) {
                     return deferred(bytes);
                 }
                 replay_bytes = bytes;
@@ -787,9 +791,9 @@ impl CostScanner {
                     });
             } else {
                 let (replayed, bytes) = codex_fork_timestamp.as_deref().map_or((None, 0), |fork| {
-                    crate::core::codex_fork_inherited_totals(path, fork, max_bytes_to_read)
+                    crate::core::codex_fork_inherited_totals(path, fork, max_bytes_to_read, cancel)
                 });
-                if replayed.is_none() && max_bytes_to_read.is_some_and(|limit| bytes >= limit) {
+                if replayed.is_none() && read_cut_short(bytes) {
                     return deferred(bytes);
                 }
                 replay_bytes = bytes;
@@ -838,10 +842,14 @@ impl CostScanner {
                     path,
                     fork_timestamp,
                     max_bytes_to_read,
+                    cancel,
                 );
                 replay_bytes = bytes;
                 replayed
             });
+            if replayed.is_none() && is_cancelled(cancel) {
+                return deferred(replay_bytes);
+            }
             if replayed.is_some_and(|replayed| same_counters(&replayed, &baseline)) {
                 accepted_archived_replay = true;
                 accounting_mode = CodexAccountingMode::Baseline {

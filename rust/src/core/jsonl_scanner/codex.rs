@@ -1012,14 +1012,19 @@ pub(crate) fn classify_codex_rollout(
 /// breaks with a result. The end of the file, a read error, a line cut short by
 /// the allowance, or the allowance itself gives `None`. A final line without a
 /// newline is handed over only when it is complete JSON, as the parser bills
-/// it. Also returns the bytes read.
+/// it. A cancelled scan stops before its next line and also gives `None`, so the
+/// caller must check `cancel` before it takes `None` as evidence. Also returns
+/// the bytes read.
 fn scan_codex_token_rows(
     path: &Path,
     max_bytes: Option<i64>,
+    cancel: Option<&AtomicBool>,
     visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
 ) -> (Option<CodexTotals>, i64) {
     match File::open(path) {
-        Ok(file) => scan_codex_token_rows_with(&mut BufReader::new(file), max_bytes, true, visit),
+        Ok(file) => {
+            scan_codex_token_rows_with(&mut BufReader::new(file), max_bytes, true, cancel, visit)
+        }
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
                 && path
@@ -1028,7 +1033,9 @@ fn scan_codex_token_rows(
         {
             match CodexZstReader::open(&codex_zst_twin_path(path)) {
                 // A capped archive reports EOF at its cap, so its EOF is not final.
-                Ok(mut reader) => scan_codex_token_rows_with(&mut reader, max_bytes, false, visit),
+                Ok(mut reader) => {
+                    scan_codex_token_rows_with(&mut reader, max_bytes, false, cancel, visit)
+                }
                 Err(_) => (None, 0),
             }
         }
@@ -1040,10 +1047,14 @@ fn scan_codex_token_rows_with<R: BufRead>(
     reader: &mut R,
     max_bytes: Option<i64>,
     eof_is_final: bool,
+    cancel: Option<&AtomicBool>,
     mut visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
 ) -> (Option<CodexTotals>, i64) {
     let mut consumed_total = 0_i64;
     loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return (None, consumed_total);
+        }
         let remaining = match max_bytes {
             Some(limit) if consumed_total >= limit => return (None, consumed_total),
             Some(limit) => usize::try_from(limit - consumed_total).ok(),
@@ -1116,9 +1127,10 @@ pub(crate) fn codex_fork_inherited_totals(
     path: &Path,
     fork_timestamp: &str,
     max_bytes: Option<i64>,
+    cancel: Option<&AtomicBool>,
 ) -> (Option<CodexTotals>, i64) {
     let mut inherited = None;
-    scan_codex_token_rows(path, max_bytes, |obj, payload| {
+    scan_codex_token_rows(path, max_bytes, cancel, |obj, payload| {
         let info = payload.get("info");
         let total = info.and_then(|info| info.get("total_token_usage"));
         let direct = helpers::read_token_totals(payload);
@@ -1154,8 +1166,9 @@ pub(crate) fn codex_fork_inherited_totals(
 pub(crate) fn codex_paginated_implied_baseline(
     path: &Path,
     max_bytes: Option<i64>,
+    cancel: Option<&AtomicBool>,
 ) -> (Option<CodexTotals>, i64) {
-    scan_codex_token_rows(path, max_bytes, |_, payload| {
+    scan_codex_token_rows(path, max_bytes, cancel, |_, payload| {
         let info = payload.get("info");
         let (Some(total), Some(last)) = (
             info.and_then(|info| info.get("total_token_usage")),
