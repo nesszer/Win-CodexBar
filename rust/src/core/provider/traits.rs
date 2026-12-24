@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use super::{FetchContext, ProviderError, ProviderId, ProviderMetadata, ProviderSetup, SourceMode};
 use crate::core::ProviderFetchResult;
 use crate::core::ProviderStateKind;
+use crate::settings::Settings;
 
 /// One API region a provider offers in Settings: the saved value and its
 /// localized label.
@@ -46,6 +47,12 @@ pub trait Provider: Send + Sync {
     /// Get provider metadata
     fn metadata(&self) -> &ProviderMetadata {
         self.id().metadata()
+    }
+
+    /// Extra settings values, beyond the per-provider common ones, that this
+    /// provider's fetch reads. Values are only compared, never logged.
+    fn extra_fetch_inputs(&self, _settings: &Settings) -> Vec<String> {
+        Vec::new()
     }
 
     /// Static CLI setup guidance for `config providers`. Names only; never reads

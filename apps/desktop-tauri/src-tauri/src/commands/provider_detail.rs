@@ -431,27 +431,42 @@ pub fn revoke_provider_credentials(
     let provider_id = id.cli_name();
     crate::auto_resume::clear(&app, id);
     let mut failures: Vec<String> = Vec::new();
+    let mut store_held_credentials = false;
 
     let mut keys = ApiKeys::load();
+    let had_key = keys.keys.contains_key(provider_id);
     keys.remove(provider_id);
-    if let Err(error) = keys.save() {
-        failures.push(format!("API key: {error}"));
+    match keys.save() {
+        Err(error) => {
+            failures.push(format!("API key: {error}"));
+            store_held_credentials = true;
+        }
+        Ok(()) => store_held_credentials |= had_key,
     }
 
     let mut cookies = ManualCookies::load();
+    let had_cookie = cookies.cookies.contains_key(provider_id);
     cookies.remove(provider_id);
-    if let Err(error) = cookies.save() {
-        failures.push(format!("Manual cookie: {error}"));
+    match cookies.save() {
+        Err(error) => {
+            failures.push(format!("Manual cookie: {error}"));
+            store_held_credentials = true;
+        }
+        Ok(()) => store_held_credentials |= had_cookie,
     }
 
     let token_store = TokenAccountStore::new();
     match token_store.load() {
         Ok(mut token_accounts) => {
             let removed_accounts = token_accounts.remove(&id);
+            if removed_accounts.is_some() {
+                store_held_credentials = true;
+            }
             if removed_accounts.is_some()
                 && let Err(error) = token_store.save(&token_accounts)
             {
                 failures.push(format!("Token accounts: {error}"));
+                store_held_credentials = true;
             } else {
                 let removed_ids: Vec<uuid::Uuid> = removed_accounts
                     .iter()
@@ -460,12 +475,16 @@ pub fn revoke_provider_credentials(
                 forget_provider_accounts(&app, id, &removed_ids);
             }
         }
-        Err(error) => failures.push(format!("Token accounts: {error}")),
+        Err(error) => {
+            failures.push(format!("Token accounts: {error}"));
+            store_held_credentials = true;
+        }
     }
 
     let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     if settings.management_api_token(id).is_some() {
+        store_held_credentials = true;
         settings.set_management_api_token(id, None);
         if let Err(error) = settings.save() {
             failures.push(format!("Access token: {error}"));
@@ -473,9 +492,11 @@ pub fn revoke_provider_credentials(
     }
     drop(write_guard);
 
-    // Some stores may be cleared even when another failed, so always drop
-    // the freshness stamp so the next refresh fetches again.
-    super::provider_refresh::credentials_changed(&app, id);
+    // Some stores may be cleared even when another failed, so drop the
+    // freshness stamp whenever one held credentials or clearing failed.
+    if store_held_credentials || !failures.is_empty() {
+        super::provider_refresh::credentials_changed(&app, id);
+    }
 
     if failures.is_empty() {
         Ok(())

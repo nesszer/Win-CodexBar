@@ -254,7 +254,7 @@ pub fn spawn_poll(app: &AppHandle, settings: &Settings, providers: &[ProviderId]
 /// React to a saved settings change that touched the switch or the enabled
 /// providers. Off clears every status and invalidates polls in flight; on
 /// drops disabled providers, and polls the rest when `poll_now` (the caller
-/// is not about to start a provider refresh, which polls on its own).
+/// is not about to force a provider refresh, which polls on its own).
 pub fn settings_changed(app: &AppHandle, settings: &Settings, poll_now: bool) {
     if let Some(state) = app.try_state::<Mutex<AppState>>()
         && let Ok(mut guard) = state.lock()

@@ -897,8 +897,9 @@ pub async fn update_settings(
 
     let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
+    let before = settings.clone();
     let notify_float_bar = patch.notifies_float_bar();
-    let refresh_provider_data = patch.refreshes_provider_data();
+    let force_provider_refresh = patch.refreshes_provider_data();
     let clear_local_usage_cache = patch.codex_custom_sessions_dirs.is_some()
         || patch.codex_opencode_local_history_enabled.is_some()
         || patch.antigravity_additional_profile_homes.is_some()
@@ -927,6 +928,8 @@ pub async fn update_settings(
         .map_err(|e| e.to_string())?;
     drop(write_guard);
     drop(shortcut_guard);
+    let inputs_changed = super::provider_refresh::clear_changed_inputs(&app, &before, &settings);
+    let refresh_provider_data = force_provider_refresh || inputs_changed;
     if settings.ui_language != previous_language {
         let _ = app.emit(events::LOCALE_CHANGED, language_label(settings.ui_language));
     }
@@ -946,10 +949,7 @@ pub async fn update_settings(
         crate::commands::clear_provider_local_usage_cache();
     }
     if share_usage_with_cli_changed {
-        crate::commands::cli_usage_cache::publish(
-            &app.state::<Mutex<AppState>>(),
-            settings.share_usage_with_cli,
-        );
+        crate::commands::cli_usage_cache::publish(&app.state::<Mutex<AppState>>());
     }
 
     if overview_all_accounts_turned_on {
@@ -973,7 +973,7 @@ pub async fn update_settings(
         crate::tray_bridge::rebuild_tray_menu(&app);
     }
     if status_targets_changed {
-        crate::status_poller::settings_changed(&app, &settings, !refresh_provider_data);
+        crate::status_poller::settings_changed(&app, &settings, !force_provider_refresh);
     }
     if refresh_tray_presentation {
         crate::tray_bridge::refresh_tray_presentation(&app);
@@ -997,11 +997,13 @@ pub async fn update_settings(
     // settings live — e.g. the Display tab's window-scale slider takes effect
     // immediately instead of only after the PopOut is reopened.
     events::emit_settings_changed(&app);
-    if refresh_provider_data {
+    if force_provider_refresh {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let _ = crate::commands::do_refresh_providers(&app).await;
         });
+    } else if inputs_changed {
+        super::provider_refresh::start_provider_refresh(&app);
     }
 
     Ok(SettingsSnapshot::from(settings))

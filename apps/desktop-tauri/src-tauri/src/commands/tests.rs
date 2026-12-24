@@ -167,8 +167,8 @@ fn command_inputs_reject_multiline_secrets() {
 
 #[test]
 fn command_inputs_reject_unknown_cookie_source_and_region_values() {
-    assert!(super::set_provider_cookie_source("codex".into(), "browser".into()).is_err());
-    assert!(super::set_provider_region("zai".into(), "moon".into()).is_err());
+    assert!(super::write_provider_cookie_source("codex", "browser").is_err());
+    assert!(super::write_provider_region("zai", "moon").is_err());
 }
 
 #[test]

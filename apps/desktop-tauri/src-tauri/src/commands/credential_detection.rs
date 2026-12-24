@@ -109,7 +109,7 @@ pub fn list_jetbrains_detected_ides() -> Result<Vec<JetbrainsIde>, String> {
 }
 
 #[tauri::command]
-pub fn set_jetbrains_ide_path(path: String) -> Result<(), String> {
+pub fn set_jetbrains_ide_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err("JetBrains IDE path is empty".to_string());
@@ -121,11 +121,14 @@ pub fn set_jetbrains_ide_path(path: String) -> Result<(), String> {
     if !pb.is_dir() {
         return Err(format!("JetBrains IDE path is not a directory: {trimmed}"));
     }
-    Settings::update(|settings| {
-        settings.set_jetbrains_ide_base_path(pb.to_string_lossy().into_owned());
-    })
-    .map(|_| ())
-    .map_err(|e| e.to_string())
+    let write_guard = Settings::lock_writes();
+    let mut settings = Settings::load();
+    let before = settings.clone();
+    settings.set_jetbrains_ide_base_path(pb.to_string_lossy().into_owned());
+    settings.save().map_err(|e| e.to_string())?;
+    drop(write_guard);
+    super::provider_refresh::inputs_changed(&app, &before, &settings);
+    Ok(())
 }
 
 #[tauri::command]

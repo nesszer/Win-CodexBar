@@ -143,9 +143,12 @@ pub fn add_token_account(
         .unwrap_or_else(|| id.display_name().to_string());
     let store = TokenAccountStore::new();
     let mut data = store.load_provider(id).map_err(|e| e.to_string())?;
+    let before = active_credentials(&data);
     data.add_account(TokenAccount::new(label, token.trim()));
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
-    super::provider_refresh::credentials_changed(&app, id);
+    if active_credentials(&data) != before {
+        super::provider_refresh::credentials_changed(&app, id);
+    }
     let active = data.clamped_active_index();
     Ok(build_provider_token_accounts(
         id,
@@ -169,11 +172,14 @@ pub fn remove_token_account(
     let store = TokenAccountStore::new();
     let mut data = store.load_provider(id).map_err(|e| e.to_string())?;
     let before = mapped_cost_directory(id, &data);
+    let active_before = active_credentials(&data);
     data.remove_account(uuid);
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
     super::forget_token_account(&app, id, uuid);
     clear_costs_if_mapping_changed(id, before, &data);
-    super::provider_refresh::credentials_changed(&app, id);
+    if active_credentials(&data) != active_before {
+        super::provider_refresh::credentials_changed(&app, id);
+    }
     let active = data.clamped_active_index();
     Ok(build_provider_token_accounts(
         id,
@@ -197,10 +203,13 @@ pub fn set_active_token_account(
     let store = TokenAccountStore::new();
     let mut data = store.load_provider(id).map_err(|e| e.to_string())?;
     let before = mapped_cost_directory(id, &data);
+    let active_before = active_credentials(&data);
     data.set_active_by_id(uuid);
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
     clear_costs_if_mapping_changed(id, before, &data);
-    super::provider_refresh::credentials_changed(&app, id);
+    if active_credentials(&data) != active_before {
+        super::provider_refresh::credentials_changed(&app, id);
+    }
     let active = data.clamped_active_index();
     Ok(build_provider_token_accounts(
         id,
@@ -238,14 +247,11 @@ pub fn update_token_account(
     let mut data = store.load_provider(id).map_err(|e| e.to_string())?;
     // Only a replaced credential on the active account changes what the next
     // fetch sends, so only that case drops auto-resume and freshness state.
-    let replaces_active_credential = token.is_some()
-        && data
-            .active_account()
-            .is_some_and(|account| account.id == uuid);
+    let active_before = active_credentials(&data);
     data.update_account(uuid, label.as_deref(), token.as_deref())
         .map_err(|e| e.to_string())?;
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
-    if replaces_active_credential {
+    if active_credentials(&data) != active_before {
         super::provider_refresh::credentials_changed(&app, id);
     }
     let active = data.clamped_active_index();
@@ -280,6 +286,12 @@ pub fn move_token_account(
         data.accounts,
         active,
     ))
+}
+
+/// The active account's `(id, token)`: the credential the next fetch sends.
+fn active_credentials(data: &ProviderAccountData) -> Option<(uuid::Uuid, String)> {
+    data.active_account()
+        .map(|account| (account.id, account.token.clone()))
 }
 
 /// Claude local cost estimates follow the active account's mapped config
@@ -338,4 +350,46 @@ pub fn set_token_account_claude_config_dir(
         data.accounts,
         active,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_change_to_the_active_account_credentials_counts() {
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("first", "token-a"));
+        let first = data.accounts[0].id;
+        let initial = active_credentials(&data);
+
+        // Adding a second account that does not become active is a no-op.
+        data.add_account(TokenAccount::new("second", "token-b"));
+        let second = data.accounts[1].id;
+        assert_eq!(active_credentials(&data), initial);
+
+        // Removing a non-active account is a no-op.
+        data.remove_account(second);
+        assert_eq!(active_credentials(&data), initial);
+
+        // Re-selecting the active account is a no-op.
+        data.set_active_by_id(first);
+        assert_eq!(active_credentials(&data), initial);
+
+        // Saving the same token again, even with a new label, is a no-op.
+        data.update_account(first, Some("renamed"), Some("token-a"))
+            .unwrap();
+        assert_eq!(active_credentials(&data), initial);
+
+        // Changing the active token acts.
+        data.update_account(first, None, Some("token-c")).unwrap();
+        assert_ne!(active_credentials(&data), initial);
+
+        // Switching active accounts acts.
+        data.add_account(TokenAccount::new("third", "token-d"));
+        let third = data.accounts[1].id;
+        let before_switch = active_credentials(&data);
+        data.set_active_by_id(third);
+        assert_ne!(active_credentials(&data), before_switch);
+    }
 }
