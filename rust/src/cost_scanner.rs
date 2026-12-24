@@ -39,6 +39,8 @@ mod claude_pricing;
 mod claude_roots;
 mod claude_scan;
 mod claude_transcript_cache;
+#[cfg(test)]
+mod claude_transcript_store;
 mod claude_usage;
 mod codex;
 pub(crate) use codex::archived_only_cache as reduced_codex_cache;

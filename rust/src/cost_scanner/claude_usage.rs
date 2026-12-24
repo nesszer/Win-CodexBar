@@ -118,13 +118,13 @@ pub(super) fn should_count_claude_record(
 #[derive(Debug, Clone)]
 pub(super) struct ClaudeUsageRow {
     pub(super) model: Arc<str>,
-    timestamp: Option<DateTime<Utc>>,
-    dedup_key: Option<ClaudeUsageDedupKey>,
-    input: u64,
+    pub(super) timestamp: Option<DateTime<Utc>>,
+    pub(super) dedup_key: Option<ClaudeUsageDedupKey>,
+    pub(super) input: u64,
     pub(super) output: u64,
-    cache_create: u64,
-    cache_create_1h: u64,
-    cache_read: u64,
+    pub(super) cache_create: u64,
+    pub(super) cache_create_1h: u64,
+    pub(super) cache_read: u64,
     /// The line's own session id, without the transcript-path fallback.
     pub(super) session_id: Option<Arc<str>>,
     pub(super) cwd: Option<Arc<str>>,
