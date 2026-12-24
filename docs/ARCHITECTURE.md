@@ -18,7 +18,7 @@ The root `Cargo.toml` is a workspace with the members `rust`, `rust/provider-kit
 
 ## Entry points
 
-- **Desktop app:** `apps/desktop-tauri/src-tauri/src/main.rs`. It loads settings, reads the proof harness variables, sets up the tray and float bar, starts auto refresh and registers the commands. Cargo builds it as `codexbar-desktop-tauri.exe`.
+- **Desktop app:** `apps/desktop-tauri/src-tauri/src/main.rs`. It loads settings, reads the proof harness variables, sets up the tray and float bar, starts auto refresh and registers the commands. `shell/ipc_gate.rs` rejects a command unless it comes from the app's own page in one of the four app windows. Cargo builds it as `codexbar-desktop-tauri.exe`.
 - **CLI:** `rust/app/src/main.rs`. It has no GUI. Run with no subcommand, it prints a hint and exits with code 64. Cargo builds it as `codexbar.exe`.
 - **Frontend:** `apps/desktop-tauri/src/App.tsx` picks the surface from the window label.
 

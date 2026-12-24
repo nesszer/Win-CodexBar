@@ -11,6 +11,7 @@ pub(crate) mod dwm;
 mod flyout_placement;
 pub mod flyout_window;
 mod geometry;
+pub(crate) mod ipc_gate;
 mod position;
 pub mod settings_window;
 mod transition;

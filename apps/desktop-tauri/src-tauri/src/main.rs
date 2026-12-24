@@ -394,7 +394,9 @@ fn main() {
                 open_primary_window(app, Duration::ZERO);
             }
         }))
-        .invoke_handler(bridge_commands!(tauri::generate_handler))
+        .invoke_handler(shell::ipc_gate::guarded(bridge_commands!(
+            tauri::generate_handler
+        )))
         .setup(move |app| {
             if let Err(error) = codexbar::providers::claude::accounts::cleanup_abandoned_logins() {
                 tracing::warn!("failed to clean abandoned Claude sign-in directories: {error}");
