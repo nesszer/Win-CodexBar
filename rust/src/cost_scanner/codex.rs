@@ -793,21 +793,27 @@ impl CostScanner {
                         (!within).then_some(implied)
                     });
             } else {
-                let (replayed, bytes) = codex_fork_timestamp.as_deref().map_or((None, 0), |fork| {
-                    crate::core::codex_fork_inherited_totals(path, fork, max_bytes_to_read)
-                });
-                if replayed.is_none() && max_bytes_to_read.is_some_and(|limit| bytes >= limit) {
-                    return deferred(bytes);
+                let replay = codex_fork_timestamp
+                    .as_deref()
+                    .map(|fork| {
+                        crate::core::codex_fork_inherited_totals(path, fork, max_bytes_to_read)
+                    })
+                    .unwrap_or_default();
+                replay_bytes = replay.bytes_read;
+                if replay.inherited.is_none()
+                    && max_bytes_to_read.is_some_and(|limit| replay_bytes >= limit)
+                {
+                    return deferred(replay_bytes);
                 }
-                replay_bytes = bytes;
-                if !replayed
+                if !replay
+                    .inherited
                     .as_ref()
                     .zip(cached_inherited)
                     .is_some_and(|(replayed, inherited)| same_counters(replayed, inherited))
                 {
                     reusable_cached_fork_state = None;
                 }
-                fork_replay = Some(replayed);
+                fork_replay = Some(replay);
             }
         }
         // A cached baseline kept only through the current file's own evidence.
@@ -828,8 +834,11 @@ impl CostScanner {
         // higher counters there, and a child with no row at or before the fork
         // proves nothing, so either stays unresolved, as on main. When the parent
         // was continued, a child with no such row may instead rely on the archive:
-        // it proves the cached counters by still decoding to them. The replay and
-        // archive reads are charged to this refresh's byte budget.
+        // it proves the cached counters by still decoding to them. That says nothing
+        // about a copied row without cumulative counters, which the parser may bill
+        // in full, so a child with one stays unresolved, as does one whose rows up to
+        // the fork were not all read. The replay and archive reads are charged to
+        // this refresh's byte budget.
         let mut accepted_archived_replay = false;
         if accounting_mode.is_unresolved()
             && lineage_decision == CodexLineageDecision::ParentAbsent
@@ -842,17 +851,13 @@ impl CostScanner {
             && let Some(fork_timestamp) = codex_fork_timestamp.as_deref()
         {
             // Reuse the earlier check's replay of this file when there was one.
-            let replayed = fork_replay.take().unwrap_or_else(|| {
-                let (replayed, bytes) = crate::core::codex_fork_inherited_totals(
-                    path,
-                    fork_timestamp,
-                    max_bytes_to_read,
-                );
-                replay_bytes = bytes;
-                replayed
+            let replay = fork_replay.take().unwrap_or_else(|| {
+                crate::core::codex_fork_inherited_totals(path, fork_timestamp, max_bytes_to_read)
             });
-            let proven = match replayed {
+            replay_bytes = replay.bytes_read;
+            let proven = match replay.inherited {
                 Some(replayed) => same_counters(&replayed, &baseline),
+                None if !replay.prefix_is_cumulative => false,
                 None => {
                     let (matches, bytes) = planner.archived_logs_match_cache(
                         cache,

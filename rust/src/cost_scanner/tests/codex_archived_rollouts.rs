@@ -1053,18 +1053,21 @@ fn a_fork_replay_read_stays_within_its_byte_allowance() {
     let (meta, replay) = (lines[0], lines[1]);
 
     // Enough to read the replay row and the first row after the fork.
-    let (totals, bytes) = crate::core::codex_fork_inherited_totals(&child, &fork, None);
-    assert_eq!(totals.map(|totals| totals.input), Some(100));
-    assert_eq!(bytes, meta + replay + lines[2]);
+    let read = |limit| crate::core::codex_fork_inherited_totals(&child, &fork, limit);
+    let whole = read(None);
+    assert_eq!(whole.inherited.map(|totals| totals.input), Some(100));
+    assert!(whole.prefix_is_cumulative);
+    assert_eq!(whole.bytes_read, meta + replay + lines[2]);
     // The allowance ends inside the replay row: a cut row is not evidence, and
     // the read stops at the allowance.
-    let (totals, bytes) =
-        crate::core::codex_fork_inherited_totals(&child, &fork, Some(meta + replay - 1));
-    assert_eq!(totals, None);
-    assert_eq!(bytes, meta + replay - 1);
+    let cut = read(Some(meta + replay - 1));
+    assert_eq!(cut.inherited, None);
+    assert!(!cut.prefix_is_cumulative);
+    assert_eq!(cut.bytes_read, meta + replay - 1);
     // The allowance ends before the row that closes the prefix.
-    let (totals, _) = crate::core::codex_fork_inherited_totals(&child, &fork, Some(meta + replay));
-    assert_eq!(totals, None);
+    let unclosed = read(Some(meta + replay));
+    assert_eq!(unclosed.inherited, None);
+    assert!(!unclosed.prefix_is_cumulative);
 }
 
 #[test]

@@ -85,6 +85,34 @@ impl Thread {
         self.write(FORK, FORK, Some(THREAD), Some(THREAD), created, rows)
     }
 
+    /// A fork whose log opens with copies of its parent's rows, `(second, usage)`
+    /// without cumulative counters, before its own rows.
+    fn fork_with_copied_usage(
+        &self,
+        created: i64,
+        copied: &[(i64, i64)],
+        rows: &[(i64, i64, i64)],
+    ) -> PathBuf {
+        let path = self.fork(created, rows);
+        let body = std::fs::read_to_string(&path).unwrap();
+        let (meta, own) = body.split_once('\n').unwrap();
+        let copied = copied
+            .iter()
+            .map(|(second, input)| {
+                let row = json!({
+                    "type": "event_msg",
+                    "timestamp": timestamp(self.base + Duration::seconds(*second)),
+                    "payload": {
+                        "type": "token_count", "input_tokens": input, "output_tokens": 0,
+                    },
+                });
+                format!("{row}\n")
+            })
+            .collect::<String>();
+        std::fs::write(&path, format!("{meta}\n{copied}{own}")).unwrap();
+        path
+    }
+
     /// A thread at 100, its segment at 130 and a fork that adds 5, all scanned.
     fn continued_and_forked(&self) -> (PathBuf, PathBuf) {
         self.thread();
@@ -419,6 +447,51 @@ fn a_new_fork_of_an_archived_segment_that_grew_unscanned_stays_unresolved() {
     assert_unresolved(&cache, &fork);
     assert_eq!(summary.input_tokens, 130);
     assert!(!summary.history_coverage_established);
+}
+
+/// The parser bills a copied row that has only its own usage in full, so the
+/// archive's counters cannot make up for it: this fork would add 135, not 5.
+#[test]
+fn a_new_fork_that_copied_usage_without_totals_stays_unresolved() {
+    let thread = Thread::new();
+    thread.thread();
+    let segment = thread.segment(SEGMENT, 2, &[(3, 130, 30)]);
+    thread.scan();
+    thread.archive(&segment);
+    let fork = thread.fork_with_copied_usage(4, &[(1, 100), (3, 30)], &[(6, 135, 5)]);
+    for _ in 0..2 {
+        let (summary, cache) = thread.scan();
+        assert_unresolved(&cache, &fork);
+        assert_eq!(summary.input_tokens, 130);
+        assert!(!summary.history_coverage_established);
+    }
+}
+
+/// Only a fork that was read up to its first own row is known to have copied no
+/// usage. One such row without totals is enough to rule the archive out.
+#[test]
+fn a_fork_replay_tells_no_copied_rows_from_unusable_ones() {
+    let thread = Thread::new();
+    let fork_at = timestamp(thread.base + Duration::seconds(4));
+    let read = |path: &Path, limit| {
+        let replay = crate::core::codex_fork_inherited_totals(path, &fork_at, limit);
+        assert_eq!(replay.inherited, None);
+        replay.prefix_is_cumulative
+    };
+
+    let fork = thread.fork(4, &[(5, 130, 30), (6, 135, 5)]);
+    assert!(read(&fork, None));
+    let body = std::fs::read_to_string(&fork).unwrap();
+    let meta = i64::try_from(body.find('\n').unwrap() + 1).unwrap();
+    assert!(!read(&fork, Some(meta)));
+
+    let fork = thread.fork(4, &[]);
+    assert!(read(&fork, None));
+
+    let fork = thread.fork_with_copied_usage(4, &[(3, 30)], &[(5, 135, 5)]);
+    assert!(!read(&fork, None));
+    let fork = thread.fork_with_copied_usage(4, &[(3, 30)], &[(2, 100, 100), (5, 135, 5)]);
+    assert!(!read(&fork, None));
 }
 
 /// Every thread in the chain is a continued fork of the one before it. Both of

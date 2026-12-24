@@ -1110,20 +1110,36 @@ fn scan_codex_token_rows_with<R: BufRead>(
     }
 }
 
-/// Cumulative counters of a fork's last counted token row at or before its fork
-/// time: the counters it inherited from its parent. The counters are `None` when
-/// no such row exists, a row in that prefix has no `total_token_usage` or no
-/// comparable timestamp, or the prefix does not end within `max_bytes`. A row
-/// cut short by that allowance is never evidence. Rows without counters (such as
-/// rate-limit updates with `info: null`) are skipped, as the parser skips them. Reading stops at the first counted row after the
-/// fork. Also returns the bytes read, which the caller charges to its budget.
+/// What a fork's own log says about the counters it inherited.
+#[derive(Debug, Default)]
+pub(crate) struct CodexForkReplay {
+    /// Cumulative counters of the last counted token row at or before the fork.
+    /// `None` when no such row exists, a row in that prefix has no
+    /// `total_token_usage` or no comparable timestamp, or no counted row after
+    /// the fork was read.
+    pub(crate) inherited: Option<CodexTotals>,
+    /// Whether the whole prefix was read and each of its counted rows, if any,
+    /// has cumulative counters. Without that, `inherited: None` does not mean
+    /// that the log copied no usage: the parser may bill a copied row that has
+    /// only its own usage, whatever the baseline.
+    pub(crate) prefix_is_cumulative: bool,
+    /// Bytes read, which the caller charges to its budget.
+    pub(crate) bytes_read: i64,
+}
+
+/// Replay a fork's counted token rows at or before its fork time. A row cut
+/// short by `max_bytes` is never evidence. Rows without counters (such as
+/// rate-limit updates with `info: null`) are skipped, as the parser skips them.
+/// Reading stops at the first counted row after the fork.
 pub(crate) fn codex_fork_inherited_totals(
     path: &Path,
     fork_timestamp: &str,
     max_bytes: Option<i64>,
-) -> (Option<CodexTotals>, i64) {
-    let mut inherited = None;
-    scan_codex_token_rows(path, max_bytes, |obj, payload| {
+) -> CodexForkReplay {
+    let mut last_totals = None;
+    // Set by the row that ends the read; the file or the allowance may end first.
+    let mut ended_cumulative = None;
+    let (inherited, bytes_read) = scan_codex_token_rows(path, max_bytes, |obj, payload| {
         let info = payload.get("info");
         let total = info.and_then(|info| info.get("total_token_usage"));
         let direct = helpers::read_token_totals(payload);
@@ -1141,14 +1157,26 @@ pub(crate) fn codex_fork_inherited_totals(
             .and_then(|timestamp| JsonlScanner::codex_timestamp_cmp(timestamp, fork_timestamp))
             .map(std::cmp::Ordering::is_gt);
         match (after_fork, total) {
-            (Some(true), _) => ControlFlow::Break(inherited.take()),
+            (Some(true), _) => {
+                ended_cumulative = Some(true);
+                ControlFlow::Break(last_totals.take())
+            }
             (Some(false), Some(total)) => {
-                inherited = Some(helpers::read_token_totals(total));
+                last_totals = Some(helpers::read_token_totals(total));
                 ControlFlow::Continue(())
             }
-            _ => ControlFlow::Break(None),
+            _ => {
+                ended_cumulative = Some(false);
+                ControlFlow::Break(None)
+            }
         }
-    })
+    });
+    CodexForkReplay {
+        inherited,
+        prefix_is_cumulative: ended_cumulative
+            .unwrap_or_else(|| max_bytes.is_none_or(|limit| bytes_read < limit)),
+        bytes_read,
+    }
 }
 
 /// The inherited counters a paginated continuation's first row with both
