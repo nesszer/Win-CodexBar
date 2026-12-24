@@ -39,7 +39,7 @@ Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a GPUI preview of 
 - Czech language. The translation was made by a model and has not been checked by a native speaker. Versions before 0.88.3 can't read settings saved in Czech and reset them, so pick another language before going back to one. (upstream #5801, #1463; #1464)
 - WorkBuddy: several saved accounts when the cookie source is Manual. (upstream #5842, #5860, #1463)
 - Vercel AI Gateway: Token Pass shows its monthly credit. (upstream #5835, #1463)
-- Mistral: a saved API key or `MISTRAL_API_KEY` shows the plan's allowances. Auto uses it when the web session fails or cookies are Off, never in place of a selected cookie account; choose Auto, API or Browser cookies in Settings. Key-based results show no spend. (upstream #5804, #PRNUM)
+- Mistral: a saved API key or `MISTRAL_API_KEY` shows the plan's allowances. Auto uses it when the web session fails or cookies are Off, never in place of a selected cookie account; choose Auto, API or Browser cookies in Settings. Key-based results show no spend. (upstream #5804, #1470)
 
 ### Fixed
 
