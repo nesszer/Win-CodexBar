@@ -417,6 +417,7 @@ mod tests {
             organization: None,
             account_identity: None,
             balance_text: None,
+            balance_label: None,
             has_successful_claude_cli_quota: false,
             retained: false,
         };

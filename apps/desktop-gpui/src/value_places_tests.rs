@@ -10,15 +10,6 @@ use codexbar::core::{
 use codexbar::settings::Settings;
 
 const ANY_PROVIDER: &[&str] = &["*"];
-const NON_BALANCE_ONLY: &[&str] = &[
-    "nous",
-    "lithosai",
-    "trustedrouter",
-    "tripo",
-    "siliconflow",
-    "meshy",
-    "higgsfield",
-];
 
 /// (providers, case, place): each listed miss is expected to stay. A listed
 /// provider that no longer misses fails the test, so fixed entries must be removed.
@@ -26,12 +17,6 @@ const KNOWN_GAPS: &[(&[&str], &str, &str)] = &[
     // Display details are not carried into the GPUI Provider: to_provider
     // (apps/desktop-gpui/src/live.rs:140) never reads them.
     (ANY_PROVIDER, "detail", "gpui flyout"),
-    // balance_text is set only when is_balance_only() (apps/desktop-gpui/src/live.rs:176).
-    (NON_BALANCE_ONLY, "balance", "gpui flyout"),
-    // The tray drops a provider with no selected window and no balance() (tray_plan.rs:253).
-    (NON_BALANCE_ONLY, "balance", "gpui tray"),
-    // The float bar shows no balance without balance_text (live.rs:176).
-    (NON_BALANCE_ONLY, "balance", "gpui float bar"),
 ];
 
 const PLACES: [&str; 3] = ["gpui flyout", "gpui tray", "gpui float bar"];
@@ -201,4 +186,39 @@ fn every_provider_value_reaches_every_gpui_place() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn a_detail_balance_keeps_its_title_and_never_replaces_a_meter() {
+    let detail = || ProviderDisplayDetail::new("remaining", "Remaining", "$12.34");
+    let headline = RateWindow::informational("$5.00 / $0.00").hidden_on_card();
+    let result = ProviderFetchResult::new(UsageSnapshot::new(headline), "test")
+        .with_display_detail(detail());
+    let p = provider(ProviderId::TrustedRouter, result);
+    let rows = rows_of(&p, &look(std::slice::from_ref(&p)));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].label, "Remaining");
+
+    let p = provider(
+        ProviderId::TrustedRouter,
+        metered().with_display_detail(detail()),
+    );
+    assert_eq!(p.balance(), None);
+}
+
+#[test]
+fn a_visible_text_headline_gets_a_balance_row_only_when_it_lacks_the_amount() {
+    let labels = |headline: &str| {
+        let detail = ProviderDisplayDetail::new("top-up-credits", "Top-up credits", "$12.34");
+        let usage = UsageSnapshot::new(RateWindow::informational(headline));
+        let result = ProviderFetchResult::new(usage, "test").with_display_detail(detail);
+        let p = provider(ProviderId::Nous, result);
+        rows_of(&p, &look(std::slice::from_ref(&p)))
+            .into_iter()
+            .skip(1)
+            .map(|row| row.label)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels("Nous Portal credits"), ["Top-up credits"]);
+    assert!(labels("$12.34 total usable").is_empty());
 }

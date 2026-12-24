@@ -87,8 +87,10 @@ pub struct Provider {
     pub name: String,
     pub plan: Option<String>,
     pub email: Option<String>,
-    /// Short balance text for a balance-only provider (bridge `balanceText`).
+    /// Short balance text for a provider whose headline is not a meter.
     pub balance_text: Option<String>,
+    /// The balance row's own title when the text came from a detail row.
+    pub balance_label: Option<String>,
     pub updated_at: Option<f64>,
     pub error: Option<String>,
     /// The fetch allows pace (bridge `paceAuthoritative`, default true).
@@ -358,6 +360,7 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
         plan: string(v, "planName"),
         email: string(v, "accountEmail").or_else(|| string(v, "accountLabel")),
         balance_text: string(v, "balanceText"),
+        balance_label: None,
         updated_at: string(v, "updatedAt").and_then(|s| parse_rfc3339(&s)),
         error: string(v, "error"),
         pace_authoritative: v
@@ -1112,14 +1115,20 @@ fn bare(label: &str, kind: RowKind, d: &Display) -> Row {
     }
 }
 
-/// A balance-only provider's balance (Proton Lumo) as a row, when its only
-/// window is hidden and no other row would show the amount.
+/// A balance as its own row, when no other row shows the amount: the only window
+/// is hidden (Proton Lumo), or the headline is text without it (Nous top-up credits).
 pub fn balance_row(p: &Provider, d: &Display) -> Option<Row> {
-    if !p.windows.is_empty() {
-        return None;
-    }
     let primary = p.balance()?.to_string();
-    let label = &p.hidden_windows.first()?.0;
+    let label = match (p.windows.as_slice(), p.balance_label.as_deref()) {
+        ([], Some(title)) => title,
+        ([], None) => &p.hidden_windows.first()?.0,
+        ([(_, w, Lane::Primary)], Some(title))
+            if w.informational && !w.reset.as_deref().is_some_and(|t| t.contains(&primary)) =>
+        {
+            title
+        }
+        _ => return None,
+    };
     let secondary = None;
     Some(bare(label, RowKind::Info { primary, secondary }, d))
 }
