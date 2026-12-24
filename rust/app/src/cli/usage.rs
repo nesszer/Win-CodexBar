@@ -12,7 +12,9 @@ mod fetch_helpers;
 mod parallel;
 mod render;
 
-pub(super) use fetch_helpers::{apply_stored_credentials, scope_key_lane};
+pub(super) use fetch_helpers::{
+    LoadedAccounts, apply_stored_credentials, load_cli_accounts, scope_key_lane, scope_key_lane_to,
+};
 use fetch_helpers::{fetch_provider_json_output, fetch_provider_text_output};
 #[cfg(test)]
 use render::render_text;

@@ -1815,9 +1815,31 @@ fn an_unreadable_account_store_never_lets_the_mistral_key_answer() {
         ))
     };
     let load = super::fetch_helpers::accounts_or_error;
-    assert!(load(ProviderId::Mistral, None, broken()).is_err());
-    assert!(load(ProviderId::Zai, Some("Work"), broken()).is_err());
-    assert!(load(ProviderId::Zai, None, broken()).unwrap().is_none());
+    let mut settings = Settings::default();
+    assert!(load(ProviderId::Mistral, &settings, None, broken()).is_err());
+    assert!(load(ProviderId::Zai, &settings, Some("Work"), broken()).is_err());
+    assert!(
+        load(ProviderId::Zai, &settings, None, broken())
+            .unwrap()
+            .is_none()
+    );
+
+    let mut poll = FetchContext {
+        api_key: Some("stored-key".to_string()),
+        ..FetchContext::default()
+    };
+    let unreadable = load(ProviderId::Mistral, &settings, None, broken());
+    super::scope_key_lane_to(ProviderId::Mistral, &settings, &unreadable, &mut poll);
+    assert!(poll.api_key.is_none() && poll.manual_cookie_missing && poll.token_account_isolated);
+
+    // Automatic ignores saved cookie accounts, so the store does not matter.
+    settings.set_cookie_source(ProviderId::Mistral, "auto");
+    assert!(
+        load(ProviderId::Mistral, &settings, None, broken())
+            .unwrap()
+            .is_none()
+    );
+    assert!(load(ProviderId::Mistral, &settings, Some("Work"), broken()).is_err());
 }
 
 #[test]

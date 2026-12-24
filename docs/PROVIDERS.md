@@ -312,8 +312,11 @@ admin.mistral.ai billing session with a Cookie header.
   Auto, the Web error is shown unless the key was rejected. API-key errors never
   echo the key or a response body.
 - The CLI and `serve` follow the selected account, Cookies Off and the saved
-  usage source; `--source web` or `--source oauth` (the API key) replaces
-  that source.
+  usage source. `codexbar usage --source web` or `--source oauth` (the API
+  key) replaces that source; `serve` has no such option.
+- If the saved accounts can't be read, Mistral reports an error and does not
+  use the key, unless the cookie source is set to Automatic, which ignores
+  saved accounts.
 
 ### Meshy
 

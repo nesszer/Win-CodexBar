@@ -29,7 +29,8 @@ use crate::cli::error_kind::{
     ERROR_KIND_TIMEOUT, ERROR_KIND_UNKNOWN, error_row, provider_error_row,
 };
 use crate::cli::usage::{
-    ProviderSelection, apply_stored_credentials, scope_key_lane, usage_pace_json,
+    LoadedAccounts, ProviderSelection, apply_stored_credentials, load_cli_accounts,
+    scope_key_lane_to, usage_pace_json,
 };
 use crate::core::{CostScanOptions, FetchContext, ProviderFetchResult, ProviderId};
 use crate::cost_reporting_period::CostReportingPeriod;
@@ -144,20 +145,26 @@ pub(super) async fn usage_response(
         ..FetchContext::default()
     };
 
-    // Each provider's active token account is read off the request task, once per request.
+    // Each provider's token accounts are read off the request task, once per
+    // request: the operation key and the fetch use the same active account.
     let providers = selection.as_list();
-    let active_accounts: HashMap<ProviderId, Option<String>> = tokio::task::spawn_blocking({
+    let accounts: HashMap<ProviderId, LoadedAccounts> = tokio::task::spawn_blocking({
         let providers = providers.clone();
         let settings = settings.clone();
         move || {
             providers
                 .into_iter()
-                .map(|provider_id| (provider_id, active_token_account_id(provider_id, &settings)))
+                .map(|provider_id| (provider_id, load_cli_accounts(provider_id, &settings, None)))
                 .collect()
         }
     })
     .await
     .unwrap_or_default();
+    let active_accounts: HashMap<ProviderId, Option<String>> = accounts
+        .iter()
+        .map(|(id, loaded)| (*id, active_token_account_id(*id, &settings, loaded)))
+        .collect();
+    let not_loaded: LoadedAccounts = Err(anyhow::anyhow!("token accounts were not read"));
     let redact_accounts = settings.hide_personal_info;
     let rows = collect_usage_rows(
         providers,
@@ -177,10 +184,13 @@ pub(super) async fn usage_response(
         spacing,
         |provider_id| {
             let mut provider_ctx = ctx.clone();
-            if let Err(error) = apply_stored_credentials(provider_id, &settings, &mut provider_ctx) {
+            let loaded = accounts.get(&provider_id).unwrap_or(&not_loaded);
+            if let Err(error) =
+                apply_stored_credentials(provider_id, &settings, loaded, &mut provider_ctx)
+            {
                 tracing::warn!(provider = provider_id.cli_name(), %error, "stored credentials unavailable");
             }
-            scope_key_lane(provider_id, &settings, &mut provider_ctx);
+            scope_key_lane_to(provider_id, &settings, loaded, &mut provider_ctx);
             let pace_work_days = settings.weekly_progress_work_days;
             // An expanded provider's account section builds each account's own
             // context (the stored key is only its fallback there). The provider
@@ -351,15 +361,13 @@ fn usage_operation_key(
 /// The id of the provider's active token account, which a plain fetch runs
 /// with under the request's `settings`. `None` when the provider has no token
 /// accounts or the store is unreadable (the fetch then keys on the provider alone).
-fn active_token_account_id(provider_id: ProviderId, settings: &Settings) -> Option<String> {
-    if !crate::core::TokenAccountSupport::is_supported(provider_id) {
-        return None;
-    }
-    let data = crate::core::TokenAccountStore::new()
-        .load_provider(provider_id)
-        .ok()?;
+fn active_token_account_id(
+    provider_id: ProviderId,
+    settings: &Settings,
+    loaded: &LoadedAccounts,
+) -> Option<String> {
     settings
-        .selected_token_account(provider_id, Some(&data))
+        .selected_token_account(provider_id, loaded.as_ref().ok()?.as_ref())
         .map(|account| account.id.to_string())
 }
 
@@ -1126,6 +1134,24 @@ mod tests {
             first.await.unwrap(),
             vec![json!({ "provider": "codex", "source": "account-a" })]
         );
+    }
+
+    #[test]
+    fn the_operation_key_and_the_fetch_name_the_same_account() {
+        let mut data = crate::core::ProviderAccountData::new();
+        data.add_account(crate::core::TokenAccount::new("A", "session=fixture-a"));
+        data.add_account(crate::core::TokenAccount::new("B", "session=fixture-b"));
+        data.set_active(1);
+        let id = data.accounts[1].id.to_string();
+        let loaded: LoadedAccounts = Ok(Some(data));
+        let settings = Settings::default();
+        let mut ctx = FetchContext::default();
+        scope_key_lane_to(ProviderId::Mistral, &settings, &loaded, &mut ctx);
+        assert_eq!(
+            active_token_account_id(ProviderId::Mistral, &settings, &loaded),
+            Some(id)
+        );
+        assert!(ctx.manual_cookie_header.unwrap().contains("fixture-b"));
     }
 
     #[test]

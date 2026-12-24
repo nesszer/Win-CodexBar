@@ -363,6 +363,24 @@ pub fn build_fetch_context(
     }
 }
 
+/// Whether an unreadable account store must stop a fetch: the provider could
+/// answer with a key that belongs to another account than the one selected
+/// there. An explicit Automatic cookie source leaves saved cookie accounts
+/// inactive, so no account can be selected then.
+pub fn unreadable_accounts_fail_closed(id: ProviderId, settings: &Settings) -> bool {
+    instantiate_provider(id).cookies_off_keeps_key_lane()
+        && !settings.cookie_source_is_explicitly_automatic(id)
+}
+
+/// Close every lane of a fetch whose selected account is unknown: neither a
+/// browser, a saved cookie nor a key may stand in for it.
+pub fn close_unknown_account_lanes(ctx: &mut FetchContext) {
+    ctx.api_key = None;
+    ctx.manual_cookie_header = None;
+    ctx.manual_cookie_missing = true;
+    ctx.token_account_isolated = true;
+}
+
 /// Whether a Manual cookie source without a usable cookie fails closed
 /// instead of reading browser cookies: the provider's policy says so, and its
 /// web lane is not an opt-in that `source_mode` leaves unselected. Every

@@ -11,7 +11,9 @@ use crate::core::{
     ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride, TokenAccountStore,
     TokenAccountSupport,
 };
-use crate::providers::instantiate_provider;
+use crate::providers::{
+    close_unknown_account_lanes, instantiate_provider, unreadable_accounts_fail_closed,
+};
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
 
@@ -164,7 +166,7 @@ pub async fn fetch_provider_result(
         .fetch_status
         .then(|| fetch_provider_status(provider_id));
     let settings = Settings::load();
-    let accounts = load_cli_accounts(provider_id, command.account.as_deref())?;
+    let accounts = load_cli_accounts(provider_id, &settings, command.account.as_deref())?;
     let ctx = usage_fetch_context(
         provider_id,
         command,
@@ -237,6 +239,9 @@ pub(super) fn usage_fetch_context(
     Ok(ctx)
 }
 
+/// One read of a provider's token accounts, or why it failed.
+pub(crate) type LoadedAccounts = anyhow::Result<Option<crate::core::ProviderAccountData>>;
+
 /// The token account and stored API key a plain fetch of one provider runs
 /// with, as `codexbar usage` applies them. `serve` `/usage` calls this too, so a
 /// login saved by `config login` (Copilot) or a stored key reaches the provider
@@ -244,9 +249,12 @@ pub(super) fn usage_fetch_context(
 pub(crate) fn apply_stored_credentials(
     provider_id: ProviderId,
     settings: &Settings,
+    accounts: &LoadedAccounts,
     ctx: &mut crate::core::FetchContext,
 ) -> anyhow::Result<()> {
-    let accounts = load_cli_accounts(provider_id, None)?;
+    let accounts = accounts
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
     apply_credentials(
         provider_id,
         settings,
@@ -287,17 +295,27 @@ pub(crate) fn scope_key_lane(
     settings: &Settings,
     ctx: &mut crate::core::FetchContext,
 ) {
+    if instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
+        let accounts = load_cli_accounts(provider_id, settings, None);
+        scope_key_lane_to(provider_id, settings, &accounts, ctx);
+    }
+}
+
+/// [`scope_key_lane`] with accounts the caller already read, so the account
+/// it names elsewhere is the one fetched.
+pub(crate) fn scope_key_lane_to(
+    provider_id: ProviderId,
+    settings: &Settings,
+    accounts: &LoadedAccounts,
+    ctx: &mut crate::core::FetchContext,
+) {
     if !instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
         return;
     }
     apply_saved_source(provider_id, settings, ctx);
-    if let Err(error) = apply_stored_credentials(provider_id, settings, ctx) {
+    if let Err(error) = apply_stored_credentials(provider_id, settings, accounts, ctx) {
         tracing::warn!(provider = provider_id.cli_name(), %error, "selected account unavailable");
-        // Fail closed: neither a browser nor a key may stand in for it.
-        ctx.api_key = None;
-        ctx.manual_cookie_header = None;
-        ctx.manual_cookie_missing = true;
-        ctx.token_account_isolated = true;
+        close_unknown_account_lanes(ctx);
         return;
     }
     populate_saved_cookie(provider_id, settings, ManualCookies::load, ctx);
@@ -319,15 +337,17 @@ pub(super) fn apply_credentials(
 }
 
 /// The provider's token accounts, when it supports them.
-fn load_cli_accounts(
+pub(crate) fn load_cli_accounts(
     provider_id: ProviderId,
+    settings: &Settings,
     account_ref: Option<&str>,
-) -> anyhow::Result<Option<crate::core::ProviderAccountData>> {
+) -> LoadedAccounts {
     if !TokenAccountSupport::is_supported(provider_id) {
         return Ok(None);
     }
     accounts_or_error(
         provider_id,
+        settings,
         account_ref,
         TokenAccountStore::new().load_provider(provider_id),
     )
@@ -338,14 +358,14 @@ fn load_cli_accounts(
 /// is skipped otherwise.
 pub(super) fn accounts_or_error(
     provider_id: ProviderId,
+    settings: &Settings,
     account_ref: Option<&str>,
     loaded: Result<crate::core::ProviderAccountData, crate::core::TokenAccountError>,
-) -> anyhow::Result<Option<crate::core::ProviderAccountData>> {
+) -> LoadedAccounts {
     match loaded {
         Ok(data) => Ok(Some(data)),
         Err(error)
-            if account_ref.is_some()
-                || instantiate_provider(provider_id).cookies_off_keeps_key_lane() =>
+            if account_ref.is_some() || unreadable_accounts_fail_closed(provider_id, settings) =>
         {
             Err(error.into())
         }

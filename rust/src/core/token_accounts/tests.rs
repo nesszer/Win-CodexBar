@@ -554,3 +554,45 @@ fn move_account_to_its_own_position_is_a_no_op() {
     );
     assert_eq!(data.active_index, 1);
 }
+
+#[test]
+fn only_a_missing_store_means_no_accounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = TokenAccountStore::with_path(dir.path().join("token-accounts.json"));
+    assert!(missing.load().unwrap().is_empty());
+    // A directory can't be read as a file on any platform.
+    let unreadable = TokenAccountStore::with_path(dir.path().to_path_buf());
+    assert!(matches!(unreadable.load(), Err(TokenAccountError::Io(_))));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_store_behind_a_locked_folder_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let locked = dir.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    let path = locked.join("token-accounts.json");
+    fs::write(&path, "{}").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let root_ignores_modes = fs::read(&path).is_ok();
+    let loaded = TokenAccountStore::with_path(path).load();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(root_ignores_modes || loaded.is_err());
+}
+
+#[test]
+fn a_malformed_store_error_never_quotes_its_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("token-accounts.json");
+    fs::write(
+        &path,
+        r#"{"version":"fixture-secret","providers":"fixture-secret"}"#,
+    )
+    .unwrap();
+    let error = TokenAccountStore::with_path(path).load().unwrap_err();
+    let mut text = format!("{error} {error:?}");
+    text.push_str(&format!("{:?}", anyhow::Error::from(error)));
+    assert!(!text.contains("fixture-secret"), "{text}");
+}

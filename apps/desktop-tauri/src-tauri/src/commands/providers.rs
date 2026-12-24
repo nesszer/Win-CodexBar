@@ -342,13 +342,16 @@ struct ProviderRefreshInputs {
     manual_cookies: ManualCookies,
     api_keys: ApiKeys,
     token_accounts: HashMap<ProviderId, ProviderAccountData>,
+    token_accounts_unreadable: bool,
 }
 
 impl ProviderRefreshInputs {
     fn load(settings: Settings, enabled_ids: Vec<ProviderId>) -> Self {
         let manual_cookies = ManualCookies::load();
         let api_keys = ApiKeys::load();
-        let token_accounts = TokenAccountStore::new().load().unwrap_or_else(|e| {
+        let loaded = TokenAccountStore::new().load();
+        let token_accounts_unreadable = loaded.is_err();
+        let token_accounts = loaded.unwrap_or_else(|e| {
             tracing::warn!("failed to load token accounts for provider refresh: {e}");
             HashMap::new()
         });
@@ -359,6 +362,7 @@ impl ProviderRefreshInputs {
             manual_cookies,
             api_keys,
             token_accounts,
+            token_accounts_unreadable,
         }
     }
 }
@@ -385,13 +389,18 @@ fn spawn_provider_refreshes(
         let id = *id;
         let app_handle = app.clone();
         let fetch_permits = Arc::clone(&fetch_permits);
-        let ctx = build_fetch_context(
+        let mut ctx = build_fetch_context(
             id,
             &inputs.settings,
             &inputs.manual_cookies,
             &inputs.api_keys,
             &inputs.token_accounts,
         );
+        if inputs.token_accounts_unreadable
+            && codexbar::providers::unreadable_accounts_fail_closed(id, &inputs.settings)
+        {
+            codexbar::providers::close_unknown_account_lanes(&mut ctx);
+        }
         // Resolved here rather than inside the fetch: forecast history is keyed by
         // account, and the managed-account id is the only discriminator Codex exposes.
         let active_account = inputs

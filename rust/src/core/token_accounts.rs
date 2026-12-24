@@ -770,8 +770,18 @@ pub struct TokenAccountStore {
 pub enum TokenAccountError {
     #[error("IO error: {0}")]
     Io(#[from] io::Error),
-    #[error("JSON error: {0}")]
-    Json(#[from] serde_json::Error),
+    /// Only the position: the decoder's own text can quote a stored credential.
+    #[error("the token account file is not valid (line {line}, column {column})")]
+    Json { line: usize, column: usize },
+}
+
+impl From<serde_json::Error> for TokenAccountError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Json {
+            line: error.line(),
+            column: error.column(),
+        }
+    }
 }
 
 impl TokenAccountStore {
@@ -800,11 +810,13 @@ impl TokenAccountStore {
 
     /// Load all accounts from disk
     pub fn load(&self) -> Result<HashMap<ProviderId, ProviderAccountData>, TokenAccountError> {
-        if !self.file_path.exists() {
-            return Ok(HashMap::new());
-        }
-
-        let data = crate::secure_file::read_string(&self.file_path)?;
+        // Only a missing file means no accounts. `Path::exists` also reports
+        // false for a path that can't be read.
+        let data = match crate::secure_file::read_string(&self.file_path) {
+            Ok(data) => data,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
+            Err(error) => return Err(error.into()),
+        };
         let file: TokenAccountsFile = serde_json::from_str(&data)?;
 
         let mut result = HashMap::new();
