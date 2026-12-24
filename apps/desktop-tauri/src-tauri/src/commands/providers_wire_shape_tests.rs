@@ -99,6 +99,8 @@ fn empty_provider_detail() -> ProviderDetail {
         manual_cookie_missing: false,
         accepts_manual_user_agent: false,
         window_paces: None,
+        opens_cli_login: false,
+        region_heading_key: None,
     }
 }
 
@@ -158,6 +160,8 @@ fn full_provider_detail() -> ProviderDetail {
             value: "120".to_string(),
             secondary_value: None,
             progress: None,
+            chart: None,
+            hides_at: None,
         }],
         subscription: Some(SubscriptionMetadataSnapshot {
             starts_at: Some("2026-01-01T00:00:00+00:00".to_string()),
@@ -212,6 +216,8 @@ fn full_provider_detail() -> ProviderDetail {
         region: Some("global".to_string()),
         manual_cookie_missing: true,
         accepts_manual_user_agent: true,
+        opens_cli_login: false,
+        region_heading_key: None,
         window_paces: Some(vec![WindowPaceDetail {
             window_id: "primary".to_string(),
             budget: Some(PaceBudgetSnapshot {
@@ -255,6 +261,7 @@ fn empty_provider_chart_data_wire_shape() {
         local_usage: None,
         tokens_history: Vec::new(),
         tokens_incomplete: false,
+        cost_incomplete: false,
         quota_window_history: None,
     };
     assert_wire(
@@ -272,17 +279,20 @@ fn full_provider_chart_data_wire_shape() {
                 date: "2026-11-27".to_string(),
                 value: Some(3.5),
                 incomplete_request_count: Some(2),
+                unpriced_request_count: None,
             },
             DailyCostPoint {
                 date: "2026-11-28".to_string(),
                 value: None,
                 incomplete_request_count: None,
+                unpriced_request_count: Some(4),
             },
         ],
         credits_history: vec![DailyCostPoint {
             date: "2026-11-28".to_string(),
             value: Some(10.0),
             incomplete_request_count: None,
+            unpriced_request_count: None,
         }],
         usage_breakdown: vec![DailyUsageBreakdown {
             day: "2026-11-28".to_string(),
@@ -304,12 +314,17 @@ fn full_provider_chart_data_wire_shape() {
             estimate_note: "Estimated from local logs".to_string(),
             token_cost_updated_at_ms: 1_764_324_000_000,
             incomplete_request_count: Some(3),
+            tokens_are_lower_bound: false,
+            today_unpriced_request_count: None,
+            period_unpriced_request_count: None,
+            tokens_only_until_priced: false,
         }),
         tokens_history: vec![DailyTokenPoint {
             date: "2026-11-28".to_string(),
             tokens: 50_000,
         }],
         tokens_incomplete: true,
+        cost_incomplete: true,
         quota_window_history: Some(QuotaWindowHistoryBridge {
             provider_id: "claude".to_string(),
             account_scope: Some("account-1".to_string()),

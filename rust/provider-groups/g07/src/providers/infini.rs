@@ -106,7 +106,9 @@ impl InfiniClient {
         Self {
             api_key,
             base_url: Self::DEFAULT_BASE_URL.to_string(),
-            client: Client::new(),
+            client: crate::core::apply_app_proxy(Client::builder())
+                .build()
+                .unwrap_or_else(|_| Client::new()),
         }
     }
 

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import type { LocaleKey } from "../../i18n/keys";
 import type {
   BootstrapState,
@@ -29,6 +29,38 @@ import {
   type ProviderSidebarRow,
   type ProviderSidebarStatus,
 } from "./providers/ProvidersSidebar";
+
+/** True when focus is in a text field, where Ctrl+F belongs to the editor. */
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.closest("textarea")) return true;
+  const input = target.closest("input");
+  if (input)
+    return ![
+      "checkbox",
+      "radio",
+      "range",
+      "button",
+      "submit",
+      "reset",
+      "color",
+      "file",
+      "image",
+    ].includes(input.type);
+  if (target.isContentEditable) return true;
+  const editable = target.closest("[contenteditable]");
+  return editable !== null && editable.getAttribute("contenteditable") !== "false";
+}
+
+/**
+ * True for Ctrl+F with no other modifier outside text fields, the Settings
+ * search shortcut (Command-F on macOS).
+ */
+export function isSettingsSearchShortcut(event: KeyboardEvent): boolean {
+  if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return false;
+  if (event.key.toLowerCase() !== "f") return false;
+  return !isEditableTarget(event.target);
+}
 
 // White glyphs on the pane chips, standing in for the macOS SF Symbols.
 function Glyph({ children }: { children: ReactNode }) {
@@ -159,6 +191,18 @@ export function SettingsSidebar({
   onSelectProvider,
 }: SettingsSidebarProps) {
   const { t } = useLocale();
+  // Ctrl+F focuses the sidebar search, like Command-F in macOS Settings.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isSettingsSearchShortcut(event)) return;
+      const input = document.querySelector<HTMLInputElement>(".settings-sidebar__search-input");
+      if (!input) return;
+      event.preventDefault();
+      input.focus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   // Local order so a reorder shows at once, before `reorder_providers` settles.
   const [ordered, setOrdered] = useState(providers);
   const [prevProviders, setPrevProviders] = useState(providers);

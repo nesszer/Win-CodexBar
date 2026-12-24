@@ -143,6 +143,8 @@ pub enum ProviderId {
     SiliconFlow,
     OpenDesign,
     GoogleDeveloper,
+    Meshy,
+    Higgsfield,
 }
 
 impl ProviderId {
@@ -202,6 +204,46 @@ impl ProviderId {
     /// doesn't use cookies for authentication.
     pub fn cookie_domain(&self) -> Option<&'static str> {
         self.spec().cookie_domain
+    }
+
+    /// Shell accent color override for this provider, if any.
+    pub fn shell_accent(self) -> Option<u32> {
+        self.spec().shell_accent
+    }
+
+    /// Route selected by a labeled token account, if any.
+    pub fn token_account_route(self) -> super::TokenAccountRoute {
+        self.spec().token_account_route
+    }
+
+    /// Cookie domain driven by the provider's selected API region, if any.
+    pub fn region_cookie_domain(self, region: Option<&str>) -> Option<&'static str> {
+        self.spec()
+            .region_cookie_domain
+            .map(|domain| domain(region))
+    }
+
+    /// Whether Automatic metric selection keeps the session window while it
+    /// has room and otherwise uses the secondary window, so an exhausted
+    /// session does not hide spare credits.
+    pub fn automatic_prefers_window_with_room(self) -> bool {
+        self.spec().automatic_prefers_window_with_room
+    }
+
+    /// Fetch timeout for this provider, floored by the context web timeout
+    /// (+5s, capped at 65s).
+    pub fn fetch_timeout(
+        self,
+        optional_details_enabled: bool,
+        web_timeout: u64,
+    ) -> std::time::Duration {
+        let spec = self.spec();
+        let provider_secs = match spec.optional_details_fetch_timeout_secs {
+            Some(secs) if optional_details_enabled => secs,
+            _ => spec.fetch_timeout_secs,
+        };
+        let context = web_timeout.saturating_add(5).min(65);
+        std::time::Duration::from_secs(provider_secs.max(context))
     }
 
     /// A desktop app cookie store the user can pick as a cookie source for
@@ -912,7 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn balance_detail_ids_are_declared_only_by_nous_lithosai_trustedrouter_siliconflow_and_tripo() {
+    fn balance_detail_ids_are_declared_only_by_the_listed_providers() {
         assert_eq!(
             ProviderId::Nous.balance_display_detail_ids(),
             &["total-usable", "top-up-credits"]
@@ -930,12 +972,19 @@ mod tests {
             &["balance"]
         );
         assert_eq!(ProviderId::Tripo.balance_display_detail_ids(), &["balance"]);
+        assert_eq!(ProviderId::Meshy.balance_display_detail_ids(), &["balance"]);
+        assert_eq!(
+            ProviderId::Higgsfield.balance_display_detail_ids(),
+            &["balance"]
+        );
         for &id in ProviderId::all() {
             if id != ProviderId::Nous
                 && id != ProviderId::LithosAI
                 && id != ProviderId::TrustedRouter
                 && id != ProviderId::SiliconFlow
                 && id != ProviderId::Tripo
+                && id != ProviderId::Meshy
+                && id != ProviderId::Higgsfield
             {
                 assert!(id.balance_display_detail_ids().is_empty(), "{id:?}");
             }
@@ -959,6 +1008,45 @@ mod tests {
             if id != ProviderId::DeepSeek {
                 assert!(!id.is_balance_only(), "{id:?}");
             }
+        }
+    }
+
+    #[test]
+    fn fetch_timeouts_and_shell_accents_match_the_old_tables() {
+        for id in ProviderId::all() {
+            let slow = matches!(
+                *id,
+                ProviderId::Claude | ProviderId::Codex | ProviderId::Copilot
+            );
+            let expected_default = if slow { 75 } else { 35 };
+            assert_eq!(
+                id.fetch_timeout(false, 0),
+                std::time::Duration::from_secs(expected_default),
+                "{id:?}"
+            );
+            let expected_optional = if *id == ProviderId::LiteLLM {
+                40
+            } else {
+                expected_default
+            };
+            assert_eq!(
+                id.fetch_timeout(true, 0),
+                std::time::Duration::from_secs(expected_optional),
+                "{id:?}"
+            );
+            let expected_web = if slow { 75 } else { 65 };
+            assert_eq!(
+                id.fetch_timeout(false, 100),
+                std::time::Duration::from_secs(expected_web),
+                "{id:?}"
+            );
+            let expected_accent = match id {
+                ProviderId::Codex => Some(0x49a3b0),
+                ProviderId::Claude => Some(0xcc7c5e),
+                ProviderId::Gemini => Some(0xab87ea),
+                _ => None,
+            };
+            assert_eq!(id.shell_accent(), expected_accent, "{id:?}");
         }
     }
 }

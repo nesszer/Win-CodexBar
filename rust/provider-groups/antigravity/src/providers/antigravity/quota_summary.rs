@@ -48,7 +48,6 @@ struct QuotaSummaryPayload {
 struct QuotaSummaryGroup {
     display_name: Option<String>,
     name: Option<String>,
-    #[allow(dead_code, reason = "mirrors the local quota-summary response")]
     description: Option<String>,
     #[serde(default)]
     buckets: Vec<QuotaSummaryBucket>,
@@ -252,6 +251,13 @@ fn group_quota_windows(
     ordinary_gemini_ids: &mut HashSet<String>,
 ) -> Vec<NamedRateWindow> {
     let group_title = group_title(group);
+    // Upstream #5595: a weekly bucket at zero that is still enabled means the
+    // group hit its weekly cap, so its disabled five-hour rows explain why.
+    let weekly_limit_reached = group.buckets.iter().any(|bucket| {
+        matches!(bucket_kind(bucket), BucketKind::Weekly)
+            && !bucket.disabled.unwrap_or(false)
+            && bucket.resolved_remaining_fraction() == Some(0.0)
+    });
     let mut buckets = group.buckets.iter().enumerate().collect::<Vec<_>>();
     buckets.sort_by_key(|(index, bucket)| (bucket_kind(bucket), *index));
 
@@ -274,12 +280,27 @@ fn group_quota_windows(
             BucketKind::Other => None,
         };
         let reset = bucket.reset_time.as_deref().and_then(parse_reset_time);
-        let window = RateWindow::with_details(
+        let blocked_by_weekly_limit = weekly_limit_reached
+            && matches!(kind, BucketKind::Session)
+            && bucket.disabled.unwrap_or(false)
+            && remaining.is_some_and(|fraction| (0.0..=1.0).contains(&fraction));
+        let mut window = RateWindow::with_details(
             used_percent,
             window_minutes,
             reset,
             bucket.description.clone(),
         );
+        if !usage_known {
+            window.is_informational = true;
+            window.reset_description = Some(
+                if blocked_by_weekly_limit {
+                    "Weekly limit reached"
+                } else {
+                    "Unavailable"
+                }
+                .to_string(),
+            );
+        }
         let base_id = format!("{WINDOW_ID_PREFIX}{group_scope}-{bucket_id}");
         let id = unique_window_id(base_id, group_scope, used_window_ids);
         if group_rank(group) == 0 && is_ordinary_gemini_bucket(bucket_id) {
@@ -345,52 +366,115 @@ fn is_ordinary_gemini_bucket(bucket_id: &str) -> bool {
             .any(|alias| id == format!("gemini-{alias}"))
 }
 
-/// The group's trimmed name and its rank: 0 for Gemini, 1 for Claude/GPT,
-/// 2 for everything else.
-fn group_family(group: &QuotaSummaryGroup) -> (Option<&str>, u8) {
-    let title = non_empty(group.display_name.as_deref().or(group.name.as_deref()));
-    let lower = title.unwrap_or_default().to_ascii_lowercase();
-    let rank = if lower.contains("gemini") {
-        0
-    } else if lower.contains("claude") || lower.contains("gpt") {
-        1
-    } else {
-        2
-    };
-    (title, rank)
+/// The group's trimmed name, or `None` when it is blank.
+fn group_name(group: &QuotaSummaryGroup) -> Option<&str> {
+    non_empty(group.display_name.as_deref().or(group.name.as_deref()))
 }
 
-fn group_rank(group: &QuotaSummaryGroup) -> u8 {
-    group_family(group).1
+/// A Gemini group is one whose name contains "gemini". It keeps the Gemini
+/// branch of the title rules even when its name also mentions Claude or GPT.
+fn is_gemini_group(group: &QuotaSummaryGroup) -> bool {
+    group_name(group).is_some_and(|name| name.to_ascii_lowercase().contains("gemini"))
 }
 
-/// Upstream `displayTitle(forQuotaGroup:)`. A Gemini group reads "Gemini" only
-/// when its title has no digit, so a versioned group such as "Gemini 4 Argon"
-/// keeps its own name. Claude and GPT groups read "Claude/GPT"; any other group
-/// keeps its trimmed name, or "Quota" when the name is blank.
-///
-/// Unlike upstream, every Gemini-ranked group is titled in the Gemini branch,
-/// so a versioned "Gemini 4 + GPT" keeps its name instead of "Claude/GPT".
-fn group_title(group: &QuotaSummaryGroup) -> String {
-    let (title, rank) = group_family(group);
-    let title = title.unwrap_or_default();
-    if rank == 0 {
-        if title.chars().any(char::is_numeric) {
-            title.into()
-        } else {
-            "Gemini".into()
+/// Upstream `thirdPartyFamilyLabel`: the label for the families a text names.
+fn family_label(claude: bool, gpt: bool) -> Option<&'static str> {
+    match (claude, gpt) {
+        (true, true) => Some("Claude/GPT"),
+        (true, false) => Some("Claude"),
+        (false, true) => Some("GPT"),
+        (false, false) => None,
+    }
+}
+
+fn names_claude(lower: &str) -> bool {
+    lower.contains("claude")
+}
+
+/// "gpt" also matches "openai", as upstream does.
+fn names_gpt(lower: &str) -> bool {
+    lower.contains("gpt") || lower.contains("openai")
+}
+
+/// Upstream roster override: a description of "Models within this group: ..."
+/// labels the group by the families of the models it lists. One entry that
+/// names neither family makes the roster unusable.
+fn roster_label(description: &str) -> Option<&'static str> {
+    let lower = description.trim().to_ascii_lowercase();
+    let roster = lower.strip_prefix("models within this group:")?;
+    let (mut claude, mut gpt) = (false, false);
+    for entry in roster
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+    {
+        let (entry_claude, entry_gpt) = (names_claude(entry), names_gpt(entry));
+        if !entry_claude && !entry_gpt {
+            return None;
         }
-    } else if rank == 1 {
+        claude |= entry_claude;
+        gpt |= entry_gpt;
+    }
+    family_label(claude, gpt)
+}
+
+/// A Gemini title: the name itself when it has a digit ("Gemini 4 Argon"),
+/// otherwise "Gemini".
+fn gemini_title(name: Option<&str>) -> String {
+    match name {
+        Some(name) if name.chars().any(char::is_numeric) => name.into(),
+        _ => "Gemini".into(),
+    }
+}
+
+/// The display title. A Gemini group uses the Gemini rule. Any other group takes
+/// its roster label, then the family its name names, then its own trimmed name,
+/// or "Quota" when the name is blank.
+///
+/// Unlike upstream, a Gemini group never takes a Claude/GPT title, so a versioned
+/// "Gemini 4 + GPT" keeps its name.
+fn group_title(group: &QuotaSummaryGroup) -> String {
+    let name = group_name(group);
+    if is_gemini_group(group) {
+        return gemini_title(name);
+    }
+    if let Some(label) = group.description.as_deref().and_then(roster_label) {
+        return label.into();
+    }
+    let lower = name.unwrap_or_default().to_ascii_lowercase();
+    if let Some(label) = family_label(names_claude(&lower), names_gpt(&lower)) {
+        return label.into();
+    }
+    name.unwrap_or("Quota").into()
+}
+
+/// Sort rank: 0 for Gemini, 1 for Claude/GPT, Claude or GPT, 2 for everything else.
+fn group_rank(group: &QuotaSummaryGroup) -> u8 {
+    if is_gemini_group(group) {
+        return 0;
+    }
+    match group_title(group).as_str() {
+        "Claude/GPT" | "Claude" | "GPT" => 1,
+        _ => 2,
+    }
+}
+
+/// The name-only title used before roster labels existed. Window ids are built
+/// from it, so they stay the same when the display title changes.
+fn scope_title(group: &QuotaSummaryGroup) -> String {
+    let name = group_name(group);
+    let lower = name.unwrap_or_default().to_ascii_lowercase();
+    if lower.contains("gemini") {
+        gemini_title(name)
+    } else if lower.contains("claude") || lower.contains("gpt") {
         "Claude/GPT".into()
-    } else if title.is_empty() {
-        "Quota".into()
     } else {
-        title.into()
+        name.unwrap_or("Quota").into()
     }
 }
 
 fn group_scope(group: &QuotaSummaryGroup) -> String {
-    slug(&group_title(group))
+    slug(&scope_title(group))
 }
 
 fn bucket_kind(bucket: &QuotaSummaryBucket) -> BucketKind {
@@ -465,6 +549,18 @@ fn parse_reset_time(raw: &str) -> Option<DateTime<Utc>> {
             let whole_seconds = whole as i64;
             Utc.timestamp_opt(whole_seconds, 0).single()
         })
+        // Epoch 0 and earlier are not real reset instants (upstream 0.88.1 #5602).
+        .filter(|value| value.timestamp() > 0)
+}
+
+/// A reset at or before epoch 0 is not a scheduled reset (upstream 0.88.1 #5602).
+pub(super) fn is_unscheduled_reset(raw: &str) -> bool {
+    let raw = raw.trim();
+    if let Ok(value) = DateTime::parse_from_rfc3339(raw) {
+        return value.timestamp() <= 0;
+    }
+    raw.parse::<f64>()
+        .is_ok_and(|seconds| seconds.is_finite() && seconds.trunc() <= 0.0)
 }
 
 /// Quota-summary family windows as hook lanes, one per known five-hour or weekly family.
@@ -513,6 +609,36 @@ pub fn family_quota_lanes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_reset_time_accepts_padded_fractional_rfc3339_and_positive_epochs() {
+        let fractional = parse_reset_time(" 2026-09-17T18:40:27.123456Z ").unwrap();
+        assert_eq!(fractional.timestamp(), 1_789_670_427);
+        assert_eq!(fractional.timestamp_subsec_micros(), 123_456);
+        assert_eq!(
+            parse_reset_time("2026-09-17T18:40:27Z").map(|value| value.timestamp()),
+            Some(1_789_670_427)
+        );
+        assert_eq!(
+            parse_reset_time("1789670427").map(|value| value.timestamp()),
+            Some(1_789_670_427)
+        );
+    }
+
+    #[test]
+    fn parse_reset_time_rejects_epoch_zero_and_earlier_and_non_finite_seconds() {
+        for raw in [
+            "0",
+            "-1",
+            "1970-01-01T00:00:00Z",
+            "0001-01-01T00:00:00Z",
+            "nan",
+            "inf",
+            "",
+        ] {
+            assert_eq!(parse_reset_time(raw), None, "{raw:?} must not parse");
+        }
+    }
 
     #[test]
     fn separates_gemini_and_third_party_rate_windows() {
@@ -815,7 +941,7 @@ mod tests {
                 Some("OpenAI gpt-oss"),
                 Some("Gemini"),
                 1,
-                "Claude/GPT",
+                "GPT",
                 "claude-gpt",
             ),
             (Some("  "), Some("Gemini"), 2, "Quota", "quota"),
@@ -838,6 +964,95 @@ mod tests {
             assert_eq!(group_title(&group), title, "{display_name:?} {name:?}");
             assert_eq!(group_scope(&group), scope, "{display_name:?} {name:?}");
         }
+    }
+
+    #[test]
+    fn group_title_reads_the_model_roster_and_the_title() {
+        // (displayName, description, rank, title, scope)
+        let cases = [
+            (
+                "Partner models",
+                Some("Models within this group: Claude Opus, Claude Sonnet, GPT-OSS"),
+                1,
+                "Claude/GPT",
+                "partner-models",
+            ),
+            (
+                "Partner models",
+                Some("Models within this group: Claude Opus 5.5, Claude Sonnet 5.5"),
+                1,
+                "Claude",
+                "partner-models",
+            ),
+            (
+                "Partner models",
+                Some("Models within this group: GPT-OSS, OpenAI o4"),
+                1,
+                "GPT",
+                "partner-models",
+            ),
+            (
+                "Partner models",
+                Some("Models within this group: Claude Opus, Mystery Model"),
+                2,
+                "Partner models",
+                "partner-models",
+            ),
+            ("Claude and GPT models", None, 1, "Claude/GPT", "claude-gpt"),
+        ];
+        for (display_name, description, rank, title, scope) in cases {
+            let group: QuotaSummaryGroup = serde_json::from_value(serde_json::json!({
+                "displayName": display_name,
+                "description": description,
+            }))
+            .unwrap();
+            assert_eq!(group_rank(&group), rank, "{display_name:?} {description:?}");
+            assert_eq!(
+                group_title(&group),
+                title,
+                "{display_name:?} {description:?}"
+            );
+            assert_eq!(
+                group_scope(&group),
+                scope,
+                "{display_name:?} {description:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn roster_titled_group_keeps_its_window_ids() {
+        let data = br#"{
+          "groups": [
+            {"displayName":"Claude Models",
+             "description":"Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+             "buckets":[
+              {"bucketId":"3p-5h","displayName":"5-hour limit","remainingFraction":0.2},
+              {"bucketId":"3p-weekly","displayName":"Weekly","remainingFraction":0.8}
+            ]},
+            {"displayName":"Gemini Models","buckets":[
+              {"bucketId":"gemini-5h","displayName":"5h","remainingFraction":0.9},
+              {"bucketId":"gemini-weekly","displayName":"Weekly","remainingFraction":0.1}
+            ]}
+          ]
+        }"#;
+        let snapshot = parse_usage_snapshot(data).unwrap();
+        let extra_titles: Vec<&str> = snapshot
+            .extra_rate_windows
+            .iter()
+            .map(|window| window.title.as_str())
+            .collect();
+        assert_eq!(extra_titles, ["Claude 5-hour", "Claude weekly"]);
+        assert!(
+            snapshot.extra_rate_windows[0]
+                .id
+                .ends_with("-claude-gpt-3p-5h")
+        );
+        assert!(
+            snapshot.extra_rate_windows[1]
+                .id
+                .ends_with("-claude-gpt-3p-weekly")
+        );
     }
 
     fn single_bucket_snapshot(bucket_id: &str, display_name: &str, window: &str) -> UsageSnapshot {
@@ -936,5 +1151,99 @@ mod tests {
                 .iter()
                 .all(|named| named.title != "Gemini 5-hour" && named.title != "Gemini weekly")
         );
+    }
+
+    fn weekly_limit_report(groups: &str) -> UsageSnapshot {
+        let data = format!(
+            r#"{{"status":"SUCCESS","command":{{"name":"usage","data":{{"groups":{groups}}}}}}}"#
+        );
+        parse_cli_usage_report(data.as_bytes()).unwrap()
+    }
+
+    fn window_ending_with<'a>(snapshot: &'a UsageSnapshot, suffix: &str) -> &'a NamedRateWindow {
+        snapshot
+            .quota_family_windows
+            .iter()
+            .find(|window| window.id.ends_with(suffix))
+            .unwrap_or_else(|| panic!("no window ending with {suffix}"))
+    }
+
+    #[test]
+    fn weekly_limit_marks_the_disabled_five_hour_row_with_its_reason() {
+        let snapshot = weekly_limit_report(
+            r#"[
+            {"name":"Gemini Models","buckets":[
+              {"id":"gemini-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-20T00:00:00Z"},
+              {"id":"gemini-5h","window":"5h","disabled":true,"remaining_fraction":1}]},
+            {"name":"Claude and GPT models","buckets":[
+              {"id":"3p-5h","window":"5h","remaining_fraction":1},
+              {"id":"3p-weekly","window":"weekly","remaining_fraction":1}]}
+        ]"#,
+        );
+
+        let gemini_5h = window_ending_with(&snapshot, "-gemini-5h");
+        assert!(!gemini_5h.usage_known);
+        assert!(gemini_5h.window.is_informational);
+        assert_eq!(
+            gemini_5h.window.reset_description.as_deref(),
+            Some("Weekly limit reached")
+        );
+
+        let gemini_weekly = window_ending_with(&snapshot, "-gemini-weekly");
+        assert!(gemini_weekly.usage_known);
+        assert!(gemini_weekly.window.resets_at.is_some());
+    }
+
+    #[test]
+    fn weekly_limit_blocks_only_a_disabled_five_hour_row_in_its_own_group() {
+        let snapshot = weekly_limit_report(
+            r#"[
+            {"name":"Gemini Models","buckets":[
+              {"id":"gemini-5h","window":"5h","disabled":true,"remaining_fraction":1},
+              {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.4}]},
+            {"name":"Claude and GPT models","buckets":[
+              {"id":"3p-5h","window":"5h","disabled":true,"remaining_fraction":0.75,"reset_time":"2026-12-20T00:00:00Z"},
+              {"id":"3p-weekly","window":"weekly","remaining_fraction":0}]},
+            {"name":"Other","buckets":[
+              {"id":"missing","window":"5h","disabled":true},
+              {"id":"invalid","window":"5h","disabled":true,"remaining_fraction":2},
+              {"id":"active","window":"5h","remaining_fraction":1},
+              {"id":"other-weekly","window":"weekly","remaining_fraction":0}]}
+        ]"#,
+        );
+
+        let blocked = window_ending_with(&snapshot, "-3p-5h");
+        assert!(!blocked.usage_known);
+        assert!(blocked.window.is_informational);
+        assert_eq!(
+            blocked.window.reset_description.as_deref(),
+            Some("Weekly limit reached")
+        );
+        assert!(blocked.window.resets_at.is_some());
+
+        for suffix in ["-gemini-5h", "-missing", "-invalid"] {
+            let window = window_ending_with(&snapshot, suffix);
+            assert!(!window.usage_known, "{suffix} must stay unknown");
+            assert!(
+                window.window.is_informational,
+                "{suffix} must be informational"
+            );
+            assert_eq!(
+                window.window.reset_description.as_deref(),
+                Some("Unavailable"),
+                "{suffix} must read Unavailable"
+            );
+        }
+
+        assert!(window_ending_with(&snapshot, "-active").usage_known);
+        assert!(window_ending_with(&snapshot, "-other-weekly").usage_known);
+        let blocked_count = snapshot
+            .quota_family_windows
+            .iter()
+            .filter(|window| {
+                window.window.reset_description.as_deref() == Some("Weekly limit reached")
+            })
+            .count();
+        assert_eq!(blocked_count, 1);
     }
 }

@@ -136,7 +136,9 @@ impl VertexAIProvider {
         client_id: &str,
         client_secret: &str,
     ) -> Result<String, ProviderError> {
-        let client = reqwest::Client::new();
+        let client = crate::core::apply_app_proxy(reqwest::Client::builder())
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
 
         let resp = client
             .post("https://oauth2.googleapis.com/token")

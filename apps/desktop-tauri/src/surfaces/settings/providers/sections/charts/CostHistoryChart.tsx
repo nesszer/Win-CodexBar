@@ -1,6 +1,7 @@
 import { BarChart } from "../../../../../components/charts/BarChart";
 import { providerCostColor } from "../../../../../components/charts/chartPalette";
 import { incompleteRequestsTooltip } from "../../../../../lib/incompleteRequests";
+import { unpricedRequestsNote } from "../../../../../lib/unpricedRequests";
 import type { LocaleKey } from "../../../../../i18n/keys";
 import type { DailyCostPoint } from "../../../../../types/bridge";
 
@@ -11,6 +12,8 @@ interface Props {
   providerId: string;
   animations: boolean;
   emptyMessage: string;
+  /** The local history behind these costs is not complete. */
+  incomplete: boolean;
   t: (key: LocaleKey) => string;
 }
 
@@ -26,17 +29,39 @@ export function CostHistoryChart({
   providerId,
   animations,
   emptyMessage,
+  incomplete,
   t,
 }: Props) {
   const recent = data.slice(-30);
   const points = recent.map((p) => ({
     label: p.date,
     value: p.value,
-    incompleteNote: incompleteRequestsTooltip(t, p.incompleteRequestCount) ?? undefined,
+    incompleteNote:
+      [
+        incompleteRequestsTooltip(t, p.incompleteRequestCount),
+        unpricedRequestsNote(t, p.unpricedRequestCount),
+      ]
+        .filter(Boolean)
+        .join(" \u00b7 ") || undefined,
   }));
+  // A day with only unpriced requests has no bar to hover, so the total sits
+  // in the title.
+  const unpriced = unpricedRequestsNote(
+    t,
+    recent.reduce((sum, p) => sum + (p.unpricedRequestCount ?? 0), 0),
+  );
+  const partialNote =
+    incomplete || unpriced
+      ? [t("PanelPartialEstimate"), unpriced].filter(Boolean).join(" \u00b7 ")
+      : null;
   return (
     <div className="provider-detail-chart">
-      <div className="provider-detail-chart__title">{title}</div>
+      <div className="provider-detail-chart__title">
+        {title}
+        {partialNote && (
+          <span className="provider-detail-chart__refreshing">{partialNote}</span>
+        )}
+      </div>
       <BarChart
         data={points}
         color={providerCostColor(providerId)}

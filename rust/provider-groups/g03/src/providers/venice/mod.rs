@@ -31,18 +31,48 @@ const MAX_VENICE_COOKIE_HEADER_LEN: usize = 1_048_576;
 const MAX_VENICE_COOKIE_VALUE_LEN: usize = 16_384;
 const MAX_VENICE_COOKIE_CHUNKS: usize = 64;
 
+/// Reads an optional currency amount. `null` and blank strings are missing;
+/// finite numbers and numeric strings are values; anything else is an error.
+fn optional_number<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    let parsed = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Number(number)) => number.as_f64(),
+        Some(Value::String(text)) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            trimmed.parse::<f64>().ok()
+        }
+        Some(_) => None,
+    };
+    match parsed {
+        Some(number) if number.is_finite() => Ok(Some(number)),
+        _ => Err(<D::Error as serde::de::Error>::custom(
+            "value must be numeric",
+        )),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct VeniceBalanceResponse {
     can_consume: bool,
     consumption_currency: Option<String>,
     balances: VeniceBalances,
+    #[serde(default, deserialize_with = "optional_number")]
     diem_epoch_allocation: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
 struct VeniceBalances {
+    #[serde(default, deserialize_with = "optional_number")]
     diem: Option<f64>,
+    #[serde(default, deserialize_with = "optional_number")]
     usd: Option<f64>,
 }
 
@@ -62,9 +92,9 @@ struct VeniceRateLimitsData {
 
 #[derive(Debug, Deserialize)]
 struct VeniceRateLimitBalances {
-    #[serde(rename = "DIEM")]
+    #[serde(rename = "DIEM", default, deserialize_with = "optional_number")]
     diem: Option<f64>,
-    #[serde(rename = "USD")]
+    #[serde(rename = "USD", default, deserialize_with = "optional_number")]
     usd: Option<f64>,
 }
 

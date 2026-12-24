@@ -13,6 +13,7 @@ mod cloud_credits;
 pub use codexbar_base::claude_cost_account as cost_account;
 pub mod cost_cli;
 mod desktop_cookies;
+mod duet;
 mod oauth;
 pub use codexbar_base::claude_quota_history as quota_history;
 mod reset_credits;
@@ -31,10 +32,32 @@ use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::agent_sessions::AgentSessionProvider;
 use crate::core::{
-    FetchContext, LastGoodFailurePolicy, Provider, ProviderDisplayDetail, ProviderError,
-    ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
+    AccountList, AutoResumeRules, FetchContext, LastGoodFailurePolicy, Provider,
+    ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
+    ResumeSource, SourceMode, UsageSnapshot,
 };
+
+/// Account lists the Overview expands Claude over, in preference order.
+pub const ACCOUNT_LISTS: &[AccountList] = &[AccountList::ClaudeSwapPool, AccountList::ClaudeTokens];
+
+/// Auto-resume rules for the Claude CLI session: only a successful CLI quota
+/// snapshot can reopen the Claude CLI with `claude --resume <id>`, and the
+/// transcript must still exist when no live process owns the session.
+pub static AUTO_RESUME_RULES: AutoResumeRules = AutoResumeRules {
+    quota_source: auto_resume_quota_source,
+    session_provider: AgentSessionProvider::Claude,
+    locate_cli: crate::claude_cli::locate_claude_binary,
+    resume_arg: "--resume",
+    current_identity: Some(auto_resume_identity),
+    resumes_from_transcript: true,
+};
+
+fn auto_resume_quota_source(source_label: &str, has_cli_quota: bool) -> Option<ResumeSource> {
+    (has_cli_quota && source_label.trim().to_ascii_lowercase().starts_with("cli"))
+        .then_some(ResumeSource::ClaudeCli)
+}
 
 pub use crate::claude_cli::locate_claude_binary;
 use admin_api::ClaudeAdminApiFetcher;
@@ -262,9 +285,9 @@ const CLAUDE_CLI_PROBE_TIMEOUT: Duration = Duration::from_secs(24);
 /// Upstream #4155 (`cliRetryProbeTimeout`): a retry after a transient CLI
 /// timeout gets the longer window. Capped by the remaining fetch budget.
 const CLAUDE_CLI_RETRY_PROBE_TIMEOUT: Duration = Duration::from_secs(60);
-/// Shell per-provider budget for Claude (`SLOW_PROVIDER_FETCH_TIMEOUT` in
-/// `apps/desktop-tauri/src-tauri/src/commands/providers.rs`). The shell drops
-/// the whole fetch future at this point, so a retry must end before it.
+/// Shell per-provider budget for Claude (the provider spec fetch timeout).
+/// The shell drops the whole fetch future at this point, so a retry must end
+/// before it.
 const CLAUDE_FETCH_BUDGET: Duration = Duration::from_secs(75);
 /// Reserved after the last probe for the summary and stale-cache fallback.
 const CLAUDE_FETCH_BUDGET_MARGIN: Duration = Duration::from_secs(5);
@@ -495,7 +518,10 @@ impl ClaudeProvider {
             .as_deref()
             .filter(|header| !header.trim().is_empty())
         {
-            return self.web_fetcher.fetch_with_cookie_header(header).await;
+            return self
+                .web_fetcher
+                .fetch_with_cookie_header_with_credits(header, ctx.include_credits)
+                .await;
         }
         if ctx.source_mode == SourceMode::OAuth
             && let Some(token) = ctx
@@ -608,7 +634,7 @@ impl ClaudeProvider {
             let cookie_header = desktop_cookies::session_cookie_header()?;
             return self
                 .web_fetcher
-                .fetch_with_cookie_header(&cookie_header)
+                .fetch_with_cookie_header_with_credits(&cookie_header, ctx.include_credits)
                 .await;
         }
 
@@ -616,12 +642,14 @@ impl ClaudeProvider {
             tracing::debug!("Using manual cookie header");
             return self
                 .web_fetcher
-                .fetch_with_cookie_header(cookie_header)
+                .fetch_with_cookie_header_with_credits(cookie_header, ctx.include_credits)
                 .await;
         }
 
         // Otherwise, try to extract cookies from browser
-        self.web_fetcher.fetch_with_cookies().await
+        self.web_fetcher
+            .fetch_with_cookies_with_credits(ctx.include_credits)
+            .await
     }
 
     async fn fetch_via_cli(

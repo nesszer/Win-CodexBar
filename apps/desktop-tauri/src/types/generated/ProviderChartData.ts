@@ -13,4 +13,10 @@ export type ProviderChartData = { providerId: string, costHistory: Array<DailyCo
  * Daily exact local token totals for the Tokens mode; incomplete
  * backfill keeps the marker true so the UI can show "Refreshing".
  */
-tokensHistory: Array<DailyTokenPoint>, tokensIncomplete: boolean, quotaWindowHistory: QuotaWindowHistoryBridge | null, };
+tokensHistory: Array<DailyTokenPoint>, tokensIncomplete: boolean, 
+/**
+ * The Grok or Muse log scan behind `cost_history` did not finish. Other
+ * providers leave it false: Codex's `tokens_incomplete` also counts idle
+ * days, so it says nothing about costs.
+ */
+costIncomplete: boolean, quotaWindowHistory: QuotaWindowHistoryBridge | null, };

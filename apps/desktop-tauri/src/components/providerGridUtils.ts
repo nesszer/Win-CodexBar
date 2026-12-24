@@ -32,11 +32,35 @@ export function weeklyLane(provider: ProviderUsageSnapshot): Lane | null {
 }
 
 /**
+ * A balance-only provider whose headline is only a binary availability flag
+ * (no window length or reset, 0% or 100% used, no other lanes) has no quota
+ * percentage, matching macOS `IconRemainingResolver.usesNeutralGlyph`.
+ */
+function hidesSwitcherMeter(provider: ProviderUsageSnapshot): boolean {
+  const balanceText = provider.balanceText?.trim();
+  const primary = provider.primary;
+  return (
+    Boolean(balanceText) &&
+    primary.windowMinutes == null &&
+    primary.resetsAt == null &&
+    (primary.usedPercent <= 0 || primary.usedPercent >= 100) &&
+    provider.secondary == null &&
+    provider.tertiary == null &&
+    provider.extraRateWindows.length === 0
+  );
+}
+
+/**
  * The lane the switcher's progress track shows. Like macOS
  * `UsageSnapshot.switcherWeeklyWindow`, it prefers the weekly lane because the
  * row is labelled "Weekly progress", and falls back to the primary lane.
+ * `null` means no track is drawn (a balance-only provider's binary flag).
  */
-export function switcherWeeklyPercent(provider: ProviderUsageSnapshot, showAsUsed: boolean): number {
+export function switcherWeeklyPercent(
+  provider: ProviderUsageSnapshot,
+  showAsUsed: boolean,
+): number | null {
+  if (hidesSwitcherMeter(provider)) return null;
   const lane = weeklyLane(provider) ?? provider.primary;
   const pct = showAsUsed ? lane.usedPercent : lane.remainingPercent;
   return Math.max(0, Math.min(100, pct));

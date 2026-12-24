@@ -13,9 +13,10 @@
 mod budget;
 
 use async_trait::async_trait;
-use chrono::Utc;
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use serde::Deserialize;
+use serde_json::Value;
 use std::time::Duration;
 
 use crate::core::{
@@ -33,6 +34,7 @@ const TEAM_ENV: &str = "VERCEL_TEAM_ID";
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const SECTION_LABEL: &str = "Team credits";
+const TOKEN_PASS_SECTION: &str = "Token Pass";
 
 /// Source of the optional personal-budget access token. A plain function
 /// pointer so tests can pin it without reading the user's settings.
@@ -158,12 +160,29 @@ fn configured_access_token() -> Option<String> {
 struct CreditsResponse {
     balance: String,
     total_used: String,
+    #[serde(default)]
+    token_pass: Option<Value>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Credits {
     balance: f64,
     total_used: f64,
+    token_pass: Option<TokenPass>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct TokenPass {
+    remaining: Option<f64>,
+    resets_at: DateTime<Utc>,
+    window: Option<TokenPassWindow>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct TokenPassWindow {
+    limit: f64,
+    used: f64,
+    resets_at: Option<DateTime<Utc>>,
 }
 
 /// Status mapping keeps the code but never the response body.
@@ -172,7 +191,7 @@ fn status_error(status: StatusCode) -> ProviderError {
     match status {
         StatusCode::UNAUTHORIZED => ProviderError::AuthRequired,
         StatusCode::FORBIDDEN => ProviderError::Other(format!(
-            "Vercel AI Gateway returned HTTP {code}; the API key lacks permission to read credits."
+            "Vercel AI Gateway returned HTTP {code}. Use a team AI Gateway API key to read credits and Token Pass usage."
         )),
         StatusCode::TOO_MANY_REQUESTS => ProviderError::Other(format!(
             "Vercel AI Gateway rate limit reached (HTTP {code})."
@@ -187,20 +206,155 @@ fn status_error(status: StatusCode) -> ProviderError {
 /// Fixed message: response data (and serde's value-echoing errors) never
 /// reach the user-facing error.
 fn parse_failure() -> ProviderError {
-    ProviderError::Parse("Vercel AI Gateway returned an unrecognized credit balance.".into())
+    ProviderError::Parse("Vercel AI Gateway returned an unrecognized credits response.".into())
 }
 
 fn parse_credits(body: &[u8]) -> Result<Credits, ProviderError> {
     let response: CreditsResponse = serde_json::from_slice(body).map_err(|_| parse_failure())?;
     let balance = parse_amount(&response.balance).ok_or_else(parse_failure)?;
-    let total_used = parse_amount(&response.total_used).ok_or_else(parse_failure)?;
-    if total_used < 0.0 {
-        return Err(parse_failure());
-    }
+    let total_used = parse_credit(&response.total_used)?;
+    let token_pass = match response.token_pass {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(parse_token_pass(&value)?),
+    };
     Ok(Credits {
         balance,
         total_used,
+        token_pass,
     })
+}
+
+fn parse_credit(value: &str) -> Result<f64, ProviderError> {
+    let amount = parse_amount(value).ok_or_else(parse_failure)?;
+    if amount < 0.0 {
+        return Err(parse_failure());
+    }
+    Ok(amount)
+}
+
+fn parse_token_pass(value: &Value) -> Result<TokenPass, ProviderError> {
+    let object = value.as_object().ok_or_else(parse_failure)?;
+    let resets_at = object
+        .get("resets_at")
+        .and_then(Value::as_str)
+        .and_then(parse_timestamp)
+        .ok_or_else(parse_failure)?;
+    let remaining = match object.get("remaining") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(parse_credit(text)?),
+        Some(_) => return Err(parse_failure()),
+    };
+    let window = match object.get("window") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(parse_token_pass_window(value)?),
+    };
+    Ok(TokenPass {
+        remaining,
+        resets_at,
+        window,
+    })
+}
+
+fn parse_token_pass_window(value: &Value) -> Result<TokenPassWindow, ProviderError> {
+    let object = value.as_object().ok_or_else(parse_failure)?;
+    let required_credit = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .ok_or_else(parse_failure)
+            .and_then(parse_credit)
+    };
+    let limit = required_credit("limit")?;
+    let used = required_credit("used")?;
+    if let Some(started_at) = object.get("started_at")
+        && !started_at.is_null()
+    {
+        started_at
+            .as_str()
+            .and_then(parse_timestamp)
+            .ok_or_else(parse_failure)?;
+    }
+    let resets_at = match object.get("resets_at") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .and_then(parse_timestamp)
+                .ok_or_else(parse_failure)?,
+        ),
+    };
+    Ok(TokenPassWindow {
+        limit,
+        used,
+        resets_at,
+    })
+}
+
+/// Upstream `timestamp`: strict RFC 3339 shape plus a real calendar day.
+fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
+    let bytes = value.as_bytes();
+    if bytes.len() < 20
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let all_digits = |part: &[u8]| part.iter().all(u8::is_ascii_digit);
+    if !all_digits(&bytes[0..4])
+        || !all_digits(&bytes[5..7])
+        || !all_digits(&bytes[8..10])
+        || !all_digits(&bytes[11..13])
+        || !all_digits(&bytes[14..16])
+        || !all_digits(&bytes[17..19])
+    {
+        return None;
+    }
+    let year = value[0..4].parse::<i32>().ok()?;
+    let month = value[5..7].parse::<u32>().ok()?;
+    let day = value[8..10].parse::<u32>().ok()?;
+    let hour = value[11..13].parse::<u32>().ok()?;
+    let minute = value[14..16].parse::<u32>().ok()?;
+    let second = value[17..19].parse::<u32>().ok()?;
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(year, month, day)?;
+    let mut rest = &bytes[19..];
+    if rest.first() == Some(&b'.') {
+        rest = &rest[1..];
+        let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+        if digits == 0 {
+            return None;
+        }
+        rest = &rest[digits..];
+    }
+    let valid_offset = match rest {
+        [b'Z'] => true,
+        [sign, h1, h2, b':', m1, m2] => {
+            (*sign == b'+' || *sign == b'-')
+                && [h1, h2, m1, m2].iter().all(|byte| byte.is_ascii_digit())
+        }
+        _ => false,
+    };
+    if !valid_offset {
+        return None;
+    }
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|parsed| parsed.with_timezone(&Utc))
+}
+
+/// Upstream `ctx.format.monthDay`: the English month and day, as in "Dec 1".
+fn format_month_day(value: DateTime<Utc>) -> String {
+    format!("{} {}", value.format("%b"), value.day())
+}
+
+fn token_pass_row(id: &str, title: &str, value: String) -> Option<ProviderDisplayDetail> {
+    ProviderDisplayDetail::new(id, title, value)
+        .and_then(|row| row.with_section_title(TOKEN_PASS_SECTION))
 }
 
 /// Accept only `^-?\d+(?:\.\d+)?$` that converts to a finite number.
@@ -221,26 +375,85 @@ fn parse_amount(value: &str) -> Option<f64> {
 }
 
 fn build_result(credits: Credits) -> ProviderFetchResult {
-    let usage =
+    let Credits {
+        balance,
+        total_used,
+        token_pass,
+    } = credits;
+    let mut usage =
         UsageSnapshot::new(RateWindow::informational(SECTION_LABEL)).with_login_method("API");
+    let mut token_rows: Vec<Option<ProviderDisplayDetail>> = Vec::new();
+    if let Some(pass) = token_pass {
+        token_rows.push(token_pass_row(
+            "vercel-token-pass-remaining",
+            "Remaining credit",
+            pass.remaining
+                .map_or_else(|| "Unavailable".to_owned(), format::usd),
+        ));
+        token_rows.push(token_pass_row(
+            "vercel-token-pass-monthly-reset",
+            "Monthly reset",
+            format_month_day(pass.resets_at),
+        ));
+        if let Some(window) = pass.window {
+            let amounts = format!(
+                "{} / {}",
+                format::usd(window.used),
+                format::usd(window.limit)
+            );
+            token_rows.push(token_pass_row(
+                "vercel-token-pass-window",
+                "5-hour window",
+                amounts.clone(),
+            ));
+            if window.limit > 0.0 {
+                let monthly_limited = pass.remaining.is_some_and(|remaining| {
+                    remaining < window.limit && remaining <= (window.limit - window.used).max(0.0)
+                });
+                let used = if monthly_limited {
+                    pass.remaining
+                        .map_or(window.used, |remaining| window.limit - remaining)
+                } else {
+                    window.used
+                };
+                let used_percent = (100.0 * used / window.limit).clamp(0.0, 100.0);
+                let resets_at = if monthly_limited {
+                    Some(pass.resets_at)
+                } else {
+                    window.resets_at
+                };
+                let has_reset_description = !monthly_limited && window.resets_at.is_some();
+                let reset_description = has_reset_description.then(|| amounts.clone());
+                let mut primary =
+                    RateWindow::with_details(used_percent, Some(300), resets_at, reset_description);
+                if has_reset_description {
+                    primary = primary.with_description_as_detail();
+                }
+                usage = UsageSnapshot::new(primary)
+                    .with_primary_label("Token Pass 5-hour")
+                    .with_login_method("API");
+            }
+        }
+    }
     // `with_balance` clamps to >= 0, so a negative balance is left untyped and
     // stays visible only through the signed display row below.
-    let mut cost = CostSnapshot::new(credits.total_used, "USD", SECTION_LABEL);
-    if credits.balance >= 0.0 {
-        cost = cost.with_balance(credits.balance);
+    let mut cost = CostSnapshot::new(total_used, "USD", SECTION_LABEL);
+    if balance >= 0.0 {
+        cost = cost.with_balance(balance);
     }
     ProviderFetchResult::new(usage, "api")
         .with_cost(cost)
         .with_display_detail(ProviderDisplayDetail::new(
             "vercel-balance",
             "Available balance",
-            format::usd_signed(credits.balance),
+            format::usd_signed(balance),
         ))
         .with_display_detail(ProviderDisplayDetail::new(
             "vercel-lifetime-spend",
             "Lifetime spend",
-            format::usd_signed(credits.total_used),
+            format::usd_signed(total_used),
         ))
+        .with_display_details(token_rows.into_iter().flatten())
 }
 
 #[cfg(test)]

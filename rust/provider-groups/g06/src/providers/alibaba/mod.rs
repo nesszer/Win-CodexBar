@@ -10,12 +10,14 @@ mod sec_token;
 
 use async_trait::async_trait;
 
+use crate::browser::cookies::{Cookie, CookieExtractor, CookieRequestScope};
+use crate::browser::session_scan::{BrowserCookieStore, SystemCookieStore};
 use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, SourceMode,
     UsageSnapshot,
 };
 use crate::provider_config::alibaba_region as region;
-use crate::providers::browser_cookie_header;
+use crate::providers::{cookie_is_unexpired, first_browser_session, is_login_redirect};
 
 use self::parser::parse_response;
 pub use self::region::AlibabaRegion;
@@ -26,6 +28,64 @@ use self::sec_token::{
 
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
     AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36";
+
+/// Hosts the console redirects to when the browser session is signed out.
+const LOGIN_HOSTS: &[&str] = &[
+    "signin.aliyun.com",
+    "account.aliyun.com",
+    "passport.alibabacloud.com",
+];
+
+/// Cookie family a region's console session lives under: `aliyun.com` for
+/// mainland China, `alibabacloud.com` everywhere else.
+fn browser_scan_domain(region: AlibabaRegion) -> &'static str {
+    if region.is_china() {
+        "aliyun.com"
+    } else {
+        "alibabacloud.com"
+    }
+}
+
+/// The cookie header for one browser profile, or `None` when the profile has
+/// no signed-in console session for `region`. Only cookies the region's own
+/// gateway host receives are kept, expired and empty values are dropped, and
+/// the login ticket must be present with one of the login pk or id cookies.
+fn region_session_header(cookies: &[Cookie], region: AlibabaRegion, now: i64) -> Option<String> {
+    let scope = CookieRequestScope {
+        scan_domain: browser_scan_domain(region),
+        host: region.gateway().strip_prefix("https://")?,
+    };
+    let scoped: Vec<Cookie> = cookies
+        .iter()
+        .filter(|cookie| {
+            !cookie.value.is_empty()
+                && cookie_is_unexpired(cookie.expires, now)
+                && scope.applies_to(&cookie.domain)
+        })
+        .cloned()
+        .collect();
+    let has = |name: &str| scoped.iter().any(|cookie| cookie.name == name);
+    if !has("login_aliyunid_ticket")
+        || !["login_aliyunid_pk", "login_current_pk", "login_aliyunid"]
+            .iter()
+            .any(|name| has(name))
+    {
+        return None;
+    }
+    Some(CookieExtractor::build_cookie_header(&scoped))
+}
+
+/// Browser cookie header for `region`, read through `store` one browser
+/// profile at a time; the first profile with a signed-in session wins.
+fn browser_cookie_header_for_region<S: BrowserCookieStore>(
+    store: S,
+    region: AlibabaRegion,
+) -> Result<String, ProviderError> {
+    let now = chrono::Utc::now().timestamp();
+    first_browser_session(store, browser_scan_domain(region), |cookies| {
+        region_session_header(cookies, region, now)
+    })
+}
 
 #[derive(Default)]
 pub struct AlibabaProvider;
@@ -59,7 +119,7 @@ impl AlibabaProvider {
         }
 
         let region = AlibabaRegion::from_settings_value(ctx.api_region.as_deref());
-        browser_cookie_header(region.cookie_domains())
+        browser_cookie_header_for_region(SystemCookieStore, region)
     }
 
     async fn resolve_sec_token(
@@ -217,6 +277,9 @@ impl AlibabaProvider {
             .send()
             .await?;
 
+        if is_login_redirect(&resp, LOGIN_HOSTS) {
+            return Err(ProviderError::AuthRequired);
+        }
         let status = resp.status();
         if status.as_u16() == 401 || status.as_u16() == 403 {
             return Err(ProviderError::AuthRequired);
@@ -258,6 +321,10 @@ impl Provider for AlibabaProvider {
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::Web]
     }
+
+    fn owns_browser_cookie_resolution(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]
@@ -270,9 +337,125 @@ mod tests {
             AlibabaProvider::cookie_domain_for_region(None),
             "modelstudio.console.alibabacloud.com"
         );
+        // Upstream 0.88.1 (#5513) moved China to bailian.console.aliyun.com,
+        // which contradicts the previous bailian.console.alibabacloud.com value.
         assert_eq!(
             AlibabaProvider::cookie_domain_for_region(Some("cn")),
-            "bailian.console.alibabacloud.com"
+            "bailian.console.aliyun.com"
         );
+    }
+
+    #[test]
+    fn owns_browser_cookie_resolution_is_true() {
+        assert!(AlibabaProvider::new().owns_browser_cookie_resolution());
+    }
+
+    use crate::browser::detection::BrowserType;
+    use crate::browser::session_scan::test_support::FakeCookieStore;
+
+    fn resolve(store: &FakeCookieStore, region: AlibabaRegion) -> Result<String, ProviderError> {
+        browser_cookie_header_for_region(store, region)
+    }
+
+    #[test]
+    fn china_session_accepts_only_the_aliyun_family() {
+        let store = FakeCookieStore::default().host_cookies(
+            BrowserType::Chrome,
+            "aliyun.com",
+            &[
+                (".aliyun.com", "login_aliyunid_ticket", "synthetic-ticket"),
+                (".aliyun.com", "login_current_pk", "synthetic-pk"),
+            ],
+        );
+        let header = resolve(&store, AlibabaRegion::ChinaMainland).expect("china session");
+        assert!(header.contains("login_aliyunid_ticket=synthetic-ticket"));
+        assert!(header.contains("login_current_pk=synthetic-pk"));
+    }
+
+    #[test]
+    fn international_session_accepts_only_the_alibabacloud_family() {
+        let store = FakeCookieStore::default().host_cookies(
+            BrowserType::Chrome,
+            "alibabacloud.com",
+            &[
+                (".alibabacloud.com", "login_aliyunid_ticket", "intl-ticket"),
+                (".alibabacloud.com", "login_aliyunid", "intl-id"),
+            ],
+        );
+        let header = resolve(&store, AlibabaRegion::Singapore).expect("intl session");
+        assert!(header.contains("login_aliyunid_ticket=intl-ticket"));
+
+        // The China region never reads the international cookie family.
+        assert!(matches!(
+            resolve(&store, AlibabaRegion::ChinaMainland),
+            Err(ProviderError::NoCookies)
+        ));
+        let china = FakeCookieStore::default().host_cookies(
+            BrowserType::Chrome,
+            "aliyun.com",
+            &[
+                (".aliyun.com", "login_aliyunid_ticket", "cn-ticket"),
+                (".aliyun.com", "login_aliyunid", "cn-id"),
+            ],
+        );
+        assert!(matches!(
+            resolve(&china, AlibabaRegion::Singapore),
+            Err(ProviderError::NoCookies)
+        ));
+    }
+
+    #[test]
+    fn lookalike_domains_are_rejected() {
+        let store = FakeCookieStore::default().host_cookies(
+            BrowserType::Chrome,
+            "aliyun.com",
+            &[
+                (".evilaliyun.com", "login_aliyunid_ticket", "evil-ticket"),
+                (".evilaliyun.com", "login_aliyunid_pk", "evil-pk"),
+                (
+                    "aliyun.com.example",
+                    "login_aliyunid_ticket",
+                    "lookalike-ticket",
+                ),
+                ("aliyun.com.example", "login_aliyunid_pk", "lookalike-pk"),
+            ],
+        );
+        assert!(matches!(
+            resolve(&store, AlibabaRegion::ChinaMainland),
+            Err(ProviderError::NoCookies)
+        ));
+
+        let intl = FakeCookieStore::default().host_cookies(
+            BrowserType::Chrome,
+            "alibabacloud.com",
+            &[
+                (
+                    ".notalibabacloud.com",
+                    "login_aliyunid_ticket",
+                    "not-ticket",
+                ),
+                (".notalibabacloud.com", "login_aliyunid", "not-id"),
+            ],
+        );
+        assert!(matches!(
+            resolve(&intl, AlibabaRegion::Singapore),
+            Err(ProviderError::NoCookies)
+        ));
+    }
+
+    #[test]
+    fn session_without_login_ticket_is_rejected() {
+        let store = FakeCookieStore::default().host_cookies(
+            BrowserType::Chrome,
+            "aliyun.com",
+            &[
+                (".aliyun.com", "login_current_pk", "synthetic-pk"),
+                (".aliyun.com", "login_aliyunid", "synthetic-id"),
+            ],
+        );
+        assert!(matches!(
+            resolve(&store, AlibabaRegion::ChinaMainland),
+            Err(ProviderError::NoCookies)
+        ));
     }
 }

@@ -465,7 +465,9 @@ impl ClaudeOAuthFetcher {
 
     pub fn new() -> Self {
         Self {
-            client: Client::new(),
+            client: crate::core::apply_app_proxy(Client::builder())
+                .build()
+                .unwrap_or_else(|_| Client::new()),
             api_base: Self::API_BASE.to_string(),
             usage_gate: &USAGE_GATE,
             version_source: ClaudeVersionSource::Detect,

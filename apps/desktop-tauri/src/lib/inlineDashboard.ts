@@ -201,11 +201,16 @@ export function inlineDashboardModel(input: InlineDashboardInput): InlineDashboa
   const incompleteCount = summary.incompleteRequestCount ?? 0;
   const incompleteSuffix = incompleteCount > 0 ? ` · ${t("IncompleteRequestsLabel")}` : "";
   const money = (value: number | null) => (value == null ? "—" : formatCostAmount(value, "USD"));
+  const floor = summary.tokensAreLowerBound ? "≥" : "";
+  const todayCostFloor = summary.tokensAreLowerBound || (summary.todayUnpricedRequestCount ?? 0) > 0 ? "≥" : "";
+  const periodCostFloor = summary.tokensAreLowerBound || (summary.periodUnpricedRequestCount ?? 0) > 0 ? "≥" : "";
   const period = summary.reportingPeriod;
   const periodTokens = {
     title: periodTokensLabel(period, t),
     value:
-      compactCount(summary.periodTokens) + (summary.periodTokens != null ? incompleteSuffix : ""),
+      (summary.periodTokens != null ? floor : "") +
+      compactCount(summary.periodTokens) +
+      (summary.periodTokens != null ? incompleteSuffix : ""),
     emphasis: false,
   };
 
@@ -230,15 +235,18 @@ export function inlineDashboardModel(input: InlineDashboardInput): InlineDashboa
   const maxValue = Math.max(0, ...points.flatMap((point) => (point.value == null ? [] : [point.value])));
   const scaleLabel = points.length > 0 && maxValue > 0 ? compactCurrency(maxValue) : null;
 
-  // Tokens-only providers (Muse) have no cost; upstream `tokenHistoryInlineDashboard`.
-  if (input.providerId === "muse") {
+  // Tokens-only layout: the provider's summary asks for it until a cost is priced;
+  // upstream `showsTokensOnly(hasEstimates:)` / `tokenHistoryInlineDashboard`.
+  const hasAnyCost =
+    summary.thirtyDayCost != null || summary.periodCost != null || summary.todayCost != null;
+  if (summary.tokensOnlyUntilPriced && !hasAnyCost) {
     return {
       kpis: [
         {
           title: t("PanelLatest"),
           value:
             summary.latestTokens != null && summary.latestTokens > 0
-              ? fill(t("PanelPeriodTokens"), compactCount(summary.latestTokens))
+              ? floor + fill(t("PanelPeriodTokens"), compactCount(summary.latestTokens))
               : "—",
           emphasis: true,
         },
@@ -258,15 +266,22 @@ export function inlineDashboardModel(input: InlineDashboardInput): InlineDashboa
     .sort((a, b) => a.offset - b.offset)
     .map((week) => windowRow(week, input));
 
-  const today: DashboardKpi = { title: t("PanelToday"), value: money(summary.todayCost), emphasis: true };
+  const today: DashboardKpi = {
+    title: t("PanelToday"),
+    value: (summary.todayCost != null ? todayCostFloor : "") + money(summary.todayCost),
+    emphasis: true,
+  };
   const periodCost: DashboardKpi = {
     title: periodCostLabel(period, t),
-    value: money(summary.periodCost) + (summary.periodCost != null ? incompleteSuffix : ""),
+    value:
+      (summary.periodCost != null ? periodCostFloor : "") +
+      money(summary.periodCost) +
+      (summary.periodCost != null ? incompleteSuffix : ""),
     emphasis: false,
   };
   const latestTokens: DashboardKpi = {
     title: t("PanelLatestTokens"),
-    value: compactCount(summary.latestTokens),
+    value: (summary.latestTokens != null ? floor : "") + compactCount(summary.latestTokens),
     emphasis: false,
   };
 

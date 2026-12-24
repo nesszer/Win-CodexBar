@@ -76,10 +76,45 @@ fn session_identity_for_homes(home_count: usize) -> SessionIdentity {
     }
 }
 
+/// An opt-in Orca selection: either the `agy-sessions` directory itself (whose
+/// session folders discovery expands with the shared budget) or one session
+/// folder inside it. `None` means the home is an ordinary Gemini home.
+fn orca_roots_for_home(home: &Path) -> Option<Vec<PathBuf>> {
+    let resolved = fs::canonicalize(home).ok();
+    for candidate in std::iter::once(home.to_path_buf()).chain(resolved) {
+        let name = candidate.file_name().and_then(|value| value.to_str());
+        if name == Some("agy-sessions") {
+            return Some(vec![candidate]);
+        }
+        let parent_name = candidate
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|value| value.to_str());
+        if parent_name == Some("agy-sessions") {
+            let hidden = name.is_some_and(|name| name.starts_with('.'));
+            let selected_is_symlink =
+                fs::symlink_metadata(home).is_ok_and(|metadata| metadata.file_type().is_symlink());
+            if hidden || selected_is_symlink {
+                return Some(Vec::new());
+            }
+            return Some(vec![candidate.join("conversations")]);
+        }
+    }
+    None
+}
+
 fn roots_for_homes(homes: &[PathBuf]) -> Vec<PathBuf> {
     homes
         .iter()
-        .flat_map(|gemini_base| local_sqlite::database_roots(gemini_base))
+        .enumerate()
+        .flat_map(|(index, gemini_base)| {
+            if index > 0
+                && let Some(roots) = orca_roots_for_home(gemini_base)
+            {
+                return roots;
+            }
+            local_sqlite::database_roots(gemini_base).to_vec()
+        })
         .collect()
 }
 
@@ -88,7 +123,7 @@ fn configured_database_roots(home: &Path, additional: &[String]) -> Vec<PathBuf>
     configured_database_roots_from_values(home, gemini_cli_home.as_deref(), additional)
 }
 
-fn configured_database_roots_from_values(
+pub(super) fn configured_database_roots_from_values(
     home: &Path,
     gemini_cli_home: Option<&str>,
     additional: &[String],

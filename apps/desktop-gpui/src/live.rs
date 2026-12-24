@@ -27,13 +27,15 @@ use codexbar::codex_accounts::{
     AccountStore, AccountUsageSnapshot, CodexAccount, CodexAccountApi, CodexAccountManager,
 };
 use codexbar::core::{
-    BlockedWindows, FailureOwnership, FetchContext, LastGoodFailurePolicy, LastGoodOwner,
-    PaceStage, PlanUtilizationHistoryEntry, PlanUtilizationSeriesHistory,
+    AccountList, BlockedWindows, FailureOwnership, FetchContext, LastGoodFailurePolicy,
+    LastGoodOwner, PaceStage, PlanUtilizationHistoryEntry, PlanUtilizationSeriesHistory,
     PlanUtilizationSeriesName, ProviderFetchResult, ProviderId, ProviderStateKind,
     QuotaBurndownModel, RateWindow as CoreWindow, RefreshInteraction, UsagePace, UsageSnapshot,
     load_persisted_history, scope_refresh_interaction,
 };
-use codexbar::providers::{build_fetch_context, instantiate_provider};
+use codexbar::providers::{
+    account_lists_for, build_fetch_context, instantiate_provider, records_quota_burndown,
+};
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
 
 use crate::model::{self, Lane, Pace, Provider, RateWindow};
@@ -59,13 +61,7 @@ pub(crate) fn stage_str(stage: PaceStage) -> &'static str {
 
 /// Mirrors fetch_context.rs in the Tauri shell.
 fn fetch_timeout(id: ProviderId, ctx: &FetchContext) -> Duration {
-    let provider = match id {
-        ProviderId::Claude | ProviderId::Codex | ProviderId::Copilot => 75,
-        ProviderId::LiteLLM if ctx.optional_details_enabled => 40,
-        _ => 35,
-    };
-    let context = ctx.web_timeout.saturating_add(5).min(65);
-    Duration::from_secs(provider.max(context))
+    id.fetch_timeout(ctx.optional_details_enabled, ctx.web_timeout)
 }
 
 /// pace.rs \`WindowPaceSnapshot::for_lane\` for card lanes.
@@ -164,7 +160,9 @@ fn to_provider(
         token_account_id: None,
         organization: None,
         account_identity: None,
+        balance_text: None,
         has_successful_claude_cli_quota: false,
+        retained: false,
     };
     let result = match result {
         Ok(r) => r,
@@ -175,6 +173,23 @@ fn to_provider(
         }
     };
     let u = &result.usage;
+    p.balance_text = id
+        .is_balance_only()
+        .then(|| {
+            let headline = &u.primary;
+            if !headline.is_informational
+                && (headline.window_minutes.is_some() || headline.resets_at.is_some())
+            {
+                return None;
+            }
+            headline
+                .reset_description
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        })
+        .flatten();
     let allows = result.pace_authoritative;
     p.pace_authoritative = allows;
     let blocked = BlockedWindows::evaluate(id, u, now);
@@ -472,6 +487,7 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
                 continue;
             };
             p.token_account_id = account_ids[idx].clone();
+            p.retained = is_stale;
             details.push((id.cli_name().to_string(), detail));
             if is_stale {
                 stale.insert(id.cli_name().to_string());
@@ -482,7 +498,10 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
     });
     // Codex lanes run after the provider fetch, as Tauri does. A failed account
     // load keeps the registry as it was.
-    let lanes = if ids.contains(&ProviderId::Codex) {
+    let lanes = if ids
+        .iter()
+        .any(|&id| account_lists_for(id).contains(&AccountList::CodexManaged))
+    {
         fetch_codex_lanes(&rt)
     } else {
         Some(Vec::new())
@@ -689,7 +708,7 @@ fn quota_burndown(
     weekly: Option<&CoreWindow>,
     now: DateTime<Utc>,
 ) -> Option<model::QuotaBurndown> {
-    if !matches!(id, ProviderId::Claude | ProviderId::Codex) {
+    if !records_quota_burndown(id) {
         return None;
     }
     let histories = load_persisted_history(id.cli_name(), account_key);

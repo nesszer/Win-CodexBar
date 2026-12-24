@@ -300,6 +300,22 @@ fn automatic_window(
         return Some(semantic_monthly.clone());
     }
 
+    // Qoder's Automatic keeps the session window while it has room, then the
+    // credits window, so an exhausted session does not hide spare credits.
+    if provider.is_some_and(ProviderId::automatic_prefers_window_with_room) {
+        let primary = non_informational(Some(&snapshot.primary));
+        let secondary = non_informational(snapshot.secondary.as_ref());
+        let preferred = primary
+            .into_iter()
+            .chain(secondary)
+            .find(|window| !automatic_window_is_exhausted(window))
+            .or(primary)
+            .or(secondary);
+        if let Some(window) = preferred {
+            return Some(window.clone());
+        }
+    }
+
     if provider == Some(ProviderId::Claude) {
         let weekly = non_informational(snapshot.secondary.as_ref());
         if let (Some(model), Some(weekly)) = (snapshot.model_specific.as_ref(), weekly) {

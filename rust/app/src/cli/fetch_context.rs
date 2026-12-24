@@ -57,10 +57,23 @@ pub(crate) fn populate_saved_cookie(
     }
 }
 
+/// The web timeout a CLI command uses: `--web-timeout 0` means the default
+/// 60 seconds, any other value passes through unchanged.
+pub(crate) fn effective_web_timeout(secs: u64) -> u64 {
+    if secs == 0 { 60 } else { secs }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::providers::kimi::KimiRegion;
+
+    #[test]
+    fn effective_web_timeout_zero_means_the_sixty_second_default() {
+        assert_eq!(effective_web_timeout(0), 60);
+        assert_eq!(effective_web_timeout(1), 1);
+        assert_eq!(effective_web_timeout(45), 45);
+    }
 
     fn fetch_context(api_region: Option<&str>) -> FetchContext {
         FetchContext {

@@ -352,10 +352,9 @@ fn is_unavailable_quota_placeholder(
         remaining_percent,
         ..
     } = *lane;
-    // The unlimited-weekly exception is NOT a placeholder.
-    if let Some(window) = window_type_override
-        && is_unlimited_quota_window(service_type, window, lane)
-    {
+    // Unlimited windows (the console's web-percent schema, or an unlimited
+    // weekly) are not placeholders, with or without timestamps.
+    if is_unlimited_quota_window(service_type, window_type_override.unwrap_or_default(), lane) {
         return false;
     }
     status == Some(3)

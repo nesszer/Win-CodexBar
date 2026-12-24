@@ -1645,6 +1645,8 @@ fn balance_detail(id: &str, value: &str) -> crate::commands::ProviderDisplayDeta
         value: value.to_string(),
         secondary_value: None,
         progress: None,
+        chart: None,
+        hides_at: None,
     }
 }
 

@@ -123,9 +123,19 @@ pub fn parse_line(line: &[u8]) -> Result<Option<Event>, ()> {
     }))
 }
 
+#[cfg(test)]
 pub fn read_bounded_line<R: BufRead>(
     reader: &mut R,
     max_bytes: usize,
+) -> std::io::Result<Option<Vec<u8>>> {
+    let mut hasher = Sha256::new();
+    read_bounded_line_hashed(reader, max_bytes, &mut hasher)
+}
+
+pub fn read_bounded_line_hashed<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+    hasher: &mut Sha256,
 ) -> std::io::Result<Option<Vec<u8>>> {
     let mut line = Vec::new();
     let mut saw_input = false;
@@ -139,6 +149,7 @@ pub fn read_bounded_line<R: BufRead>(
         let segment_len = newline.unwrap_or(chunk.len());
         let consumed_len = segment_len + usize::from(newline.is_some());
         saw_input = true;
+        hasher.update(&chunk[..consumed_len]);
         if !discarding {
             if line.len().saturating_add(consumed_len) <= max_bytes {
                 line.extend_from_slice(&chunk[..segment_len]);

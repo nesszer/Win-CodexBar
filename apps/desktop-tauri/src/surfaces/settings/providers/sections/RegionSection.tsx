@@ -5,6 +5,7 @@ import { setProviderRegion } from "../../../../lib/tauri";
 
 interface Props {
   providerId: string;
+  headingKey?: string;
   currentValue: string | null;
   options: RegionOption[];
   t: (key: LocaleKey) => string;
@@ -20,6 +21,7 @@ interface Props {
  */
 export function RegionSection({
   providerId,
+  headingKey,
   currentValue,
   options,
   t,
@@ -27,6 +29,8 @@ export function RegionSection({
 }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const labelKey = (headingKey ?? "ProviderRegion") as LocaleKey;
 
   if (options.length === 0) return null;
 
@@ -48,12 +52,12 @@ export function RegionSection({
 
   return (
     <section className="provider-detail-section provider-detail-region">
-      <h4>{t("ProviderRegion")}</h4>
+      <h4>{t(labelKey)}</h4>
       <select
         className="provider-detail-select"
         value={selected}
         disabled={busy}
-        aria-label={t("ProviderRegion")}
+        aria-label={t(labelKey)}
         onChange={(e) => void handleChange(e.target.value)}
       >
         {options.map((opt) => (

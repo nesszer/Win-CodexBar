@@ -58,6 +58,7 @@ pub struct SettingsUpdate {
     pub show_all_token_accounts_in_menu: Option<bool>,
     pub enable_animations: Option<bool>,
     pub reset_time_relative: Option<bool>,
+    pub reset_time_show_both: Option<bool>,
     pub show_reset_when_exhausted: Option<bool>,
     pub menu_bar_display_mode: Option<String>,
     pub overview_layout: Option<String>,
@@ -178,6 +179,7 @@ impl SettingsUpdate {
             || self.provider_quota_warnings.is_some()
             || self.show_as_used.is_some()
             || self.reset_time_relative.is_some()
+            || self.reset_time_show_both.is_some()
             || self.show_reset_when_exhausted.is_some()
     }
 
@@ -216,6 +218,7 @@ impl SettingsUpdate {
             || self.menu_bar_color_by_provider.is_some()
             || self.show_as_used.is_some()
             || self.reset_time_relative.is_some()
+            || self.reset_time_show_both.is_some()
             || self.menu_bar_display_mode.is_some()
             || self.overview_layout.is_some()
             || self.provider_metrics.is_some()
@@ -390,6 +393,9 @@ impl SettingsUpdate {
         }
         if let Some(v) = self.reset_time_relative {
             settings.reset_time_relative = v;
+        }
+        if let Some(v) = self.reset_time_show_both {
+            settings.reset_time_show_both = v;
         }
         if let Some(v) = self.show_reset_when_exhausted {
             settings.show_reset_when_exhausted = v;

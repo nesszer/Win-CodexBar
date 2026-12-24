@@ -1222,7 +1222,13 @@ pub fn region_options_for(provider_id: &str, lang: Language) -> Vec<RegionOption
                 codexbar::providers::instantiate_provider(id)
                     .api_region_options()
                     .iter()
-                    .map(|region| option(region.value, region.label_key))
+                    .map(|region| match region.literal_label {
+                        Some(label) => RegionOption {
+                            value: region.value.to_string(),
+                            label: label.to_string(),
+                        },
+                        None => option(region.value, region.label_key),
+                    })
                     .collect()
             })
             .unwrap_or_default(),
@@ -1254,6 +1260,13 @@ pub fn get_provider_cookie_source_options(
 
 #[tauri::command]
 pub fn get_provider_region_options(provider_id: String) -> Result<Vec<RegionOption>, String> {
-    let lang = Settings::load().ui_language;
+    let settings = Settings::load();
+    let lang = settings.ui_language;
+    if let Some(id) = region_provider(&provider_id) {
+        let provider = codexbar::providers::instantiate_provider(id);
+        if !provider.region_applies(settings.usage_source(id), settings.cookie_source(id)) {
+            return Ok(Vec::new());
+        }
+    }
     Ok(region_options_for(&provider_id, lang))
 }

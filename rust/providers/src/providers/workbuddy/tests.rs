@@ -222,10 +222,6 @@ fn malformed_summaries_stay_unavailable() {
         (r#"{"code":0,"data":{}}"#, "Packages"),
         (r#"{"code":0,"data":{"Packages":{}}}"#, "Packages"),
         (r#"{"code":0,"data":{"Packages":[1]}}"#, "package"),
-        (
-            r#"{"code":0,"data":{"Packages":[{"CapacityUnit":"credits","CycleTotalCapacity":"1","CycleRemainCapacity":"1","CycleFrozenCapacity":null}]}}"#,
-            "CycleFrozenCapacity",
-        ),
     ] {
         let error = summary_result(body).expect_err(body);
         assert_eq!(
@@ -295,6 +291,37 @@ fn the_earliest_future_credits_cycle_end_is_the_reset() {
     assert_eq!(reset(FREE_PACKAGES, true), at(OCTOBER_RESET));
     assert_eq!(reset(EMPTY_PACKAGES, true), None);
     assert_eq!(reset(r#"{"code":0,"data":{"Accounts":{}}}"#, false), None);
+}
+
+/// Upstream #5686: a null frozen amount is not reported, so the balance stays;
+/// a text frozen amount still fails the balance.
+#[test]
+fn a_null_frozen_amount_keeps_the_balance() {
+    let body = r#"{"code":0,"data":{"Packages":[{"CycleTotalCapacity":"500","CycleRemainCapacity":"450","CycleFrozenCapacity":null,"CapacityUnit":"credits"}]}}"#;
+    let result = summary_result(body).expect("null frozen amount");
+    assert_eq!(result.usage.primary.used_percent, 10.0);
+    assert!(rows(&result).iter().all(|(id, _, _)| *id != "reserved"));
+    let body = r#"{"code":0,"data":{"Packages":[{"CycleTotalCapacity":"500","CycleRemainCapacity":"450","CycleFrozenCapacity":"x","CapacityUnit":"credits"}]}}"#;
+    let error = summary_result(body).expect_err("text frozen amount");
+    assert_eq!(
+        error.to_string(),
+        "Parse error: Invalid WorkBuddy billing response: CycleFrozenCapacity"
+    );
+}
+
+/// Upstream #5686: an unreadable cycle date is skipped on its own, so the
+/// earliest valid future end still supplies the reset.
+#[test]
+fn an_unreadable_cycle_date_does_not_hide_the_next_reset() {
+    let body = r#"{"code":0,"msg":"OK","data":{"Accounts":[
+  {"CapacityUnit":"credits","CycleEndTime":"2026-02-30 00:00:00"},
+  {"CapacityUnit":"credits","CycleEndTime":"2026-10-32 00:00:00"},
+  {"CapacityUnit":"credits","CycleEndTime":"2026-10-31 23:59:59"}
+]}}"#;
+    assert_eq!(
+        listing_ends(&data(body), fixture_now(), true).reset,
+        at(OCTOBER_RESET)
+    );
 }
 
 /// Upstream `ctx.format.monthDay` reads the host's local date, so a cycle

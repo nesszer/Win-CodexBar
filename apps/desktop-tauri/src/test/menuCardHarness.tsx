@@ -49,6 +49,7 @@ export function renderCard(
         display={{
           hideEmail: false,
           resetTimeRelative: true,
+          resetTimeShowBoth: false,
           showAsUsed: opts.showAsUsed,
           showResetWhenExhausted: opts.showResetWhenExhausted,
           showPace: opts.showPace,

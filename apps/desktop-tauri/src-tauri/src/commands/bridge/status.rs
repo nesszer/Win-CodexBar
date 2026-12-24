@@ -100,6 +100,19 @@ fn format_compact_reset_clock(
     )
 }
 
+fn weekday_short_key(day: chrono::Weekday) -> locale::LocaleKey {
+    use chrono::Weekday;
+    match day {
+        Weekday::Mon => locale::LocaleKey::WeekdayShortMon,
+        Weekday::Tue => locale::LocaleKey::WeekdayShortTue,
+        Weekday::Wed => locale::LocaleKey::WeekdayShortWed,
+        Weekday::Thu => locale::LocaleKey::WeekdayShortThu,
+        Weekday::Fri => locale::LocaleKey::WeekdayShortFri,
+        Weekday::Sat => locale::LocaleKey::WeekdayShortSat,
+        Weekday::Sun => locale::LocaleKey::WeekdayShortSun,
+    }
+}
+
 fn format_compact_reset_clock_at(
     resets_at: chrono::DateTime<chrono::Local>,
     now: chrono::DateTime<chrono::Local>,
@@ -108,6 +121,7 @@ fn format_compact_reset_clock_at(
     // No shared Rust helper formats a local reset clock (the card formats it
     // with Intl in the webview), so English gets 12-hour time and the other
     // languages 24-hour time.
+    use chrono::Datelike;
     let english = lang == codexbar::settings::Language::English;
     let day = resets_at.date_naive();
     if day == now.date_naive() {
@@ -122,6 +136,16 @@ fn format_compact_reset_clock_at(
             .to_string();
         let tomorrow = locale::format_locale(lang, locale::LocaleKey::ResetTomorrowAt, &[&time]);
         return locale::format_locale(lang, locale::LocaleKey::ResetsAtLabel, &[&tomorrow]);
+    }
+    // Two to six calendar days ahead name the weekday; the next occurrence of
+    // today's weekday (seven days out) keeps the date so it is unambiguous.
+    if resets_at > now && day < now.date_naive() + chrono::Days::new(7) {
+        let time = resets_at
+            .format(if english { "%-I:%M %p" } else { "%H:%M" })
+            .to_string();
+        let weekday = locale::get_text(lang, weekday_short_key(day.weekday()));
+        let when = format!("{weekday} {time}");
+        return locale::format_locale(lang, locale::LocaleKey::ResetsAtLabel, &[&when]);
     }
     let when = resets_at
         .format(if english {
@@ -355,9 +379,14 @@ mod tests {
             format_compact_reset_clock_at(at(16, 9, 5), now, Language::English),
             "Resets tomorrow, 9:05 AM"
         );
+        // Five days out (Jun 20, a Saturday) now names the weekday.
         assert_eq!(
             format_compact_reset_clock_at(at(20, 18, 45), now, Language::English),
-            "Resets Jun 20, 6:45 PM"
+            "Resets Sat 6:45 PM"
+        );
+        assert_eq!(
+            format_compact_reset_clock_at(at(22, 18, 45), now, Language::English),
+            "Resets Jun 22, 6:45 PM"
         );
         let japanese = format_compact_reset_clock_at(at(15, 15, 30), now, Language::Japanese);
         assert!(
@@ -366,8 +395,86 @@ mod tests {
         );
         let later = format_compact_reset_clock_at(at(20, 18, 45), now, Language::Japanese);
         assert!(
-            later.contains("06-20 18:45") && !later.contains("Jun"),
+            later.contains("土 18:45") && !later.contains("06-20"),
             "{later}"
+        );
+        let date = format_compact_reset_clock_at(at(22, 18, 45), now, Language::Japanese);
+        assert!(date.contains("06-22 18:45"), "{date}");
+    }
+
+    #[test]
+    fn clock_reset_mode_uses_weekdays_two_to_six_days_ahead() {
+        use chrono::{Datelike, Days, TimeZone, Weekday};
+        let now = chrono::DateTime::from_timestamp(1_797_465_600, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local);
+        let today = now.date_naive();
+        let at_date = |date: chrono::NaiveDate, hour: u32, minute: u32, second: u32| {
+            chrono::Local
+                .from_local_datetime(&date.and_hms_opt(hour, minute, second).unwrap())
+                .earliest()
+                .unwrap()
+        };
+        let weekday_english = |date: chrono::NaiveDate| match date.weekday() {
+            Weekday::Mon => "Mon",
+            Weekday::Tue => "Tue",
+            Weekday::Wed => "Wed",
+            Weekday::Thu => "Thu",
+            Weekday::Fri => "Fri",
+            Weekday::Sat => "Sat",
+            Weekday::Sun => "Sun",
+        };
+        let weekday_japanese = |date: chrono::NaiveDate| match date.weekday() {
+            Weekday::Mon => "月",
+            Weekday::Tue => "火",
+            Weekday::Wed => "水",
+            Weekday::Thu => "木",
+            Weekday::Fri => "金",
+            Weekday::Sat => "土",
+            Weekday::Sun => "日",
+        };
+
+        // Two days out names the weekday.
+        let two_days_date = today + Days::new(2);
+        let two_days = at_date(two_days_date, 9, 0, 0);
+        assert_eq!(
+            format_compact_reset_clock_at(two_days, now, Language::English),
+            format!("Resets {} 9:00 AM", weekday_english(two_days_date))
+        );
+        assert_eq!(
+            format_compact_reset_clock_at(two_days, now, Language::Japanese),
+            format!("リセット {} 09:00", weekday_japanese(two_days_date))
+        );
+
+        // The last second before midnight seven days out names the weekday.
+        let six_days_date = today + Days::new(6);
+        let last_second = at_date(six_days_date, 23, 59, 59);
+        assert_eq!(
+            format_compact_reset_clock_at(last_second, now, Language::English),
+            format!("Resets {} 11:59 PM", weekday_english(six_days_date))
+        );
+
+        // Yesterday and the seventh day keep the date.
+        let yesterday = at_date(today - Days::new(1), 9, 0, 0);
+        assert_eq!(
+            format_compact_reset_clock_at(yesterday, now, Language::English),
+            format!("Resets {}", yesterday.format("%b %-d, %-I:%M %p"))
+        );
+        let seven_days = at_date(today + Days::new(7), 9, 0, 0);
+        assert_eq!(
+            format_compact_reset_clock_at(seven_days, now, Language::English),
+            format!("Resets {}", seven_days.format("%b %-d, %-I:%M %p"))
+        );
+
+        // Today and tomorrow keep their wording.
+        assert_eq!(
+            format_compact_reset_clock_at(now, now, Language::English),
+            format!("Resets {}", now.format("%-I:%M %p"))
+        );
+        let tomorrow = at_date(today + Days::new(1), 9, 0, 0);
+        assert_eq!(
+            format_compact_reset_clock_at(tomorrow, now, Language::English),
+            "Resets tomorrow, 9:00 AM"
         );
     }
 

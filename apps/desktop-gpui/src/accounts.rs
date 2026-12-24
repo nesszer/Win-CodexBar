@@ -13,7 +13,8 @@ use codexbar::codex_accounts::{
     AccountStore, AccountUsageSnapshot, CodexAccount, CodexAccountManager, SnapshotStore,
     UsageWindowSnapshot, display_names_by_id, ordinals_by_id,
 };
-use codexbar::core::{ProviderId, TokenAccountStore};
+use codexbar::core::{AccountList, ProviderId, TokenAccountStore};
+use codexbar::providers::account_lists_for;
 use codexbar::providers::claude::claude_swap::ClaudeSwapAccountSource;
 use codexbar::settings::Settings;
 use serde_json::Value;
@@ -53,6 +54,9 @@ pub struct Sources {
     pub codex: Vec<Account>,
     pub claude_tokens: Vec<Account>,
     pub claude_swap: Vec<Account>,
+    /// The claude-swap pool has no active account and is not tcr: a plain
+    /// "Current" card leads the Claude rows (upstream #5693).
+    pub claude_current_login: bool,
 }
 
 impl Sources {
@@ -84,6 +88,7 @@ pub struct Words {
     pub unavailable: String,
     pub primary: String,
     pub secondary: String,
+    pub current: String,
 }
 
 impl Words {
@@ -95,6 +100,7 @@ impl Words {
             unavailable: get_text(lang, LocaleKey::CodexAccountsUsageUnavailable),
             primary: get_text(lang, LocaleKey::DetailWindowPrimary),
             secondary: get_text(lang, LocaleKey::DetailWindowSecondary),
+            current: get_text(lang, LocaleKey::ClaudeSwapCurrentLogin),
         }
     }
 }
@@ -113,12 +119,31 @@ pub fn expand(providers: &[Provider], sources: &Sources, hide: bool, words: &Wor
     providers
         .iter()
         .flat_map(|p| {
-            let accounts = match p.id.as_str() {
-                "codex" if sources.codex.len() > 1 => Some(&sources.codex),
-                "claude" if sources.claude_swap.len() > 1 => Some(&sources.claude_swap),
-                "claude" if sources.claude_tokens.len() > 1 => Some(&sources.claude_tokens),
-                _ => None,
-            };
+            let lists = ProviderId::from_cli_name(&p.id).map_or(&[][..], account_lists_for);
+            if lists.contains(&AccountList::ClaudeSwapPool)
+                && sources.claude_current_login
+                && !sources.claude_swap.is_empty()
+            {
+                let mut current = p.clone();
+                current.name = format!("{} · {}", p.name, words.current);
+                let mut rows = vec![Entry {
+                    provider: current,
+                    account: false,
+                }];
+                rows.extend(sources.claude_swap.iter().map(|a| Entry {
+                    provider: account_card(p, a, hide, words),
+                    account: true,
+                }));
+                return rows;
+            }
+            let accounts = lists
+                .iter()
+                .map(|l| match l {
+                    AccountList::CodexManaged => &sources.codex,
+                    AccountList::ClaudeSwapPool => &sources.claude_swap,
+                    AccountList::ClaudeTokens => &sources.claude_tokens,
+                })
+                .find(|a| a.len() > 1);
             match accounts {
                 Some(list) => list
                     .iter()
@@ -169,7 +194,9 @@ fn account_card(base: &Provider, a: &Account, hide: bool, words: &Words) -> Prov
         token_account_id: None,
         organization: None,
         account_identity: None,
+        balance_text: None,
         has_successful_claude_cli_quota: false,
+        retained: base.retained,
     }
 }
 
@@ -383,9 +410,46 @@ pub(crate) fn load_claude_tokens() -> Vec<Account> {
         .collect()
 }
 
+/// Drops a window whose reset is at or before `now`, or that has no reset
+/// and has aged past its window length since `updated_at`.
+fn expire_windows(account: &mut Account, now: DateTime<Utc>) {
+    let updated = account.updated_at;
+    let stale = |w: &Window| match w.resets_at {
+        Some(reset) => reset <= now,
+        None => match (w.minutes, updated) {
+            (Some(minutes), Some(updated)) => (now.timestamp() as f64) - updated >= minutes * 60.0,
+            _ => false,
+        },
+    };
+    if account.primary.as_ref().is_some_and(stale) {
+        account.primary = None;
+    }
+    if account.secondary.as_ref().is_some_and(stale) {
+        account.secondary = None;
+    }
+}
+
+/// True when the cached pool is the active one, is not tcr, and its saved
+/// `hasActiveAccount` is false: the "Current" card applies. The caller also
+/// checks that no Claude token account is active.
+pub fn pool_current_login(store: &Value, active: Option<ClaudeSwapAccountSource>) -> bool {
+    let source = store
+        .get("source")
+        .cloned()
+        .and_then(|s| serde_json::from_value::<ClaudeSwapAccountSource>(s).ok());
+    if active.is_none() || source != active || source == Some(ClaudeSwapAccountSource::Tcr) {
+        return false;
+    }
+    store.get("hasActiveAccount").and_then(Value::as_bool) == Some(false)
+}
+
 /// The shell's `overview_accounts`: the cached pool, only when it came from
-/// the integration that is on now, sorted by slot.
-pub fn pool_accounts(store: &Value, active: Option<ClaudeSwapAccountSource>) -> Vec<Account> {
+/// the integration that is on now, sorted by slot. Expired windows are dropped.
+pub fn pool_accounts(
+    store: &Value,
+    active: Option<ClaudeSwapAccountSource>,
+    now: DateTime<Utc>,
+) -> Vec<Account> {
     let source = store
         .get("source")
         .cloned()
@@ -401,25 +465,35 @@ pub fn pool_accounts(store: &Value, active: Option<ClaudeSwapAccountSource>) -> 
         .filter_map(|(id, r)| {
             let slot = r.get("slot")?.as_u64()? as u32;
             let label = r.get("label")?.as_str()?.to_string();
-            Some(claude_account(
-                id.clone(),
-                label,
-                Some(slot),
-                r.get("usage"),
-            ))
+            let mut account = claude_account(id.clone(), label, Some(slot), r.get("usage"));
+            expire_windows(&mut account, now);
+            Some(account)
         })
         .collect();
     out.sort_by_key(|a| a.ordinal);
     out
 }
 
-fn load_claude_swap(settings: &Settings) -> Vec<Account> {
+/// The pool rows and whether the "Current" card applies. Blocking reads.
+fn load_claude_swap(
+    settings: &Settings,
+    now: DateTime<Utc>,
+    token_active: bool,
+) -> (Vec<Account>, bool) {
     let active = (settings.claude_swap_enabled()
         && !settings.claude_swap_executable_path().trim().is_empty())
     .then(|| settings.claude_swap_source());
-    read_store("claude-swap-usage-v1.json")
-        .map(|v| pool_accounts(&v, active))
-        .unwrap_or_default()
+    let Some(store) = read_store("claude-swap-usage-v1.json") else {
+        return (Vec::new(), false);
+    };
+    let current = !token_active && pool_current_login(&store, active);
+    (pool_accounts(&store, active, now), current)
+}
+
+fn claude_token_active() -> bool {
+    TokenAccountStore::new()
+        .load_provider(ProviderId::Claude)
+        .is_ok_and(|data| data.active_account().is_some())
 }
 
 /// Every account source, or None while the setting is off. Blocking.
@@ -429,12 +503,19 @@ pub fn load(settings: &Settings, providers: &[Provider]) -> Option<Sources> {
     }
     let codex_updated = providers
         .iter()
-        .find(|p| p.id == "codex")
+        .find(|p| {
+            ProviderId::from_cli_name(&p.id)
+                .is_some_and(|id| account_lists_for(id).contains(&AccountList::CodexManaged))
+        })
         .and_then(|p| p.updated_at);
+    let now = Utc::now();
+    let (claude_swap, claude_current_login) =
+        load_claude_swap(settings, now, claude_token_active());
     Some(Sources {
         codex: load_codex(codex_updated),
         claude_tokens: load_claude_tokens(),
-        claude_swap: load_claude_swap(settings),
+        claude_swap,
+        claude_current_login,
     })
 }
 
@@ -467,6 +548,10 @@ pub fn from_seed(raw: &str) -> Option<Sources> {
         codex: list("codex"),
         claude_tokens: list("claudeTokens"),
         claude_swap: list("claudeSwap"),
+        claude_current_login: v
+            .get("claudeCurrentLogin")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 
@@ -481,7 +566,14 @@ mod tests {
             unavailable: "No usage data".into(),
             primary: "Primary".into(),
             secondary: "Secondary".into(),
+            current: "Current".into(),
         }
+    }
+
+    fn at(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s)
+            .expect("time")
+            .with_timezone(&Utc)
     }
 
     fn provider(id: &str, email: &str) -> Provider {
@@ -501,7 +593,9 @@ mod tests {
             token_account_id: None,
             organization: None,
             account_identity: None,
+            balance_text: None,
             has_successful_claude_cli_quota: false,
+            retained: false,
         }
     }
 
@@ -627,12 +721,121 @@ mod tests {
                 }}
             }
         });
-        let rows = pool_accounts(&store, Some(ClaudeSwapAccountSource::Tcr));
+        let now = at("2026-12-17T00:30:00Z");
+        let rows = pool_accounts(&store, Some(ClaudeSwapAccountSource::Tcr), now);
         assert_eq!(rows[0].label, "a@example.com");
         assert_eq!(rows[0].primary.as_ref().map(|w| w.used), Some(42.0));
         assert_eq!(rows[1].updated_at, None);
-        assert!(pool_accounts(&store, Some(ClaudeSwapAccountSource::ClaudeSwap)).is_empty());
-        assert!(pool_accounts(&store, None).is_empty());
+        assert!(pool_accounts(&store, Some(ClaudeSwapAccountSource::ClaudeSwap), now).is_empty());
+        assert!(pool_accounts(&store, None, now).is_empty());
+    }
+
+    #[test]
+    fn pool_drops_windows_past_their_reset_and_keeps_the_entry() {
+        let store = json!({
+            "version": 1,
+            "source": "claude-swap",
+            "accounts": {
+                "claude-swap:1": {"slot": 1, "label": "a@example.com", "usage": {
+                    "primary": {"usedPercent": 40.0, "windowMinutes": 300,
+                        "resetsAt": "2026-12-17T00:30:00Z"},
+                    "secondary": {"usedPercent": 10.0, "windowMinutes": 10080},
+                    "updatedAt": "2026-12-17T00:00:00Z"
+                }},
+                "claude-swap:2": {"slot": 2, "label": "b@example.com", "usage": {
+                    "secondary": {"usedPercent": 5.0, "windowMinutes": 60},
+                    "updatedAt": "2026-12-16T23:00:00Z"
+                }}
+            }
+        });
+        let rows = pool_accounts(
+            &store,
+            Some(ClaudeSwapAccountSource::ClaudeSwap),
+            at("2026-12-17T00:30:00Z"),
+        );
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].primary.is_none());
+        assert_eq!(rows[0].secondary.as_ref().map(|w| w.used), Some(10.0));
+        assert_eq!(
+            rows[0].updated_at,
+            Some(at("2026-12-17T00:00:00Z").timestamp() as f64)
+        );
+        assert!(rows[1].secondary.is_none());
+        assert_eq!(rows[1].label, "b@example.com");
+    }
+
+    #[test]
+    fn current_login_needs_the_pool_without_an_active_account_or_tcr() {
+        let idle = json!({"version": 1, "hasActiveAccount": false, "source": "claude-swap", "accounts": {
+            "claude-swap:1": {"slot": 1, "label": "a@example.com"}
+        }});
+        let marked = json!({"version": 1, "hasActiveAccount": true, "source": "claude-swap", "accounts": {
+            "claude-swap:1": {"slot": 1, "label": "a@example.com"}
+        }});
+        let unknown = json!({"version": 1, "source": "claude-swap", "accounts": {
+            "claude-swap:1": {"slot": 1, "label": "a@example.com"}
+        }});
+        let tcr = json!({"version": 1, "hasActiveAccount": false, "source": "tcr", "accounts": {
+            "tcr:1": {"slot": 1, "label": "a@example.com"}
+        }});
+        let swap = Some(ClaudeSwapAccountSource::ClaudeSwap);
+        assert!(pool_current_login(&idle, swap));
+        assert!(!pool_current_login(&marked, swap));
+        assert!(!pool_current_login(&unknown, swap));
+        assert!(!pool_current_login(
+            &tcr,
+            Some(ClaudeSwapAccountSource::Tcr)
+        ));
+        assert!(!pool_current_login(&idle, None));
+    }
+
+    #[test]
+    fn current_row_leads_the_claude_pool() {
+        let providers = [provider("claude", "c@example.com")];
+        let sources = Sources {
+            claude_swap: vec![
+                account("claude-swap:1", "one@example.com", 1, Some(1.0)),
+                account("claude-swap:2", "two@example.com", 2, Some(2.0)),
+            ],
+            claude_current_login: true,
+            ..Default::default()
+        };
+        let rows = expand(&providers, &sources, false, &words());
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].provider.name, "claude · Current");
+        assert_eq!(rows[0].provider.email.as_deref(), Some("c@example.com"));
+        assert!(!rows[0].account);
+        assert_eq!(rows[1].provider.email.as_deref(), Some("one@example.com"));
+        assert!(rows[1].account && rows[2].account);
+    }
+
+    #[test]
+    fn current_row_sits_beside_a_single_pool_account() {
+        let providers = [provider("claude", "c@example.com")];
+        let sources = Sources {
+            claude_swap: vec![account("claude-swap:1", "one@example.com", 1, Some(1.0))],
+            claude_current_login: true,
+            ..Default::default()
+        };
+        let rows = expand(&providers, &sources, false, &words());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].provider.name, "claude · Current");
+        assert!(!rows[0].account && rows[1].account);
+    }
+
+    #[test]
+    fn current_row_is_absent_when_the_flag_is_off() {
+        let providers = [provider("claude", "c@example.com")];
+        let sources = Sources {
+            claude_swap: vec![
+                account("claude-swap:1", "one@example.com", 1, Some(1.0)),
+                account("claude-swap:2", "two@example.com", 2, Some(2.0)),
+            ],
+            ..Default::default()
+        };
+        let rows = expand(&providers, &sources, false, &words());
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.provider.name != "claude · Current"));
     }
 
     #[test]

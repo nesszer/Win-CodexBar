@@ -8,9 +8,11 @@ pub mod accounts;
 mod acp;
 mod billing;
 mod credits_proxy;
+mod local_pricing;
 pub mod local_sessions;
 mod product_usage;
 mod usage_command;
+pub mod usage_views;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -65,7 +67,8 @@ enum CliBillingRunner {
     #[cfg(test)]
     Fake {
         run: std::sync::Arc<dyn Fn() -> Result<BearerBilling, ProviderError> + Send + Sync>,
-        usage: std::sync::Arc<dyn Fn() -> Option<BearerBilling> + Send + Sync>,
+        usage:
+            std::sync::Arc<dyn Fn() -> Result<Option<BearerBilling>, ProviderError> + Send + Sync>,
     },
 }
 
@@ -96,14 +99,18 @@ impl CliBillingRunner {
 
     /// Fallback for Grok CLI builds without `_x.ai/billing` (upstream #5427).
     /// Test runners never run the installed CLI, so tests keep the ACP error.
-    async fn usage(&self) -> Option<BearerBilling> {
+    /// `Err` only for the CLI's `modelEndpoint` hint. A missing or failed
+    /// command is `Ok(None)`.
+    async fn usage(&self) -> Result<Option<BearerBilling>, ProviderError> {
         match self {
             Self::Installed => {
-                let program = accounts::login::executable().ok()?;
+                let Ok(program) = accounts::login::executable() else {
+                    return Ok(None);
+                };
                 usage_command::fetch(&program).await
             }
             #[cfg(test)]
-            Self::Process { .. } => None,
+            Self::Process { .. } => Ok(None),
             #[cfg(test)]
             Self::Fake { usage, .. } => usage(),
         }
@@ -171,7 +178,7 @@ impl GrokProvider {
     ) -> Self {
         self.cli_billing = CliBillingRunner::Fake {
             run: std::sync::Arc::new(run),
-            usage: std::sync::Arc::new(|| None::<BearerBilling>),
+            usage: std::sync::Arc::new(|| Ok::<Option<BearerBilling>, ProviderError>(None)),
         };
         self
     }
@@ -181,7 +188,7 @@ impl GrokProvider {
     #[cfg(test)]
     fn with_cli_usage_for_tests(
         mut self,
-        usage: impl Fn() -> Option<BearerBilling> + Send + Sync + 'static,
+        usage: impl Fn() -> Result<Option<BearerBilling>, ProviderError> + Send + Sync + 'static,
     ) -> Self {
         match &mut self.cli_billing {
             CliBillingRunner::Fake { usage: slot, .. } => *slot = std::sync::Arc::new(usage),
@@ -326,10 +333,17 @@ impl GrokProvider {
                 // which upstream also assumes and this code does not check.
                 if acp::is_billing_method_unavailable(&acp_error)
                     && !credentials.is_team_principal()
-                    && let Some(usage) = self.cli_billing.usage().await
                 {
-                    tracing::debug!("Grok billing answered by `grok usage --json`");
-                    return Ok(usage);
+                    match self.cli_billing.usage().await {
+                        Ok(Some(usage)) => {
+                            tracing::debug!("Grok billing answered by `grok usage --json`");
+                            return Ok(usage);
+                        }
+                        // The hint reaches the user only in CLI mode. Auto mode
+                        // keeps the original bearer error below.
+                        Err(hint) if ctx.source_mode == SourceMode::Cli => return Err(hint),
+                        Ok(None) | Err(_) => {}
+                    }
                 }
                 // The original error stays the answer, so auto mode still
                 // moves to its next step exactly as before.
@@ -371,12 +385,17 @@ impl GrokProvider {
                 // Same fallback as the bearer path (upstream #5427). A Team
                 // principal is excluded even when its login is expired or
                 // OAuth-only, so the caller passes the principal from the file.
-                if acp::is_billing_method_unavailable(&acp_error)
-                    && !team_principal
-                    && let Some(usage) = self.cli_billing.usage().await
-                {
-                    tracing::debug!("Grok billing answered by `grok usage --json` without a login");
-                    return Ok(result_from_acp_billing(usage));
+                if acp::is_billing_method_unavailable(&acp_error) && !team_principal {
+                    match self.cli_billing.usage().await {
+                        Ok(Some(usage)) => {
+                            tracing::debug!(
+                                "Grok billing answered by `grok usage --json` without a login"
+                            );
+                            return Ok(result_from_acp_billing(usage));
+                        }
+                        Err(hint) => return Err(hint),
+                        Ok(None) => {}
+                    }
                 }
                 tracing::debug!("Grok CLI ACP billing fallback failed: {acp_error}");
                 Err(login_error)
@@ -489,6 +508,21 @@ impl GrokProvider {
     }
 
     async fn fetch_auto(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
+        // A model-endpoint hint from the CLI step is shown only when the chain
+        // ends in a missing login or no cookies. A billing error wins over it.
+        let mut model_endpoint_hint: Option<ProviderError> = None;
+        let result = self.fetch_auto_steps(ctx, &mut model_endpoint_hint).await;
+        match (result, model_endpoint_hint) {
+            (Err(ProviderError::AuthRequired | ProviderError::NoCookies), Some(hint)) => Err(hint),
+            (result, _) => result,
+        }
+    }
+
+    async fn fetch_auto_steps(
+        &self,
+        ctx: &FetchContext,
+        model_endpoint_hint: &mut Option<ProviderError>,
+    ) -> Result<ProviderFetchResult, ProviderError> {
         let allow_browser_cookie_fallback = !ctx.auto_prefer_web;
         for step in grok_steps_for_context(
             ctx.api_key
@@ -506,30 +540,51 @@ impl GrokProvider {
                         return result;
                     }
                 }
-                GrokAutoStep::AmbientCli => {
-                    if let Some(result) = self.try_ambient(GrokAuthKind::Cli, ctx).await {
-                        return result;
+                GrokAutoStep::AmbientCli => match self.try_ambient(GrokAuthKind::Cli, ctx).await {
+                    Some(Err(error)) if Self::is_model_endpoint_hint(&error) => {
+                        *model_endpoint_hint = Some(error);
                     }
-                }
+                    Some(result) => return result,
+                    None => {}
+                },
                 GrokAutoStep::ApiKey => {
                     if let Some(token) = ctx.api_key.as_deref() {
                         let credentials = GrokCredentials::from_bearer(token);
-                        return self
+                        let result = self
                             .fetch_with_auth(&credentials, GrokAuthKind::OAuth, ctx)
                             .await;
+                        return Self::drop_hint_on_rejection(result, model_endpoint_hint);
                     }
                 }
                 GrokAutoStep::ManualCookie => {
                     if let Some(cookie_header) = &ctx.manual_cookie_header {
-                        return self.fetch_with_cookie(cookie_header, ctx).await;
+                        let result = self.fetch_with_cookie(cookie_header, ctx).await;
+                        return Self::drop_hint_on_rejection(result, model_endpoint_hint);
                     }
                 }
                 GrokAutoStep::CookieRefresh => {
-                    return self.fetch_with_cookie_refresh(ctx).await;
+                    let result = self.fetch_with_cookie_refresh(ctx).await;
+                    return Self::drop_hint_on_rejection(result, model_endpoint_hint);
                 }
             }
         }
         Err(ProviderError::AuthRequired)
+    }
+
+    /// Upstream #5628 shows the CLI hint only for missing credentials, so a
+    /// refused API key or cookie drops it.
+    fn drop_hint_on_rejection(
+        result: Result<ProviderFetchResult, ProviderError>,
+        hint: &mut Option<ProviderError>,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        if matches!(result, Err(ProviderError::AuthRequired)) {
+            *hint = None;
+        }
+        result
+    }
+
+    fn is_model_endpoint_hint(error: &ProviderError) -> bool {
+        matches!(error, ProviderError::Other(message) if message == usage_command::MODEL_ENDPOINT_HINT)
     }
 
     async fn try_ambient(
@@ -559,6 +614,9 @@ impl GrokProvider {
                     .await
                 {
                     Ok(result) => Some(Ok(result)),
+                    // Only the model-endpoint hint leaves this step. Other
+                    // login errors keep the step's original `None`.
+                    Err(hint) if Self::is_model_endpoint_hint(&hint) => Some(Err(hint)),
                     Err(_) => None,
                 };
             }
@@ -806,6 +864,13 @@ impl Default for GrokProvider {
 impl Provider for GrokProvider {
     fn id(&self) -> ProviderId {
         ProviderId::Grok
+    }
+
+    fn local_token_history(
+        &self,
+        days: u32,
+    ) -> Option<crate::spend_contract::LocalTokenHistorySummary> {
+        Some(local_sessions::summarize(days).history())
     }
 
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {

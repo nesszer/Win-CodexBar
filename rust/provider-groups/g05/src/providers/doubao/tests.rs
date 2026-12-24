@@ -122,6 +122,20 @@ fn doubao_parses_coding_plan_credentials() {
 }
 
 #[test]
+fn a_saved_ark_key_wins_over_signed_credentials_from_the_environment() {
+    let pick = |saved: Option<&str>| {
+        DoubaoProvider::coding_plan_credentials_or(saved, || {
+            DoubaoCodingPlanCredentials::parse("ak-env|sk-env")
+        })
+        .map(|creds| creds.access_key_id)
+    };
+    assert_eq!(pick(Some("ark-saved-key")), None);
+    assert_eq!(pick(Some("ak-saved|sk-saved")).as_deref(), Some("ak-saved"));
+    assert_eq!(pick(None).as_deref(), Some("ak-env"));
+    assert_eq!(pick(Some("  ")).as_deref(), Some("ak-env"));
+}
+
+#[test]
 fn doubao_signer_sets_required_volcengine_headers() {
     let creds = DoubaoCodingPlanCredentials {
         access_key_id: "AKID".into(),
@@ -234,4 +248,65 @@ async fn doubao_api_key_probe_uses_coding_plan_alias_only() {
 
     alias.assert_async().await;
     assert_eq!(usage.primary.used_percent, 25.0);
+}
+
+#[test]
+fn doubao_reset_header_parses_milliseconds_fractions_and_bare_seconds() {
+    let now = Utc.with_ymd_and_hms(2026, 7, 3, 0, 0, 0).unwrap();
+    let cases = [
+        ("500ms", Some(TimeDelta::milliseconds(500))),
+        ("1m30.5s", Some(TimeDelta::milliseconds(90_500))),
+        ("1h2m500ms", Some(TimeDelta::milliseconds(3_720_500))),
+        ("30", Some(TimeDelta::seconds(30))),
+        ("junk", None),
+    ];
+    for (header, offset) in cases {
+        let expected = offset.map(|offset| now + offset);
+        assert_eq!(parse_reset_time(header, now), expected, "header {header:?}");
+    }
+}
+
+#[test]
+fn doubao_reset_header_keeps_epoch_and_rejects_zero_or_negative() {
+    let now = Utc.with_ymd_and_hms(2026, 7, 3, 0, 0, 0).unwrap();
+    assert_eq!(
+        parse_reset_time("1783040400", now),
+        Utc.timestamp_opt(1_783_040_400, 0).single()
+    );
+    assert_eq!(parse_reset_time("0", now), None);
+    assert_eq!(parse_reset_time("-30", now), None);
+    assert_eq!(parse_reset_time("", now), None);
+}
+
+#[test]
+fn env_auth_modes_doubao_needs_key_or_access_pair() {
+    let provider = DoubaoProvider::new();
+    let config = EnvAuthConfig {
+        api_region: None,
+        cookie_source: "auto",
+    };
+    let pair = std::collections::HashMap::from([
+        (
+            "VOLCENGINE_ACCESS_KEY_ID".to_string(),
+            "fixture".to_string(),
+        ),
+        (
+            "VOLCENGINE_SECRET_ACCESS_KEY".to_string(),
+            "fixture".to_string(),
+        ),
+    ]);
+    assert_eq!(provider.env_auth_modes(&pair, config), vec!["api_key"]);
+
+    let access_id_only = std::collections::HashMap::from([(
+        "VOLCENGINE_ACCESS_KEY_ID".to_string(),
+        "fixture".to_string(),
+    )]);
+    assert!(provider.env_auth_modes(&access_id_only, config).is_empty());
+}
+
+#[test]
+fn doubao_saved_access_key_id_is_not_usable() {
+    let provider = DoubaoProvider::new();
+    assert!(!provider.saved_key_is_usable("AKLT-fixture"));
+    assert!(provider.saved_key_is_usable("fixture"));
 }

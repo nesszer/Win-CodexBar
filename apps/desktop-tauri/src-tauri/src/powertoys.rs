@@ -114,7 +114,13 @@ fn provider_subtitle(
         parts.push(format!("{} {}%", label, secondary.used_percent.round()));
     }
     if let Some(cost) = local_usage.and_then(|summary| summary.today_cost) {
-        parts.push(format!("Today ${cost:.2}"));
+        // A partial scan or unpriced requests make this cost a floor.
+        let floor = if local_usage.is_some_and(|summary| summary.today_cost_is_lower_bound()) {
+            "≥"
+        } else {
+            ""
+        };
+        parts.push(format!("Today {floor}${cost:.2}"));
     }
     if parts.is_empty() {
         provider
@@ -214,6 +220,10 @@ mod tests {
                 estimate_note: "cached".to_string(),
                 token_cost_updated_at_ms: 1234,
                 incomplete_request_count: None,
+                tokens_are_lower_bound: false,
+                today_unpriced_request_count: None,
+                period_unpriced_request_count: None,
+                tokens_only_until_priced: false,
             }),
         );
 
@@ -244,6 +254,70 @@ mod tests {
         assert_eq!(
             value.get("topModel").and_then(|v| v.as_str()),
             Some("gpt-5")
+        );
+    }
+
+    fn local_usage_summary(tokens_are_lower_bound: bool) -> ProviderLocalUsageSummary {
+        ProviderLocalUsageSummary {
+            today_cost: Some(1.25),
+            thirty_day_cost: Some(12.5),
+            thirty_day_tokens: Some(42_000),
+            period_cost: Some(99.0),
+            period_tokens: Some(99_000),
+            reporting_period: "month-to-date".to_string(),
+            latest_tokens: Some(1_200),
+            top_model: Some("gpt-5".to_string()),
+            estimate_note: "cached".to_string(),
+            token_cost_updated_at_ms: 1234,
+            incomplete_request_count: None,
+            tokens_are_lower_bound,
+            today_unpriced_request_count: None,
+            period_unpriced_request_count: None,
+            tokens_only_until_priced: false,
+        }
+    }
+
+    #[test]
+    fn provider_subtitle_marks_partial_scan_today_cost_as_floor() {
+        let provider = ProviderUsageSnapshot {
+            primary: rate_window(42.0),
+            ..Default::default()
+        };
+
+        let exact = provider_subtitle(&provider, Some(&local_usage_summary(false)));
+        assert_eq!(exact.as_deref(), Some("Today $1.25"));
+
+        let partial = provider_subtitle(&provider, Some(&local_usage_summary(true)));
+        assert_eq!(partial.as_deref(), Some("Today ≥$1.25"));
+    }
+
+    #[test]
+    fn provider_subtitle_marks_today_cost_only_for_unpriced_requests_today() {
+        let provider = ProviderUsageSnapshot {
+            primary: rate_window(42.0),
+            ..Default::default()
+        };
+
+        let today_unpriced = ProviderLocalUsageSummary {
+            today_unpriced_request_count: Some(1),
+            ..local_usage_summary(false)
+        };
+        let marked = provider_subtitle(&provider, Some(&today_unpriced));
+        assert!(
+            marked
+                .as_deref()
+                .is_some_and(|subtitle| subtitle.contains("Today ≥$1.25"))
+        );
+
+        let period_unpriced = ProviderLocalUsageSummary {
+            period_unpriced_request_count: Some(1),
+            ..local_usage_summary(false)
+        };
+        let unmarked = provider_subtitle(&provider, Some(&period_unpriced));
+        assert!(
+            unmarked
+                .as_deref()
+                .is_some_and(|subtitle| subtitle.contains("Today $1.25"))
         );
     }
 }

@@ -7,43 +7,26 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use codexbar::agent_sessions::{
-    AgentSession, AgentSessionProvider, AgentSessionSource, AgentSessionState,
-    LocalAgentSessionScanner, request_session_attention,
+use codexbar::agent_sessions::{AgentSession, LocalAgentSessionScanner, request_session_attention};
+use codexbar::core::auto_resume::{
+    self as shared, QuotaSlot, ResumeSource, ResumeStep, ResumeTarget,
 };
 use codexbar::core::{ProviderId, ProviderStateKind, TokenAccountStore};
-use codexbar::providers::claude::auto_resume_identity;
+use codexbar::providers::dispatch::{auto_resume_providers, auto_resume_rules_for};
 use codexbar::settings::Settings;
 
 use crate::model::{Lane, Provider, RateWindow};
 use crate::settings_window;
-
-/// Longest session id accepted from the CLI's session list.
-const MAX_SESSION_ID_LEN: usize = 256;
 
 /// How often the watcher checks for a reset while auto-resume is on.
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Under Low Power the watcher checks no more often than this.
 const LOW_POWER_MIN_INTERVAL: Duration = Duration::from_secs(30 * 60);
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum QuotaSlot {
-    Primary,
-    Secondary,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum ResumeSource {
-    CodexPat,
-    CodexOAuth,
-    ClaudeCli,
-}
 
 /// One capture or resume attempt. The generation detects a clear that happened
 /// while the attempt ran; the token tells two attempts in the same generation apart.
@@ -54,25 +37,10 @@ struct InFlightOp {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-struct ResumeTarget {
-    provider: ProviderId,
-    quota_source: ResumeSource,
-    session_id: String,
-    cwd: PathBuf,
-    transcript_path: Option<PathBuf>,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
 struct ResumeArm {
     target: ResumeTarget,
     blocked_slots: Vec<QuotaSlot>,
     account_identity: Option<String>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct ResumeCommand {
-    program: PathBuf,
-    args: Vec<String>,
 }
 
 #[derive(Default)]
@@ -122,7 +90,7 @@ impl AutoResumeState {
     }
 
     fn clear_disabled(&mut self, enabled: &[ProviderId]) {
-        for provider in [ProviderId::Codex, ProviderId::Claude] {
+        for provider in auto_resume_providers() {
             if !enabled.contains(&provider) {
                 self.clear_provider(provider);
             }
@@ -298,6 +266,17 @@ fn observes_snapshot(provider: &Provider) -> bool {
     !crate::live::is_pending(provider)
 }
 
+/// Reads "retained" from the row itself: a later round may already have changed the
+/// shared set of stale providers.
+fn row_is_live(row: &Provider) -> bool {
+    snapshot_is_live(
+        row.retained,
+        row.error.is_some(),
+        row.error_state,
+        &row.source_label,
+    )
+}
+
 /// A newer round may start observing at any point, so each change checks `round` again.
 fn observe(
     settings: &Settings,
@@ -306,23 +285,28 @@ fn observe(
     snapshot: &Provider,
     round: u64,
 ) {
-    if !matches!(id, ProviderId::Codex | ProviderId::Claude) {
+    if auto_resume_rules_for(id).is_none() {
         return;
     }
-    if !settings.auto_resume_after_quota_reset(id) || !lane_is_available(store, id) {
+    if !settings.auto_resume_after_quota_reset(id)
+        || !lane_is_available(store, id)
+        || !snapshot_is_eligible(snapshot.token_account_id.as_deref())
+    {
         clear_for_round(round, id);
         return;
     }
-    let Some(identity) = normalize_identity(snapshot.account_identity.as_deref()) else {
+    let Some(identity) = shared::normalize_identity(snapshot.account_identity.as_deref()) else {
         clear_for_round(round, id);
         return;
     };
-    let Some(source) = resume_source(
+    let live = row_is_live(snapshot);
+    let Some(source) = snapshot_resume_source(
         id,
+        live,
         &snapshot.source_label,
         snapshot.has_successful_claude_cli_quota,
     ) else {
-        if is_live_snapshot(snapshot) {
+        if live {
             clear_for_round(round, id);
         }
         return;
@@ -372,37 +356,45 @@ fn lane_is_eligible(managed: bool, unmanaged: bool) -> bool {
 fn lane_is_available(store: &TokenAccountStore, provider: ProviderId) -> bool {
     let (managed, unmanaged) = lane_flags(store, provider);
     lane_is_eligible(managed, unmanaged)
-        && (provider != ProviderId::Claude || auto_resume_identity().is_some())
+        && auto_resume_rules_for(provider)
+            .and_then(|rules| rules.current_identity)
+            .is_none_or(|current| current().is_some())
 }
 
 fn resume_source(
     provider: ProviderId,
     source_label: &str,
-    has_successful_claude_cli_quota: bool,
+    has_cli_quota: bool,
 ) -> Option<ResumeSource> {
-    let label = source_label.trim();
-    match provider {
-        ProviderId::Codex if label.eq_ignore_ascii_case("oauth") => Some(ResumeSource::CodexOAuth),
-        ProviderId::Codex if label.eq_ignore_ascii_case("pat") => Some(ResumeSource::CodexPat),
-        ProviderId::Claude
-            if has_successful_claude_cli_quota && label.eq_ignore_ascii_case("cli") =>
-        {
-            Some(ResumeSource::ClaudeCli)
-        }
-        _ => None,
+    let rules = auto_resume_rules_for(provider)?;
+    (rules.quota_source)(source_label.trim(), has_cli_quota)
+}
+
+/// A row kept from an earlier refresh after a failed fetch carries no error, so it is told
+/// apart by `retained`. It neither arms, resumes nor clears anything.
+fn snapshot_is_live(
+    retained: bool,
+    has_error: bool,
+    error_state: ProviderStateKind,
+    source_label: &str,
+) -> bool {
+    !retained && shared::is_live(has_error, error_state, source_label)
+}
+
+fn snapshot_resume_source(
+    provider: ProviderId,
+    live: bool,
+    source_label: &str,
+    has_cli_quota: bool,
+) -> Option<ResumeSource> {
+    if !live {
+        return None;
     }
+    resume_source(provider, source_label, has_cli_quota)
 }
 
-fn normalize_identity(raw: Option<&str>) -> Option<String> {
-    raw.map(str::trim)
-        .filter(|identity| !identity.is_empty())
-        .map(str::to_string)
-}
-
-fn is_live_snapshot(snapshot: &Provider) -> bool {
-    snapshot.error.is_none()
-        && matches!(snapshot.error_state, ProviderStateKind::Ready)
-        && !snapshot.source_label.trim().eq_ignore_ascii_case("offline")
+fn snapshot_is_eligible(token_account_id: Option<&str>) -> bool {
+    token_account_id.is_none()
 }
 
 fn lane_window(snapshot: &Provider, lane: Lane) -> Option<&RateWindow> {
@@ -429,11 +421,11 @@ fn blocking_slots(primary: Option<&RateWindow>, secondary: Option<&RateWindow>) 
 }
 
 fn is_blocking_window(window: &RateWindow) -> bool {
-    !window.informational && (window.exhausted || window.used >= 100.0)
+    shared::window_blocks(window.informational, window.exhausted, window.used)
 }
 
 fn is_available_window(window: Option<&RateWindow>) -> bool {
-    window.is_some_and(|w| !w.informational && !w.exhausted && w.used < 100.0)
+    window.is_some_and(|w| shared::window_available(w.informational, w.exhausted, w.used))
 }
 
 fn restored(arm: &ResumeArm, primary: Option<&RateWindow>, secondary: Option<&RateWindow>) -> bool {
@@ -461,120 +453,12 @@ fn capture_target_from_sessions(
     if managed {
         return None;
     }
-    let mut candidates = sessions
-        .iter()
-        .filter_map(|session| target_from_active_session(provider, source, session));
-    let target = candidates.next()?;
-    // Two live candidates cannot be told apart, so neither is captured.
-    candidates.next().is_none().then_some(target)
+    let rules = auto_resume_rules_for(provider)?;
+    shared::sole_active_target(rules, provider, source, sessions)
 }
 
-fn target_from_active_session(
-    provider: ProviderId,
-    source: ResumeSource,
-    session: &AgentSession,
-) -> Option<ResumeTarget> {
-    if session.state != AgentSessionState::Active || session.pid.is_none() {
-        return None;
-    }
-    target_from_session(provider, source, session)
-}
-
-fn target_from_session(
-    provider: ProviderId,
-    source: ResumeSource,
-    session: &AgentSession,
-) -> Option<ResumeTarget> {
-    let expected = match provider {
-        ProviderId::Codex => AgentSessionProvider::Codex,
-        ProviderId::Claude => AgentSessionProvider::Claude,
-        _ => return None,
-    };
-    if session.provider != expected
-        || session.source != AgentSessionSource::Cli
-        || !is_local_host(&session.host)
-    {
-        return None;
-    }
-    let session_id = valid_session_id(&session.id)?.to_string();
-    let cwd = canonical_workspace(session.workspace.cwd.as_deref())?;
-    let transcript_path = session
-        .transcript_path
-        .as_deref()
-        .and_then(canonical_transcript);
-    Some(ResumeTarget {
-        provider,
-        quota_source: source,
-        session_id,
-        cwd,
-        transcript_path,
-    })
-}
-
-fn matching_session<'a>(
-    target: &ResumeTarget,
-    sessions: &'a [AgentSession],
-) -> Option<&'a AgentSession> {
-    sessions.iter().find(|session| {
-        target_from_session(target.provider, target.quota_source, session).is_some_and(
-            |candidate| {
-                candidate.provider == target.provider
-                    && candidate.session_id == target.session_id
-                    && candidate.cwd == target.cwd
-            },
-        )
-    })
-}
-
-fn is_local_host(host: &str) -> bool {
-    let host = host.trim();
-    if host.eq_ignore_ascii_case("localhost") {
-        return true;
-    }
-    std::env::var("COMPUTERNAME").is_ok_and(|name| {
-        let name = name.trim();
-        !name.is_empty() && name.eq_ignore_ascii_case(host)
-    })
-}
-
-fn canonical_workspace(raw: Option<&str>) -> Option<PathBuf> {
-    let raw = raw?.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    let path = Path::new(raw);
-    if !path.is_absolute() {
-        return None;
-    }
-    std::fs::canonicalize(path)
-        .ok()
-        .filter(|canonical| canonical.is_dir())
-}
-
-fn canonical_transcript(raw: &str) -> Option<PathBuf> {
-    let path = Path::new(raw.trim());
-    path.is_file()
-        .then(|| std::fs::canonicalize(path).ok())
-        .flatten()
-}
-
-fn transcript_is_still_present(target: &ResumeTarget) -> bool {
-    target.provider == ProviderId::Claude
-        && target
-            .transcript_path
-            .as_ref()
-            .is_some_and(|path| path.is_file())
-}
-
-fn valid_session_id(raw: &str) -> Option<&str> {
-    let id = raw.trim();
-    let valid = !id.is_empty()
-        && id.len() <= MAX_SESSION_ID_LEN
-        && !id.starts_with("pid:")
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'));
-    valid.then_some(id)
+fn provider_arms_watcher(setting_on: bool, lane_available: bool) -> bool {
+    setting_on && lane_available
 }
 
 fn resume_attempt_is_still_valid(
@@ -589,9 +473,10 @@ fn resume_attempt_is_still_valid(
     {
         return false;
     }
-    if provider == ProviderId::Claude
-        && normalize_identity(auto_resume_identity().as_deref()).as_deref() != Some(identity)
-    {
+    let Some(rules) = auto_resume_rules_for(provider) else {
+        return false;
+    };
+    if !shared::identity_is_current(rules, Some(identity)) {
         return false;
     }
     let state = cache();
@@ -609,83 +494,51 @@ async fn resume_captured_session(
     target: ResumeTarget,
     identity: String,
 ) {
+    let Some(rules) = auto_resume_rules_for(provider) else {
+        cache().clear_provider_if_resume_owner(provider, op);
+        return;
+    };
     let result = LocalAgentSessionScanner::default().scan().await;
     if result.error.is_some() {
         cache().finish_resume_attempt(provider, op, &target, false);
         return;
     }
-    if let Some(session) = matching_session(&target, &result.sessions).filter(|s| s.pid.is_some()) {
-        if !resume_attempt_is_still_valid(provider, op, &target, &identity) {
-            cache().clear_provider_if_resume_owner(provider, op);
-            return;
+    let matched = shared::matching_session(rules, &target, &result.sessions);
+    match shared::resume_step(rules, &target, matched) {
+        ResumeStep::Attention => {
+            let Some(session) = matched else {
+                cache().finish_resume_attempt(provider, op, &target, false);
+                return;
+            };
+            if !resume_attempt_is_still_valid(provider, op, &target, &identity) {
+                cache().clear_provider_if_resume_owner(provider, op);
+                return;
+            }
+            // This runs after a background refresh, not a user action: flash the window's
+            // taskbar button rather than restoring and activating it over the app the user is working in.
+            let attention = request_session_attention(session);
+            cache().finish_resume_attempt(provider, op, &target, attention.is_ok());
         }
-        // This runs after a background refresh, not a user action: flash the window's
-        // taskbar button rather than restoring and activating it over the app the user is working in.
-        let attention = request_session_attention(session);
-        cache().finish_resume_attempt(provider, op, &target, attention.is_ok());
-        return;
+        ResumeStep::Launch => {
+            if !resume_attempt_is_still_valid(provider, op, &target, &identity) {
+                cache().clear_provider_if_resume_owner(provider, op);
+                return;
+            }
+            let succeeded = shared::launch_resume(rules, &target).is_ok();
+            cache().finish_resume_attempt(provider, op, &target, succeeded);
+        }
+        ResumeStep::Abandon => cache().finish_resume_attempt(provider, op, &target, false),
     }
-    if !transcript_is_still_present(&target) {
-        cache().finish_resume_attempt(provider, op, &target, false);
-        return;
-    }
-    if !resume_attempt_is_still_valid(provider, op, &target, &identity) {
-        cache().clear_provider_if_resume_owner(provider, op);
-        return;
-    }
-    let succeeded = launch_resume(&target).is_ok();
-    cache().finish_resume_attempt(provider, op, &target, succeeded);
-}
-
-fn launch_resume(target: &ResumeTarget) -> Result<(), String> {
-    let executable = match target.provider {
-        ProviderId::Codex => codexbar::codex_cli::locate_codex_binary(),
-        ProviderId::Claude => codexbar::claude_cli::locate_claude_binary(),
-        _ => return Err("provider does not support auto-resume".to_string()),
-    };
-    let executable = executable
-        .ok_or_else(|| format!("{} CLI was not found", target.provider.display_name()))?;
-    let command = build_resume_command(target, &executable)?;
-    // The console starts minimized and inactive, so it waits on the taskbar instead of
-    // taking focus from the app the user is working in.
-    codexbar::host::console_launch::spawn_minimized_console(
-        &command.program,
-        &command.args,
-        &target.cwd,
-    )
-    .map_err(|error| {
-        format!(
-            "failed to launch {} CLI: {error}",
-            target.provider.display_name()
-        )
-    })
-}
-
-fn build_resume_command(target: &ResumeTarget, executable: &Path) -> Result<ResumeCommand, String> {
-    let id = valid_session_id(&target.session_id)
-        .ok_or_else(|| "captured session id is invalid".to_string())?
-        .to_string();
-    if !target.cwd.is_absolute() {
-        return Err("captured session workspace must be absolute".to_string());
-    }
-    let args = match target.provider {
-        ProviderId::Codex => vec!["resume".to_string(), id],
-        ProviderId::Claude => vec!["--resume".to_string(), id],
-        _ => return Err("provider does not support auto-resume".to_string()),
-    };
-    // Batch shims such as npm's `claude.cmd` stay the program here; spawn_minimized_console
-    // runs them through cmd.exe with quoting cmd.exe parses.
-    Ok(ResumeCommand {
-        program: executable.to_path_buf(),
-        args,
-    })
 }
 
 /// The watcher's cadence: None when no enabled provider has auto-resume on.
 pub fn watcher_interval(settings: &Settings) -> Option<Duration> {
     let armed = settings.get_enabled_provider_ids().into_iter().any(|id| {
-        matches!(id, ProviderId::Codex | ProviderId::Claude)
-            && settings.auto_resume_after_quota_reset(id)
+        auto_resume_rules_for(id).is_some()
+            && provider_arms_watcher(
+                settings.auto_resume_after_quota_reset(id),
+                lane_is_available(&TokenAccountStore::new(), id),
+            )
     });
     if !armed {
         return None;
@@ -708,10 +561,22 @@ fn automatic_interval(requested: Duration, low_power: bool) -> Duration {
 mod tests {
     use super::*;
     use codexbar::agent_sessions::{
-        AgentSessionActivity, AgentSessionFocusTarget, AgentSessionWorkspace,
+        AgentSessionActivity, AgentSessionFocusTarget, AgentSessionProvider, AgentSessionSource,
+        AgentSessionState, AgentSessionWorkspace,
     };
+    use codexbar::core::auto_resume::{ResumeCommand, normalize_identity, valid_session_id};
+    use std::path::{Path, PathBuf};
 
     const SESSION_ID: &str = "12345678-1234-1234-1234-123456789abc";
+
+    fn build_resume_command(
+        target: &ResumeTarget,
+        executable: &Path,
+    ) -> Result<ResumeCommand, String> {
+        let rules = auto_resume_rules_for(target.provider)
+            .ok_or_else(|| "provider does not support auto-resume".to_string())?;
+        shared::resume_command(rules, target, executable.to_path_buf())
+    }
 
     fn window(used: f64, exhausted: bool, informational: bool) -> RateWindow {
         RateWindow {
@@ -757,6 +622,7 @@ mod tests {
             session_id: SESSION_ID.to_string(),
             cwd: PathBuf::from(cwd),
             transcript_path: None,
+            token_account_id: None,
         }
     }
 
@@ -1141,5 +1007,82 @@ mod tests {
             automatic_interval(REFRESH_INTERVAL, true),
             Duration::from_secs(1800)
         );
+    }
+
+    #[test]
+    fn claude_reduced_fidelity_cli_label_arms_with_proven_quota() {
+        assert!(matches!(
+            resume_source(ProviderId::Claude, "cli (reduced fidelity)", true),
+            Some(ResumeSource::ClaudeCli)
+        ));
+        assert!(resume_source(ProviderId::Claude, "cli (reduced fidelity)", false).is_none());
+    }
+
+    #[test]
+    fn snapshot_that_is_not_live_yields_no_resume_source() {
+        use ProviderStateKind::{Ready, Unknown};
+
+        // (retained, has_error, state, label, live)
+        let cases = [
+            (false, false, Ready, "cli (reduced fidelity)", true),
+            (true, false, Ready, "cli (reduced fidelity)", false),
+            (true, false, Ready, "cli", false),
+            (false, true, Ready, "cli", false),
+            (false, false, Unknown, "cli", false),
+            (false, false, Ready, "offline", false),
+        ];
+        for (retained, has_error, state, label, expected) in cases {
+            let live = snapshot_is_live(retained, has_error, state, label);
+            assert_eq!(live, expected, "{retained} {has_error} {label}");
+            assert_eq!(
+                snapshot_resume_source(ProviderId::Claude, live, label, true).is_some(),
+                expected,
+                "{retained} {has_error} {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_round_does_not_change_whether_a_row_is_live() {
+        let _guard = crate::view_tests::save_lock();
+        let mut row = Provider {
+            hidden_windows: Vec::new(),
+            id: ProviderId::Claude.cli_name().into(),
+            name: "Claude".into(),
+            plan: None,
+            email: None,
+            updated_at: None,
+            error: None,
+            pace_authoritative: false,
+            windows: Vec::new(),
+            source_label: "cli".into(),
+            cost: None,
+            error_state: ProviderStateKind::Ready,
+            token_account_id: None,
+            organization: None,
+            account_identity: None,
+            balance_text: None,
+            has_successful_claude_cli_quota: false,
+            retained: false,
+        };
+
+        crate::model::set_stale_providers([row.id.clone()].into());
+        assert!(row_is_live(&row), "a fresh row stays live");
+        row.retained = true;
+        crate::model::set_stale_providers(Default::default());
+        assert!(!row_is_live(&row), "a retained row stays not live");
+    }
+
+    #[test]
+    fn snapshot_with_token_account_is_not_eligible() {
+        assert!(!snapshot_is_eligible(Some("account")));
+        assert!(snapshot_is_eligible(None));
+    }
+
+    #[test]
+    fn watcher_arms_only_with_setting_and_available_lane() {
+        assert!(provider_arms_watcher(true, true));
+        assert!(!provider_arms_watcher(true, false));
+        assert!(!provider_arms_watcher(false, true));
     }
 }

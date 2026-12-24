@@ -8,6 +8,7 @@ describe("providerSupportsChartData", () => {
     expect(providerSupportsChartData("claude")).toBe(true);
     expect(providerSupportsChartData("openai")).toBe(true);
     expect(providerSupportsChartData("muse")).toBe(true);
+    expect(providerSupportsChartData("grok")).toBe(true);
     expect(providerSupportsChartData("pi")).toBe(true);
     expect(providerSupportsChartData("OpenAI")).toBe(true);
 

@@ -11,6 +11,9 @@
 
 use std::path::Path;
 
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::{SHOW_WINDOW_CMD, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL};
+
 /// Start `program` with `args` in a new console window that starts minimized
 /// and does not take focus, with `cwd` as its working directory.
 ///
@@ -23,12 +26,31 @@ use std::path::Path;
 /// its own process group. Returns once the process has started.
 #[cfg(windows)]
 pub fn spawn_minimized_console(program: &Path, args: &[String], cwd: &Path) -> Result<(), String> {
+    spawn_console_window(program, args, cwd, SW_SHOWMINNOACTIVE)
+}
+
+/// Start `program` with `args` in a new console window that comes up in front
+/// and takes focus, with `cwd` as its working directory. Use it only for a
+/// sign-in the user started; background work uses `spawn_minimized_console`.
+#[cfg(windows)]
+pub fn spawn_visible_console(program: &Path, args: &[String], cwd: &Path) -> Result<(), String> {
+    spawn_console_window(program, args, cwd, SW_SHOWNORMAL)
+}
+
+/// Shared body of the Windows console launchers. `show` is the
+/// `STARTUPINFOW.wShowWindow` command.
+#[cfg(windows)]
+fn spawn_console_window(
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+    show: SHOW_WINDOW_CMD,
+) -> Result<(), String> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows::Win32::System::Threading::{
         CREATE_NEW_CONSOLE, CREATE_NEW_PROCESS_GROUP, CreateProcessW, PROCESS_INFORMATION,
         STARTF_USESHOWWINDOW, STARTUPINFOW,
     };
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWMINNOACTIVE;
     use windows::core::{PCWSTR, PWSTR};
 
     let program =
@@ -43,7 +65,7 @@ pub fn spawn_minimized_console(program: &Path, args: &[String], cwd: &Path) -> R
         cb: u32::try_from(std::mem::size_of::<STARTUPINFOW>())
             .map_err(|error| format!("invalid startup info size: {error}"))?,
         dwFlags: STARTF_USESHOWWINDOW,
-        wShowWindow: u16::try_from(SW_SHOWMINNOACTIVE.0)
+        wShowWindow: u16::try_from(show.0)
             .map_err(|error| format!("invalid show-window command: {error}"))?,
         ..Default::default()
     };
@@ -81,6 +103,18 @@ pub fn spawn_minimized_console(program: &Path, args: &[String], cwd: &Path) -> R
 /// keep in the background.
 #[cfg(not(windows))]
 pub fn spawn_minimized_console(program: &Path, args: &[String], cwd: &Path) -> Result<(), String> {
+    spawn_plain_child(program, args, cwd)
+}
+
+/// Start `program` with `args` in `cwd`. Off Windows there is no console window
+/// to bring forward, so this is the same plain spawn as `spawn_minimized_console`.
+#[cfg(not(windows))]
+pub fn spawn_visible_console(program: &Path, args: &[String], cwd: &Path) -> Result<(), String> {
+    spawn_plain_child(program, args, cwd)
+}
+
+#[cfg(not(windows))]
+fn spawn_plain_child(program: &Path, args: &[String], cwd: &Path) -> Result<(), String> {
     std::process::Command::new(program)
         .args(args)
         .current_dir(cwd)

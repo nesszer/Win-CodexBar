@@ -184,6 +184,7 @@ export function ChartsSection({
             providerId={providerId}
             animations={animations}
             emptyMessage={emptyMsg}
+            incomplete={data.costIncomplete}
             t={t}
           />
         )}

@@ -115,6 +115,10 @@ export interface CurrencyTotals {
   cost: number | null;
   /** Sum of the known period tokens; null when no row in this currency has a count. */
   tokens: number | null;
+  /** True when the token total includes a lower bound from an incomplete scan; renders with a leading ≥. */
+  tokensAreLowerBound?: boolean;
+  /** True when the cost total includes a row whose scan was incomplete; renders with a leading ≥. */
+  costIsLowerBound?: boolean;
   /** Rows (sources) reporting in this currency. */
   sources: number;
 }
@@ -126,11 +130,19 @@ export function spendTotalsByCurrency(rows: readonly UsageSpendRow[]): CurrencyT
     const currency = (row.currency || "USD").toUpperCase();
     const totals = byCurrency.get(currency) ?? { currency, cost: null, tokens: null, sources: 0 };
     totals.sources += 1;
-    if (row.periodCost != null && Number.isFinite(row.periodCost)) {
-      totals.cost = (totals.cost ?? 0) + row.periodCost;
+    const completeCost =
+      row.periodCost != null && Number.isFinite(row.periodCost) ? row.periodCost : null;
+    const knownSubtotal = row.periodEstimate?.knownSubtotalUsd;
+    const cost =
+      completeCost ?? (knownSubtotal != null && Number.isFinite(knownSubtotal) ? knownSubtotal : null);
+    if (cost != null) {
+      totals.cost = (totals.cost ?? 0) + cost;
     }
+    if (row.periodCostIsPartial === true) totals.costIsLowerBound = true;
+    if (completeCost != null && row.periodTokensLowerBound === true) totals.costIsLowerBound = true;
     if (row.periodTokens != null && Number.isFinite(row.periodTokens) && row.periodTokens >= 0) {
       totals.tokens = (totals.tokens ?? 0) + row.periodTokens;
+      if (row.periodTokensLowerBound === true) totals.tokensAreLowerBound = true;
     }
     byCurrency.set(currency, totals);
   }

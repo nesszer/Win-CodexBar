@@ -41,6 +41,8 @@ pub struct UsageSpendRow {
     pub seven_day_estimate: Option<codexbar::spend_contract::LocalCostEstimate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thirty_day_estimate: Option<codexbar::spend_contract::LocalCostEstimate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period_estimate: Option<codexbar::spend_contract::LocalCostEstimate>,
     pub seven_day_tokens: Option<u64>,
     pub thirty_day_tokens: Option<u64>,
     /// The token figure is a floor from an incomplete scan ("at least N").
@@ -50,8 +52,14 @@ pub struct UsageSpendRow {
     pub thirty_day_tokens_lower_bound: bool,
     /// Cost over the selected reporting period (History window).
     pub period_cost: Option<f64>,
+    /// True when the selected period's local history has no complete total
+    /// (unpriced/unmetered requests or a partial scan).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub period_cost_is_partial: bool,
     /// Tokens over the selected reporting period.
     pub period_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub period_tokens_lower_bound: bool,
     pub currency: String,
     pub source: String,
     /// Included in the shared Overview spend denominator.

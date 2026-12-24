@@ -636,3 +636,156 @@ mod tripo {
         assert!(text.contains("Balance: 125.75"), "{text}");
     }
 }
+
+mod meshy {
+    use mockito::{Matcher, Server};
+
+    use crate::core::{
+        FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, SourceMode,
+    };
+    use crate::providers::meshy::{BALANCE_PATH, MeshyProvider};
+
+    const KEY: &str = "meshy_fixture";
+    const CONTRACT: &str = r#"{"balance":1500,"extra":1}"#;
+
+    fn context(source_mode: SourceMode) -> FetchContext {
+        FetchContext {
+            source_mode,
+            api_key: Some(KEY.to_string()),
+            ..FetchContext::default()
+        }
+    }
+
+    async fn fetch_with(status: usize, body: &str) -> Result<ProviderFetchResult, ProviderError> {
+        let mut server = Server::new_async().await;
+        let mock = server
+            .mock("GET", BALANCE_PATH)
+            .match_header("authorization", format!("Bearer {KEY}").as_str())
+            .match_header("cookie", Matcher::Missing)
+            .with_status(status)
+            .with_header("content-type", "application/json")
+            .with_body(body)
+            .expect(1)
+            .create_async()
+            .await;
+        let result = MeshyProvider::with_base_url(&server.url())
+            .fetch_usage(&context(SourceMode::Auto))
+            .await;
+        mock.assert_async().await;
+        result
+    }
+
+    async fn fetch(body: &str) -> ProviderFetchResult {
+        fetch_with(200, body).await.expect("fixture fetch succeeds")
+    }
+
+    #[tokio::test]
+    async fn brief_line_shows_the_balance_as_the_headline_value() {
+        let result = fetch(CONTRACT).await;
+        let line = crate::cli::usage::render_brief_text(ProviderId::Meshy, &result);
+        assert!(line.contains("Balance 1,500"), "{line}");
+        assert!(!line.contains("unavailable"), "{line}");
+    }
+
+    #[tokio::test]
+    async fn full_text_output_does_not_echo_the_credits_label() {
+        let result = fetch(CONTRACT).await;
+        let text = crate::cli::usage::render_text_with_status(
+            ProviderId::Meshy,
+            &result,
+            None,
+            false,
+            None,
+        );
+        assert!(!text.contains("Credits: Credits"), "{text}");
+        assert!(text.contains("Balance: 1,500"), "{text}");
+    }
+}
+
+mod higgsfield {
+    use std::fs;
+
+    use mockito::{Matcher, Server};
+    use tempfile::tempdir;
+
+    use crate::core::{
+        FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, SourceMode,
+    };
+    use crate::providers::higgsfield::{BALANCE_PATH, HiggsfieldProvider};
+
+    const WORKSPACE: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const TOKEN: &str = "higgsfield_fixture";
+    const CONTRACT: &str = r#"{"credits":125.75,"subscription_plan_type":"Pro Plan"}"#;
+
+    fn context(source_mode: SourceMode) -> FetchContext {
+        FetchContext {
+            source_mode,
+            ..FetchContext::default()
+        }
+    }
+
+    fn provider(server_url: &str) -> (HiggsfieldProvider, tempfile::TempDir) {
+        let directory = tempdir().expect("tempdir");
+        fs::write(
+            directory.path().join("credentials.json"),
+            format!(
+                r#"{{"access_token":"{TOKEN}","token_type":"bearer","expires_at":4102444800}}"#
+            ),
+        )
+        .expect("credentials");
+        fs::write(
+            directory.path().join("config.json"),
+            format!(r#"{{"workspace_id":"{WORKSPACE}"}}"#),
+        )
+        .expect("config");
+        (
+            HiggsfieldProvider::with_parts(server_url, Some(directory.path().to_path_buf()), None),
+            directory,
+        )
+    }
+
+    async fn fetch_with(status: usize, body: &str) -> Result<ProviderFetchResult, ProviderError> {
+        let mut server = Server::new_async().await;
+        let mock = server
+            .mock("GET", BALANCE_PATH)
+            .match_header("authorization", format!("Bearer {TOKEN}").as_str())
+            .match_header("hf-workspace-id", WORKSPACE)
+            .match_header("cookie", Matcher::Missing)
+            .with_status(status)
+            .with_header("content-type", "application/json")
+            .with_body(body)
+            .expect(1)
+            .create_async()
+            .await;
+        let (provider, _directory) = provider(&server.url());
+        let result = provider.fetch_usage(&context(SourceMode::Auto)).await;
+        mock.assert_async().await;
+        result
+    }
+
+    async fn fetch(body: &str) -> ProviderFetchResult {
+        fetch_with(200, body).await.expect("fixture fetch succeeds")
+    }
+
+    #[tokio::test]
+    async fn brief_line_shows_the_balance_as_the_headline_value() {
+        let result = fetch(CONTRACT).await;
+        let line = crate::cli::usage::render_brief_text(ProviderId::Higgsfield, &result);
+        assert!(line.contains("Balance 125.75"), "{line}");
+        assert!(!line.contains("unavailable"), "{line}");
+    }
+
+    #[tokio::test]
+    async fn full_text_output_does_not_echo_the_credits_label() {
+        let result = fetch(CONTRACT).await;
+        let text = crate::cli::usage::render_text_with_status(
+            ProviderId::Higgsfield,
+            &result,
+            None,
+            false,
+            None,
+        );
+        assert!(!text.contains("Credits: Credits"), "{text}");
+        assert!(text.contains("Balance: 125.75"), "{text}");
+    }
+}

@@ -3,7 +3,7 @@
 //! Store and manage multiple accounts/tokens per provider.
 //! Supports parallel fetching and account switching.
 
-use crate::core::{ProviderId, SourceMode};
+use crate::core::{ProviderId, SourceMode, TokenAccountRoute};
 use crate::process_environment::ProcessEnvironment;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -165,7 +165,7 @@ impl TokenAccountSupport {
             ),
             ProviderId::MiMo => Some(Self::cookie(
                 "Store multiple Xiaomi MiMo Cookie headers.",
-                "Cookie: api-platform_serviceToken=...; userId=...",
+                "Cookie: mimo-mi-st_serviceToken=...; userId=...",
             )),
             ProviderId::CommandCode => Some(
                 Self::cookie(
@@ -395,7 +395,9 @@ impl TokenAccountSupport {
             | ProviderId::TrustedRouter
             | ProviderId::Tripo
             | ProviderId::OpenDesign
-            | ProviderId::GoogleDeveloper => None,
+            | ProviderId::GoogleDeveloper
+            | ProviderId::Meshy
+            | ProviderId::Higgsfield => None,
         }
     }
 
@@ -891,14 +893,14 @@ impl TokenAccountOverride {
     /// Normalize source selection for account types whose credential requires
     /// a specific route. `None` leaves unrelated providers' source policy alone.
     pub fn effective_source_mode(&self, requested: SourceMode) -> Option<SourceMode> {
-        match (self.provider, self.kind, requested) {
-            (ProviderId::Kimi, _, _) => Some(SourceMode::Web),
-            (ProviderId::Doubao, _, _) => Some(SourceMode::OAuth),
-            (ProviderId::OpenCodeGo, TokenAccountKind::Cookie, SourceMode::Auto) => {
+        match (self.provider.token_account_route(), self.kind, requested) {
+            (TokenAccountRoute::WebCookie, _, _) => Some(SourceMode::Web),
+            (TokenAccountRoute::OAuthApiKey, _, _) => Some(SourceMode::OAuth),
+            (TokenAccountRoute::LocalFirst, TokenAccountKind::Cookie, SourceMode::Auto) => {
                 Some(SourceMode::Web)
             }
-            (ProviderId::OpenCodeGo, _, _) => Some(requested),
-            _ => None,
+            (TokenAccountRoute::LocalFirst, _, _) => Some(requested),
+            (TokenAccountRoute::Unrouted, _, _) => None,
         }
     }
 }

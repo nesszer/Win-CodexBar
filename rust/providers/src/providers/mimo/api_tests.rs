@@ -1,13 +1,15 @@
 //! Token Plan lane through the real fetch against a local server.
 
 use super::*;
+use crate::browser::detection::BrowserType;
+use crate::browser::session_scan::test_support::FakeCookieStore;
 use mockito::Matcher;
 
 const TOKEN_PLAN_BODY: &str = r#"{"object":"token_plan","plan_code":"lite",
     "period":{"start_at":"2026-11-11 00:00:00","end_at":"2026-12-11 00:00:00"},
     "quota":{"total_credits":4100,"used_credits":1400,"remaining_credits":2700}}"#;
 const BALANCE_BODY: &str = r#"{"code":0,"data":{"balance":"12.34","currency":"CNY"}}"#;
-const SESSION_COOKIE: &str = "api-platform_serviceToken=fixture; userId=1";
+const SESSION_COOKIE: &str = "mimo-mi-st_serviceToken=fixture; userId=1";
 
 fn context(source_mode: SourceMode, api_key: Option<&str>) -> FetchContext {
     FetchContext {
@@ -137,7 +139,7 @@ async fn auto_without_a_key_takes_the_cookie_lane() {
         .mock("GET", "/api/v1/balance")
         .match_header(
             "cookie",
-            Matcher::Regex("api-platform_serviceToken=fixture".into()),
+            Matcher::Regex("mimo-mi-st_serviceToken=fixture".into()),
         )
         .with_status(200)
         .with_body(BALANCE_BODY)
@@ -151,6 +153,145 @@ async fn auto_without_a_key_takes_the_cookie_lane() {
         .unwrap();
 
     token_plan.assert_async().await;
+    balance.assert_async().await;
+    assert_eq!(result.source_label, "web");
+}
+
+/// One Chrome browser with two profiles. Profile A holds a session the console
+/// rejects; profile B holds a live one. Each profile is read on its own.
+struct TwoProfileSessions;
+
+impl TwoProfileSessions {
+    fn profile(name: &str) -> crate::browser::detection::BrowserProfile {
+        crate::browser::detection::BrowserProfile {
+            name: name.into(),
+            path: std::path::PathBuf::from(format!("fake/{name}")),
+            is_default: name == "A",
+        }
+    }
+}
+
+fn session_cookie(name: &str, value: &str, domain: &str, expires: i64) -> Cookie {
+    Cookie {
+        name: name.into(),
+        value: value.into(),
+        domain: domain.into(),
+        path: "/".into(),
+        expires: Some(expires),
+        is_secure: true,
+        is_http_only: true,
+    }
+}
+
+impl crate::browser::session_scan::BrowserCookieStore for TwoProfileSessions {
+    fn detect_browsers(&self) -> Vec<crate::browser::detection::DetectedBrowser> {
+        vec![crate::browser::detection::DetectedBrowser {
+            browser_type: crate::browser::detection::BrowserType::Chrome,
+            user_data_dir: std::path::PathBuf::from("fake"),
+            profiles: vec![Self::profile("A"), Self::profile("B")],
+        }]
+    }
+
+    fn read_cookies(
+        &self,
+        browser: &crate::browser::detection::DetectedBrowser,
+        _domain: &str,
+    ) -> Result<Vec<Cookie>, crate::browser::cookies::CookieError> {
+        let mut cookies = Vec::new();
+        for profile in &browser.profiles {
+            match profile.name.as_str() {
+                "A" => {
+                    cookies.push(session_cookie("userId", "user-a", ".mi.com", 1));
+                    cookies.push(session_cookie(
+                        "mimo-mi-st_serviceToken",
+                        "token-a",
+                        "mimo.mi.com",
+                        9,
+                    ));
+                }
+                "B" => {
+                    cookies.push(session_cookie("userId", "user-b", ".mi.com", 9));
+                    cookies.push(session_cookie(
+                        "mimo-mi-st_serviceToken",
+                        "token-b",
+                        "mimo.mi.com",
+                        1,
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(cookies)
+    }
+}
+
+#[tokio::test]
+async fn cookie_lane_skips_a_rejected_profile_and_uses_the_next_one() {
+    let mut server = mockito::Server::new_async().await;
+    let rejected = server
+        .mock("GET", "/api/v1/balance")
+        .match_header("cookie", "mimo-mi-st_serviceToken=token-a; userId=user-a")
+        .with_status(401)
+        .expect(1)
+        .create_async()
+        .await;
+    let accepted = server
+        .mock("GET", "/api/v1/balance")
+        .match_header("cookie", "mimo-mi-st_serviceToken=token-b; userId=user-b")
+        .with_status(200)
+        .with_body(BALANCE_BODY)
+        .expect(1)
+        .create_async()
+        .await;
+
+    let result = MiMoProvider::with_origin(&server.url())
+        .fetch_cookie_lane(&FetchContext::default(), TwoProfileSessions)
+        .await
+        .unwrap();
+
+    rejected.assert_async().await;
+    accepted.assert_async().await;
+    assert_eq!(result.source_label, "web");
+}
+
+#[test]
+fn console_requests_and_cookie_scope_use_mimo_mi_com() {
+    assert_eq!(MiMoProvider::new().web_base, "https://mimo.mi.com/api/v1");
+    assert_eq!(COOKIE_SCOPE.scan_domain, "mi.com");
+    assert_eq!(COOKIE_SCOPE.host, "mimo.mi.com");
+}
+
+#[tokio::test]
+async fn cookie_lane_sends_only_console_host_cookies_with_console_headers() {
+    let store = FakeCookieStore::default().host_cookies(
+        BrowserType::Chrome,
+        "mi.com",
+        &[
+            ("store.mi.com", "mimo-mi-st_serviceToken", "token-store"),
+            (".mi.com", "userId", "user-live"),
+            ("mimo.mi.com", "mimo-mi-st_serviceToken", "token-live"),
+        ],
+    );
+    let mut server = mockito::Server::new_async().await;
+    let balance = server
+        .mock("GET", "/api/v1/balance")
+        .match_header(
+            "cookie",
+            "mimo-mi-st_serviceToken=token-live; userId=user-live",
+        )
+        .match_header("origin", "https://mimo.mi.com")
+        .match_header("referer", "https://mimo.mi.com/platform/console/balance")
+        .with_status(200)
+        .with_body(BALANCE_BODY)
+        .expect(1)
+        .create_async()
+        .await;
+
+    let result = MiMoProvider::with_origin(&server.url())
+        .fetch_cookie_lane(&FetchContext::default(), &store)
+        .await
+        .unwrap();
+
     balance.assert_async().await;
     assert_eq!(result.source_label, "web");
 }

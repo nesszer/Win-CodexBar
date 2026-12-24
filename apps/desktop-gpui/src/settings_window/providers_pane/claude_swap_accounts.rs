@@ -192,6 +192,9 @@ fn historical_text(
     windows: &[String],
     captured: &str,
 ) -> String {
+    if windows.is_empty() {
+        return format!("{label} ({captured_label} {captured})");
+    }
     format!(
         "{label}: {} ({captured_label} {captured})",
         windows.join(JOIN)
@@ -232,7 +235,9 @@ fn load_swap_accounts(
         return Ok(Vec::new());
     }
     let list = claude_swap::read_account_list(path, source).map_err(|e| e.to_string())?;
-    Ok(claude_swap::project_accounts(&list, source, hide))
+    let mut accounts = claude_swap::project_accounts(&list, source, hide);
+    claude_swap::expire_stale_usage(&mut accounts, chrono::Utc::now());
+    Ok(accounts)
 }
 
 fn validation_message(
@@ -707,6 +712,14 @@ mod tests {
         assert_eq!(
             historical_text("Last known", "captured", &windows, "2026-12-18 10:00"),
             "Last known: Session 42% used \u{b7} Weekly 10% used (captured 2026-12-18 10:00)"
+        );
+    }
+
+    #[test]
+    fn historical_text_without_windows_drops_the_colon() {
+        assert_eq!(
+            historical_text("Last known", "captured", &[], "2026-12-18 10:00"),
+            "Last known (captured 2026-12-18 10:00)"
         );
     }
 }

@@ -26,6 +26,8 @@ export interface MetricEntry {
 
 export interface MetricRowDisplay {
   resetTimeRelative: boolean;
+  /** Settings > Menu > Countdown + Clock time; the open menu only. */
+  resetTimeShowBoth?: boolean;
   showResetWhenExhausted?: boolean;
   showPace?: boolean;
   showAsUsed?: boolean;
@@ -82,6 +84,7 @@ export default function CardMetricRow({
   const { t } = useLocale();
   const {
     resetTimeRelative,
+    resetTimeShowBoth = false,
     showResetWhenExhausted = false,
     showPace = true,
     showAsUsed = false,
@@ -105,6 +108,7 @@ export default function CardMetricRow({
     null,
     resetTimeRelative,
     resetFormatMode ?? "reset",
+    resetTimeShowBoth,
   );
   const now = useCountdownNow(!isInformational && !blocked && snap.resetsAt != null);
   const detailText = localizeProviderText(windowDetailText(snap), t) || null;
@@ -143,7 +147,7 @@ export default function CardMetricRow({
       snap,
       lane,
       providerId,
-      resetText: metricResetText(snap, resetTimeRelative, now, t),
+      resetText: metricResetText(snap, resetTimeRelative, now, t, resetTimeShowBoth),
       compact: compactOverview,
       showAsUsed,
       showResetWhenExhausted,

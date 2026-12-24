@@ -238,14 +238,14 @@ fn cost_pills(
                 items.push(format!(
                     "{} {}",
                     get_text(current_language(), LocaleKey::PanelToday),
-                    money(Some(today), "USD")
+                    cost_money(today, summary.today_cost_is_lower_bound())
                 ));
             }
             if let Some(period) = summary.period_cost {
                 items.push(format!(
                     "{} {}",
                     period_label(&summary.reporting_period),
-                    money(Some(period), "USD")
+                    cost_money(period, summary.period_cost_is_lower_bound())
                 ));
             }
             if items.is_empty() {
@@ -304,6 +304,13 @@ fn period_label(raw: &str) -> String {
         },
     };
     get_text(current_language(), key)
+}
+
+/// A USD amount from a partial scan or unpriced requests is a floor, so it
+/// gets the same leading "≥" as the token figures (#5458).
+fn cost_money(v: f64, lower_bound: bool) -> String {
+    let mark = if lower_bound { "\u{2265}" } else { "" };
+    format!("{mark}{}", money(Some(v), "USD"))
 }
 
 /// "$1,234.50" for USD (or no code), "EUR 3.00" otherwise; a dash when there
@@ -948,6 +955,12 @@ mod tests {
         assert_eq!(money(Some(3.0), "EUR"), "EUR 3.00");
         assert_eq!(money(None, "USD"), "\u{2014}");
         assert_eq!(money(Some(f64::NAN), "USD"), "\u{2014}");
+    }
+
+    #[test]
+    fn cost_money_marks_lower_bound() {
+        assert_eq!(cost_money(1234.5, true), "\u{2265}$1,234.50");
+        assert_eq!(cost_money(1.0, false), "$1.00");
     }
 
     #[test]

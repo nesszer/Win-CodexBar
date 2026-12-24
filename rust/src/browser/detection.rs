@@ -314,8 +314,14 @@ impl BrowserDetector {
                 let name = entry.file_name().to_string_lossy().to_string();
                 let path = entry.path();
 
-                // Firefox profiles are named like "abcd1234.default" or "abcd1234.default-release"
-                if path.is_dir() && name.contains('.') {
+                // Any visible profile folder with a cookie store is usable,
+                // including custom names; dot-hidden and Windows-hidden
+                // folders stay excluded.
+                if !name.starts_with('.')
+                    && path.is_dir()
+                    && path.join("cookies.sqlite").is_file()
+                    && !is_hidden_directory(&path)
+                {
                     let is_default = name.contains("default");
                     profiles.push(BrowserProfile {
                         name,
@@ -328,6 +334,21 @@ impl BrowserDetector {
 
         profiles
     }
+}
+
+#[cfg(windows)]
+fn is_hidden_directory(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    std::fs::metadata(path)
+        .map(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn is_hidden_directory(_path: &Path) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -587,9 +608,14 @@ mod tests {
         let roaming = temp.path().join("Roaming");
         let profiles = roaming.join("Mozilla/Firefox/Profiles");
         let dev_edition = profiles.join("k7x2m9ab.dev-edition-default");
-        std::fs::create_dir_all(&dev_edition).unwrap();
-        std::fs::create_dir_all(profiles.join("q3w8e1rt.default-release")).unwrap();
-        std::fs::create_dir_all(profiles.join("z9y8x7wv.other")).unwrap();
+        for dir in [
+            &dev_edition,
+            &profiles.join("q3w8e1rt.default-release"),
+            &profiles.join("z9y8x7wv.other"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("cookies.sqlite"), "").unwrap();
+        }
 
         let detected = BrowserDetector::detect_in_roots(
             BrowserType::Firefox,
@@ -648,5 +674,70 @@ mod tests {
             assert_eq!(detected.profiles[0].path, profile_dir);
             assert!(detected.profiles[0].is_default);
         }
+    }
+
+    /// Upstream #5551: any visible Gecko profile folder that holds a
+    /// cookies.sqlite store is detected regardless of its name; dot-hidden
+    /// folders and folders without a cookie store stay excluded.
+    #[test]
+    fn firefox_custom_profile_names_need_a_visible_cookie_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let roaming = temp.path().join("Roaming");
+        let profiles = roaming.join("Mozilla/Firefox/Profiles");
+        let hidden = profiles.join(".hidden.default");
+        let work = profiles.join("xyz.work");
+        let empty = profiles.join("archive.default");
+        std::fs::create_dir_all(&hidden).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(hidden.join("cookies.sqlite"), "").unwrap();
+
+        assert!(
+            BrowserDetector::detect_in_roots(
+                BrowserType::Firefox,
+                temp.path(),
+                Some(roaming.as_path()),
+            )
+            .is_none(),
+            "dot-hidden profiles and folders without cookies.sqlite are not usable"
+        );
+
+        std::fs::write(work.join("cookies.sqlite"), "").unwrap();
+        let detected = BrowserDetector::detect_in_roots(
+            BrowserType::Firefox,
+            temp.path(),
+            Some(roaming.as_path()),
+        )
+        .expect("xyz.work with cookies.sqlite should be detected");
+        let names: Vec<_> = detected.profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["xyz.work"]);
+        assert!(!detected.profiles[0].is_default);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn firefox_hidden_attribute_profiles_are_excluded() {
+        let temp = tempfile::tempdir().unwrap();
+        let roaming = temp.path().join("Roaming");
+        let profiles = roaming.join("Mozilla/Firefox/Profiles");
+        let hidden = profiles.join("archive.default");
+        std::fs::create_dir_all(&hidden).unwrap();
+        std::fs::write(hidden.join("cookies.sqlite"), "").unwrap();
+        let status = std::process::Command::new("attrib")
+            .arg("+h")
+            .arg(&hidden)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        assert!(
+            BrowserDetector::detect_in_roots(
+                BrowserType::Firefox,
+                temp.path(),
+                Some(roaming.as_path()),
+            )
+            .is_none(),
+            "a folder with the Windows hidden attribute is not usable"
+        );
     }
 }

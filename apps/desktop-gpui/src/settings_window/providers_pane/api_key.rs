@@ -173,10 +173,15 @@ impl SettingsView {
             });
         }
         if let Some(url) = info.dashboard_url {
+            let url = super::quick_actions::region_dashboard_url(
+                id,
+                codexbar::settings::Settings::load().api_region(id),
+                url,
+            );
             let label = format_locale(lang, K::OpenProviderDashboard, &[info.name]);
             buttons.push(
                 Self::button("api-key-dashboard", label.into(), false)
-                    .on_press(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+                    .on_press(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                     .into_any_element(),
             );
         }

@@ -319,6 +319,30 @@ describe("ProviderDetailPane", () => {
     expect(screen.queryByText("LoginPhaseWaitingBrowser")).toBeNull();
   });
 
+  it.each([
+    ["antigravity", "auto", true],
+    ["antigravity", "cli", false],
+    ["claude", "auto", false],
+  ] as const)(
+    "shows the Antigravity Google sign-in row for %s with usage source %s: %s",
+    async (id, usageSource, shown) => {
+      tauri.getProviderDetail.mockResolvedValue(detail(id, { usageSource, opensCliLogin: shown }));
+      const settings = {
+        ...baseSettings,
+        antigravityAdditionalProfileHomes: [],
+      } as unknown as SettingsSnapshot;
+      const { unmount } = await renderPane(id, settings);
+      if (shown) {
+        expect(screen.getByRole("button", { name: "ActionLoginWithGoogle" })).toBeInTheDocument();
+        expect(screen.getByText("AntigravityLoginHint")).toHaveClass("provider-detail-helper");
+      } else {
+        expect(screen.queryByRole("button", { name: "ActionLoginWithGoogle" })).toBeNull();
+        expect(screen.queryByText("AntigravityLoginHint")).toBeNull();
+      }
+      unmount();
+    },
+  );
+
   it("shows the claude-swap path field under its Options toggle only while claude-swap is on", async () => {
     tauri.getProviderDetail.mockResolvedValue(detail("claude"));
     const { unmount } = await renderPane("claude");

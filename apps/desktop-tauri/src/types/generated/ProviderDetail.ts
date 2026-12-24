@@ -91,4 +91,14 @@ acceptsManualUserAgent: boolean,
  * is no snapshot or no window has a budget or chart. ts-rs only makes
  * `Option` fields optional, which is why this is not a bare `Vec`.
  */
-windowPaces?: Array<WindowPaceDetail>, };
+windowPaces?: Array<WindowPaceDetail>, 
+/**
+ * True when the provider login button opens the provider's CLI sign-in
+ * flow for the current usage source instead of the dashboard URL.
+ */
+opensCliLogin?: boolean, 
+/**
+ * Locale key for the Settings region picker heading (for example
+ * `Account` for Gemini's account slot, otherwise `ProviderRegion`).
+ */
+regionHeadingKey?: string, };

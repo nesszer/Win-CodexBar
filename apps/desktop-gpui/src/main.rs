@@ -114,12 +114,10 @@ fn white(alpha: f32) -> Hsla {
 }
 
 pub(crate) fn accent(id: &str) -> u32 {
-    match id {
-        "codex" => 0x49a3b0,
-        "claude" => 0xcc7c5e,
-        "gemini" => 0xab87ea,
-        _ => 0x0a84ff,
-    }
+    ProviderId::from_cli_name(id)
+        .filter(|p| p.cli_name() == id)
+        .and_then(|p| p.shell_accent())
+        .unwrap_or(0x0a84ff)
 }
 
 // ── Assets: provider and footer icons, embedded ───────────────────────
@@ -1121,11 +1119,11 @@ impl Panel {
                     .child(p.name.chars().take(2).collect::<String>())
                     .into_any_element()
             };
-            let pct = model::switcher_percent(p) as f32;
+            let pct = model::switcher_percent(p).map(|pct| pct as f32);
             let mut button = Self::grid_item(pal, format!("grid-{}", p.id).into(), active)
                 .aria_label(p.name.clone())
                 .child(div().mt(px(6.5)).child(icon));
-            if !active {
+            if !active && let Some(pct) = pct {
                 button = button.child(
                     div()
                         .absolute()
@@ -1153,14 +1151,16 @@ impl Panel {
 
     fn spend_section(pal: crate::theme::Palette, spend: &Spend) -> Div {
         let total = match spend.total {
-            Some(t) => format!(
-                "{}${t:.2}",
-                if spend.included < spend.considered {
+            Some(t) => {
+                let prefix = if spend.lower_bound {
+                    "≥"
+                } else if spend.included < spend.considered {
                     "~"
                 } else {
                     ""
-                }
-            ),
+                };
+                format!("{prefix}${t:.2}")
+            }
             None => "—".into(),
         };
         div()
@@ -2518,7 +2518,9 @@ mod provider_staleness_tests {
             token_account_id: None,
             organization: None,
             account_identity: None,
+            balance_text: None,
             has_successful_claude_cli_quota: false,
+            retained: false,
         }
     }
 

@@ -110,6 +110,16 @@ pub struct ProviderDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub window_paces: Option<Vec<WindowPaceDetail>>,
+    /// True when the provider login button opens the provider's CLI sign-in
+    /// flow for the current usage source instead of the dashboard URL.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
+    pub opens_cli_login: bool,
+    /// Locale key for the Settings region picker heading (for example
+    /// `Account` for Gemini's account slot, otherwise `ProviderRegion`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub region_heading_key: Option<String>,
 }
 
 /// A named extra allowance the settings metric picker can offer.
@@ -303,6 +313,8 @@ pub(crate) fn build_provider_detail(
         manual_cookie_missing: manual_cookie_missing_for(id, &settings),
         accepts_manual_user_agent: provider.accepts_manual_user_agent(),
         window_paces: None,
+        opens_cli_login: provider.opens_cli_login(settings.usage_source(id)),
+        region_heading_key: Some(provider.api_region_heading().name().to_string()),
     };
 
     Ok((detail, settings, id))
@@ -375,6 +387,9 @@ pub(crate) fn merge_cached_snapshot_at<Tz: TimeZone>(
         detail.extra_rate_windows = snapshot.extra_rate_windows.clone();
         detail.inventory = snapshot.inventory.clone();
         detail.display_details = snapshot.display_details.clone();
+        detail
+            .display_details
+            .retain(|row| row.hides_at.is_none_or(|at| at > Utc::now()));
         detail.subscription = snapshot.subscription.clone();
         detail.cost = snapshot.cost.clone();
         detail.pace = snapshot.pace.clone();

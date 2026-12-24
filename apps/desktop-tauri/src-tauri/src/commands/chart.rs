@@ -15,12 +15,10 @@ pub(crate) use codexbar::local_usage_summary::{
     CostFetchFailure, ProviderLocalUsageSummary, cached_provider_local_usage_summary,
     clear_provider_local_usage_cache, codex_opencode_history_enabled, cost_tracking_enabled,
     current_reporting_period, load_local_usage_summary_cached, load_provider_local_usage_summary,
-    local_usage_summary_from_cost_summary, muse_local_usage_summary, muse_period_report,
-    period_summary_for, record_local_usage_fetch_failure, refresh_provider_local_usage_cache,
-    store_local_usage_summary,
+    local_usage_summary_from_cost_summary, period_summary_for, record_local_usage_fetch_failure,
+    refresh_provider_local_usage_cache, store_local_usage_summary,
 };
-use codexbar::locale;
-use codexbar::providers::muse::local_usage as muse_local_usage;
+use codexbar::providers::dispatch::own_log_usage;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,6 +44,23 @@ pub struct DailyCostPoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub incomplete_request_count: Option<u32>,
+    /// Grok or Muse requests that day with no known price: `value` leaves
+    /// their cost out. Omitted when zero or not applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unpriced_request_count: Option<u32>,
+}
+
+impl DailyCostPoint {
+    /// A local-log day whose `value` covers only the requests with a price.
+    fn local_estimate(date: &str, value: Option<f64>, unpriced: u32) -> Self {
+        Self {
+            date: date.to_string(),
+            value,
+            incomplete_request_count: None,
+            unpriced_request_count: (unpriced > 0).then_some(unpriced),
+        }
+    }
 }
 
 /// A single (date, tokens) point for the Tokens chart mode (upstream 0.50.0
@@ -122,6 +137,11 @@ pub struct ProviderChartData {
     /// backfill keeps the marker true so the UI can show "Refreshing".
     pub tokens_history: Vec<DailyTokenPoint>,
     pub tokens_incomplete: bool,
+    /// The Grok or Muse log scan behind `cost_history` did not finish. Other
+    /// providers leave it false: Codex's `tokens_incomplete` also counts idle
+    /// days, so it says nothing about costs.
+    #[serde(default)]
+    pub cost_incomplete: bool,
     #[serde(default)]
     pub quota_window_history: Option<QuotaWindowHistoryBridge>,
 }
@@ -195,6 +215,13 @@ fn snapshot_around_local_scan<S, L>(
     }
 }
 
+/// Whether the cost bars leave requests out. Only for Grok and Muse is
+/// `tokens_incomplete` the log scan's own coverage; elsewhere it can be set
+/// while the costs are whole.
+fn cost_history_incomplete(provider_id: &str, tokens_incomplete: bool) -> bool {
+    tokens_incomplete && own_log_usage(provider_id).is_some()
+}
+
 fn build_provider_chart_data_with_cancel(
     provider_id: String,
     account_email: Option<String>,
@@ -241,6 +268,7 @@ fn build_provider_chart_data_with_cancel(
                             date,
                             value,
                             incomplete_request_count,
+                            unpriced_request_count: None,
                         }
                     })
                     .collect();
@@ -269,33 +297,26 @@ fn build_provider_chart_data_with_cancel(
                     snapshot.tokens_incomplete,
                     local_usage,
                 )
-            } else if provider_id == "muse" {
-                if cancel
-                    .as_ref()
-                    .is_some_and(|flag| flag.load(Ordering::Relaxed))
-                {
-                    (Vec::new(), Vec::new(), true, None)
-                } else {
-                    let report = muse_local_usage::scan(30, cancel.as_deref());
-                    let tokens_history = muse_local_usage::token_history_slots(&report, 30)
-                        .into_iter()
-                        .map(|(date, tokens)| DailyTokenPoint { date, tokens })
-                        .collect();
-                    let period = current_reporting_period();
-                    let period_report = muse_period_report(period, &report, cancel.as_deref());
-                    let local_usage = muse_local_usage_summary(
-                        &report,
-                        &period_report,
-                        period,
-                        locale::current_language(),
-                    );
-                    (
-                        Vec::new(),
-                        tokens_history,
-                        !report.is_complete(),
-                        local_usage,
-                    )
-                }
+            } else if let Some(logs) = own_log_usage(&provider_id) {
+                let chart = logs.chart(current_reporting_period(), cancel.as_deref());
+                let cost_history = chart
+                    .days
+                    .into_iter()
+                    .map(|day| {
+                        DailyCostPoint::local_estimate(&day.date, day.cost_usd, day.unpriced_count)
+                    })
+                    .collect();
+                let tokens_history = chart
+                    .tokens
+                    .into_iter()
+                    .map(|(date, tokens)| DailyTokenPoint { date, tokens })
+                    .collect();
+                (
+                    cost_history,
+                    tokens_history,
+                    chart.incomplete,
+                    chart.summary,
+                )
             } else {
                 let mut raw_cost = get_daily_cost_history(&provider_id, 30);
                 let (mut raw_tokens, mut tokens_incomplete) =
@@ -310,6 +331,7 @@ fn build_provider_chart_data_with_cancel(
                         date,
                         value,
                         incomplete_request_count: None,
+                        unpriced_request_count: None,
                     })
                     .collect();
 
@@ -337,6 +359,8 @@ fn build_provider_chart_data_with_cancel(
         .and_then(|snapshot| snapshot.quota_window_history.as_ref())
         .map(map_quota_window_history);
 
+    let cost_incomplete = cost_history_incomplete(&provider_id, tokens_incomplete);
+
     ProviderChartData {
         provider_id,
         cost_history,
@@ -345,6 +369,7 @@ fn build_provider_chart_data_with_cancel(
         local_usage,
         tokens_history,
         tokens_incomplete,
+        cost_incomplete,
         quota_window_history,
     }
 }
@@ -359,6 +384,7 @@ impl ProviderChartData {
             local_usage: None,
             tokens_history: Vec::new(),
             tokens_incomplete: false,
+            cost_incomplete: false,
             quota_window_history: None,
         }
     }
@@ -459,6 +485,7 @@ fn load_openai_dashboard_chart_data(
             date: d.day.clone(),
             value: Some(d.total_credits_used),
             incomplete_request_count: None,
+            unpriced_request_count: None,
         })
         .collect();
 

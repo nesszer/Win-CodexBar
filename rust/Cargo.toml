@@ -28,7 +28,7 @@ tokio = { version = "1", features = ["full"] }
 # HTTP client. rustls trusts the bundled webpki roots plus the OS store
 # (Windows: CurrentUser\Root, which includes machine and Group Policy roots),
 # so TLS-inspecting corporate roots are accepted (#1081).
-reqwest = { version = "0.12", features = ["json", "cookies", "rustls-tls", "rustls-tls-native-roots", "stream", "http2", "system-proxy"], default-features = false }
+reqwest = { version = "0.12", features = ["json", "cookies", "rustls-tls", "rustls-tls-native-roots", "stream", "http2", "system-proxy", "socks"], default-features = false }
 rustls-native-certs = "0.8"
 
 # Serialization

@@ -181,6 +181,9 @@ fn default_region_follows_the_env_or_cn() {
         (None, "cn"),
         (Some("sgp"), "sgp"),
         (Some(" sgp "), "sgp"),
+        (Some(" \"SGP\" "), "sgp"),
+        (Some(" CN "), "cn"),
+        (Some("   "), "cn"),
         (Some("moon"), "cn"),
         (Some(""), "cn"),
     ];

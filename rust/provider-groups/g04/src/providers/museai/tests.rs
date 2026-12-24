@@ -850,6 +850,42 @@ async fn discovery_caps_page_chunk_requests() {
     assert_eq!(chunk_requests, 192);
 }
 
+/// A page of 150 chunks whose only action sits in chunk 149, past the old
+/// 96-chunk cap. No settings loader exists.
+fn action_in_a_late_page_chunk(path: &str) -> Option<String> {
+    if path == "/" {
+        return Some(
+            (0..150)
+                .map(|index| {
+                    format!(r#"<script src="/_next/static/chunks/chunk{index}.js"></script>"#)
+                })
+                .collect(),
+        );
+    }
+    (path == "/_next/static/chunks/chunk149.js").then(|| {
+        format!(
+            r#"(0,d.createServerReference)("{ACTION_ID}",d.callServer,void 0,d.findSourceMapURL,"fetchSubscriptionAction")"#
+        )
+    })
+}
+
+#[tokio::test]
+async fn an_action_in_a_page_chunk_past_the_old_cap_is_found_without_settings() {
+    let run = fetch(Options {
+        chunks: action_in_a_late_page_chunk,
+        ..Options::new(None, FREE)
+    })
+    .await;
+    assert!(run.result.is_ok());
+    assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
+    assert!(run.lines().contains(&format!("POST / {ACTION_ID}")));
+    assert!(
+        !run.requests
+            .iter()
+            .any(|seen| seen.path.contains("settings"))
+    );
+}
+
 const DISCOVERY_FAILURE_TEXT: &str = "Could not find a working muse.ai subscription action. muse.ai may have changed. Refresh to retry.";
 
 fn many_settings_chunks(path: &str) -> Option<String> {

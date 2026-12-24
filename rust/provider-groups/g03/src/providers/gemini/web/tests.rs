@@ -119,8 +119,21 @@ async fn mock_session(
     body: &str,
     hits: usize,
 ) -> Mock {
+    mock_session_at(server, "", cookie, status, body, hits).await
+}
+
+/// The same session mock pinned to one account path, such as `/u/6`.
+async fn mock_session_at(
+    server: &mut ServerGuard,
+    prefix: &str,
+    cookie: &str,
+    status: usize,
+    body: &str,
+    hits: usize,
+) -> Mock {
+    let path = format!("{prefix}{QUERY_PATH}");
     server
-        .mock("GET", QUERY_PATH)
+        .mock("GET", path.as_str())
         .match_query(Matcher::AllOf(vec![
             Matcher::UrlEncoded("query_signature".into(), QUERY_SIGNATURE.into()),
             Matcher::UrlEncoded("variables".into(), QUERY_VARIABLES.into()),
@@ -161,9 +174,10 @@ async fn fetch_with_store(
     server: &ServerGuard,
     ctx: &FetchContext,
 ) -> Result<UsageSnapshot, ProviderError> {
+    let path = account_path(ctx)?;
     let web = GeminiWeb::with_base_url(server.url(), Client::new());
     let sessions = browser_cookie_request_sessions_from(store, ctx, COOKIE_SCOPE);
-    web.fetch_sessions(sessions).await
+    web.fetch_sessions(&path, sessions).await
 }
 
 #[tokio::test]
@@ -371,6 +385,86 @@ async fn rejected_pasted_cookie_asks_to_sign_in_again() {
     pasted.assert_async().await;
     assert!(
         matches!(&error, ProviderError::BrowserSignInRequired { message, .. } if message == SESSION_EXPIRED),
+        "got {error:?}"
+    );
+}
+
+fn account_ctx(choice: &str) -> FetchContext {
+    FetchContext {
+        api_region: Some(choice.into()),
+        ..FetchContext::default()
+    }
+}
+
+#[tokio::test]
+async fn explicit_account_index_uses_only_that_slot() {
+    let mut server = Server::new_async().await;
+    let slot = mock_session_at(&mut server, "/u/6", "SID=chrome", 200, USAGE_BODY, 1).await;
+    let other = mock_session_at(&mut server, "/u/6", "SID=edge", 200, USAGE_BODY, 0).await;
+    let bare = server
+        .mock("GET", QUERY_PATH)
+        .expect(0)
+        .create_async()
+        .await;
+    let store = two_browser_store("chrome", "edge");
+
+    let usage = fetch_with_store(&store, &server, &account_ctx("6"))
+        .await
+        .expect("slot 6 is signed in");
+
+    slot.assert_async().await;
+    other.assert_async().await;
+    bare.assert_async().await;
+    assert!((usage.primary.used_percent - 24.0).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn denied_account_index_does_not_fall_back_to_other_slots() {
+    let mut server = Server::new_async().await;
+    let chrome = mock_session_at(&mut server, "/u/6", "SID=chrome", 401, "", 1).await;
+    let edge = mock_session_at(&mut server, "/u/6", "SID=edge", 403, "", 1).await;
+    let bare = server
+        .mock("GET", QUERY_PATH)
+        .expect(0)
+        .create_async()
+        .await;
+    let store = two_browser_store("chrome", "edge");
+
+    let error = fetch_with_store(&store, &server, &account_ctx("6"))
+        .await
+        .expect_err("slot 6 is denied");
+
+    chrome.assert_async().await;
+    edge.assert_async().await;
+    bare.assert_async().await;
+    assert!(
+        matches!(
+            &error,
+            ProviderError::BrowserSignInRequired { message, sign_in_url }
+                if message == SESSION_EXPIRED && sign_in_url == USAGE_PAGE_URL
+        ),
+        "got {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn invalid_account_choice_reads_no_browser_and_sends_nothing() {
+    let mut server = Server::new_async().await;
+    let none = server
+        .mock("GET", Matcher::Any)
+        .expect(0)
+        .create_async()
+        .await;
+    let store = two_browser_store("chrome", "edge");
+
+    let error = fetch_with_store(&store, &server, &account_ctx("bad"))
+        .await
+        .expect_err("bad account choice");
+
+    none.assert_async().await;
+    assert!(store.reads().is_empty(), "no browser may be read");
+    assert!(
+        matches!(&error, ProviderError::Other(message) if message == ACCOUNT_CHOICE_ERROR),
         "got {error:?}"
     );
 }

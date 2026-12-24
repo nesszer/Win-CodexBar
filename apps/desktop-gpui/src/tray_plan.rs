@@ -76,6 +76,10 @@ fn lane_window(p: &Provider, lane: Lane) -> Option<&RateWindow> {
 /// exhausted lane first, then the higher used percent; ties keep the earlier
 /// lane (session, weekly, tertiary).
 fn automatic(p: &Provider) -> Option<(&str, &RateWindow)> {
+    if ProviderId::from_cli_name(&p.id).is_some_and(ProviderId::automatic_prefers_window_with_room)
+    {
+        return automatic_with_room(p);
+    }
     [Lane::Primary, Lane::Secondary, Lane::Tertiary]
         .into_iter()
         .filter_map(|lane| lane_entry(p, lane))
@@ -85,11 +89,26 @@ fn automatic(p: &Provider) -> Option<(&str, &RateWindow)> {
         })
 }
 
+/// Automatic for providers that keep the session window while it has room
+/// (usage_metric.rs automatic_window): the session window while it has room,
+/// then the credits window, else the session.
+fn automatic_with_room(p: &Provider) -> Option<(&str, &RateWindow)> {
+    let primary = lane_entry(p, Lane::Primary);
+    let secondary = lane_entry(p, Lane::Secondary);
+    primary
+        .into_iter()
+        .chain(secondary)
+        .find(|(_, w)| !is_exhausted(w))
+        .or(primary)
+        .or(secondary)
+}
+
+fn is_exhausted(w: &RateWindow) -> bool {
+    w.exhausted || w.used >= 100.0
+}
+
 fn outranks(a: &RateWindow, b: &RateWindow) -> bool {
-    let (ea, eb) = (
-        a.exhausted || a.used >= 100.0,
-        b.exhausted || b.used >= 100.0,
-    );
+    let (ea, eb) = (is_exhausted(a), is_exhausted(b));
     if ea != eb {
         return ea;
     }
@@ -117,10 +136,54 @@ fn selected_titled<'a>(p: &'a Provider, s: &Settings) -> Option<(Option<&'a str>
     Some(((!is_headline).then_some(title), w))
 }
 
+/// Sub2API's icon lanes under Automatic (upstream #5603): an absent Primary
+/// lane shows the non-informational "5h" extra, an absent Secondary lane the
+/// "7d" extra. Returns None unless a fallback fills a lane, so every other
+/// case keeps the normal path. Labels still come from selected_titled.
+fn sub2api_icon_lanes<'a>(
+    p: &'a Provider,
+    s: &Settings,
+) -> Option<(&'a RateWindow, Option<&'a RateWindow>)> {
+    if p.id != "sub2api" {
+        return None;
+    }
+    let pref = ProviderId::from_cli_name(&p.id)
+        .map(|id| s.get_provider_metric(id))
+        .unwrap_or_default();
+    if !matches!(pref, MetricPreference::Automatic) {
+        return None;
+    }
+    let primary = lane_window(p, Lane::Primary);
+    let secondary = lane_window(p, Lane::Secondary);
+    let five_hour = primary.is_none().then(|| icon_extra(p, "5h")).flatten();
+    let seven_day = secondary.is_none().then(|| icon_extra(p, "7d")).flatten();
+    if five_hour.is_none() && seven_day.is_none() {
+        return None;
+    }
+    let top = primary.or(five_hour)?;
+    Some((top, secondary.or(seven_day)))
+}
+
+fn icon_extra<'a>(p: &'a Provider, id: &str) -> Option<&'a RateWindow> {
+    p.windows
+        .iter()
+        .find(|(_, w, l)| {
+            *l == Lane::Extra
+                && !w.informational
+                && w.extra_id
+                    .as_deref()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(id))
+        })
+        .map(|(_, w, _)| w)
+}
+
 /// (selected window, companion) like usage_metric::selected_usage_icon_windows_at:
 /// the companion is the first other measured lane in weekly, session,
 /// tertiary order.
 fn selected<'a>(p: &'a Provider, s: &Settings) -> (Option<&'a RateWindow>, Option<&'a RateWindow>) {
+    if let Some((top, bottom)) = sub2api_icon_lanes(p, s) {
+        return (Some(top), bottom);
+    }
     let Some((_, sel)) = selected_titled(p, s) else {
         return (None, None);
     };
@@ -504,7 +567,9 @@ mod tests {
             token_account_id: None,
             organization: None,
             account_identity: None,
+            balance_text: None,
             has_successful_claude_cli_quota: false,
+            retained: false,
         }
     }
 
@@ -513,6 +578,45 @@ mod tests {
             provider_order: vec!["codex".into(), "claude".into()],
             ..Settings::default()
         }
+    }
+
+    #[test]
+    fn qoder_automatic_moves_past_an_exhausted_session_to_credits_with_room() {
+        let s = settings();
+        let exhausted = provider("qoder", 100.0, 24.0);
+        let (title, sel) = selected_titled(&exhausted, &s).expect("qoder has windows");
+        assert_eq!(sel.used, 24.0);
+        assert_eq!(title, Some("Weekly"));
+        // The session keeps the lane while it has room, even at a lower share.
+        let roomy = provider("qoder", 20.0, 90.0);
+        let (_, sel) = selected_titled(&roomy, &s).expect("qoder has windows");
+        assert_eq!(sel.used, 20.0);
+    }
+
+    #[test]
+    fn sub2api_icon_lanes_fill_from_five_hour_and_seven_day_extras() {
+        let s = settings();
+        let extra = |id: &str, used: f64| {
+            let mut w = win(used);
+            w.extra_id = Some(id.into());
+            (id.to_string(), w, Lane::Extra)
+        };
+        // Extras only: the 5h extra fills the top lane, the 7d extra the bottom.
+        let mut extras_only = provider("sub2api", 0.0, 0.0);
+        extras_only.windows = vec![extra("5H", 25.0), extra("7d", 20.0)];
+        assert_eq!(percents(&extras_only, &s), (75.0, Some(80.0)));
+        // A real Primary lane keeps the top; the 7d extra still fills the bottom.
+        let mut primary_only = provider("sub2api", 10.0, 0.0);
+        primary_only.windows = vec![
+            ("Session".into(), win(10.0), Lane::Primary),
+            extra("7d", 20.0),
+        ];
+        assert_eq!(percents(&primary_only, &s), (90.0, Some(80.0)));
+        // No fallback fills a lane, so the normal path: the higher used Secondary
+        // lane (30%) is the selected one, the Primary lane (10%) the companion.
+        let mut no_extras = provider("sub2api", 10.0, 30.0);
+        no_extras.windows.push(extra("5h", 50.0));
+        assert_eq!(percents(&no_extras, &s), (70.0, Some(90.0)));
     }
 
     #[test]

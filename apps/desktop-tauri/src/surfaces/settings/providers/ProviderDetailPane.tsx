@@ -479,6 +479,7 @@ export function ProviderDetailPane({
           onBuyCredits={handleBuyCredits}
           loginProgress={loginProgress}
           onCodeCopied={markLoginCodeCopied}
+          showAgyLogin={detail.opensCliLogin === true}
           t={t}
         />
       </SettingsGroup>
@@ -534,6 +535,7 @@ export function ProviderDetailPane({
         )}
         <RegionSection
           providerId={detail.id}
+          headingKey={detail.regionHeadingKey}
           currentValue={detail.region}
           options={regionOptions}
           t={t}

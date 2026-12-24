@@ -771,3 +771,49 @@ fn a_coding_plan_keeps_its_quota_beside_the_balance() {
     let balance = usage.extra_rate_windows.last().expect("balance window");
     assert_eq!(balance.id, "zai-account-balance");
 }
+
+#[test]
+fn env_auth_modes_zai_region_selects_bigmodel_key() {
+    let provider = ZaiProvider::new();
+    let env = env_map(&[("BIGMODEL_API_KEY", "fixture")]);
+    assert_eq!(
+        provider.env_auth_modes(
+            &env,
+            EnvAuthConfig {
+                api_region: Some("bigmodel-cn"),
+                cookie_source: "auto",
+            },
+        ),
+        vec!["api_key"]
+    );
+    assert!(
+        provider
+            .env_auth_modes(
+                &env,
+                EnvAuthConfig {
+                    api_region: Some("global"),
+                    cookie_source: "auto",
+                },
+            )
+            .is_empty()
+    );
+}
+
+#[test]
+fn env_auth_modes_zai_infers_region_from_host() {
+    let provider = ZaiProvider::new();
+    let env = env_map(&[
+        ("Z_AI_API_HOST", "open.bigmodel.cn"),
+        ("BIGMODEL_API_KEY", "fixture"),
+    ]);
+    assert_eq!(
+        provider.env_auth_modes(
+            &env,
+            EnvAuthConfig {
+                api_region: None,
+                cookie_source: "auto",
+            },
+        ),
+        vec!["api_key"]
+    );
+}

@@ -58,3 +58,16 @@ pub const GROK_LIMIT_RESET_POLICY: ProviderLimitResetPolicy = ProviderLimitReset
         requires_low_confirmation: false,
     },
 };
+
+/// Limit reset detection (upstream `UsageStore+LimitResetCelebration.swift`):
+/// a weekly reset counts on a high-to-low crossing once the previously observed
+/// boundary has elapsed, and only for a later boundary that lies after the
+/// observation and was not already announced. A lane with no boundary on either
+/// side still counts the crossing.
+pub const ANTIGRAVITY_LIMIT_RESET_POLICY: ProviderLimitResetPolicy = ProviderLimitResetPolicy {
+    supported: true,
+    weekly: WeeklyResetRule::ElapsedFutureBoundary,
+    missing_identity: MissingIdentityRule::Track {
+        requires_low_confirmation: false,
+    },
+};

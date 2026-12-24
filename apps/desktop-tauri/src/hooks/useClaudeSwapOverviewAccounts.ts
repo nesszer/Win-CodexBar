@@ -1,17 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ClaudeSwapOverviewAccountsBridge } from "../types/bridge";
+import type { ClaudeSwapOverviewAccountsBridge, ProviderUsageSnapshot } from "../types/bridge";
 import { getClaudeSwapOverviewAccounts } from "../lib/tauri";
 import { useTauriEvent } from "./useTauriEvent";
 import { EVENTS } from "../types/generated/bridgeNames";
 
 
-const EMPTY: ClaudeSwapOverviewAccountsBridge = { accounts: [], usage: {} };
+const CLAUDE_PROVIDER_ID = "claude";
+
+const EMPTY: ClaudeSwapOverviewAccountsBridge = {
+  accounts: [],
+  usage: {},
+  showCurrentLogin: false,
+};
 
 /**
  * claude-swap/tcr pool accounts and their last recorded usage, for the Overview
  * account rows. The read is cache-only: the shell fills the cache whenever it
  * reads the pool, so this hook never starts a fetch. Reloads when the cache
- * changes or settings change.
+ * changes, when a Claude refresh finishes or Claude's snapshot changes, or when
+ * settings change.
  */
 export function useClaudeSwapOverviewAccounts({ enabled = true }: { enabled?: boolean } = {}) {
   const [view, setView] = useState<ClaudeSwapOverviewAccountsBridge | null>(null);
@@ -41,6 +48,22 @@ export function useClaudeSwapOverviewAccounts({ enabled = true }: { enabled?: bo
 
   useTauriEvent(
     EVENTS.CLAUDE_SWAP_USAGE_UPDATED,
+    () => {
+      if (enabled) void load();
+    },
+    [enabled, load],
+  );
+
+  useTauriEvent<ProviderUsageSnapshot>(
+    EVENTS.PROVIDER_UPDATED,
+    (event) => {
+      if (enabled && event.payload.providerId === CLAUDE_PROVIDER_ID) void load();
+    },
+    [enabled, load],
+  );
+
+  useTauriEvent(
+    EVENTS.REFRESH_COMPLETE,
     () => {
       if (enabled) void load();
     },

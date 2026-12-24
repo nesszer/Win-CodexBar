@@ -7,9 +7,11 @@
 //! extension get the shared "not available" output.
 
 use futures::future::LocalBoxFuture;
+use std::sync::atomic::AtomicBool;
 
 use super::ProviderId;
-use crate::cost_scanner::CostSummary;
+use crate::cost_scanner::{CostScanner, CostSummary};
+use crate::locale::LocaleKey;
 
 /// A grouped text report requested with `--group-by`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +107,31 @@ pub trait CostCliExtension: Sync {
         _hide_personal_info: bool,
     ) -> Vec<(&'static str, serde_json::Value)> {
         Vec::new()
+    }
+
+    /// Scans this provider's local logs for the local usage summary, or
+    /// `None` when this provider has no local cost history to scan.
+    fn local_cost_scan(
+        &self,
+        _scanner: CostScanner,
+        _cancel: Option<&AtomicBool>,
+    ) -> Option<CostSummary> {
+        None
+    }
+
+    /// Locale key for the estimate note under the local usage totals.
+    fn local_estimate_note_key(&self) -> LocaleKey {
+        LocaleKey::PanelEstimatedFromLocalLogs
+    }
+
+    /// Whether token totals are a floor while history coverage is incomplete.
+    fn tokens_are_floor_without_history_coverage(&self) -> bool {
+        false
+    }
+
+    /// The models.dev pricing provider to refresh when a scan finds unknown models.
+    fn unknown_model_pricing_provider(&self) -> Option<&'static str> {
+        None
     }
 }
 

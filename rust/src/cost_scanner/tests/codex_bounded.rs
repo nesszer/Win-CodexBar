@@ -359,3 +359,162 @@ fn paused_scan_without_previous_report_reports_only_the_requested_days() {
     assert_eq!(month_summary.output_tokens, 60);
     assert!(today_summary.total_cost_usd < month_summary.total_cost_usd);
 }
+
+#[test]
+fn live_session_is_admitted_ahead_of_history_backlog_under_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let cache_root = root.path().join("bounded-cache");
+    let history =
+        write_codex_session_fixture_with_inputs(&sessions, "history.jsonl", &[100_u64; 10]);
+    // Ten days old by mtime: history, not a live session.
+    let ten_days_ago =
+        std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 24 * 60 * 60);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&history)
+        .unwrap()
+        .set_modified(ten_days_ago)
+        .unwrap();
+    let history_key = history.to_string_lossy().to_string();
+    let line_bytes = i64::try_from(
+        std::fs::read(&history)
+            .unwrap()
+            .split(|byte| *byte == b'\n')
+            .next()
+            .unwrap()
+            .len(),
+    )
+    .expect("fixture line length fits i64")
+        + 1;
+
+    let mut options = CostScanOptions::app_driven();
+    options.codex_max_session_file_bytes = line_bytes;
+    options.codex_max_scan_bytes_per_refresh = line_bytes;
+    let bounded = CostScanner::new(7)
+        .with_options(options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions.clone()]);
+    let (_, _, first_cache) = bounded.scan_codex_detailed_with_cache(None);
+    assert!(first_cache.codex_pending_paths.contains(&history_key));
+
+    let live = write_codex_session_fixture(&sessions, "live.jsonl", 200);
+    let live_key = live.to_string_lossy().to_string();
+    let mut options = CostScanOptions::app_driven();
+    options.codex_max_session_file_bytes = 4 * line_bytes;
+    options.codex_max_scan_bytes_per_refresh = 4 * line_bytes;
+    let bounded = CostScanner::new(7)
+        .with_options(options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions]);
+    let (summary, _, second_cache) = bounded.scan_codex_detailed_with_cache(None);
+    assert!(
+        !second_cache.codex_pending_paths.contains(&live_key),
+        "live session is fully parsed ahead of the backlog"
+    );
+    assert!(
+        second_cache.codex_pending_paths.contains(&history_key),
+        "history backlog stays pending"
+    );
+    assert!(!summary.history_coverage_established);
+}
+
+fn advance_past_retained_report(window_days: Option<i64>) -> (CostSummary, CachedCostReport) {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let cache_root = root.path().join("advance-cache");
+    let history =
+        write_codex_session_fixture_with_inputs(&sessions, "history.jsonl", &[100_u64; 10]);
+    // Ten days old by mtime: history, not a live session.
+    let ten_days_ago =
+        std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 24 * 60 * 60);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&history)
+        .unwrap()
+        .set_modified(ten_days_ago)
+        .unwrap();
+    let history_key = history.to_string_lossy().to_string();
+    let line_bytes = i64::try_from(
+        std::fs::read(&history)
+            .unwrap()
+            .split(|byte| *byte == b'\n')
+            .next()
+            .unwrap()
+            .len(),
+    )
+    .expect("fixture line length fits i64")
+        + 1;
+
+    let mut options = CostScanOptions::app_driven();
+    options.codex_max_session_file_bytes = line_bytes;
+    options.codex_max_scan_bytes_per_refresh = line_bytes;
+    let bounded = CostScanner::new(7)
+        .with_options(options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions.clone()]);
+    let (_, _, first_cache) = bounded.scan_codex_detailed_with_cache(None);
+    assert!(first_cache.codex_pending_paths.contains(&history_key));
+
+    // A saved report that the pending scan has already outgrown.
+    let mut preset = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    preset.previous_report = Some(CachedCostReport {
+        total_cost_usd: 0.0,
+        input_tokens: 1,
+        cached_tokens: 0,
+        output_tokens: 0,
+        reasoning_tokens: None,
+        sessions_count: 1,
+        updated_at: None,
+        partial: false,
+    });
+    preset.codex_previous_report_window_days = window_days;
+    JsonlScanner::save_cache(ProviderId::Codex, &mut preset, Some(&cache_root));
+
+    write_codex_session_fixture(&sessions, "live.jsonl", 200);
+    let mut options = CostScanOptions::app_driven();
+    options.codex_max_session_file_bytes = 4 * line_bytes;
+    options.codex_max_scan_bytes_per_refresh = 4 * line_bytes;
+    let bounded = CostScanner::new(7)
+        .with_options(options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions]);
+    let (summary, _, second_cache) = bounded.scan_codex_detailed_with_cache(None);
+    assert!(
+        second_cache.codex_pending_paths.contains(&history_key),
+        "history backlog stays pending"
+    );
+    assert!(
+        summary.input_tokens > 1,
+        "summary publishes the advanced totals"
+    );
+    assert!(!summary.history_coverage_established);
+
+    let saved = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root))
+        .previous_report
+        .expect("previous report stays saved");
+    (summary, saved)
+}
+
+#[test]
+fn incomplete_scan_publishes_advanced_totals_past_pending_history() {
+    // A 7-day scan is today minus 6.
+    let (summary, saved) = advance_past_retained_report(Some(6));
+    assert_eq!(
+        saved.input_tokens,
+        i64::try_from(summary.input_tokens).unwrap(),
+        "the advanced subtotal is saved as the retained report"
+    );
+    assert!(saved.partial, "the advanced report is a lower bound");
+}
+
+#[test]
+fn incomplete_scan_keeps_a_report_retained_for_another_window() {
+    for window_days in [Some(29), None] {
+        let (_, saved) = advance_past_retained_report(window_days);
+        assert_eq!(
+            saved.input_tokens, 1,
+            "a report built for another window ({window_days:?}) stays as saved"
+        );
+    }
+}

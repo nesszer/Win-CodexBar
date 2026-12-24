@@ -8,7 +8,8 @@
     },
     {
       "date": "2026-11-28",
-      "value": null
+      "value": null,
+      "unpricedRequestCount": 4
     }
   ],
   "creditsHistory": [
@@ -49,6 +50,7 @@
     }
   ],
   "tokensIncomplete": true,
+  "costIncomplete": true,
   "quotaWindowHistory": {
     "providerId": "claude",
     "accountScope": "account-1",

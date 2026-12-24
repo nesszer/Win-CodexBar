@@ -302,3 +302,66 @@ fn only_owned_transport_failures_retain_the_last_balance() {
         );
     }
 }
+
+#[test]
+fn monthly_fallback_selects_funded_cny_cost_block_over_empty_usd_block() {
+    let summary = DeepSeekUsageSummary::from_wire(
+        serde_json::json!({"code": 0, "data": {"biz_code": 0, "biz_data": {
+            "days": [{"date": "2026-04-15", "data": [
+                {"model": "deepseek-chat", "usage": [{"type": "RESPONSE_TOKEN", "amount": "500"}]}
+            ]}],
+            "total": [{"model": "deepseek-chat", "usage": [{"type": "RESPONSE_TOKEN", "amount": "500"}]}]
+        }}}),
+        serde_json::json!({"code": 0, "data": {"biz_code": 0, "biz_data": [
+            {"currency": "USD", "days": [], "total": []},
+            {"currency": "CNY",
+             "days": [{"date": "2026-04-15", "data": [
+                 {"model": "deepseek-chat", "usage": [{"type": "RESPONSE_TOKEN", "amount": "12.50"}]}
+             ]}],
+             "total": [{"model": "deepseek-chat", "usage": [{"type": "RESPONSE_TOKEN", "amount": "12.50"}]}]}
+        ]}}),
+    )
+    .unwrap();
+
+    assert_eq!(summary.currency, "CNY");
+    assert_eq!(summary.today_cost, 12.5);
+    assert_eq!(summary.month_cost, 12.5);
+    assert_eq!(
+        summary.model_costs.first().map(|model| model.cost),
+        Some(12.5)
+    );
+}
+
+#[test]
+fn monthly_refunds_keep_their_currency_when_the_net_spend_is_zero() {
+    let summary = DeepSeekUsageSummary::from_wire(
+        serde_json::json!({"code": 0, "data": {"biz_code": 0, "biz_data": {}}}),
+        serde_json::json!({"code": 0, "data": {"biz_code": 0, "biz_data": [
+            {"currency": "CNY", "days": [
+                {"date": "2026-04-14", "data": [{"model": "example", "usage": [{"type": "RESPONSE_TOKEN", "amount": "3"}]}]},
+                {"date": "2026-04-15", "data": [{"model": "example", "usage": [{"type": "RESPONSE_TOKEN", "amount": "-3"}]}]}
+            ]},
+            {"currency": "USD", "days": [], "total": [
+                {"model": "example", "usage": [{"type": "RESPONSE_TOKEN", "amount": "0"}]}
+            ]}
+        ]}}),
+    )
+    .unwrap();
+
+    assert_eq!(summary.currency, "CNY");
+    assert_eq!(summary.today_cost, -3.0);
+    assert_eq!(summary.month_cost, 0.0);
+}
+
+#[test]
+fn env_auth_modes_deepseek() {
+    let provider = DeepSeekProvider::new();
+    let env = HashMap::from([("DEEPSEEK_API_KEY".to_string(), "fixture".to_string())]);
+    let config = EnvAuthConfig {
+        api_region: None,
+        cookie_source: "auto",
+    };
+    assert_eq!(provider.env_auth_modes(&env, config), vec!["api_key"]);
+    let empty = HashMap::new();
+    assert!(provider.env_auth_modes(&empty, config).is_empty());
+}

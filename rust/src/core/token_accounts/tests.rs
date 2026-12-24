@@ -45,7 +45,7 @@ const EXPECTED_SUPPORT_ROWS: &[&str] = &[
     "ZoomMate|Session tokens|Store multiple ZoomMate Cookie headers or credits/status cURL captures.|Cookie: ... or curl 'https://ai.zoom.us/.../credits/status' -H 'Authorization: Bearer ...'|cookie|true|None",
     "Mistral|Session tokens|Store multiple Mistral Cookie headers.|Cookie: ...|cookie|true|None",
     "Manus|Session tokens|Store multiple Manus session_id values.|session_id value or Cookie: ...|cookie|true|Some(\"session_id\")",
-    "MiMo|Session tokens|Store multiple Xiaomi MiMo Cookie headers.|Cookie: api-platform_serviceToken=...; userId=...|cookie|true|None",
+    "MiMo|Session tokens|Store multiple Xiaomi MiMo Cookie headers.|Cookie: mimo-mi-st_serviceToken=...; userId=...|cookie|true|None",
     "CommandCode|Session tokens|Store multiple Command Code subscription sessions.|Cookie: __Secure-commandcode_prod_.session_token=... or better-auth value|cookie|true|Some(\"__Secure-commandcode_prod_.session_token\")",
     "Qoder|Session tokens|Store multiple Qoder Cookie headers.|Cookie: ...|cookie|true|None",
     "CodeBuddy|Session tokens|Store CodeBuddy CN Cookie headers (from plans-usage DevTools cURL).|Cookie: session=...; ... (or paste full Cookie header)|cookie|true|None",
@@ -156,6 +156,45 @@ fn upstream_account_sources_normalize_and_classify_selected_credentials() {
             .as_deref(),
         Some("go_key")
     );
+}
+
+#[test]
+fn effective_source_mode_matches_the_provider_rules() {
+    let kinds = [TokenAccountKind::Cookie, TokenAccountKind::ApiKey];
+    let requested_modes = [
+        SourceMode::Auto,
+        SourceMode::Web,
+        SourceMode::Cli,
+        SourceMode::OAuth,
+    ];
+    for &provider in ProviderId::all() {
+        for kind in kinds {
+            for requested in requested_modes {
+                let mut account = TokenAccountOverride::from_account(
+                    provider,
+                    TokenAccount::new("selected", "fixture-token"),
+                );
+                account.kind = kind;
+                let expected = match provider {
+                    ProviderId::Kimi | ProviderId::MiniMax => Some(SourceMode::Web),
+                    ProviderId::Doubao => Some(SourceMode::OAuth),
+                    ProviderId::OpenCodeGo => {
+                        if kind == TokenAccountKind::Cookie && requested == SourceMode::Auto {
+                            Some(SourceMode::Web)
+                        } else {
+                            Some(requested)
+                        }
+                    }
+                    _ => None,
+                };
+                assert_eq!(
+                    account.effective_source_mode(requested),
+                    expected,
+                    "{provider:?} {kind:?} {requested:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

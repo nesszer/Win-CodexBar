@@ -4,8 +4,8 @@
 //! same session produced that snapshot. Scenarios use DeepSeek's Chrome
 //! session balance, the provider that declares owned transport failures.
 
-use super::ProviderUsageSnapshot;
 use super::providers::{preserve_last_good_transient_failure, record_last_good_owner};
+use super::{ProviderDisplayDetailSnapshot, ProviderUsageSnapshot};
 use crate::state::AppState;
 use codexbar::core::{
     LastGoodOwner, ProviderError, ProviderFetchResult, ProviderId, ProviderStateKind, RateWindow,
@@ -154,4 +154,41 @@ fn other_providers_keep_their_existing_failure_policy() {
     );
 
     assert_eq!(kept.error, None);
+}
+
+fn detail_row(
+    id: &str,
+    hides_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> ProviderDisplayDetailSnapshot {
+    ProviderDisplayDetailSnapshot {
+        id: id.to_string(),
+        section_title: None,
+        title: id.to_string(),
+        value: "1".to_string(),
+        secondary_value: None,
+        progress: None,
+        chart: None,
+        hides_at,
+    }
+}
+
+#[test]
+fn retained_balance_drops_display_details_whose_deadline_passed() {
+    let session = owner("chrome:Default", "token-a");
+    let mut state = state_with_cached_balance(Some(session.clone()));
+    state.provider_cache[0].display_details = vec![
+        detail_row(
+            "expired",
+            Some(chrono::Utc::now() - chrono::Duration::hours(1)),
+        ),
+        detail_row("current", None),
+    ];
+
+    let kept = refresh_failure(
+        &mut state,
+        &ProviderError::Timeout.with_failure_owner(Some(session)),
+    );
+
+    assert_eq!(kept.display_details.len(), 1);
+    assert_eq!(kept.display_details[0].id, "current");
 }

@@ -97,6 +97,7 @@ const ALLOWED_PREFERENCES: &[(&str, Validator)] = &[
     ("show_pace", typed::<bool>),
     ("show_as_used", typed::<bool>),
     ("reset_time_relative", typed::<bool>),
+    ("reset_time_show_both", typed::<bool>),
     ("show_reset_when_exhausted", typed::<bool>),
     ("hide_personal_info", typed::<bool>),
     ("menu_bar_shows_highest_usage", typed::<bool>),
@@ -508,6 +509,10 @@ impl PreferencesDocument {
             PROVIDER_QUOTA_WARNINGS.to_string(),
             export_provider_quota_warnings(settings)?,
         );
+        // Older v1 readers reject unknown keys, so omit the flag when false.
+        if preferences.get("reset_time_show_both") == Some(&Value::Bool(false)) {
+            preferences.remove("reset_time_show_both");
+        }
         Self::validated(preferences)
     }
 
@@ -573,6 +578,16 @@ impl PreferencesDocument {
             && !self.preferences.contains_key("ui_language_follows_system")
         {
             current.insert("ui_language_follows_system".to_string(), Value::Bool(false));
+        }
+        // A document exported before "Show both" existed names the relative
+        // reset style without the flag: keep the style it chose.
+        if self
+            .preferences
+            .get("reset_time_relative")
+            .is_some_and(|value| !value.is_null())
+            && !self.preferences.contains_key("reset_time_show_both")
+        {
+            current.insert("reset_time_show_both".to_string(), Value::Bool(false));
         }
         // Re-read through the normal settings loader so clamping and
         // normalization match what `settings.json` gets on load.

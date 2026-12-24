@@ -271,6 +271,96 @@ pub fn map_browser_cookie_error(
     }
 }
 
+/// True when `status` is a redirect whose `Location` lands on one of
+/// `login_hosts` (exact host match) over HTTPS with no userinfo and the
+/// default port. Any other host, scheme, port or credential is not a login
+/// redirect. `Location` is joined against `request_url`, so relative values
+/// resolve to the request host and are never login redirects.
+pub fn is_login_redirect_target(
+    status: u16,
+    location: Option<&str>,
+    request_url: &reqwest::Url,
+    login_hosts: &[&str],
+) -> bool {
+    if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+        return false;
+    }
+    let Some(location) = location else {
+        return false;
+    };
+    let Ok(target) = request_url.join(location) else {
+        return false;
+    };
+    if target.scheme() != "https"
+        || !target.username().is_empty()
+        || target.password().is_some()
+        || target.port_or_known_default() != Some(443)
+    {
+        return false;
+    }
+    let (Some(host), Some(request_host)) = (target.host_str(), request_url.host_str()) else {
+        return false;
+    };
+    host != request_host && login_hosts.contains(&host)
+}
+
+/// [`is_login_redirect_target`] for a live response: the status, `Location`
+/// header and final request URL come from `response`.
+pub fn is_login_redirect(response: &reqwest::Response, login_hosts: &[&str]) -> bool {
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|value| value.to_str().ok());
+    is_login_redirect_target(
+        response.status().as_u16(),
+        location,
+        response.url(),
+        login_hosts,
+    )
+}
+
+/// Whether a browser cookie is still valid at `now_unix_secs`. `expires` is
+/// stored in one of three units: Chromium microseconds since 1601, Unix
+/// milliseconds or Unix seconds, told apart by magnitude. `None` and values
+/// <= 0 (session cookies) never expire here.
+pub fn cookie_is_unexpired(expires: Option<i64>, now_unix_secs: i64) -> bool {
+    let Some(raw) = expires.filter(|value| *value > 0) else {
+        return true;
+    };
+    let secs = if raw >= 1_000_000_000_000_000 {
+        raw / 1_000_000 - 11_644_473_600
+    } else if raw >= 100_000_000_000 {
+        raw / 1_000
+    } else {
+        raw
+    };
+    secs > now_unix_secs
+}
+
+/// Reads browser sessions for `scan_domain` one browser profile at a time, in
+/// browser order, and returns the first profile where `pick` accepts its
+/// cookies. When none is accepted, the error says why (App-Bound Encryption,
+/// browser not installed, or no cookies) through `map_browser_cookie_error`.
+pub fn first_browser_session<S, T>(
+    store: S,
+    scan_domain: &str,
+    pick: impl Fn(&[crate::browser::cookies::Cookie]) -> Option<T>,
+) -> Result<T, crate::core::ProviderError>
+where
+    S: crate::browser::session_scan::BrowserCookieStore,
+{
+    let mut scan =
+        crate::browser::session_scan::BrowserCookieScan::with_store(store, &[scan_domain])
+            .browser_major()
+            .per_profile();
+    for candidate in scan.by_ref() {
+        if let Some(found) = pick(&candidate.cookies) {
+            return Ok(found);
+        }
+    }
+    Err(map_browser_cookie_error(scan.exhaustion_error()))
+}
+
 pub fn resolve_api_key(
     explicit: Option<&str>,
     credential_target: &str,
@@ -354,8 +444,9 @@ pub fn extract_renewal(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundedBodyError, browser_cookie_sessions_from, normalize_cookie_header,
-        normalize_cookie_pairs, read_bounded_stream, strip_cookie_prefix,
+        BoundedBodyError, browser_cookie_sessions_from, cookie_is_unexpired, first_browser_session,
+        is_login_redirect_target, normalize_cookie_header, normalize_cookie_pairs,
+        read_bounded_stream, strip_cookie_prefix,
     };
     use crate::browser::detection::BrowserType;
     use crate::browser::session_scan::test_support::FakeCookieStore;
@@ -471,5 +562,101 @@ mod tests {
             Some("a=1; d=2".to_string())
         );
         assert_eq!(normalize_cookie_pairs("junk; b="), None);
+    }
+
+    fn minimax_alibaba_url(url: &str) -> reqwest::Url {
+        reqwest::Url::parse(url).expect("test URL parses")
+    }
+
+    #[test]
+    fn minimax_alibaba_login_redirect_matches_only_exact_login_host() {
+        let request = minimax_alibaba_url("https://www.minimax.io/api/cookie");
+        let hosts = [
+            "account.minimax.cn",
+            "account.minimax.io",
+            "account.minimaxi.com",
+        ];
+        assert!(is_login_redirect_target(
+            302,
+            Some("https://account.minimax.cn/login"),
+            &request,
+            &hosts
+        ));
+        assert!(!is_login_redirect_target(
+            302,
+            Some("https://account.minimax.io.example.org/login"),
+            &request,
+            &hosts
+        ));
+        assert!(!is_login_redirect_target(
+            200,
+            Some("https://account.minimax.cn/login"),
+            &request,
+            &hosts
+        ));
+        assert!(!is_login_redirect_target(
+            302,
+            Some("https://account.minimax.cn/login"),
+            &request,
+            &["account.minimax.io"]
+        ));
+    }
+
+    #[test]
+    fn minimax_alibaba_login_redirect_rejects_http_userinfo_and_port() {
+        let request = minimax_alibaba_url("https://www.minimax.io/api/cookie");
+        let hosts = ["account.minimax.cn"];
+        assert!(!is_login_redirect_target(
+            302,
+            Some("http://account.minimax.cn/login"),
+            &request,
+            &hosts
+        ));
+        assert!(!is_login_redirect_target(
+            302,
+            Some("https://user:secret@account.minimax.cn/login"),
+            &request,
+            &hosts
+        ));
+        assert!(!is_login_redirect_target(
+            302,
+            Some("https://account.minimax.cn:8443/login"),
+            &request,
+            &hosts
+        ));
+        assert!(!is_login_redirect_target(302, None, &request, &hosts));
+    }
+
+    #[test]
+    fn minimax_alibaba_cookie_expiry_reads_all_three_units() {
+        let now = 1_800_000_000_i64;
+        // Unix seconds.
+        assert!(cookie_is_unexpired(Some(1_800_000_100), now));
+        assert!(!cookie_is_unexpired(Some(1_700_000_000), now));
+        // Unix milliseconds.
+        assert!(cookie_is_unexpired(Some(1_800_000_100_000), now));
+        assert!(!cookie_is_unexpired(Some(1_700_000_000_000), now));
+        // Chromium microseconds since 1601.
+        let chromium = |unix_secs: i64| (unix_secs + 11_644_473_600) * 1_000_000;
+        assert!(cookie_is_unexpired(Some(chromium(1_800_000_100)), now));
+        assert!(!cookie_is_unexpired(Some(chromium(1_700_000_000)), now));
+        // Session cookies never expire here.
+        assert!(cookie_is_unexpired(None, now));
+        assert!(cookie_is_unexpired(Some(0), now));
+        assert!(cookie_is_unexpired(Some(-1), now));
+    }
+
+    #[test]
+    fn minimax_alibaba_first_browser_session_returns_first_accepted_profile() {
+        let store = FakeCookieStore::default()
+            .cookies(BrowserType::Chrome, "a.test", &[("s", "1")])
+            .cookies(BrowserType::Edge, "a.test", &[("t", "2"), ("u", "3")]);
+        let found = first_browser_session(&store, "a.test", |cookies| {
+            (cookies.len() == 2).then_some(cookies.len())
+        });
+        assert_eq!(found.ok(), Some(2));
+
+        let missing = first_browser_session(&store, "a.test", |_| None::<usize>);
+        assert!(matches!(missing, Err(ProviderError::NoCookies)));
     }
 }

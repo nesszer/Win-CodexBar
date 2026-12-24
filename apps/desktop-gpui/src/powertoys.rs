@@ -44,6 +44,12 @@ fn window(w: &RateWindow) -> Value {
     })
 }
 
+/// "Today $1.50", or "Today ≥$1.50" when the cost comes from a partial scan.
+fn today_part(cost: f64, lower_bound: bool) -> String {
+    let mark = if lower_bound { "\u{2265}" } else { "" };
+    format!("Today {mark}${cost:.2}")
+}
+
 fn provider(p: &Provider) -> Value {
     let find = |l: Lane| p.windows.iter().chain(&p.hidden_windows).find(|w| w.2 == l);
     let (a, b) = (find(Lane::Primary), find(Lane::Secondary));
@@ -54,7 +60,10 @@ fn provider(p: &Provider) -> Value {
         parts.push(format!("{l} {}%", w.used.round()));
     }
     if let Some(c) = today {
-        parts.push(format!("Today ${c:.2}"));
+        parts.push(today_part(
+            c,
+            u.as_ref().is_some_and(|u| u.today_cost_is_lower_bound()),
+        ));
     }
     let subtitle = if parts.is_empty() {
         a.and_then(|w| w.1.reset.clone())
@@ -189,8 +198,16 @@ mod tests {
             token_account_id: None,
             organization: None,
             account_identity: None,
+            balance_text: None,
             has_successful_claude_cli_quota: false,
+            retained: false,
         }
+    }
+
+    #[test]
+    fn today_part_marks_lower_bound() {
+        assert_eq!(today_part(1.5, true), "Today \u{2265}$1.50");
+        assert_eq!(today_part(1.5, false), "Today $1.50");
     }
 
     #[test]

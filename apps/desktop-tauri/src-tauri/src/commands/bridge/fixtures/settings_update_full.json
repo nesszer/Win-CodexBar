@@ -71,6 +71,7 @@
   "showAllTokenAccountsInMenu": true,
   "enableAnimations": true,
   "resetTimeRelative": true,
+  "resetTimeShowBoth": true,
   "showResetWhenExhausted": true,
   "menuBarDisplayMode": "compact",
   "overviewLayout": "detailed",

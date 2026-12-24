@@ -24,4 +24,12 @@ reportingPeriod: string, latestTokens: number | null, topModel: string | null, e
  * Incomplete Claude requests excluded from the selected-period totals
  * (`period_cost` / `period_tokens`). Omitted when zero or not applicable.
  */
-incompleteRequestCount?: number, };
+incompleteRequestCount?: number, tokensAreLowerBound?: boolean, 
+/**
+ * Requests today with no known price, left out of `today_cost`. Omitted when zero.
+ */
+todayUnpricedRequestCount?: number, 
+/**
+ * Requests in the selected period with no known price, left out of `period_cost`. Omitted when zero.
+ */
+periodUnpricedRequestCount?: number, tokensOnlyUntilPriced?: boolean, };

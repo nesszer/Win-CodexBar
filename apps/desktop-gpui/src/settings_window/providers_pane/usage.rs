@@ -269,6 +269,30 @@ fn detail_row(item: &DisplayDetail) -> Div {
         let pct = ((used / total) * 100.0).clamp(0.0, 100.0) as f32;
         col = col.child(detail_bar(pct));
     }
+    if let Some(points) = item.chart.as_deref()
+        && !points.is_empty()
+    {
+        let max = points.iter().map(|point| point.value).max().unwrap_or(0);
+        let max = if max == 0 { 1 } else { max } as f32;
+        let accent = rgb(crate::theme::current().accent);
+        let bars = points.iter().map(move |point| {
+            let ratio = (point.value as f32 / max).clamp(0.0, 1.0);
+            div()
+                .flex_1()
+                .h(relative(ratio))
+                .rounded(px(1.0))
+                .bg(accent)
+        });
+        col = col.child(
+            div()
+                .h(px(40.0))
+                .w_full()
+                .flex()
+                .gap(px(1.0))
+                .items_end()
+                .children(bars),
+        );
+    }
     col
 }
 
@@ -282,7 +306,9 @@ impl SettingsView {
         if !entry.error.as_deref().is_none_or(str::is_empty) {
             return div().hidden();
         }
-        let display = Display::from_settings(&self.settings, &self.providers.providers);
+        let mut display = Display::from_settings(&self.settings, &self.providers.providers);
+        // Settings previews keep the single reset style (Countdown + Clock time is the menu only).
+        display.reset_show_both = false;
         let hidden = self.settings.hidden_usage_item_ids(id);
         let now = chrono::Utc::now();
         let mut shown: Vec<(u8, Row)> = Vec::new();

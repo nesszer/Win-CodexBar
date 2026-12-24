@@ -1,4 +1,6 @@
 use super::*;
+use crate::browser::detection::BrowserType;
+use crate::browser::session_scan::test_support::FakeCookieStore;
 
 #[test]
 fn missing_bailian_cli_is_local_runtime_offline() {
@@ -142,4 +144,114 @@ fn default_region_cn_team_urls_match_legacy() {
         serde_json::json!({"ProductCode": "sfm_tokenplanteams_dp_cn"}).to_string()
     );
     assert_eq!(region.current_region_id(), "cn-beijing");
+}
+
+fn resolve_session(
+    store: &FakeCookieStore,
+    region: Region,
+) -> Result<SessionHeaders, ProviderError> {
+    browser_cookie_headers_for_region(store, region)
+}
+
+#[test]
+fn owns_browser_cookie_resolution_is_true() {
+    assert!(AlibabaTokenPlanProvider::new().owns_browser_cookie_resolution());
+}
+
+#[test]
+fn china_session_accepts_only_the_aliyun_family() {
+    let store = FakeCookieStore::default().host_cookies(
+        BrowserType::Chrome,
+        "aliyun.com",
+        &[
+            (".aliyun.com", "login_aliyunid_ticket", "synthetic-ticket"),
+            (".aliyun.com", "login_current_pk", "synthetic-pk"),
+            (
+                ".alibabacloud.com",
+                "login_aliyunid_ticket",
+                "foreign-ticket",
+            ),
+        ],
+    );
+    for region in [Region::Cn, Region::CnPersonal] {
+        let (api, dashboard) = resolve_session(&store, region).expect("china session");
+        assert!(
+            api.contains("login_aliyunid_ticket=synthetic-ticket"),
+            "{region:?}"
+        );
+        assert!(api.contains("login_current_pk=synthetic-pk"), "{region:?}");
+        assert!(!api.contains("foreign-ticket"), "{region:?}");
+        assert!(
+            dashboard.contains("login_aliyunid_ticket=synthetic-ticket"),
+            "{region:?}"
+        );
+    }
+}
+
+#[test]
+fn international_session_accepts_only_the_alibabacloud_family() {
+    let store = FakeCookieStore::default().host_cookies(
+        BrowserType::Chrome,
+        "alibabacloud.com",
+        &[
+            (".alibabacloud.com", "login_aliyunid_ticket", "intl-ticket"),
+            (".alibabacloud.com", "login_aliyunid", "intl-id"),
+            (".aliyun.com", "login_current_pk", "cn-pk"),
+        ],
+    );
+    for region in [Region::Intl, Region::IntlPersonal] {
+        let (api, dashboard) = resolve_session(&store, region).expect("intl session");
+        assert!(
+            api.contains("login_aliyunid_ticket=intl-ticket"),
+            "{region:?}"
+        );
+        assert!(!api.contains("cn-pk"), "{region:?}");
+        assert!(
+            dashboard.contains("login_aliyunid_ticket=intl-ticket"),
+            "{region:?}"
+        );
+    }
+}
+
+#[test]
+fn lookalike_domains_yield_no_session() {
+    let store = FakeCookieStore::default().host_cookies(
+        BrowserType::Chrome,
+        "aliyun.com",
+        &[
+            (
+                ".evilaliyun.com",
+                "login_aliyunid_ticket",
+                "lookalike-ticket",
+            ),
+            (".evilaliyun.com", "login_current_pk", "lookalike-pk"),
+        ],
+    );
+    assert!(resolve_session(&store, Region::Cn).is_err());
+    assert!(resolve_session(&store, Region::CnPersonal).is_err());
+}
+
+#[test]
+fn profile_without_gateway_session_is_skipped_for_the_next_profile() {
+    let store = FakeCookieStore::default()
+        .host_cookies(
+            BrowserType::Chrome,
+            "aliyun.com",
+            &[(
+                ".alibabacloud.com",
+                "login_aliyunid_ticket",
+                "wrong-gateway-ticket",
+            )],
+        )
+        .host_cookies(
+            BrowserType::Edge,
+            "aliyun.com",
+            &[
+                (".aliyun.com", "login_aliyunid_ticket", "synthetic-ticket"),
+                (".aliyun.com", "login_current_pk", "synthetic-pk"),
+            ],
+        );
+    let (api, _) = resolve_session(&store, Region::Cn).expect("second profile");
+    assert!(api.contains("login_aliyunid_ticket=synthetic-ticket"));
+    assert!(!api.contains("wrong-gateway-ticket"));
 }
