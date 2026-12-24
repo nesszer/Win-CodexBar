@@ -442,12 +442,19 @@ async fn a_selected_cookie_account_never_falls_back_to_the_key() {
     let error = err(fetch_lanes(&base, key_must_not_read, &account_off).await);
     assert!(matches!(error, ProviderError::NoCookies));
 
-    let api_row = FetchContext {
-        token_account_isolated: true,
-        ..web_ctx(SourceMode::OAuth)
-    };
-    let error = err(fetch_lanes(&base, key_must_not_read, &api_row).await);
-    assert_eq!(other(&error), COOKIE_ACCOUNT);
+    // The CLI isolates a selected account; the apps only name its kind.
+    for (isolated, kind) in [
+        (true, None),
+        (false, Some(crate::core::TokenAccountKind::Cookie)),
+    ] {
+        let api_row = FetchContext {
+            token_account_isolated: isolated,
+            token_account_kind: kind,
+            ..web_ctx(SourceMode::OAuth)
+        };
+        let error = err(fetch_lanes(&base, key_must_not_read, &api_row).await);
+        assert_eq!(other(&error), COOKIE_ACCOUNT);
+    }
     assert!(api_requests(&recorded).is_empty());
 }
 

@@ -1726,6 +1726,117 @@ fn usage_cookies_off_leaves_mistral_its_key_and_no_browser() {
 }
 
 #[test]
+fn a_selected_mistral_account_never_runs_with_the_stored_key() {
+    let mut data = ProviderAccountData::new();
+    data.add_account(TokenAccount::new("Work", "ory_session_work=abc"));
+    data.set_active(0);
+    for cookies in ["manual", "off"] {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Mistral, cookies);
+        let check = |ctx: &FetchContext, case: &str| {
+            assert!(ctx.token_account_isolated, "{cookies} {case}");
+            assert_eq!(ctx.api_key, None, "{cookies} {case}");
+            assert_eq!(
+                ctx.manual_cookie_missing,
+                cookies == "off",
+                "{cookies} {case}"
+            );
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                (cookies == "manual").then_some("ory_session_work=abc"),
+                "{cookies} {case}"
+            );
+        };
+        for (account, source) in [
+            (None, SourceMode::Auto),
+            (Some("Work"), SourceMode::Auto),
+            (Some("Work"), SourceMode::OAuth),
+        ] {
+            let ctx = super::fetch_helpers::usage_fetch_context(
+                ProviderId::Mistral,
+                &usage_command(ProviderId::Mistral, source, account, false),
+                &settings,
+                Some(&data),
+                || Some("stored-key".to_string()),
+                crate::settings::ManualCookies::default,
+            )
+            .unwrap();
+            assert_eq!(ctx.source_mode, source);
+            check(&ctx, &format!("{account:?} {source:?}"));
+        }
+        // `serve`, `guard`, `hooks` and `diagnose`.
+        let mut ctx = FetchContext {
+            api_key: Some("stored-key".to_string()),
+            ..FetchContext::default()
+        };
+        super::fetch_helpers::apply_credentials(
+            ProviderId::Mistral,
+            &settings,
+            Some(&data),
+            || Some("stored-key".to_string()),
+            &mut ctx,
+        )
+        .unwrap();
+        check(&ctx, "poll");
+    }
+
+    // Automatic cookies leave the saved account inactive: the key may answer.
+    let mut settings = Settings::default();
+    settings.set_cookie_source(ProviderId::Mistral, "auto");
+    let ctx = super::fetch_helpers::usage_fetch_context(
+        ProviderId::Mistral,
+        &usage_command(ProviderId::Mistral, SourceMode::Auto, None, false),
+        &settings,
+        Some(&data),
+        || Some("stored-key".to_string()),
+        crate::settings::ManualCookies::default,
+    )
+    .unwrap();
+    assert!(!ctx.token_account_isolated);
+    assert_eq!(ctx.api_key.as_deref(), Some("stored-key"));
+}
+
+#[test]
+fn polls_apply_cookies_off_only_to_a_provider_with_a_key_lane() {
+    for (provider, missing) in [(ProviderId::Mistral, true), (ProviderId::Cursor, false)] {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(provider, "off");
+        let mut ctx = FetchContext::default();
+        super::scope_key_lane(provider, &settings, &mut ctx);
+        assert_eq!(ctx.manual_cookie_missing, missing, "{provider:?}");
+    }
+}
+
+#[test]
+fn mistral_commands_follow_the_saved_usage_source() {
+    for (saved, asked, expected) in [
+        ("oauth", SourceMode::Auto, SourceMode::OAuth),
+        ("web", SourceMode::Auto, SourceMode::Web),
+        ("auto", SourceMode::Auto, SourceMode::Auto),
+        ("oauth", SourceMode::Web, SourceMode::Web),
+    ] {
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Mistral, saved);
+        let usage = super::fetch_helpers::usage_fetch_context(
+            ProviderId::Mistral,
+            &usage_command(ProviderId::Mistral, asked, None, false),
+            &settings,
+            None,
+            || None,
+            crate::settings::ManualCookies::default,
+        )
+        .unwrap();
+        let mut poll = FetchContext {
+            source_mode: asked,
+            ..FetchContext::default()
+        };
+        super::scope_key_lane(ProviderId::Mistral, &settings, &mut poll);
+        assert_eq!(usage.source_mode, expected, "usage {saved}");
+        assert_eq!(poll.source_mode, expected, "poll {saved}");
+    }
+}
+
+#[test]
 fn serve_usage_runs_a_provider_with_its_active_token_account_or_stored_key() {
     let mut openrouter = ProviderAccountData::new();
     openrouter.add_account(TokenAccount::new("Work", "sk-or-v1-work"));

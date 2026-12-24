@@ -159,10 +159,10 @@ impl TokenAccountSupport {
                 "Store multiple ZoomMate Cookie headers or credits/status cURL captures.",
                 "Cookie: ... or curl 'https://ai.zoom.us/.../credits/status' -H 'Authorization: Bearer ...'",
             )),
-            ProviderId::Mistral => Some(Self::cookie(
-                "Store multiple Mistral Cookie headers.",
-                "Cookie: ...",
-            )),
+            ProviderId::Mistral => Some(Self {
+                cli_projects_account: true,
+                ..Self::cookie("Store multiple Mistral Cookie headers.", "Cookie: ...")
+            }),
             ProviderId::Manus => Some(
                 Self::cookie(
                     "Store multiple Manus session_id values.",

@@ -11,9 +11,10 @@ use serde::Serialize;
 use tokio::time::{Duration, timeout};
 
 use super::exit_codes;
-use super::usage::ProviderSelection;
+use super::usage::{ProviderSelection, scope_key_lane};
 use crate::core::{FetchContext, ProviderId, RateWindow, SourceMode};
 use crate::providers::instantiate_provider;
+use crate::settings::Settings;
 
 /// Arguments for `codexbar guard`.
 #[derive(Args, Debug, Clone)]
@@ -297,7 +298,7 @@ async fn fetch_guard_outcome(
 ) -> GuardFetchOutcome {
     let provider = instantiate_provider(provider_id);
 
-    let ctx = FetchContext {
+    let mut ctx = FetchContext {
         source_mode,
         include_credits: false,
         web_timeout,
@@ -305,6 +306,7 @@ async fn fetch_guard_outcome(
         requires_optional_usage_completeness: false,
         ..FetchContext::default()
     };
+    scope_key_lane(provider_id, &Settings::load(), &mut ctx);
 
     match crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await {
         Ok(result) => {

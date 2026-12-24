@@ -200,6 +200,7 @@ pub(super) fn usage_fetch_context(
     saved_cookies: impl FnOnce() -> ManualCookies,
 ) -> anyhow::Result<crate::core::FetchContext> {
     let mut ctx = command.ctx.clone();
+    apply_saved_source(provider_id, settings, &mut ctx);
     let account_ref = command.account.as_deref();
     let account_projected =
         project_cli_account(provider_id, settings, accounts, account_ref, &mut ctx)?;
@@ -257,6 +258,49 @@ pub(crate) fn apply_stored_credentials(
         },
         ctx,
     )
+}
+
+/// A request without its own source follows the saved usage source, for a
+/// provider that keeps its key lane with cookies off: a saved API source reads
+/// no browser and a saved Web source sends no key.
+fn apply_saved_source(
+    provider_id: ProviderId,
+    settings: &Settings,
+    ctx: &mut crate::core::FetchContext,
+) {
+    let provider = instantiate_provider(provider_id);
+    if ctx.source_mode == crate::core::SourceMode::Auto
+        && provider.cookies_off_keeps_key_lane()
+        && let Some(saved) = crate::core::SourceMode::parse(settings.usage_source(provider_id))
+        && provider.available_sources().contains(&saved)
+    {
+        ctx.source_mode = saved;
+    }
+}
+
+/// Give `serve`, `guard`, `hooks` and `diagnose` the source, account, key and
+/// cookie rules of `codexbar usage` for a provider that keeps its key lane with
+/// cookies off: a selected account is the only one read, and Off reads no
+/// browser. Other providers are left as the caller built them.
+pub(crate) fn scope_key_lane(
+    provider_id: ProviderId,
+    settings: &Settings,
+    ctx: &mut crate::core::FetchContext,
+) {
+    if !instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
+        return;
+    }
+    apply_saved_source(provider_id, settings, ctx);
+    if let Err(error) = apply_stored_credentials(provider_id, settings, ctx) {
+        tracing::warn!(provider = provider_id.cli_name(), %error, "selected account unavailable");
+        // Fail closed: neither a browser nor a key may stand in for it.
+        ctx.api_key = None;
+        ctx.manual_cookie_header = None;
+        ctx.manual_cookie_missing = true;
+        ctx.token_account_isolated = true;
+        return;
+    }
+    populate_saved_cookie(provider_id, settings, ManualCookies::load, ctx);
 }
 
 pub(super) fn apply_credentials(
@@ -322,7 +366,11 @@ fn project_cli_account(
     {
         return Ok(false);
     }
-    if flagged && settings.cookie_source(provider) == "off" {
+    // With cookies off the account's session is not sent. A provider with a key
+    // lane still learns that an account is selected, so it never answers with a
+    // key that may belong to another one.
+    let cookies_off = flagged && settings.cookie_source(provider) == "off";
+    if cookies_off && !instantiate_provider(provider).cookies_off_keeps_key_lane() {
         return Ok(false);
     }
     let Some(data) = accounts else {
@@ -350,6 +398,10 @@ fn project_cli_account(
     }
     .clone();
     project_token_account(provider, &account, ctx);
+    if cookies_off {
+        ctx.manual_cookie_header = None;
+        ctx.manual_cookie_missing = true;
+    }
     if flagged && instantiate_provider(provider).accepts_manual_user_agent() {
         ctx.manual_user_agent = Some(settings.manual_user_agent(provider))
             .filter(|agent| !agent.is_empty())

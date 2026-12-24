@@ -692,7 +692,7 @@ impl MistralProvider {
                 Err(ProviderError::NoCookies)
             }
             SourceMode::Web => self.fetch_web_lane(ctx, store).await,
-            SourceMode::OAuth if ctx.token_account_isolated => {
+            SourceMode::OAuth if account_selected => {
                 Err(ProviderError::Other(budget_api::COOKIE_ACCOUNT.into()))
             }
             SourceMode::OAuth => self.fetch_api_lane(ctx).await,

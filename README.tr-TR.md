@@ -105,7 +105,7 @@ Tüm geçmişi [CHANGELOG.md](CHANGELOG.md) dosyasında görebilirsiniz.
 | Infini | API Anahtarı | Oturum, Haftalık, Kota |
 | Perplexity | Çerezler | Krediler, Plan |
 | Abacus AI | Çerezler | Krediler |
-| Mistral | Çerezler | Faturalandırma, Kullanım |
+| Mistral | API / Çerezler | Faturalandırma, Kullanım |
 | OpenCode Go | Çerezler | Kullanım, Zen Bakiyesi |
 | Kilo | API Anahtarı / CLI | Kullanım |
 | Codebuff | API Anahtarı / Yerel Yapılandırma | Krediler, Haftalık |

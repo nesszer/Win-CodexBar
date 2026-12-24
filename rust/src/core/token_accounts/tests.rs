@@ -90,7 +90,7 @@ fn test_token_account_support() {
 }
 
 #[test]
-fn workbuddy_is_the_only_provider_whose_usage_command_projects_a_saved_account() {
+fn only_mistral_and_workbuddy_project_a_saved_account_in_the_usage_command() {
     let projecting: Vec<ProviderId> = ProviderId::all()
         .iter()
         .copied()
@@ -99,7 +99,12 @@ fn workbuddy_is_the_only_provider_whose_usage_command_projects_a_saved_account()
                 .is_some_and(|support| support.cli_projects_account)
         })
         .collect();
-    assert_eq!(projecting, vec![ProviderId::WorkBuddy]);
+    assert_eq!(
+        projecting
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>(),
+        [ProviderId::Mistral, ProviderId::WorkBuddy].into()
+    );
 }
 
 #[test]

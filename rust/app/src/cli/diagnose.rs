@@ -224,7 +224,7 @@ async fn collect_provider_diagnostic(
 ) -> ProviderDiagnosticExport {
     let provider = instantiate_provider(provider_id);
     let source_mode = configured_source_mode(provider_id, settings, source_mode);
-    let ctx = diagnostic_fetch_context(
+    let mut ctx = diagnostic_fetch_context(
         provider_id,
         settings,
         api_keys,
@@ -232,6 +232,7 @@ async fn collect_provider_diagnostic(
         source_mode,
         web_timeout,
     );
+    super::usage::scope_key_lane(provider_id, settings, &mut ctx);
     let fetch_result =
         crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await;
     let (usage, source, error, fetch_attempts) = match fetch_result {

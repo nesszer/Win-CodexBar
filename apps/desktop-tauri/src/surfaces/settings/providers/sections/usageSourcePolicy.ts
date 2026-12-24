@@ -238,7 +238,7 @@ const POLICIES: Readonly<Record<string, UsageSourcePolicy>> = {
       {
         value: "auto",
         label: "Auto",
-        description: "Uses the Mistral Admin session first because it includes spend; if it fails, the Mistral API key.",
+        description: "Uses the Mistral Admin session first because it includes spend; if it fails, the Mistral API key. A selected cookie account never uses the key.",
         descriptionKey: "UsageSourceMistralAutoDesc",
       },
       {

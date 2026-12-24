@@ -105,7 +105,7 @@ Consulte todas as alterações em [CHANGELOG.md](CHANGELOG.md).
 | Infini | Chave de API | Sessão, semanal, cota |
 | Perplexity | Cookies | Créditos, plano |
 | Abacus AI | Cookies | Créditos |
-| Mistral | Cookies | Cobrança, uso |
+| Mistral | API / Cookies | Cobrança, uso |
 | OpenCode Go | Cookies | Uso, saldo Zen |
 | Kilo | Chave de API / CLI | Uso |
 | Codebuff | Chave de API / Configuração local | Créditos, semanal |

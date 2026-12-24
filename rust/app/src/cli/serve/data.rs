@@ -28,7 +28,9 @@ use crate::cli::cost_period::{cost_totals_json, rolling_window_days, stamp_perio
 use crate::cli::error_kind::{
     ERROR_KIND_TIMEOUT, ERROR_KIND_UNKNOWN, error_row, provider_error_row,
 };
-use crate::cli::usage::{ProviderSelection, apply_stored_credentials, usage_pace_json};
+use crate::cli::usage::{
+    ProviderSelection, apply_stored_credentials, scope_key_lane, usage_pace_json,
+};
 use crate::core::{CostScanOptions, FetchContext, ProviderFetchResult, ProviderId};
 use crate::cost_reporting_period::CostReportingPeriod;
 use crate::cost_scanner::{self, CostScanner};
@@ -178,6 +180,7 @@ pub(super) async fn usage_response(
             if let Err(error) = apply_stored_credentials(provider_id, &settings, &mut provider_ctx) {
                 tracing::warn!(provider = provider_id.cli_name(), %error, "stored credentials unavailable");
             }
+            scope_key_lane(provider_id, &settings, &mut provider_ctx);
             let pace_work_days = settings.weekly_progress_work_days;
             // An expanded provider's account section builds each account's own
             // context (the stored key is only its fallback there). The provider
