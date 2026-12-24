@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 
@@ -34,7 +34,7 @@ where
     let mut result = ClaudeFileScanResult::default();
     let transcript = cached_transcript(path);
     let mut transcript = transcript.lock().unwrap_or_else(PoisonError::into_inner);
-    if transcript.refresh(path, Instant::now(), cancel).is_err() {
+    if transcript.refresh(path, SystemTime::now(), cancel).is_err() {
         result.read_failures = 1;
     }
     result.malformed_lines = transcript.malformed_lines();

@@ -9,14 +9,15 @@
 //! de-duplication and pricing are applied on every walk, so a walk over cached
 //! rows returns what a full read would.
 //!
-//! Limitation: transcripts are treated as append-only. Only the bytes just
-//! before the resume offset are compared, because checking the whole prefix
-//! would mean reading the whole file again. An edit earlier in a file that also
-//! grew therefore goes unnoticed until [`FULL_READ_INTERVAL`] has passed.
+//! Limitation: transcripts are treated as append-only. When a file has grown,
+//! only the bytes just before the resume offset are compared, because checking
+//! the whole prefix would mean reading the whole file again. An edit earlier in
+//! such a file goes unnoticed until [`FULL_READ_INTERVAL`] has passed since its
+//! last full read. A file that has not grown since its last full read is trusted
+//! while its creation time, length and modification time match.
 
 use std::collections::HashMap;
 use std::fs::{File, Metadata};
-use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -24,6 +25,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
+use sha2::{Digest, Sha256};
 
 use super::claude_usage::{ClaudeUsageDedupKey, ClaudeUsageRow, event_dedup_key, event_model};
 use super::{ClaudeEvent, is_cancelled, is_preliminary_claude_usage};
@@ -108,7 +110,10 @@ impl ParsedLines {
 #[derive(Debug, Default)]
 pub(super) struct CachedTranscript {
     /// When the file was last read from the start.
-    full_read_at: Option<Instant>,
+    full_read_at: Option<SystemTime>,
+    /// Set when the file grew after `full_read_at`. Such a file is read in full
+    /// again once [`FULL_READ_INTERVAL`] has passed.
+    resumed: bool,
     created: Option<SystemTime>,
     /// File length and modification time as of the last read.
     len: u64,
@@ -132,7 +137,7 @@ impl CachedTranscript {
     pub(super) fn refresh(
         &mut self,
         path: &Path,
-        now: Instant,
+        now: SystemTime,
         cancel: Option<&AtomicBool>,
     ) -> io::Result<()> {
         self.unterminated = ParsedLines::default();
@@ -149,6 +154,9 @@ impl CachedTranscript {
                 created: before.created().ok(),
                 ..Self::default()
             };
+        }
+        if can_resume && before.len() > self.len {
+            self.resumed = true;
         }
         self.len = before.len();
         self.modified = before.modified().ok();
@@ -178,7 +186,7 @@ impl CachedTranscript {
     }
 
     /// Open the file and tell whether the cached lines can be resumed.
-    fn open(&self, path: &Path, now: Instant) -> io::Result<(File, Metadata, bool)> {
+    fn open(&self, path: &Path, now: SystemTime) -> io::Result<(File, Metadata, bool)> {
         let mut file = File::open(path)?;
         let metadata = file.metadata()?;
         let can_resume = self.can_resume(&mut file, &metadata, now)?;
@@ -187,20 +195,27 @@ impl CachedTranscript {
 
     /// Whether the cached lines are still a prefix of the file, as far as the
     /// module's append-only assumption allows telling.
-    fn can_resume(&self, file: &mut File, metadata: &Metadata, now: Instant) -> io::Result<bool> {
-        let recently_read = self
-            .full_read_at
-            .is_some_and(|read_at| now.saturating_duration_since(read_at) < FULL_READ_INTERVAL);
-        if !recently_read || self.created != metadata.created().ok() {
+    fn can_resume(
+        &self,
+        file: &mut File,
+        metadata: &Metadata,
+        now: SystemTime,
+    ) -> io::Result<bool> {
+        let recently_read = self.full_read_at.is_some_and(|read_at| {
+            now.duration_since(read_at)
+                .is_ok_and(|age| age < FULL_READ_INTERVAL)
+        });
+        if self.created != metadata.created().ok() {
             return Ok(false);
         }
         if metadata.len() <= self.len {
             let modified = metadata.modified().ok();
-            return Ok(metadata.len() == self.len
-                && modified.is_some()
-                && modified == self.modified);
+            let unchanged =
+                metadata.len() == self.len && modified.is_some() && modified == self.modified;
+            return Ok(unchanged && (recently_read || !self.resumed));
         }
-        Ok(self.fingerprint.is_some()
+        Ok(recently_read
+            && self.fingerprint.is_some()
             && self.fingerprint == Some(resume_fingerprint(file, self.parsed_len)?))
     }
 
@@ -254,9 +269,11 @@ fn resume_fingerprint(file: &mut File, end: u64) -> io::Result<u64> {
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
     file.take(end - start).read_to_end(&mut bytes)?;
-    let mut hasher = DefaultHasher::new();
-    hasher.write(&bytes);
-    Ok(hasher.finish())
+    let digest = Sha256::digest(&bytes);
+    Ok(digest
+        .iter()
+        .take(8)
+        .fold(0u64, |hash, byte| (hash << 8) | u64::from(*byte)))
 }
 
 struct CacheSlot {
