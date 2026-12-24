@@ -24,6 +24,20 @@ pub struct ProviderMetadata {
     pub tertiary_label_key: Option<&'static str>,
 }
 
+/// How a labeled token account selects its credential route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TokenAccountRoute {
+    /// No route override; the saved source settings apply.
+    #[default]
+    Unrouted,
+    /// The selected account is a web cookie session.
+    WebCookie,
+    /// The selected account is an OAuth/API key credential.
+    OAuthApiKey,
+    /// Local-first Auto providers that keep an explicit credential choice.
+    LocalFirst,
+}
+
 /// Static registry row for one provider.
 #[derive(Debug)]
 pub(crate) struct ProviderSpec {
@@ -67,6 +81,16 @@ pub(crate) struct ProviderSpec {
     /// history keeps between readings that share the same known reset. Zero
     /// keeps every decrease a reset boundary.
     pub(crate) usage_decrease_tolerance_percent: f64,
+    /// Base fetch timeout in seconds for this provider.
+    pub(crate) fetch_timeout_secs: u64,
+    /// Longer fetch timeout in seconds when optional details are enabled.
+    pub(crate) optional_details_fetch_timeout_secs: Option<u64>,
+    /// Shell accent color override for this provider, if any.
+    pub(crate) shell_accent: Option<u32>,
+    /// Route selected by a labeled token account, if any.
+    pub(crate) token_account_route: TokenAccountRoute,
+    /// Cookie domain driven by the provider's selected API region, if any.
+    pub(crate) region_cookie_domain: Option<fn(Option<&str>) -> &'static str>,
 }
 
 impl ProviderSpec {
@@ -188,6 +212,36 @@ impl ProviderSpec {
         self.cookie_source_help = help;
         self
     }
+
+    /// Set the provider's base fetch timeout in seconds.
+    const fn fetch_timeout(mut self, secs: u64) -> Self {
+        self.fetch_timeout_secs = secs;
+        self
+    }
+
+    /// Set the provider's fetch timeout when optional details are enabled.
+    const fn optional_details_fetch_timeout(mut self, secs: u64) -> Self {
+        self.optional_details_fetch_timeout_secs = Some(secs);
+        self
+    }
+
+    /// Set the provider's shell accent color override.
+    const fn shell_accent(mut self, accent: u32) -> Self {
+        self.shell_accent = Some(accent);
+        self
+    }
+
+    /// Set the route selected by a labeled token account.
+    const fn token_account_route(mut self, route: TokenAccountRoute) -> Self {
+        self.token_account_route = route;
+        self
+    }
+
+    /// Set the provider's region-driven cookie domain lookup.
+    const fn region_cookie_domain(mut self, domain: fn(Option<&str>) -> &'static str) -> Self {
+        self.region_cookie_domain = Some(domain);
+        self
+    }
 }
 
 const fn spec(
@@ -226,6 +280,11 @@ const fn spec(
         has_native_cost_history: false,
         replays_other_provider_sessions: false,
         usage_decrease_tolerance_percent: 0.0,
+        fetch_timeout_secs: 35,
+        optional_details_fetch_timeout_secs: None,
+        shell_accent: None,
+        token_account_route: TokenAccountRoute::Unrouted,
+        region_cookie_domain: None,
     }
 }
 
@@ -248,6 +307,8 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Codex, "codex", "Codex", "#49A3B0")
         .labels("Session", "Weekly")
         .cookie("chatgpt.com")
+        .fetch_timeout(75)
+        .shell_accent(0x49a3b0)
         .cookie_source_help(&[
             ("auto", K::ProviderCodexAutoImportHelp),
             ("manual", K::CookieHelpCodexManual),
@@ -263,6 +324,8 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Claude, "claude", "Claude", "#CC7C5E")
         .labels("Session (5h)", "Weekly")
         .cookie("claude.ai")
+        .fetch_timeout(75)
+        .shell_accent(0xcc7c5e)
         .cookie_source_help(&[
             ("auto", K::ProviderClaudeCookiesHelp),
             ("manual", K::ProviderClaudeCookiesHelp),
@@ -306,6 +369,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Gemini, "gemini", "Gemini", "#AB87EA")
         .labels("Daily", "Daily")
         .cookie("gemini.google.com")
+        .shell_accent(0xab87ea)
         .default_enabled()
         .dashboard("https://aistudio.google.com")
         .status("https://status.cloud.google.com")
@@ -320,6 +384,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         ),
     spec(P::Copilot, "copilot", "Copilot", "#A855F7")
         .labels("Premium", "Chat")
+        .fetch_timeout(75)
         .metadata_name("GitHub Copilot")
         .default_enabled()
         .dashboard("https://github.com/settings/copilot")
@@ -333,6 +398,8 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::MiniMax, "minimax", "MiniMax", "#FE603C")
         .labels("Usage", "Monthly")
         .cookie("platform.minimax.io")
+        .token_account_route(TokenAccountRoute::WebCookie)
+        .region_cookie_domain(crate::provider_config::minimax_region::cookie_domain_for_region)
         .cookie_sources(&["manual", "auto"])
         .cookie_source_help(&[
             ("auto", K::CookieHelpMiniMaxAuto),
@@ -371,6 +438,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Kimi, "kimi", "Kimi", "#FE603C")
         .labels("Weekly", "Rate Limit")
         .cookie("kimi.moonshot.cn")
+        .token_account_route(TokenAccountRoute::WebCookie)
         .cookie_sources(&["auto", "manual", "off"])
         .cookie_source_help(&[
             ("auto", K::CookieHelpAutoBrowserCookies),
@@ -436,6 +504,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Alibaba, "alibaba", "Alibaba", "#FF6A00")
         .labels("5-Hour", "Weekly")
         .cookie("modelstudio.console.alibabacloud.com")
+        .region_cookie_domain(crate::provider_config::alibaba_region::cookie_domain_for_region)
         .cookie_sources(&["manual", "auto"])
         .cookie_source_help(&[
             ("auto", K::CookieHelpAlibabaAuto),
@@ -498,6 +567,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::OpenCodeGo, "opencodego", "OpenCode Go", "#3B82F6")
         .labels("5-hour", "Weekly")
         .cookie("opencode.ai")
+        .token_account_route(TokenAccountRoute::LocalFirst)
         .opus()
         .native_cost_history()
         .dashboard("https://opencode.ai")
@@ -560,6 +630,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .parse_aliases(&["xiaomi", "xiaomi mimo"]),
     spec(P::Doubao, "doubao", "Doubao", "#3370FF")
         .labels("Requests", "Usage")
+        .token_account_route(TokenAccountRoute::OAuthApiKey)
         .dashboard("https://console.volcengine.com/ark/region:ark+cn-beijing/usage")
         .aliases(&["ark", "volcengine"]),
     spec(P::CommandCode, "commandcode", "Command Code", "#8C4EDD")
@@ -666,6 +737,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .parse_aliases(&["chutes ai"]),
     spec(P::LiteLLM, "litellm", "LiteLLM", "#4C89F0")
         .labels("Personal budget", "Team budget")
+        .optional_details_fetch_timeout(40)
         .aliases(&["lite-llm"])
         .parse_aliases(&["lite llm"]),
     spec(P::Poe, "poe", "Poe", "#5D5CDE")

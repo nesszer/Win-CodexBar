@@ -218,11 +218,31 @@ describe("inlineDashboardModel", () => {
     const model = inlineDashboardModel({
       ...base,
       providerId: "muse",
-      summary: summary({ todayCost: null, thirtyDayCost: null, periodCost: null }),
+      summary: summary({
+        todayCost: null,
+        thirtyDayCost: null,
+        periodCost: null,
+        tokensOnlyUntilPriced: true,
+      }),
       quotaHistory: null,
     });
     expect(model?.kpis).toEqual([
       { title: "Latest", value: "380K tokens", emphasis: true },
+      { title: "30d tokens", value: "12.4M", emphasis: false },
+    ]);
+  });
+
+  it("uses the cost layout for Muse without the tokens-only flag and no priced cost", () => {
+    const model = inlineDashboardModel({
+      ...base,
+      providerId: "muse",
+      summary: summary({ todayCost: null, thirtyDayCost: null, periodCost: null }),
+      quotaHistory: null,
+    });
+    expect(model?.kpis).toEqual([
+      { title: "Today", value: "—", emphasis: true },
+      { title: "30d cost", value: "—", emphasis: false },
+      { title: "Latest tokens", value: "380K", emphasis: false },
       { title: "30d tokens", value: "12.4M", emphasis: false },
     ]);
   });
@@ -251,6 +271,7 @@ describe("inlineDashboardModel", () => {
         thirtyDayCost: null,
         periodCost: null,
         tokensAreLowerBound: true,
+        tokensOnlyUntilPriced: true,
       }),
       quotaHistory: null,
     });
@@ -279,7 +300,12 @@ describe("inlineDashboardModel", () => {
     const model = inlineDashboardModel({
       ...base,
       providerId: "grok",
-      summary: summary({ todayCost: null, thirtyDayCost: null, periodCost: null }),
+      summary: summary({
+        todayCost: null,
+        thirtyDayCost: null,
+        periodCost: null,
+        tokensOnlyUntilPriced: true,
+      }),
       quotaHistory: null,
     });
     expect(model?.kpis).toEqual([

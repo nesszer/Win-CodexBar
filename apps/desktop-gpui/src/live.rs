@@ -27,12 +27,14 @@ use codexbar::codex_accounts::{
     AccountStore, AccountUsageSnapshot, CodexAccount, CodexAccountApi, CodexAccountManager,
 };
 use codexbar::core::{
-    BlockedWindows, FailureOwnership, FetchContext, LastGoodFailurePolicy, LastGoodOwner,
-    PaceStage, PlanUtilizationHistoryEntry, PlanUtilizationSeriesHistory,
+    AccountList, BlockedWindows, FailureOwnership, FetchContext, LastGoodFailurePolicy,
+    LastGoodOwner, PaceStage, PlanUtilizationHistoryEntry, PlanUtilizationSeriesHistory,
     PlanUtilizationSeriesName, ProviderFetchResult, ProviderId, ProviderStateKind,
     QuotaBurndownModel, RateWindow as CoreWindow, UsagePace, UsageSnapshot, load_persisted_history,
 };
-use codexbar::providers::{build_fetch_context, instantiate_provider};
+use codexbar::providers::{
+    account_lists_for, build_fetch_context, instantiate_provider, records_quota_burndown,
+};
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
 
 use crate::model::{self, Lane, Pace, Provider, RateWindow};
@@ -58,13 +60,7 @@ pub(crate) fn stage_str(stage: PaceStage) -> &'static str {
 
 /// Mirrors fetch_context.rs in the Tauri shell.
 fn fetch_timeout(id: ProviderId, ctx: &FetchContext) -> Duration {
-    let provider = match id {
-        ProviderId::Claude | ProviderId::Codex | ProviderId::Copilot => 75,
-        ProviderId::LiteLLM if ctx.optional_details_enabled => 40,
-        _ => 35,
-    };
-    let context = ctx.web_timeout.saturating_add(5).min(65);
-    Duration::from_secs(provider.max(context))
+    id.fetch_timeout(ctx.optional_details_enabled, ctx.web_timeout)
 }
 
 /// pace.rs \`WindowPaceSnapshot::for_lane\` for card lanes.
@@ -434,7 +430,10 @@ pub fn fetch_all() -> Vec<Provider> {
     });
     // Codex lanes run after the provider fetch, as Tauri does. A failed account
     // load keeps the registry as it was.
-    let lanes = if ids.contains(&ProviderId::Codex) {
+    let lanes = if ids
+        .iter()
+        .any(|&id| account_lists_for(id).contains(&AccountList::CodexManaged))
+    {
         fetch_codex_lanes(&rt)
     } else {
         Some(Vec::new())
@@ -637,7 +636,7 @@ fn quota_burndown(
     weekly: Option<&CoreWindow>,
     now: DateTime<Utc>,
 ) -> Option<model::QuotaBurndown> {
-    if !matches!(id, ProviderId::Claude | ProviderId::Codex) {
+    if !records_quota_burndown(id) {
         return None;
     }
     let histories = load_persisted_history(id.cli_name(), account_key);

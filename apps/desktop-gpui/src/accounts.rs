@@ -13,7 +13,8 @@ use codexbar::codex_accounts::{
     AccountStore, AccountUsageSnapshot, CodexAccount, CodexAccountManager, SnapshotStore,
     UsageWindowSnapshot, display_names_by_id, ordinals_by_id,
 };
-use codexbar::core::{ProviderId, TokenAccountStore};
+use codexbar::core::{AccountList, ProviderId, TokenAccountStore};
+use codexbar::providers::account_lists_for;
 use codexbar::providers::claude::claude_swap::ClaudeSwapAccountSource;
 use codexbar::settings::Settings;
 use serde_json::Value;
@@ -104,7 +105,11 @@ pub fn expand(providers: &[Provider], sources: &Sources, hide: bool, words: &Wor
     providers
         .iter()
         .flat_map(|p| {
-            if p.id == "claude" && sources.claude_current_login && !sources.claude_swap.is_empty() {
+            let lists = ProviderId::from_cli_name(&p.id).map_or(&[][..], account_lists_for);
+            if lists.contains(&AccountList::ClaudeSwapPool)
+                && sources.claude_current_login
+                && !sources.claude_swap.is_empty()
+            {
                 let mut current = p.clone();
                 current.name = format!("{} · {}", p.name, words.current);
                 let mut rows = vec![Entry {
@@ -117,12 +122,14 @@ pub fn expand(providers: &[Provider], sources: &Sources, hide: bool, words: &Wor
                 }));
                 return rows;
             }
-            let accounts = match p.id.as_str() {
-                "codex" if sources.codex.len() > 1 => Some(&sources.codex),
-                "claude" if sources.claude_swap.len() > 1 => Some(&sources.claude_swap),
-                "claude" if sources.claude_tokens.len() > 1 => Some(&sources.claude_tokens),
-                _ => None,
-            };
+            let accounts = lists
+                .iter()
+                .map(|l| match l {
+                    AccountList::CodexManaged => &sources.codex,
+                    AccountList::ClaudeSwapPool => &sources.claude_swap,
+                    AccountList::ClaudeTokens => &sources.claude_tokens,
+                })
+                .find(|a| a.len() > 1);
             match accounts {
                 Some(list) => list
                     .iter()
@@ -481,7 +488,10 @@ pub fn load(settings: &Settings, providers: &[Provider]) -> Option<Sources> {
     }
     let codex_updated = providers
         .iter()
-        .find(|p| p.id == "codex")
+        .find(|p| {
+            ProviderId::from_cli_name(&p.id)
+                .is_some_and(|id| account_lists_for(id).contains(&AccountList::CodexManaged))
+        })
         .and_then(|p| p.updated_at);
     let now = Utc::now();
     let (claude_swap, claude_current_login) =
