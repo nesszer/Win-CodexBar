@@ -2,8 +2,9 @@ use super::cache_days::days_from_codex_source_rows;
 use super::*;
 use crate::codex_costs::{add_codex_days_map_to_summary_split, codex_cache_sessions_in_range};
 use crate::core::{
-    CodexSourceRowCache, CodexSourceUsageRow, codex_rollout_source, read_source_rows, recover_rows,
-    row_cache, row_cache_matches, row_cache_needs_recovery,
+    CodexArchiveState, CodexSourceRowCache, CodexSourceUsageRow, codex_archive_state,
+    codex_rollout_source, read_source_rows, recover_rows, row_cache, row_cache_matches,
+    row_cache_needs_recovery,
 };
 use crate::cost_reporting_period::cost_bucket_zone;
 use crate::opencodego_local::codex_history;
@@ -419,7 +420,16 @@ pub(super) fn scan_codex_detailed_with_cache(
     relocate_moved_codex_rollouts(&mut cache, &sessions_dirs, &flat_listing, scan_range);
 
     let cached_lineage = CodexLineagePlanner::new(&cache);
+    let refresh_byte_limit = if scanner.options.codex_max_scan_bytes_per_refresh <= 0 {
+        i64::MAX
+    } else {
+        scanner.options.codex_max_scan_bytes_per_refresh
+    };
     let mut alias_copies = Vec::new();
+    let mut twins = CodexTwins::new(
+        std::mem::take(&mut cache.codex_archive_lengths),
+        refresh_byte_limit,
+    );
     let (mut candidates, discovery_complete) = scanner.collect_codex_candidates(
         &sessions_dirs,
         scan_range,
@@ -429,12 +439,19 @@ pub(super) fn scan_codex_detailed_with_cache(
         cancel,
         &mut stats,
         &mut alias_copies,
+        &mut twins,
     );
+    cache.codex_archive_lengths = twins.lengths;
+    let twin_fallbacks: Vec<CodexTwinFallback> = twins
+        .decided
+        .into_iter()
+        .map(|(counted, other)| CodexTwinFallback::set_aside(&mut cache, counted, other))
+        .collect();
     // A cached entry under a path that aliases a file already queued this pass
     // (a root that is now a link to another root) is a stale copy from before
     // the alias existed. Dropping it keeps each physical file counted once, and
     // the lineage planner is rebuilt so it no longer sees the dropped entries.
-    let cached_lineage = if alias_copies.is_empty() {
+    let cached_lineage = if alias_copies.is_empty() && twin_fallbacks.is_empty() {
         cached_lineage
     } else {
         for copy in &alias_copies {
@@ -447,20 +464,19 @@ pub(super) fn scan_codex_detailed_with_cache(
     } else {
         scanner.options.codex_candidate_limit
     };
-    let refresh_byte_limit = if scanner.options.codex_max_scan_bytes_per_refresh <= 0 {
-        i64::MAX
-    } else {
-        scanner.options.codex_max_scan_bytes_per_refresh
-    };
     let per_file_limit = if scanner.options.codex_max_session_file_bytes <= 0 {
         i64::MAX
     } else {
         scanner.options.codex_max_session_file_bytes
     };
-    let mut bytes_read_this_refresh = 0_i64;
-    // Parse bytes or a newly saved fork baseline count as progress; fork replay
-    // checks are budgeted but are not progress on their own.
-    let mut made_progress = false;
+    let mut bytes_read_this_refresh = twins.bytes_read;
+    stats.codex_bytes_read = stats
+        .codex_bytes_read
+        .saturating_add(u64::try_from(twins.bytes_read).unwrap_or(0));
+    // Parse bytes, a newly saved fork baseline or a newly measured archive count
+    // as progress; fork replay checks are budgeted but are not progress on their
+    // own.
+    let mut made_progress = twins.made_progress;
     let mut pending_next = cache.codex_pending_paths.clone();
     let pending_paths_before_pass = cache.codex_pending_paths.clone();
     let mut invalidated_unsafe_lineage = false;
@@ -648,6 +664,17 @@ pub(super) fn scan_codex_detailed_with_cache(
         }
     }
     pending_next.extend(incomplete_processed);
+    pending_next.extend(twins.undecided);
+    let pass_finished = discovery_complete && !is_cancelled(cancel);
+    for fallback in twin_fallbacks {
+        let was_tried = pass_finished && !pending_next.iter().any(|path| fallback.counts(path));
+        pending_next.extend(fallback.settle(&mut cache, was_tried));
+    }
+    if pass_finished {
+        cache
+            .codex_archive_lengths
+            .retain(|path, _| codex_archive_state(Path::new(path)) == CodexArchiveState::Archived);
+    }
 
     refresh_codex_archived_markers(
         &mut cache,

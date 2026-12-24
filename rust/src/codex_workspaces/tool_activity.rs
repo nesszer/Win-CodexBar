@@ -242,9 +242,12 @@ impl ToolActivityScan {
                 self.sequence += 1;
                 let key = (operation.turn_id.clone(), operation.item_id.clone());
                 // A later observation of the same item (for example a background
-                // command finishing) replaces the earlier one.
+                // command finishing) replaces the earlier one. Files are not
+                // read in time order, so an older copy never replaces a newer.
                 if let Some(&index) = self.positions.get(&key) {
-                    self.entries[index] = (self.sequence, operation);
+                    if self.entries[index].1.completed_at <= operation.completed_at {
+                        self.entries[index] = (self.sequence, operation);
+                    }
                 } else {
                     self.positions.insert(key, self.entries.len());
                     self.entries.push((self.sequence, operation));

@@ -366,58 +366,25 @@ fn unresolved_fork_publishes_measured_lower_bound_without_saved_report() {
     assert!(cache.previous_report.is_none());
 }
 
-#[test]
-fn live_parent_with_rows_after_fork_bills_child_growth() {
-    let (_root, sessions, cache_root) = codex_scan_dirs();
-    let base = recent_codex_fixture_time();
-    let parent = write_codex_fork_session_fixture(
-        &sessions,
-        "parent.jsonl",
-        "parent-id",
-        None,
-        base,
-        base,
-        &[100, 250],
-    );
-    let child = write_codex_fork_session_fixture(
-        &sessions,
-        "child.jsonl",
-        "child-id",
-        Some("parent-id"),
-        base + Duration::milliseconds(500),
-        base + Duration::seconds(2),
-        &[100, 120],
-    );
-
-    let scanner = app_scanner(7, &cache_root, &sessions);
-    let (first, _, first_cache) = scanner.scan_codex_detailed_with_cache(None);
-    assert_eq!(first.input_tokens, 270);
-    assert_eq!(cached_input_total(cached_file(&first_cache, &parent)), 250);
-    assert_eq!(cached_input_total(cached_file(&first_cache, &child)), 20);
-    assert!(!cached_file(&first_cache, &child).codex_unresolved_fork_parent);
-
-    let (second, _, second_cache) = scanner.scan_codex_detailed_with_cache(None);
-    assert_eq!(second.input_tokens, 270);
-    assert_eq!(cached_input_total(cached_file(&second_cache, &parent)), 250);
-    assert_eq!(cached_input_total(cached_file(&second_cache, &child)), 20);
-    assert!(!cached_file(&second_cache, &child).codex_unresolved_fork_parent);
-}
-
 /// A guardian review copies an earlier review's history but names the reviewed
-/// thread as its parent. That thread's counters say nothing about the copied rows.
+/// thread as its parent. A copy billed before that thread's next row is dropped
+/// once the thread grows past the fork.
 #[test]
-fn copied_history_above_the_live_parent_is_not_billed() {
+fn copied_history_above_the_live_parent_is_dropped_when_the_parent_grows() {
     let (_root, sessions, cache_root) = codex_scan_dirs();
     let base = recent_codex_fixture_time();
-    write_codex_fork_session_fixture(
-        &sessions,
-        "parent.jsonl",
-        "parent-id",
-        None,
-        base,
-        base,
-        &[100, 250],
-    );
+    let write_parent = |totals: &[i64]| {
+        write_codex_fork_session_fixture(
+            &sessions,
+            "parent.jsonl",
+            "parent-id",
+            None,
+            base,
+            base,
+            totals,
+        )
+    };
+    write_parent(&[100]);
     let child = write_codex_fork_session_fixture(
         &sessions,
         "child.jsonl",
@@ -429,6 +396,8 @@ fn copied_history_above_the_live_parent_is_not_billed() {
     );
 
     let scanner = app_scanner(7, &cache_root, &sessions);
+    scanner.scan_codex_detailed_with_cache(None);
+    write_parent(&[100, 250]);
     for _ in 0..2 {
         let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
         assert_eq!(summary.input_tokens, 250);

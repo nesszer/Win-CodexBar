@@ -107,7 +107,7 @@ pub fn hydrate_request_splits(cache: &mut CostUsageCache) {
     cache.codex_request_splits = derive_request_splits(cache);
 }
 
-pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
+pub(crate) fn rebuild_cache_days(cache: &mut CostUsageCache) {
     cache.days.clear();
     let files = &cache.files;
     cache.codex_fork_rows.retain(|path, _| {

@@ -350,10 +350,14 @@ impl CodexWorkspacesIndex {
             scan.scan_file(path);
         }
         for path in &zst_only {
-            let matches = JsonlScanner::read_codex_request_thread_id(path)
-                .ok()
-                .flatten()
-                .is_some_and(|id| id == session_id);
+            let matches = match JsonlScanner::read_codex_request_thread_id(path) {
+                Ok(id) => id.is_some_and(|id| id == session_id),
+                // An archive that cannot be read is this session's when its
+                // name says so. Scanning it marks the result partial.
+                Err(_) => path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains(session_id)),
+            };
             if matches {
                 scan.scan_file(path);
             }

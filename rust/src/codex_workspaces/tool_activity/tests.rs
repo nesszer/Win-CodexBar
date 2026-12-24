@@ -438,3 +438,19 @@ fn serializes_bridge_shape() {
     assert_eq!(operation["needsAttention"], false);
     assert_eq!(operation["isSlow"], false);
 }
+
+#[test]
+fn an_older_copy_of_an_operation_does_not_replace_a_newer_one() {
+    let at = |timestamp: &str, extra: Value| {
+        let mut value = owned("command", "CommandExecution", extra);
+        value["timestamp"] = json!(timestamp);
+        value
+    };
+    let newer = at("2026-05-10T12:01:00Z", json!({ "exit_code": 0 }));
+    let older = at("2026-05-10T12:00:00Z", json!({ "exit_code": 1 }));
+    for records in [[newer.clone(), older.clone()], [older, newer]] {
+        let activity = scan_text(&jsonl(&records));
+        assert_eq!(activity.operations.len(), 1);
+        assert_eq!(find(&activity, "command").outcome, Outcome::Completed);
+    }
+}

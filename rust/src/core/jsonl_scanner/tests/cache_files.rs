@@ -599,6 +599,7 @@ fn save_cache_over_load_cap_keeps_only_archived_codex_entries() {
     expected_reduced.codex_scan_pause_reason = None;
     expected_reduced.last_scan_unix_ms = 0;
     expected_reduced.previous_report = None;
+    expected_reduced.codex_scan_incomplete = true;
     let reduced_len = serde_json::to_string(&expected_reduced).unwrap().len();
     assert!(reduced_len < full_len);
     let limit = full_len - 1;
@@ -628,6 +629,12 @@ fn save_cache_over_load_cap_keeps_only_archived_codex_entries() {
     assert!(loaded.scan_until_key.is_none());
     assert!(loaded.codex_pending_paths.is_empty());
     assert!(loaded.codex_scan_pause_reason.is_none());
+    assert!(loaded.codex_scan_incomplete);
+
+    // Saving the same full cache again keeps the reduced file's scan time.
+    JsonlScanner::save_cache_with_limit(ProviderId::Codex, &mut cache, Some(&cache_root), limit);
+    let reloaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    assert_eq!(reloaded.last_scan_unix_ms, 0);
 
     // The caller's in-memory cache is untouched apart from the loaded stamps.
     assert_eq!(cache.files.len(), 2);
@@ -843,4 +850,40 @@ fn codex_schema_9_cache_is_rescanned_after_the_ultrafast_bump() {
     assert!(rebuilt.previous_report.is_none());
     assert!(rebuilt.codex_priority_turns_cursor.is_none());
     assert_eq!(rebuilt.last_scan_unix_ms, 0);
+}
+
+#[test]
+fn a_reduced_save_drops_the_priority_totals_of_the_removed_files() {
+    let root = tempfile::tempdir().unwrap();
+    let day = "2026-02-01";
+    let days = |input: i64| {
+        HashMap::from([(
+            day.to_string(),
+            HashMap::from([("gpt-5.4".to_string(), vec![input, 0, 0])]),
+        )])
+    };
+    let path = |name: &str| root.path().join(name).to_string_lossy().into_owned();
+    let mut cache = CostUsageCache::default();
+    let mut archived = test_file_usage(10, days(7));
+    archived.codex_archived = Some(true);
+    cache.files.insert(path("archived.jsonl"), archived);
+    let mut live = test_file_usage(100, days(1_000));
+    live.last_model = Some("x".repeat(5_000));
+    cache.files.insert(path("live.jsonl"), live);
+    // The live file's turn ran as Priority, so its tokens sit under another name.
+    cache.days = HashMap::from([(
+        day.to_string(),
+        HashMap::from([
+            ("gpt-5.4".to_string(), vec![7, 0, 0]),
+            ("gpt-5.4-priority".to_string(), vec![1_000, 0, 0]),
+        ]),
+    )]);
+    codex_cache_stamp_schema_version(&mut cache);
+    let limit = serde_json::to_string(&cache).unwrap().len() - 1;
+
+    JsonlScanner::save_cache_with_limit(ProviderId::Codex, &mut cache, Some(root.path()), limit);
+
+    let loaded = JsonlScanner::load_cache(ProviderId::Codex, Some(root.path()));
+    assert_eq!(loaded.files.len(), 1);
+    assert_eq!(loaded.days, days(7));
 }

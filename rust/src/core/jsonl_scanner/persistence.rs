@@ -259,6 +259,7 @@ impl JsonlScanner {
             return;
         };
         let mut json = json;
+        let mut is_reduced = false;
 
         // F19 (upstream 0.48.0): after bounded encode, if the artifact still
         // exceeds MAX_LOAD_BYTES, refuse persistence. Also remove any existing
@@ -293,14 +294,16 @@ impl JsonlScanner {
                     reduced
                         .codex_fork_rows
                         .retain(|key, _| reduced.files.contains_key(key));
-                    let remaining_days = &reduced.days;
-                    reduced.codex_request_splits.retain(|day, models| {
-                        let Some(day_models) = remaining_days.get(day) else {
-                            return false;
-                        };
-                        models.retain(|model, _| day_models.contains_key(model));
-                        !models.is_empty()
-                    });
+                    // Subtracting plain file days cannot undo a Priority
+                    // overlay, so the day totals are added up again.
+                    crate::cost_scanner::rebuild_codex_cache_days(&mut reduced);
+                    // This ledger is not complete: the next scan must read the
+                    // live sessions again.
+                    reduced.codex_scan_incomplete = true;
+                    reduced.codex_pending_scan_since_key = None;
+                    reduced.codex_pending_scan_until_key = None;
+                    reduced.codex_pending_scan_root_paths.clear();
+                    reduced.codex_pending_scan_timezone = None;
                     reduced.scan_since_key = None;
                     reduced.scan_until_key = None;
                     reduced.codex_pending_paths.clear();
@@ -319,13 +322,16 @@ impl JsonlScanner {
                 )
             }) {
                 json = reduced_json;
+                is_reduced = true;
             } else {
                 // Best-effort removal; ignore errors (file may not exist).
                 let _cleared = fs::remove_file(cache_path);
                 return;
             }
         }
-        if save_skip::skip_unchanged_save(cache_path, cache, &json) {
+        // Skipping would remember the full scan's time for the reduced file, and
+        // the next scan would then trust it as recent.
+        if !is_reduced && save_skip::skip_unchanged_save(cache_path, cache, &json) {
             return;
         }
 

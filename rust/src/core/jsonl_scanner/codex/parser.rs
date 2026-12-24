@@ -387,8 +387,8 @@ impl CodexParserState {
         parser.remaining_inherited_totals = remaining_inherited_totals;
         parser.paginated_continuation = paginated_continuation;
         parser.paginated_baseline_checked = state.paginated_baseline_checked;
-        parser.replay_skipped = state.replay_skipped;
-        parser.replay_above_baseline = state.replay_above_baseline;
+        parser.replay_skipped = state.replay_skipped.unwrap_or(false);
+        parser.replay_above_baseline = state.replay_above_baseline.unwrap_or(false);
         parser.fork_parse_baseline = Some(state.parse_baseline);
         parser
     }
@@ -400,8 +400,8 @@ impl CodexParserState {
             totals_watermark: self.totals_watermark.clone(),
             saw_interleaved_totals: self.saw_interleaved_totals,
             paginated_baseline_checked: self.paginated_baseline_checked,
-            replay_skipped: self.replay_skipped,
-            replay_above_baseline: self.replay_above_baseline,
+            replay_skipped: Some(self.replay_skipped),
+            replay_above_baseline: Some(self.replay_above_baseline),
         })
     }
 

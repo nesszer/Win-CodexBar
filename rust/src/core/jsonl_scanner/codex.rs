@@ -1161,47 +1161,6 @@ pub(crate) fn codex_fork_inherited_totals(
     })
 }
 
-/// Whether a fork's copied history holds more than `baseline`, the counters its
-/// recorded parent had at the fork. Such a history came from another session
-/// (a guardian review forks an earlier review but names the reviewed thread), so
-/// the baseline cannot be subtracted from it. Reading stops at the first row that
-/// decides it. Also returns the bytes read.
-pub(crate) fn codex_fork_copies_exceed_baseline(
-    path: &Path,
-    fork_timestamp: &str,
-    baseline: &CodexTotals,
-    max_bytes: Option<i64>,
-    cancel: Option<&AtomicBool>,
-) -> (bool, i64) {
-    let mut exceeds = false;
-    let (_, bytes) = scan_codex_token_rows(path, max_bytes, cancel, |obj, payload| {
-        let Some(total) = payload
-            .get("info")
-            .and_then(|info| info.get("total_token_usage"))
-        else {
-            return ControlFlow::Continue(());
-        };
-        let copied = obj
-            .get("timestamp")
-            .and_then(Value::as_str)
-            .and_then(|timestamp| JsonlScanner::codex_timestamp_cmp(timestamp, fork_timestamp))
-            .is_some_and(std::cmp::Ordering::is_le);
-        if !copied {
-            return ControlFlow::Break(None);
-        }
-        let total = helpers::read_token_totals(total);
-        if total.input > baseline.input
-            || total.cached > baseline.cached
-            || total.output > baseline.output
-        {
-            exceeds = true;
-            return ControlFlow::Break(None);
-        }
-        ControlFlow::Continue(())
-    });
-    (exceeds, bytes)
-}
-
 /// The inherited counters a paginated continuation's first row with both
 /// `total_token_usage` and `last_token_usage` implies (total minus last usage).
 /// That is the row the parser raises the continuation's baseline from. `None`

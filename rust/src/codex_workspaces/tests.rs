@@ -359,3 +359,34 @@ fn turn_performance_reads_zst_only_rollouts_of_an_indexed_session() {
     assert_eq!(performance.sample_count, 1);
     assert_eq!(performance.details.groups.len(), 1);
 }
+
+#[test]
+fn a_damaged_archive_of_the_session_marks_its_tool_activity_partial() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("codex");
+    let project = tmp.path().join("project");
+    fs::create_dir_all(&project).unwrap();
+    let now = Utc::now();
+    let id = "019f79b9-1790-7921-8d6f-258a1e92b192";
+    write_session(&home, id, &project, 1_000, 100);
+    write_session(&home, "other-session", &project, 1_000, 100);
+    let archived = home.join("archived_sessions");
+    fs::create_dir_all(&archived).unwrap();
+    fs::write(
+        archived.join(format!("rollout-zst-{id}.jsonl.zst")),
+        b"not a zstd frame",
+    )
+    .unwrap();
+
+    let index = CodexWorkspacesIndex::new(30)
+        .with_codex_home(&home)
+        .with_sidecar_path(tmp.path().join("sidecar.sqlite"));
+    let partial = |id: &str| {
+        index
+            .load_session_tool_activity_at(id, now)
+            .expect("tool activity")
+            .is_partial
+    };
+    assert!(partial(id));
+    assert!(!partial("other-session"));
+}

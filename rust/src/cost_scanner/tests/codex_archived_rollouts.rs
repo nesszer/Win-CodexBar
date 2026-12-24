@@ -2518,3 +2518,217 @@ fn an_unreadable_archived_root_is_not_left_pending_under_a_byte_budget() {
     assert!(!cache.codex_scan_incomplete);
     assert_eq!(archived_marker(&cache, &path), Some(true));
 }
+
+#[test]
+fn a_child_whose_deleted_parent_is_now_claimed_by_two_files_is_not_counted() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (_, child) = write_fork_pair(&codex.sessions, fork_at);
+    let (before, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(before.input_tokens, 180);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 30);
+
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent-copy.jsonl",
+        "parent-session",
+        None,
+        fork_at,
+        fork_at - Duration::minutes(5),
+        &[100, 170],
+    );
+    let (_, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(
+        cache.files.get(&key(&child)).map_or(0, cached_input_total),
+        0
+    );
+    assert!(cache.codex_pending_paths.contains(&key(&child)));
+}
+
+#[test]
+fn measuring_an_archive_costs_budget_and_is_not_repeated() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let write = |totals: &[i64]| {
+        write_codex_fork_session_fixture(
+            &codex.sessions,
+            "rollout-measured-root.jsonl",
+            "measured-root-session",
+            None,
+            base,
+            base - Duration::minutes(5),
+            totals,
+        )
+    };
+    let path = write(&[100]);
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    write(&[100, 180]);
+    let body = std::fs::read(&path).unwrap();
+    let len = i64::try_from(body.len()).unwrap();
+    let zst = ruzstd::encoding::compress_to_vec(
+        body.as_slice(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    archive_with_zst(&path, &zst, &codex.graveyard);
+
+    // Too small to reach the end: the bytes are charged once, then remembered.
+    let (_, stats, _) = budget_scan(&codex, len - 1, true);
+    assert_eq!(stats.codex_bytes_read, u64::try_from(len - 1).unwrap());
+    let (_, stats, _) = budget_scan(&codex, len - 1, true);
+    assert_eq!(stats.codex_bytes_read, 0);
+    // Large enough: measured, then decoded.
+    let (summary, stats, _) = budget_scan(&codex, len, true);
+    assert_eq!(summary.input_tokens, 180);
+    assert_eq!(stats.codex_bytes_read, u64::try_from(2 * len).unwrap());
+}
+
+/// A plain rollout in home `b` and an archive of the same session in home `a`.
+struct CrossHomeTwins {
+    a: CodexHome,
+    b: CodexHome,
+    day: NaiveDate,
+    id: String,
+    name: String,
+}
+
+impl CrossHomeTwins {
+    fn new() -> Self {
+        let day = today() - Duration::days(2);
+        Self {
+            a: CodexHome::new(),
+            b: CodexHome::new(),
+            day,
+            id: session_id(0xcc),
+            name: rollout_name(day, 0xcc),
+        }
+    }
+
+    fn body(&self, input: u64) -> String {
+        rollout_body(self.day, &self.id, input)
+    }
+
+    fn write_plain(&self, body: &str) -> PathBuf {
+        write_file(&self.b.archived, &self.name, body);
+        self.b.archived.join(&self.name)
+    }
+
+    fn write_archive(&self, body: &str) -> PathBuf {
+        write_zst_only(&partition_dir(&self.a.sessions, self.day), &self.name, body)
+    }
+
+    fn scan(
+        &self,
+        limit: i64,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> (CostSummary, CostScanStats, CostUsageCache) {
+        let mut options = CostScanOptions::app_driven();
+        options.codex_max_scan_bytes_per_refresh = limit;
+        CostScanner::new(7)
+            .with_cache_root(&self.a.cache_root)
+            .with_sessions_dirs(vec![self.a.sessions.clone(), self.b.sessions.clone()])
+            .with_options(options)
+            .scan_codex_detailed_with_cache(cancel)
+    }
+}
+
+/// `body` followed by lines that add length but no usage.
+fn padded(body: &str, lines: usize) -> String {
+    let pad = format!("{}\n", rollout_decode_padding_line());
+    format!("{body}{}", pad.repeat(lines))
+}
+
+#[test]
+fn a_longer_archive_that_cannot_be_read_to_its_end_keeps_the_plain_usage() {
+    for plain_was_cached in [true, false] {
+        let twins = CrossHomeTwins::new();
+        let plain = twins.write_plain(&twins.body(100));
+        if plain_was_cached {
+            assert_eq!(twins.scan(0, None).0.input_tokens, 100);
+        }
+        // Many blocks, with the last ones cut off.
+        let dated = twins.write_archive(&padded(&twins.body(100), 2_000));
+        let zst = zst_twin(&dated);
+        let bytes = std::fs::read(&zst).unwrap();
+        std::fs::write(&zst, &bytes[..bytes.len() - 20]).unwrap();
+
+        let first = twins.scan(0, None);
+        if plain_was_cached {
+            assert_eq!(first.0.input_tokens, 100);
+        }
+        let (summary, _, cache) = twins.scan(0, None);
+        assert_eq!(summary.input_tokens, 100);
+        assert_eq!(summary.sessions_count, 1);
+        assert!(cache.files.contains_key(&key(&plain)));
+        assert!(!cache.files.contains_key(&key(&dated)));
+        assert!(!cache.codex_scan_incomplete);
+        // The damaged archive is not decoded on every refresh.
+        let (_, stats, _) = twins.scan(0, None);
+        assert_eq!(stats.codex_bytes_read, 0);
+    }
+}
+
+#[test]
+fn a_cancelled_refresh_keeps_the_saved_copy_of_a_cross_home_session() {
+    let twins = CrossHomeTwins::new();
+    let plain = twins.write_plain(&twins.body(100));
+    assert_eq!(twins.scan(0, None).0.input_tokens, 100);
+    twins.write_archive(&twins.body(30_000));
+
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    let (_, _, cache) = twins.scan(0, Some(&cancel));
+    assert_eq!(cached_input_total(cached_file(&cache, &plain)), 100);
+
+    let (summary, _, cache) = twins.scan(0, None);
+    assert_eq!(summary.input_tokens, 30_000);
+    assert!(!cache.files.contains_key(&key(&plain)));
+}
+
+#[test]
+fn comparing_cross_home_copies_stays_inside_the_refresh_budget() {
+    let twins = CrossHomeTwins::new();
+    let body = twins.body(100);
+    let plain = twins.write_plain(&body);
+    let dated = twins.write_archive(&twins.body(30_000));
+    let plain_len = i64::try_from(body.len()).unwrap();
+
+    // The comparison uses the whole allowance, so nothing is counted yet.
+    let (_, stats, cache) = twins.scan(plain_len, None);
+    assert_eq!(stats.codex_bytes_read, u64::try_from(plain_len).unwrap());
+    assert!(cache.files.is_empty());
+    assert_eq!(cache.codex_pending_paths, [key(&dated)]);
+
+    // The answer is remembered, so this refresh reads the longer copy.
+    let (summary, _, cache) = twins.scan(plain_len, None);
+    assert_eq!(summary.input_tokens, 30_000);
+    assert_eq!(summary.sessions_count, 1);
+    assert!(!cache.files.contains_key(&key(&plain)));
+    assert!(!cache.codex_scan_incomplete);
+}
+
+#[test]
+fn a_second_cross_home_pair_waits_when_the_budget_is_used_up() {
+    let twins = CrossHomeTwins::new();
+    let body = twins.body(100);
+    twins.write_plain(&body);
+    twins.write_archive(&body);
+    let other = rollout_body(twins.day, &session_id(0xdd), 100);
+    let other_name = rollout_name(twins.day, 0xdd);
+    write_file(&twins.b.archived, &other_name, &other);
+    write_zst_only(
+        &partition_dir(&twins.a.sessions, twins.day),
+        &other_name,
+        &other,
+    );
+    let limit = i64::try_from(body.len().max(other.len())).unwrap();
+
+    let (_, stats, cache) = twins.scan(limit, None);
+    assert!(stats.codex_bytes_read <= u64::try_from(limit).unwrap());
+    assert!(cache.codex_scan_incomplete);
+    for _ in 0..5 {
+        twins.scan(limit, None);
+    }
+    let totals = twins.scan(limit, None);
+    assert_eq!(totals.0.input_tokens, 200);
+    assert_eq!(totals.0.sessions_count, 2);
+    assert!(!totals.2.codex_scan_incomplete);
+}

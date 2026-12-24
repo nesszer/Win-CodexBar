@@ -42,6 +42,7 @@ mod claude_transcript_cache;
 mod claude_usage;
 mod codex;
 pub use codex::hydrate_request_splits as hydrate_codex_request_splits;
+pub(crate) use codex::rebuild_cache_days as rebuild_codex_cache_days;
 mod daily_history;
 mod hourly;
 mod read_receipt;
