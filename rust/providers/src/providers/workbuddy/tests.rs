@@ -1151,7 +1151,7 @@ async fn a_zero_allowance_skips_the_reset_lookup() {
 #[tokio::test]
 async fn summary_failures_keep_their_classification() {
     for (status, message) in [
-        (401, SESSION_EXPIRED.to_owned()),
+        (401, SESSION_EXPIRED_MANUAL.to_owned()),
         (403, "WorkBuddy denied access to billing data.".to_owned()),
         (
             429,
@@ -1213,7 +1213,7 @@ async fn a_session_rejected_for_every_user_agent_is_expired() {
             .fetch_usage(&manual(FIXTURE_COOKIE))
             .await
             .expect_err("expired");
-        assert_eq!(error.to_string(), SESSION_EXPIRED);
+        assert_eq!(error.to_string(), SESSION_EXPIRED_MANUAL);
         assert_eq!(
             provider.error_state_kind(&error),
             ProviderStateKind::ExpiredSession
@@ -1254,7 +1254,7 @@ async fn a_pasted_header_never_advances_to_a_browser_session() {
         .fetch_usage(&manual(REJECTED_COOKIE))
         .await
         .expect_err("expired");
-    assert_eq!(error.to_string(), SESSION_EXPIRED);
+    assert_eq!(error.to_string(), SESSION_EXPIRED_MANUAL);
     assert_eq!(paths(&log), vec![SUMMARY_FIXTURE_PATH]);
 }
 
@@ -1426,7 +1426,7 @@ async fn a_pasted_header_is_expired_even_when_chrome_is_protected() {
         .fetch_usage(&manual(REJECTED_COOKIE))
         .await
         .expect_err("expired");
-    assert_eq!(error.to_string(), SESSION_EXPIRED);
+    assert_eq!(error.to_string(), SESSION_EXPIRED_MANUAL);
     assert_eq!(paths(&log), vec![SUMMARY_FIXTURE_PATH]);
 }
 
@@ -1565,7 +1565,7 @@ async fn a_rejected_manual_user_agent_is_not_retried_with_chrome() {
         .fetch_usage(&saved("manual", EDGE_AGENT, Some(FIXTURE_COOKIE)))
         .await
         .expect_err("expired");
-    assert_eq!(error.to_string(), SESSION_EXPIRED);
+    assert_eq!(error.to_string(), SESSION_EXPIRED_MANUAL);
     assert_eq!(user_agents_seen(&log), vec![Some(EDGE_AGENT.to_owned())]);
 }
 
@@ -1662,4 +1662,205 @@ async fn automatic_cookies_ignore_the_saved_user_agent() {
             "{configured:?}"
         );
     }
+}
+
+// ------------------------------------------- saved sessions and expiry text
+
+/// Upstream #5868: a manual session names the setting and the account edit.
+#[tokio::test]
+async fn a_manual_expired_session_names_the_setting_and_edit_action() {
+    let (base_url, _log) = serve(|_| (401, "{}".to_owned()));
+    let provider = provider(&base_url, no_chrome, no_browser_sessions);
+    let error = provider
+        .fetch_usage(&manual(REJECTED_COOKIE))
+        .await
+        .expect_err("expired");
+    assert_eq!(
+        error.to_string(),
+        "WorkBuddy session expired. Sign in at www.workbuddy.cn, then replace the Cookie header in CodexBar Settings. For a saved session, choose Edit."
+    );
+    assert_eq!(
+        provider.error_state_kind(&error),
+        ProviderStateKind::ExpiredSession
+    );
+}
+
+/// Upstream #5868: an automatic session only points at the sign-in site.
+#[tokio::test]
+async fn an_automatic_expired_session_names_the_sign_in_site() {
+    let (base_url, _log) = serve(|_| (401, "{}".to_owned()));
+    let provider = provider(&base_url, no_chrome, fixture_session);
+    let error = provider
+        .fetch_usage(&automatic())
+        .await
+        .expect_err("expired");
+    assert_eq!(
+        error.to_string(),
+        "WorkBuddy session expired. Sign in at www.workbuddy.cn."
+    );
+    assert_eq!(
+        provider.error_state_kind(&error),
+        ProviderStateKind::ExpiredSession
+    );
+}
+
+fn workbuddy_accounts(
+    accounts: &[(&str, &str)],
+    active: usize,
+) -> crate::core::ProviderAccountData {
+    let mut data = crate::core::ProviderAccountData::new();
+    for (label, token) in accounts {
+        data.add_account(crate::core::TokenAccount::new(*label, *token));
+    }
+    data.set_active(active);
+    data
+}
+
+/// The context the app builds for the active saved WorkBuddy account, if any.
+fn account_context(
+    settings: &crate::settings::Settings,
+    data: &crate::core::ProviderAccountData,
+) -> FetchContext {
+    let account = settings.selected_token_account(ProviderId::WorkBuddy, Some(data));
+    crate::providers::build_fetch_context(
+        ProviderId::WorkBuddy,
+        settings,
+        &crate::settings::ManualCookies::default(),
+        &crate::settings::ApiKeys::default(),
+        account,
+    )
+}
+
+fn panicking_sessions() -> BrowserSessions {
+    panic!("WorkBuddy cookies are off; browser sessions must not be read");
+}
+
+/// Upstream #5842: the selected saved session sends its Cookie header with the
+/// one shared manual User-Agent on every billing request.
+#[tokio::test]
+async fn the_selected_saved_workbuddy_account_sends_its_cookie_and_the_shared_user_agent() {
+    let mut settings = crate::settings::Settings::default();
+    settings.set_cookie_source(ProviderId::WorkBuddy, "manual");
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, EDGE_AGENT);
+    let data = workbuddy_accounts(
+        &[
+            ("Work", "session=work-fixture; locale=zh"),
+            ("Personal", "session=personal-fixture; locale=zh"),
+        ],
+        0,
+    );
+    let (base_url, log) = serve(|seen| default_route(&seen.path));
+    let result = provider(&base_url, chrome_154, no_browser_sessions)
+        .fetch_usage(&account_context(&settings, &data))
+        .await
+        .expect("fetch");
+    assert_eq!(result.usage.primary.resets_at, at(OCTOBER_RESET));
+    let seen = log.lock().expect("request log").clone();
+    assert_eq!(seen.len(), 3);
+    for request in &seen {
+        assert_eq!(
+            request.header("cookie"),
+            Some("session=work-fixture; locale=zh")
+        );
+        assert_eq!(request.header("user-agent"), Some(EDGE_AGENT));
+    }
+}
+
+/// Upstream #5842: switching the active saved session changes the Cookie
+/// header and keeps the shared manual User-Agent.
+#[tokio::test]
+async fn switching_the_active_saved_workbuddy_account_keeps_the_shared_user_agent() {
+    let mut settings = crate::settings::Settings::default();
+    settings.set_cookie_source(ProviderId::WorkBuddy, "manual");
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, EDGE_AGENT);
+    let mut data = workbuddy_accounts(
+        &[
+            ("Work", "session=work-fixture; locale=zh"),
+            ("Personal", "session=personal-fixture; locale=zh"),
+        ],
+        0,
+    );
+    let (base_url, log) = serve(|seen| default_route(&seen.path));
+    let workbuddy = provider(&base_url, chrome_154, no_browser_sessions);
+    workbuddy
+        .fetch_usage(&account_context(&settings, &data))
+        .await
+        .expect("first account");
+    data.set_active(1);
+    workbuddy
+        .fetch_usage(&account_context(&settings, &data))
+        .await
+        .expect("second account");
+    let seen = log.lock().expect("request log").clone();
+    assert_eq!(seen.len(), 6);
+    let cookies: Vec<Option<&str>> = seen
+        .iter()
+        .map(|request| request.header("cookie"))
+        .collect();
+    assert!(
+        cookies[..3]
+            .iter()
+            .all(|cookie| *cookie == Some("session=work-fixture; locale=zh"))
+    );
+    assert!(
+        cookies[3..]
+            .iter()
+            .all(|cookie| *cookie == Some("session=personal-fixture; locale=zh"))
+    );
+    assert!(
+        seen.iter()
+            .all(|request| request.header("user-agent") == Some(EDGE_AGENT))
+    );
+}
+
+/// Upstream #5860: with cookie source Off a saved session is neither read nor
+/// sent, and the browser-session source is never touched.
+#[tokio::test]
+async fn off_with_a_saved_workbuddy_account_reads_and_sends_nothing() {
+    let mut settings = crate::settings::Settings::default();
+    settings.set_cookie_source(ProviderId::WorkBuddy, "off");
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, EDGE_AGENT);
+    let data = workbuddy_accounts(&[("Work", "session=work-fixture; locale=zh")], 0);
+    let ctx = account_context(&settings, &data);
+    assert_eq!(ctx.source_mode, SourceMode::Cli);
+    assert!(ctx.manual_cookie_header.is_none());
+    assert!(ctx.manual_user_agent.is_none());
+    let (base_url, log) = serve(|seen| default_route(&seen.path));
+    let error = provider(&base_url, chrome_154, panicking_sessions)
+        .fetch_usage(&ctx)
+        .await
+        .expect_err("cookies off");
+    assert_eq!(error.to_string(), COOKIES_OFF);
+    assert!(paths(&log).is_empty());
+}
+
+/// Explicit Automatic leaves a saved session inactive.
+#[test]
+fn explicit_auto_leaves_the_saved_workbuddy_account_inactive() {
+    let mut settings = crate::settings::Settings::default();
+    settings.set_cookie_source(ProviderId::WorkBuddy, "auto");
+    let data = workbuddy_accounts(&[("Work", "session=work-fixture; locale=zh")], 0);
+    assert!(
+        settings
+            .selected_token_account(ProviderId::WorkBuddy, Some(&data))
+            .is_none()
+    );
+}
+
+/// Activating a saved session keeps Off as Off and switches explicit Automatic
+/// to Manual.
+#[test]
+fn activating_a_saved_workbuddy_account_keeps_off_and_restores_manual_from_auto() {
+    let data = workbuddy_accounts(&[("Work", "session=work-fixture; locale=zh")], 0);
+    let account = data.active_account().expect("active account");
+
+    let mut off = crate::settings::Settings::default();
+    off.set_cookie_source(ProviderId::WorkBuddy, "off");
+    assert!(!off.activate_token_account(ProviderId::WorkBuddy, account));
+    assert_eq!(off.cookie_source(ProviderId::WorkBuddy), "off");
+
+    let mut auto = crate::settings::Settings::default();
+    auto.set_cookie_source(ProviderId::WorkBuddy, "auto");
+    assert!(auto.activate_token_account(ProviderId::WorkBuddy, account));
+    assert_eq!(auto.cookie_source(ProviderId::WorkBuddy), "manual");
 }

@@ -484,6 +484,64 @@ fn usage_sends_the_saved_user_agent_only_with_the_saved_manual_cookie() {
 }
 
 #[test]
+fn usage_sends_the_selected_workbuddy_account_with_the_shared_user_agent() {
+    let mut settings = Settings::default();
+    settings.set_cookie_source(ProviderId::WorkBuddy, "manual");
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, "Mozilla/5.0 Edge fixture");
+    let mut data = ProviderAccountData::new();
+    data.add_account(TokenAccount::new("Work", "session=work-fixture; locale=zh"));
+    data.add_account(TokenAccount::new(
+        "Personal",
+        "session=personal-fixture; locale=zh",
+    ));
+    data.set_active(0);
+
+    let context = |settings: &Settings, account: Option<&str>| {
+        super::fetch_helpers::usage_fetch_context(
+            ProviderId::WorkBuddy,
+            &usage_command(ProviderId::WorkBuddy, SourceMode::Auto, account, false),
+            settings,
+            Some(&data),
+            || None,
+            crate::settings::ManualCookies::default,
+        )
+        .unwrap()
+    };
+
+    let active = context(&settings, None);
+    assert_eq!(
+        active.manual_cookie_header.as_deref(),
+        Some("session=work-fixture; locale=zh")
+    );
+    assert_eq!(
+        active.manual_user_agent.as_deref(),
+        Some("Mozilla/5.0 Edge fixture")
+    );
+
+    let other = context(&settings, Some("Personal"));
+    assert_eq!(
+        other.manual_cookie_header.as_deref(),
+        Some("session=personal-fixture; locale=zh")
+    );
+    assert_eq!(
+        other.manual_user_agent.as_deref(),
+        Some("Mozilla/5.0 Edge fixture")
+    );
+
+    settings.set_cookie_source(ProviderId::WorkBuddy, "off");
+    for account in [None, Some("Work")] {
+        let off = context(&settings, account);
+        assert_eq!(off.manual_cookie_header, None, "{account:?}");
+        assert_eq!(off.manual_user_agent, None, "{account:?}");
+    }
+
+    settings.set_cookie_source(ProviderId::WorkBuddy, "auto");
+    let automatic = context(&settings, None);
+    assert_eq!(automatic.manual_cookie_header, None);
+    assert_eq!(automatic.manual_user_agent, None);
+}
+
+#[test]
 fn usage_fails_closed_without_a_saved_manual_cookie() {
     let context = |provider: ProviderId,
                    cookie_source: &str,

@@ -90,7 +90,7 @@ function storedUsageDisplay() {
     return "server";
   }
 }
-const state = { token: sessionStorage.getItem("codexbar.dashboard.token") || "", timer: null, refreshDue: false, refreshSeconds: DEFAULT_REFRESH, usageDisplay: storedUsageDisplay(), snapshot: null, dailyCharts: {} };
+const state = { token: sessionStorage.getItem("codexbar.dashboard.token") || "", timer: null, refreshAt: Infinity, refreshSeconds: DEFAULT_REFRESH, usageDisplay: storedUsageDisplay(), snapshot: null, dailyCharts: {} };
 
 const els = {
   content: document.getElementById("content"),
@@ -271,13 +271,15 @@ function updateFreshness() {
 }
 function schedule() {
   if (state.timer) clearTimeout(state.timer);
+  const delay = state.refreshSeconds * 1000;
+  state.refreshAt = Date.now() + delay;
   state.timer = setTimeout(() => {
-    if (hasBeenVisible && document.hidden) state.refreshDue = true;
+    if (hasBeenVisible && document.hidden) state.refreshAt = 0;
     else refresh();
-  }, state.refreshSeconds * 1000);
+  }, delay);
 }
 async function refresh() {
-  state.refreshDue = false;
+  state.refreshAt = Infinity;
   if (state.timer) clearTimeout(state.timer);
   try {
     const [snapResp, costResp] = await Promise.all([
@@ -333,7 +335,7 @@ document.onvisibilitychange = () => {
   hasBeenVisible = true;
   updateFreshness();
   freshnessTimer = setInterval(updateFreshness, 1000);
-  if (state.refreshDue) refresh();
+  if (Date.now() >= state.refreshAt) refresh();
 };
 refresh();
 </script>

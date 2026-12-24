@@ -312,10 +312,16 @@ fn project_cli_account(
     account_ref: Option<&str>,
     ctx: &mut crate::core::FetchContext,
 ) -> anyhow::Result<bool> {
+    let flagged = TokenAccountSupport::for_provider(provider)
+        .is_some_and(|support| support.cli_projects_account);
     if !matches!(
         provider,
         ProviderId::Kimi | ProviderId::Doubao | ProviderId::OpenCodeGo
-    ) {
+    ) && !flagged
+    {
+        return Ok(false);
+    }
+    if flagged && settings.cookie_source(provider) == "off" {
         return Ok(false);
     }
     let Some(data) = accounts else {
@@ -343,6 +349,11 @@ fn project_cli_account(
     }
     .clone();
     project_token_account(provider, &account, ctx);
+    if flagged && instantiate_provider(provider).accepts_manual_user_agent() {
+        ctx.manual_user_agent = Some(settings.manual_user_agent(provider))
+            .filter(|agent| !agent.is_empty())
+            .map(str::to_owned);
+    }
     Ok(true)
 }
 

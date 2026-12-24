@@ -138,11 +138,31 @@ where
     let mut statuses = resolved_statuses(&lookups, &outcomes);
     let mut valid = valid_indices(&statuses);
 
-    // A status that came only from the cache carries no balance.
+    // A status that came only from the cache carries no balance. A lone
+    // profile is checked even before it is chosen, so the picker never offers
+    // an expired one.
     if let Some(index) = selected_candidate(candidates, &valid, selection)
+        .or_else(|| (valid.len() == 1).then(|| valid[0]))
         && !has_balance(&outcomes, index)
     {
-        outcomes.extend(run_validation(candidates, &[index], &validate).await);
+        let mut refresh = run_validation(candidates, &[index], &validate).await;
+        if refresh
+            .first()
+            .is_some_and(|o| matches!(o.validation, Validation::Rejected))
+        {
+            let token = &candidates[index].token;
+            let siblings: Vec<Outcome> = valid
+                .iter()
+                .copied()
+                .filter(|&i| i != index && candidates[i].token == *token)
+                .map(|i| Outcome {
+                    index: i,
+                    validation: Validation::Rejected,
+                })
+                .collect();
+            refresh.extend(siblings);
+        }
+        outcomes.extend(refresh);
         record(cache, candidates, &outcomes, now);
         statuses = resolved_statuses(&lookups, &outcomes);
         valid = valid_indices(&statuses);
@@ -255,7 +275,8 @@ fn valid_indices(statuses: &[Option<bool>]) -> Vec<usize> {
 }
 
 /// The candidate the user's selection points at among `pool`. Without an
-/// explicit selection only a single candidate is unambiguous.
+/// explicit selection, the pool is unambiguous only when every candidate
+/// shares the first candidate's token (or when it holds a single candidate).
 fn selected_candidate(
     candidates: &[TokenInfo],
     pool: &[usize],
@@ -263,7 +284,12 @@ fn selected_candidate(
 ) -> Option<usize> {
     match selection.profile_id.as_deref() {
         Some(id) => pool.iter().copied().find(|&i| candidates[i].id == id),
-        None => (pool.len() == 1).then(|| pool[0]),
+        None => {
+            let first = *pool.first()?;
+            pool.iter()
+                .all(|&i| candidates[i].token == candidates[first].token)
+                .then_some(first)
+        }
     }
 }
 

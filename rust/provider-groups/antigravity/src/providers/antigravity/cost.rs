@@ -15,16 +15,13 @@ const ROUTING_VARIANT_SUFFIXES: [&str; 3] = ["-tiered", "-low", "-thinking"];
 /// ccusage's Antigravity adapter maps the same IDs). Safety-routed Gemini 3.7 Flash turns record
 /// the same model enum ID as ordinary `gemini-3.7-flash` turns (upstream 0.71.0 #4124). Keys
 /// match case-insensitively.
-const PRICING_MODEL_ALIASES: [(&str, &str); 9] = [
+const PRICING_MODEL_ALIASES: [(&str, &str); 6] = [
     ("gemini-pro-default", "gemini-3.1-pro-preview"),
     ("gemini-pro-agent", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro-high", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro-low", "gemini-3.1-pro-preview"),
     ("gemini-3.7-flash-safety-le", "gemini-3.7-flash"),
-    ("claude-sonnet-5-5-medium", "claude-sonnet-5-5"),
-    ("claude-sonnet-5-5-high", "claude-sonnet-5-5"),
-    ("claude-opus-5-5-high", "claude-opus-5-5"),
 ];
 
 /// `gemini-4-helium` is the ID Antigravity records for standard Gemini Helium turns, while
@@ -234,9 +231,17 @@ fn pricing_base_model(model: &str) -> Option<&str> {
         return Some(alias);
     }
     let lowered = model.to_ascii_lowercase();
+    // Claude effort levels change how many tokens a request uses, not what each one costs.
+    let claude_suffixes = ["-medium", "-high"];
     let suffix = ROUTING_VARIANT_SUFFIXES
         .iter()
-        .find(|suffix| lowered.ends_with(*suffix))?;
+        .copied()
+        .chain(
+            claude_suffixes
+                .into_iter()
+                .filter(|_| lowered.starts_with("claude-")),
+        )
+        .find(|suffix| lowered.ends_with(suffix))?;
     let base = model
         .get(..model.len() - suffix.len())
         .filter(|base| !base.is_empty())?;
@@ -584,6 +589,35 @@ mod pricing_alias_tests {
     }
 
     #[test]
+    fn claude_effort_levels_resolve_to_their_base_model() {
+        for base in [
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-sonnet-5-6",
+            "claude-opus-5-6",
+        ] {
+            for suffix in ["-low", "-medium", "-high"] {
+                let model = format!("{base}{suffix}");
+                let resolved = pricing_base_model(&model)
+                    .unwrap_or_else(|| panic!("{model} should have a base model"));
+                assert_eq!(resolved.to_ascii_lowercase(), base, "{model}");
+            }
+        }
+        assert_eq!(
+            pricing_base_model("Claude-Opus-5-6-Low").map(str::to_ascii_lowercase),
+            Some("claude-opus-5-6".to_string())
+        );
+        for model in [
+            "gemini-fixture-a-tiered-high",
+            "gemini-fixture-a-high",
+            "gpt-oss-120b-high",
+            "-medium",
+        ] {
+            assert_eq!(pricing_base_model(model), None, "{model}");
+        }
+    }
+
+    #[test]
     fn gemini_pro_product_aliases_price_from_the_catalogued_preview_model() {
         let snapshot =
             ModelsDevPricingSnapshot::from_catalog_json_for_tests(PREVIEW_CATALOG).unwrap();
@@ -721,18 +755,24 @@ mod pricing_alias_tests {
         let price = snapshot_price(&snapshot);
         let sonnet = 100.0 * 2e-6 + 50.0 * 0.1e-6 + 37.0 * 10e-6;
 
-        for model in ["claude-sonnet-5-5-medium", "claude-sonnet-5-5-high"] {
+        for model in [
+            "claude-sonnet-5-5-low",
+            "claude-sonnet-5-5-medium",
+            "claude-sonnet-5-5-high",
+        ] {
             assert_close(
                 estimate_cost_usd_with(Some(model), 100, 50, 0, 37, &price),
                 sonnet,
                 model,
             );
         }
-        assert_close(
-            estimate_cost_usd_with(Some("claude-opus-5-5-high"), 100, 50, 0, 37, &price),
-            2.0 * sonnet,
-            "claude-opus-5-5-high",
-        );
+        for model in ["claude-opus-5-5-low", "claude-opus-5-5-high"] {
+            assert_close(
+                estimate_cost_usd_with(Some(model), 100, 50, 0, 37, &price),
+                2.0 * sonnet,
+                model,
+            );
+        }
         assert_eq!(
             estimate_cost_usd_with(Some("claude-opus-5-5-unknown"), 100, 50, 0, 37, &price),
             None,
