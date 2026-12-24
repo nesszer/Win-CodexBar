@@ -465,11 +465,25 @@ pub fn is_stale(id: &str) -> bool {
     stale_providers().read().is_ok_and(|set| set.contains(id))
 }
 
+/// Drops one provider's stale marker after its credentials changed.
+pub fn remove_stale_provider(id: &str) {
+    if let Ok(mut set) = stale_providers().write() {
+        set.remove(id);
+    }
+}
+
 /// Replaces the live-fetch details after a fetch round, so a provider that
 /// was disabled since the last round drops out.
 pub fn set_live_details(entries: Vec<(String, LiveDetail)>) {
     if let Ok(mut map) = live_details().write() {
         *map = entries.into_iter().collect();
+    }
+}
+
+/// Drops one provider's live detail after its credentials changed.
+pub fn remove_live_detail(id: &str) {
+    if let Ok(mut map) = live_details().write() {
+        map.remove(id);
     }
 }
 

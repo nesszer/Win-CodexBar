@@ -82,6 +82,14 @@ fn changed_settings_inputs_map_to_the_providers_that_read_them() {
                 s.codex_external_oauth_sources_allowed = !s.codex_external_oauth_sources_allowed;
             },
         ),
+        (
+            "openrouter_management_api_token",
+            ProviderId::OpenRouter,
+            |s| s.set_management_api_token(ProviderId::OpenRouter, Some("test-token".into())),
+        ),
+        ("vercel_management_api_token", ProviderId::Vercel, |s| {
+            s.set_management_api_token(ProviderId::Vercel, Some("test-token".into()))
+        }),
     ];
 
     for (name, expected, change) in cases {

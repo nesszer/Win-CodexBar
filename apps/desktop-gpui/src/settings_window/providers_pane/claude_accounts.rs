@@ -126,9 +126,37 @@ pub(crate) fn claude_mutation_guard() -> Result<std::sync::MutexGuard<'static, (
     }
 }
 
+/// Compare the standalone usage credentials the saved Claude account fetches
+/// with across `apply`. Returns `false` while Claude Code's own login is read
+/// (the saved account is not fetched). A snapshot that fails before or after
+/// `apply` counts as changed, so a read failure never blocks the change.
+fn standalone_credentials_changed(
+    manager: &AccountManager,
+    apply: impl FnOnce() -> Result<(), String>,
+) -> Result<bool, String> {
+    if Settings::load().claude_allow_reading_claude_code_credentials {
+        apply()?;
+        return Ok(false);
+    }
+    let before = manager.standalone_usage_credentials_snapshot();
+    if let Err(error) = &before {
+        eprintln!("Claude standalone credentials snapshot before change failed: {error}");
+    }
+    apply()?;
+    let after = manager.standalone_usage_credentials_snapshot();
+    if let Err(error) = &after {
+        eprintln!("Claude standalone credentials snapshot after change failed: {error}");
+    }
+    Ok(match (before, after) {
+        (Ok(before), Ok(after)) => before != after,
+        _ => true,
+    })
+}
+
 impl ClaudeAction {
     /// Runs on a background thread. Mutations hold the credential lock, as the Tauri shell does.
-    fn run(self) -> Result<(), String> {
+    /// Sets `invalidate` when the credentials the next fetch uses changed.
+    fn run(self, invalidate: &mut bool) -> Result<(), String> {
         match self {
             ClaudeAction::Switch(id) => {
                 let _mutation = claude_mutation_guard()?;
@@ -137,23 +165,30 @@ impl ClaudeAction {
                 AccountManager::new()
                     .and_then(|m| m.switch(&id))
                     .map_err(err_text)
-                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
+                    .inspect(|()| {
+                        crate::auto_resume::clear(ProviderId::Claude);
+                        *invalidate = true;
+                    })
             }
             ClaudeAction::SaveCurrent => {
                 let _mutation = claude_mutation_guard()?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
-                AccountManager::new()
-                    .and_then(|m| m.save_current())
-                    .map_err(err_text)
-                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
+                let manager = AccountManager::new().map_err(err_text)?;
+                *invalidate = standalone_credentials_changed(&manager, || {
+                    manager.save_current().map_err(err_text)
+                })?;
+                crate::auto_resume::clear(ProviderId::Claude);
+                Ok(())
             }
             ClaudeAction::Remove(id) => {
                 let _mutation = claude_mutation_guard()?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
-                AccountManager::new()
-                    .and_then(|m| m.remove(&id))
-                    .map_err(err_text)
-                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
+                let manager = AccountManager::new().map_err(err_text)?;
+                *invalidate = standalone_credentials_changed(&manager, || {
+                    manager.remove(&id).map_err(err_text)
+                })?;
+                crate::auto_resume::clear(ProviderId::Claude);
+                Ok(())
             }
             ClaudeAction::Reauthenticate(id) => {
                 let _mutation = claude_mutation_guard()?;
@@ -163,7 +198,10 @@ impl ClaudeAction {
                 AccountManager::new()
                     .and_then(|m| m.reauthenticate(&id, login))
                     .map_err(err_text)
-                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
+                    .inspect(|()| {
+                        crate::auto_resume::clear(ProviderId::Claude);
+                        *invalidate = true;
+                    })
             }
             ClaudeAction::Add => {
                 let _mutation = claude_mutation_guard()?;
@@ -173,7 +211,10 @@ impl ClaudeAction {
                 AccountManager::new()
                     .and_then(|m| m.import(login))
                     .map_err(err_text)
-                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
+                    .inspect(|()| {
+                        crate::auto_resume::clear(ProviderId::Claude);
+                        *invalidate = true;
+                    })
             }
         }
     }
@@ -232,9 +273,14 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
     if acting {
         cx.notify();
     }
+    let store_only = matches!(
+        op.as_ref().map(|o| &o.action),
+        Some(ClaudeAction::SaveCurrent | ClaudeAction::Remove(_))
+    );
     let task = cx.background_executor().spawn(async move {
+        let mut invalidate = false;
         let result = match op {
-            Some(op) => op.action.run(),
+            Some(op) => op.action.run(&mut invalidate),
             None => Ok(()),
         };
         let listed = load_claude_rows().map(|mut rows| {
@@ -248,10 +294,10 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
             }
             rows
         });
-        (result, listed)
+        (result, listed, invalidate)
     });
     cx.spawn(async move |this, cx| {
-        let (result, listed) = task.await;
+        let (result, listed, invalidate) = task.await;
         let applied = acting && result.is_ok();
         CLAUDE_SECTION.with(|s| {
             let mut s = s.borrow_mut();
@@ -273,6 +319,11 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
         });
         this.update(cx, |_, cx| {
             if applied {
+                if invalidate && store_only {
+                    crate::credentials_changed(cx, ProviderId::Claude);
+                } else if invalidate {
+                    crate::account_changed(cx, ProviderId::Claude);
+                }
                 crate::tray::sync(cx);
                 crate::settings_changed(cx);
             }

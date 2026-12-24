@@ -8,6 +8,24 @@ use codexbar::settings::Settings;
 
 use crate::settings_window::{Nav, Pane, SettingsView};
 
+/// Puts the shared temp settings back when the test ends, also after a failed assert.
+struct RestoreSettings(Settings);
+
+impl Drop for RestoreSettings {
+    fn drop(&mut self) {
+        let _ = self.0.save();
+    }
+}
+
+fn set_enabled(ids: &[codexbar::core::ProviderId]) -> RestoreSettings {
+    let previous = Settings::load();
+    Settings::update(|s| {
+        s.enabled_providers = ids.iter().map(|id| id.cli_name().to_string()).collect();
+    })
+    .expect("settings save");
+    RestoreSettings(previous)
+}
+
 fn open(cx: &mut TestAppContext, pane: Pane) -> WindowHandle<SettingsView> {
     cx.update(|app| crate::install_store(Vec::new(), None, None, app));
     let window = cx.add_window(|window, cx| SettingsView::new(pane, window, cx));
@@ -232,6 +250,292 @@ fn settings_advanced_error_reporting_saves() {
     cx.run_until_parked();
     assert!(!Settings::load().error_reporting_enabled);
     assert!(Settings::load().error_reporting_prompted);
+}
+
+#[test]
+fn credentials_changed_replaces_an_enabled_row_with_a_pending_row_and_starts_one_refresh() {
+    use crate::model;
+    use codexbar::core::ProviderId;
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let target = ProviderId::Codex;
+    let other = ProviderId::Claude;
+    let _restore = set_enabled(&[target, other]);
+    let providers =
+        model::load_providers_from(r#"[{"providerId":"codex"},{"providerId":"claude"}]"#);
+    assert_eq!(providers.len(), 2);
+    cx.update(|app| {
+        crate::install_store(providers, None, None, app);
+        let store = crate::store(app);
+        store.update(app, |s, _| {
+            let stamp = std::time::Instant::now();
+            s.refreshed.insert(target, stamp);
+            s.refreshed.insert(other, stamp);
+        });
+        crate::credentials_changed(app, target);
+        let s = store.read(app);
+        assert_eq!(
+            s.refresh_starts,
+            [codexbar::core::RefreshInteraction::Background]
+        );
+        assert!(s.refreshing);
+        assert_eq!(
+            s.providers
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![target.cli_name(), other.cli_name()]
+        );
+        assert_eq!(
+            s.providers[0].error.as_deref(),
+            Some("Account changed. Refreshing Codex usage…")
+        );
+        assert!(s.providers[0].windows.is_empty());
+        assert!(!s.refreshed.contains_key(&target));
+        assert!(s.refreshed.contains_key(&other));
+    });
+}
+
+#[test]
+fn credentials_changed_clears_a_disabled_provider_without_a_row_or_refresh() {
+    use crate::model;
+    use codexbar::core::ProviderId;
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let target = ProviderId::Perplexity;
+    let enabled = ProviderId::Codex;
+    let _restore = set_enabled(&[enabled]);
+    let providers =
+        model::load_providers_from(r#"[{"providerId":"codex"},{"providerId":"perplexity"}]"#);
+    assert_eq!(providers.len(), 2);
+    cx.update(|app| {
+        crate::install_store(providers, None, None, app);
+        let store = crate::store(app);
+        store.update(app, |s, _| {
+            let stamp = std::time::Instant::now();
+            s.refreshed.insert(target, stamp);
+            s.refreshed.insert(enabled, stamp);
+        });
+        crate::credentials_changed(app, target);
+        let s = store.read(app);
+        assert!(s.refresh_starts.is_empty());
+        assert!(!s.refreshing);
+        assert_eq!(
+            s.providers
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![enabled.cli_name()]
+        );
+        assert!(!s.refreshed.contains_key(&target));
+        assert!(s.refreshed.contains_key(&enabled));
+    });
+}
+
+#[test]
+fn credentials_changed_many_starts_one_refresh_for_several_ids() {
+    use crate::model;
+    use codexbar::core::ProviderId;
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let ids = [ProviderId::Codex, ProviderId::Claude];
+    let _restore = set_enabled(&ids);
+    let providers =
+        model::load_providers_from(r#"[{"providerId":"codex"},{"providerId":"claude"}]"#);
+    cx.update(|app| {
+        crate::install_store(providers, None, None, app);
+        let store = crate::store(app);
+        crate::credentials_changed_many(app, &ids, codexbar::core::RefreshInteraction::Background);
+        let s = store.read(app);
+        assert_eq!(
+            s.refresh_starts,
+            [codexbar::core::RefreshInteraction::Background]
+        );
+        assert!(s.refreshing);
+        assert_eq!(s.providers.len(), 2);
+        assert!(s.providers.iter().all(|p| p.error.is_some()));
+    });
+}
+
+#[test]
+fn an_account_change_starts_a_user_refresh() {
+    use codexbar::core::{ProviderId, RefreshInteraction};
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let _restore = set_enabled(&[ProviderId::Codex]);
+    cx.update(|app| {
+        crate::install_store(Vec::new(), None, None, app);
+        crate::account_changed(app, ProviderId::Codex);
+        assert_eq!(
+            crate::store(app).read(app).refresh_starts,
+            [RefreshInteraction::UserInitiated]
+        );
+    });
+}
+
+#[test]
+fn a_provider_enabled_and_keyed_during_a_round_keeps_its_row_and_is_fetched_next() {
+    use codexbar::core::{ProviderId, RefreshInteraction};
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let (running, added) = (ProviderId::Codex, ProviderId::Zai);
+    let _restore = set_enabled(&[running]);
+    cx.update(|app| {
+        crate::install_store(Vec::new(), None, None, app);
+        crate::refresh_all(app);
+        let epochs = crate::live::credential_epochs();
+        let _enabled = set_enabled(&[running, added]);
+        crate::credentials_changed(app, added);
+        let store = crate::store(app);
+        assert_eq!(store.read(app).refresh_starts.len(), 1);
+        crate::publish_round(Default::default(), &epochs, &[running], app);
+        let s = store.read(app);
+        assert_eq!(s.providers.len(), 1);
+        assert_eq!(s.providers[0].id, added.cli_name());
+        assert!(s.providers[0].error.is_some());
+        assert_eq!(s.refresh_starts, [RefreshInteraction::UserInitiated; 2]);
+        assert!(s.refreshing);
+    });
+}
+
+#[test]
+fn a_provider_turned_off_keyed_and_on_again_during_a_round_is_fetched_next() {
+    use codexbar::core::{ProviderId, RefreshInteraction};
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let (other, keyed) = (ProviderId::Codex, ProviderId::Zai);
+    let _restore = set_enabled(&[other, keyed]);
+    cx.update(|app| {
+        crate::install_store(Vec::new(), None, None, app);
+        crate::refresh_all(app);
+        let epochs = crate::live::credential_epochs();
+        {
+            let _off = set_enabled(&[other]);
+            crate::credentials_changed(app, keyed);
+        }
+        // `keyed` is on again, and its own refresh found the round running.
+        crate::refresh_all(app);
+        let store = crate::store(app);
+        assert_eq!(store.read(app).refresh_starts.len(), 1);
+        crate::publish_round(Default::default(), &epochs, &[other, keyed], app);
+        let s = store.read(app);
+        assert_eq!(s.refresh_starts, [RefreshInteraction::UserInitiated; 2]);
+        assert!(!s.refreshed.contains_key(&keyed));
+    });
+}
+
+/// The account actions need real logins to run, so this reads their source.
+#[test]
+fn account_switches_start_a_user_refresh() {
+    let codex = include_str!("../settings_window/providers_pane/codex_accounts.rs");
+    let claude = include_str!("../settings_window/providers_pane/claude_accounts.rs");
+    let grok = include_str!("../settings_window/providers_pane/grok_accounts.rs");
+    let swap = include_str!("../settings_window/providers_pane/claude_swap_accounts.rs");
+    for (name, source, call) in [
+        (
+            "codex sign-in actions",
+            codex,
+            "matches!(act, CodexAct::Switch(_) | CodexAct::Reauth(_))",
+        ),
+        (
+            "codex",
+            codex,
+            "if invalidate && signed_in { crate::account_changed(cx, ProviderId::Codex); }",
+        ),
+        (
+            "claude",
+            claude,
+            "else if invalidate { crate::account_changed(cx, ProviderId::Claude); }",
+        ),
+        (
+            "grok",
+            grok,
+            "if invalidate { crate::account_changed(cx, ProviderId::Grok); }",
+        ),
+        (
+            "claude-swap",
+            swap,
+            "if applied { crate::account_changed(cx, ProviderId::Claude);",
+        ),
+    ] {
+        let source = source.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(source.contains(call), "{name}: expected `{call}`");
+    }
+}
+
+#[test]
+fn a_credential_change_during_a_round_starts_one_refresh_when_it_ends() {
+    use codexbar::core::{ProviderId, RefreshInteraction};
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let id = ProviderId::Codex;
+    let _restore = set_enabled(&[id]);
+    // The refresh a user asked for wins over a background one, in either order.
+    let user = RefreshInteraction::UserInitiated;
+    let background = RefreshInteraction::Background;
+    for (first, second, expected) in [
+        (background, background, background),
+        (user, background, user),
+        (background, user, user),
+    ] {
+        cx.update(|app| {
+            crate::install_store(Vec::new(), None, None, app);
+            crate::refresh_all(app);
+            let epochs = crate::live::credential_epochs();
+            crate::credentials_changed_many(app, &[id], first);
+            crate::credentials_changed_many(app, &[id], second);
+            crate::publish_round(Default::default(), &epochs, &[id], app);
+            assert_eq!(crate::store(app).read(app).refresh_starts, [user, expected]);
+            // Nothing changed during the second round, so no third one starts.
+            let epochs = crate::live::credential_epochs();
+            crate::publish_round(Default::default(), &epochs, &[id], app);
+            assert_eq!(crate::store(app).read(app).refresh_starts.len(), 2);
+        });
+    }
+}
+
+#[test]
+fn changing_a_fetch_setting_invalidates_only_that_provider() {
+    let mut cx = super::test_cx();
+    let _guard = super::save_lock();
+    let window = open(&mut cx, Pane::General);
+    let changed = codexbar::core::ProviderId::Zai;
+    let other = codexbar::core::ProviderId::OpenRouter;
+    let before = crate::live::credential_epochs();
+    change_and_read_back(&mut cx, window, |s| {
+        s.set_api_region(changed, "zz-test-region");
+    });
+    let after = crate::live::credential_epochs();
+    assert_eq!(
+        after.get(&changed).copied().unwrap_or(0),
+        before.get(&changed).copied().unwrap_or(0).wrapping_add(1)
+    );
+    assert_eq!(
+        after.get(&other).copied().unwrap_or(0),
+        before.get(&other).copied().unwrap_or(0)
+    );
+}
+
+#[test]
+fn changing_an_unrelated_setting_invalidates_no_provider() {
+    let mut cx = super::test_cx();
+    let _guard = super::save_lock();
+    let window = open(&mut cx, Pane::General);
+    let providers = [
+        codexbar::core::ProviderId::Vercel,
+        codexbar::core::ProviderId::Synthetic,
+    ];
+    let before = crate::live::credential_epochs();
+    change_and_read_back(&mut cx, window, |s| {
+        s.start_minimized = !s.start_minimized;
+    });
+    let after = crate::live::credential_epochs();
+    for id in providers {
+        assert_eq!(
+            after.get(&id).copied().unwrap_or(0),
+            before.get(&id).copied().unwrap_or(0)
+        );
+    }
 }
 
 #[test]

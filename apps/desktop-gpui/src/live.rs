@@ -30,7 +30,8 @@ use codexbar::core::{
     BlockedWindows, FailureOwnership, FetchContext, LastGoodFailurePolicy, LastGoodOwner,
     PaceStage, PlanUtilizationHistoryEntry, PlanUtilizationSeriesHistory,
     PlanUtilizationSeriesName, ProviderFetchResult, ProviderId, ProviderStateKind,
-    QuotaBurndownModel, RateWindow as CoreWindow, UsagePace, UsageSnapshot, load_persisted_history,
+    QuotaBurndownModel, RateWindow as CoreWindow, RefreshInteraction, UsagePace, UsageSnapshot,
+    load_persisted_history, scope_refresh_interaction,
 };
 use codexbar::providers::{build_fetch_context, instantiate_provider};
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
@@ -241,6 +242,16 @@ fn to_provider(
     p
 }
 
+/// The pending card for an enabled provider whose credentials just changed,
+/// matching Tauri's invalidate_account_usage snapshot.
+pub fn pending_provider(id: ProviderId) -> Provider {
+    let message = format!("Account changed. Refreshing {} usage…", id.display_name());
+    let now = Utc::now();
+    let mut provider = to_provider(id, Err((message, ProviderStateKind::Unknown)), None, now);
+    provider.updated_at = Some(now.timestamp() as f64);
+    provider
+}
+
 /// The last successful fetch per provider cli name. A failed refresh falls back
 /// to it (Tauri's last-good snapshot).
 #[derive(Clone)]
@@ -252,13 +263,40 @@ struct LastGood {
     failures: u32,
 }
 
-static LAST_GOOD: OnceLock<Mutex<HashMap<String, LastGood>>> = OnceLock::new();
+#[derive(Default)]
+struct LastGoodStore {
+    entries: HashMap<String, LastGood>,
+    epochs: HashMap<ProviderId, u64>,
+}
 
-fn last_good() -> MutexGuard<'static, HashMap<String, LastGood>> {
+static LAST_GOOD: OnceLock<Mutex<LastGoodStore>> = OnceLock::new();
+
+fn last_good() -> MutexGuard<'static, LastGoodStore> {
     LAST_GOOD
-        .get_or_init(|| Mutex::new(HashMap::new()))
+        .get_or_init(|| Mutex::new(LastGoodStore::default()))
         .lock()
         .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Snapshot of each provider's credential epoch.
+pub fn credential_epochs() -> HashMap<ProviderId, u64> {
+    last_good().epochs.clone()
+}
+
+/// Bumps `id`'s epoch and drops its last-good snapshot.
+pub fn forget_credentials(id: ProviderId) {
+    let mut cache = last_good();
+    {
+        let epoch = cache.epochs.entry(id).or_default();
+        *epoch = epoch.wrapping_add(1);
+    }
+    cache.entries.remove(id.cli_name());
+}
+
+/// Whether `id`'s credentials changed since `epochs` was taken.
+pub fn superseded(id: ProviderId, epochs: &HashMap<ProviderId, u64>) -> bool {
+    let current = last_good().epochs.get(&id).copied().unwrap_or(0);
+    current != epochs.get(&id).copied().unwrap_or(0)
 }
 
 /// Whether a failed refresh keeps the cached snapshot, given the provider's
@@ -283,9 +321,13 @@ fn settle(
     token_account_id: Option<&str>,
     work_days: Option<u8>,
     now: DateTime<Utc>,
-) -> (Provider, model::LiveDetail, bool) {
+    started_epoch: u64,
+) -> Option<(Provider, model::LiveDetail, bool)> {
     let key = id.cli_name().to_string();
     let mut cache = last_good();
+    if cache.epochs.get(&id).copied().unwrap_or(0) != started_epoch {
+        return None;
+    }
     let (message, kind) = match fresh {
         Ok(result) => {
             let owner = result.last_good_owner.clone();
@@ -297,12 +339,12 @@ fn settle(
                 owner,
                 failures: 0,
             };
-            cache.insert(key, entry);
-            return (provider, detail, false);
+            cache.entries.insert(key, entry);
+            return Some((provider, detail, false));
         }
         Err(e) => e,
     };
-    let previous = cache.remove(&key);
+    let previous = cache.entries.remove(&key);
     let retained = match (previous, failure) {
         (Some(last), Some((policy, ownership)))
             if ownership.allows_retention(last.owner.as_ref()) =>
@@ -317,26 +359,35 @@ fn settle(
             let mut provider = last.provider.clone();
             provider.error = None;
             let detail = last.detail.clone();
-            cache.insert(key, last);
-            (provider, detail, true)
+            cache.entries.insert(key, last);
+            Some((provider, detail, true))
         }
         Some((last, LastGoodFailurePolicy::PreserveOnceThenSurface)) => {
             // The failure is shown once: the cached rows with the fresh error.
             let mut provider = last.provider;
             provider.error = Some(message);
             provider.error_state = kind;
-            (provider, last.detail, true)
+            Some((provider, last.detail, true))
         }
-        _ => (
+        _ => Some((
             to_provider(id, Err((message, kind)), work_days, now),
             model::LiveDetail::default(),
             false,
-        ),
+        )),
     }
 }
 
+/// One refresh round, before the UI-thread filter and publish.
+#[derive(Default)]
+pub struct FetchRound {
+    pub rows: Vec<Provider>,
+    pub details: Vec<(String, model::LiveDetail)>,
+    pub stale: HashSet<String>,
+}
+
 /// Fetch every enabled provider once. Blocking: run it off the UI thread.
-pub fn fetch_all() -> Vec<Provider> {
+/// Each provider's fetch sees `interaction` as the current one.
+pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteraction) -> FetchRound {
     let settings = Settings::load();
     let ids = settings.get_enabled_provider_ids();
     let cookies = ManualCookies::load();
@@ -350,7 +401,7 @@ pub fn fetch_all() -> Vec<Provider> {
         .enable_all()
         .build()
     else {
-        return Vec::new();
+        return FetchRound::default();
     };
     // Active token-account id per enabled provider, in `ids` order.
     let account_ids: Vec<Option<String>> = ids
@@ -372,10 +423,10 @@ pub fn fetch_all() -> Vec<Provider> {
             rt.spawn(async move {
                 let _permit = permits.acquire_owned().await;
                 let provider = instantiate_provider(id);
-                let outcome =
-                    tokio::time::timeout(fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
-                        .await
-                        .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
+                let fetch = scope_refresh_interaction(interaction, provider.fetch_usage(&ctx));
+                let outcome = tokio::time::timeout(fetch_timeout(id, &ctx), fetch)
+                    .await
+                    .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
                 match outcome {
                     Ok(result) => (Ok(result), None),
                     Err(e) => {
@@ -397,14 +448,18 @@ pub fn fetch_all() -> Vec<Provider> {
             let (fresh, failure) = task
                 .await
                 .unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None));
-            let (mut p, detail, is_stale) = settle(
+            let started_epoch = epochs.get(&id).copied().unwrap_or(0);
+            let Some((mut p, detail, is_stale)) = settle(
                 id,
                 fresh,
                 failure,
                 account_ids[idx].as_deref(),
                 work_days,
                 now,
-            );
+                started_epoch,
+            ) else {
+                continue;
+            };
             p.token_account_id = account_ids[idx].clone();
             details.push((id.cli_name().to_string(), detail));
             if is_stale {
@@ -426,10 +481,12 @@ pub fn fetch_all() -> Vec<Provider> {
     }
     // Drop cached snapshots for providers that are no longer enabled.
     let enabled: HashSet<String> = ids.iter().map(|id| id.cli_name().to_string()).collect();
-    last_good().retain(|name, _| enabled.contains(name));
-    model::set_live_details(details);
-    model::set_stale_providers(stale);
-    out
+    last_good().entries.retain(|name, _| enabled.contains(name));
+    FetchRound {
+        rows: out,
+        details,
+        stale,
+    }
 }
 
 /// Loads and reconciles the stored Codex account list, as the Tauri shell does.
@@ -689,5 +746,77 @@ mod last_good_tests {
         assert!(!retain_on_failure(PreserveOnce, 1));
         assert!(retain_on_failure(PreserveOnceThenSurface, 0));
         assert!(!retain_on_failure(PreserveOnceThenSurface, 1));
+    }
+
+    fn ok_result(used: f64) -> ProviderFetchResult {
+        ProviderFetchResult::new(UsageSnapshot::new(CoreWindow::new(used)), "test")
+    }
+
+    #[test]
+    fn superseded_settle_neither_returns_nor_stores_a_result() {
+        let id = ProviderId::Claude;
+        let other = ProviderId::Gemini;
+        forget_credentials(id);
+        forget_credentials(other);
+        let snapshot = credential_epochs();
+        let started = snapshot.get(&id).copied().unwrap_or(0);
+        forget_credentials(id);
+
+        let result = settle(
+            id,
+            Ok(ok_result(10.0)),
+            None,
+            None,
+            None,
+            Utc::now(),
+            started,
+        );
+        assert!(result.is_none());
+        assert!(!last_good().entries.contains_key(id.cli_name()));
+
+        let other_epoch = credential_epochs().get(&other).copied().unwrap_or(0);
+        let (provider, _, stale) = settle(
+            other,
+            Ok(ok_result(20.0)),
+            None,
+            None,
+            None,
+            Utc::now(),
+            other_epoch,
+        )
+        .expect("another provider is still current");
+        assert_eq!(provider.id, other.cli_name());
+        assert!(!stale);
+        assert!(last_good().entries.contains_key(other.cli_name()));
+    }
+
+    #[test]
+    fn forget_credentials_stops_a_later_failure_from_showing_the_old_snapshot() {
+        let id = ProviderId::Grok;
+        forget_credentials(id);
+        let epoch = credential_epochs().get(&id).copied().unwrap_or(0);
+        let (_, _, stale) = settle(id, Ok(ok_result(42.0)), None, None, None, Utc::now(), epoch)
+            .expect("current settle");
+        assert!(!stale);
+        assert!(last_good().entries.contains_key(id.cli_name()));
+
+        forget_credentials(id);
+        assert!(!last_good().entries.contains_key(id.cli_name()));
+
+        let new_epoch = credential_epochs().get(&id).copied().unwrap_or(0);
+        assert_ne!(new_epoch, epoch);
+        let (provider, _, stale) = settle(
+            id,
+            Err(("failed".to_string(), ProviderStateKind::Unknown)),
+            Some((LastGoodFailurePolicy::Preserve, FailureOwnership::Unchecked)),
+            None,
+            None,
+            Utc::now(),
+            new_epoch,
+        )
+        .expect("new epoch settle");
+        assert!(!stale);
+        assert!(provider.error.is_some());
+        assert!(!last_good().entries.contains_key(id.cli_name()));
     }
 }

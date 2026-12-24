@@ -128,7 +128,7 @@ async fn grok_usage_for(id: &str) -> GrokAccountUsage {
 }
 
 impl GrokAction {
-    fn run(self) -> Result<(), String> {
+    fn run(self, invalidate: &mut bool) -> Result<(), String> {
         match self {
             GrokAction::Switch(id) => {
                 {
@@ -137,6 +137,7 @@ impl GrokAction {
                         .and_then(|m| m.switch(&id))
                         .map_err(|e| e.to_string())?;
                 }
+                *invalidate = true;
                 // Tauri selects the Orca account after the local switch. The local switch stands if this fails.
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -176,6 +177,7 @@ impl GrokAction {
                 let _ = grok_accounts::cleanup_abandoned_logins();
                 grok_accounts::begin_login();
                 let login = grok_accounts::login().map_err(|e| e.to_string())?;
+                *invalidate = true;
                 // Lock only after the browser login finishes, as Tauri does.
                 let _guard = grok_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 AccountManager::new()
@@ -221,8 +223,9 @@ fn grok_run(cx: &mut Context<SettingsView>, op: Option<GrokOp>) {
         cx.notify();
     }
     let task = cx.background_executor().spawn(async move {
+        let mut invalidate = false;
         let result = match op {
-            Some(op) => op.action.run(),
+            Some(op) => op.action.run(&mut invalidate),
             None => Ok(()),
         };
         let listed = load_grok_rows();
@@ -230,10 +233,10 @@ fn grok_run(cx: &mut Context<SettingsView>, op: Option<GrokOp>) {
             Ok(rows) => fetch_grok_usage(rows),
             Err(_) => HashMap::new(),
         };
-        (result, listed, usage)
+        (result, listed, usage, invalidate)
     });
     cx.spawn(async move |this, cx| {
-        let (result, listed, usage) = task.await;
+        let (result, listed, usage, invalidate) = task.await;
         let ok = result.is_ok();
         GROK_SECTION.with(|s| {
             let mut s = s.borrow_mut();
@@ -250,7 +253,9 @@ fn grok_run(cx: &mut Context<SettingsView>, op: Option<GrokOp>) {
             s.usage = usage;
         });
         this.update(cx, |_, cx| {
-            if switched {
+            if invalidate {
+                crate::account_changed(cx, ProviderId::Grok);
+            } else if switched {
                 crate::refresh_all(cx);
             }
             if switched || (store_changed && ok) {

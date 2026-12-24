@@ -53,7 +53,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use codexbar::core::ProviderId;
+use codexbar::core::{ProviderId, RefreshInteraction};
 use codexbar::locale::{LocaleKey, current_language, get_text};
 use gpui::{
     App, AssetSource, Bounds, BoxShadow, ClipboardItem, Context, Div, Entity, FocusHandle,
@@ -220,8 +220,14 @@ pub struct Store {
     /// Overview account rows; None while "Show all accounts" is off.
     pub accounts: Option<accounts::Sources>,
     pub refreshing: bool,
+    /// The refresh to start when the running round ends, because a credential
+    /// changed during it.
+    pub rerun: Option<RefreshInteraction>,
     /// When each provider was last refreshed, failed refreshes included.
     pub refreshed: HashMap<ProviderId, Instant>,
+    /// Test-only count of refresh rounds actually started.
+    #[cfg(test)]
+    pub refresh_starts: Vec<RefreshInteraction>,
 }
 
 struct StoreGlobal(Entity<Store>);
@@ -360,7 +366,10 @@ pub(crate) fn install_store(
         spend,
         accounts,
         refreshing: false,
+        rerun: None,
         refreshed: HashMap::new(),
+        #[cfg(test)]
+        refresh_starts: Vec::new(),
     });
     #[cfg(windows)]
     cx.observe(&store, |s, cx| powertoys::publish(&s.read(cx).providers))
@@ -368,9 +377,81 @@ pub(crate) fn install_store(
     cx.set_global(StoreGlobal(store));
 }
 
+/// Drops superseded providers from a round, and providers no longer in `enabled`.
+/// Keeps the store's current row for an enabled provider that was superseded, or
+/// that was enabled after the round started, until the rerun replaces it.
+fn filter_fetch_round(
+    round: live::FetchRound,
+    epochs: &HashMap<ProviderId, u64>,
+    fetched: &[ProviderId],
+    enabled: &[ProviderId],
+    current: &[Provider],
+) -> live::FetchRound {
+    let superseded =
+        |id: &str| ProviderId::from_cli_name(id).is_some_and(|id| live::superseded(id, epochs));
+    let details = round
+        .details
+        .into_iter()
+        .filter(|(id, _)| !superseded(id))
+        .collect();
+    let stale = round
+        .stale
+        .into_iter()
+        .filter(|id| !superseded(id))
+        .collect();
+    let rows = enabled
+        .iter()
+        .filter_map(|id| {
+            let source = if live::superseded(*id, epochs) || !fetched.contains(id) {
+                current
+            } else {
+                &round.rows
+            };
+            source.iter().find(|p| p.id == id.cli_name()).cloned()
+        })
+        .collect();
+    live::FetchRound {
+        rows,
+        details,
+        stale,
+    }
+}
+
+/// Replaces an enabled provider's row with a pending row, or inserts it in the
+/// settings order when it had no row yet.
+fn replace_with_pending(rows: &mut Vec<Provider>, pending: Provider, enabled: &[ProviderId]) {
+    if let Some(existing) = rows.iter_mut().find(|p| p.id == pending.id) {
+        *existing = pending;
+        return;
+    }
+    let position = enabled.iter().position(|id| id.cli_name() == pending.id);
+    let insert_at = position
+        .and_then(|pos| {
+            rows.iter().position(|p| {
+                ProviderId::from_cli_name(&p.id)
+                    .and_then(|id| enabled.iter().position(|e| *e == id))
+                    .is_some_and(|i| i > pos)
+            })
+        })
+        .unwrap_or(rows.len());
+    rows.insert(insert_at, pending);
+}
+
+/// Refresh for a user action (Refresh, a provider switch, an account switch).
+pub fn refresh_all(cx: &mut App) {
+    refresh_with(RefreshInteraction::UserInitiated, cx);
+}
+
+/// Refresh nobody asked for by hand: launch, timer, menu open, and the one
+/// after a credential change. Kiro's offline check and Bedrock's cost reuse
+/// apply, as in Tauri's non-forced refreshes.
+fn refresh_in_background(cx: &mut App) {
+    refresh_with(RefreshInteraction::Background, cx);
+}
+
 /// Seed mode reloads the files; live mode fetches every enabled provider off
 /// the UI thread, then updates the store and the tray icon.
-pub fn refresh_all(cx: &mut App) {
+fn refresh_with(interaction: RefreshInteraction, cx: &mut App) {
     let store = store(cx);
     if seed_mode() {
         store.update(cx, |s, cx| {
@@ -385,34 +466,91 @@ pub fn refresh_all(cx: &mut App) {
     if store.read(cx).refreshing {
         return;
     }
-    store.update(cx, |s, _| s.refreshing = true);
+    store.update(cx, |s, _| {
+        s.refreshing = true;
+        #[cfg(test)]
+        {
+            s.refresh_starts.push(interaction);
+        }
+    });
+    // View tests count started rounds; they must not reach the network.
+    if !cfg!(test) {
+        start_fetch_round(store, interaction, cx);
+    }
+}
+
+fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: &mut App) {
+    let epochs = live::credential_epochs();
+    let epochs_for_fetch = epochs.clone();
     let task = cx.background_executor().spawn(async move {
         let settings = codexbar::settings::Settings::load();
-        let enabled = settings.get_enabled_provider_ids();
-        let providers = live::fetch_all();
-        auto_resume::observe_all(&providers);
-        let sources = accounts::load(&settings, &providers);
-        (enabled, providers, sources)
+        let ids = settings.get_enabled_provider_ids();
+        let fetched = live::fetch_all(&epochs_for_fetch, interaction);
+        (ids, fetched)
     });
     cx.spawn(async move |cx| {
-        let (enabled, providers, sources) = task.await;
+        let (ids, fetched) = task.await;
+        let rows_for_bg = cx.update(|cx| {
+            let rows = publish_round(fetched, &epochs, &ids, cx);
+            notify::observe(&rows, cx);
+            rows
+        });
+        let sources_task = cx.background_executor().spawn(async move {
+            auto_resume::observe_all(&rows_for_bg);
+            let settings = codexbar::settings::Settings::load();
+            accounts::load(&settings, &rows_for_bg)
+        });
+        let sources = sources_task.await;
         cx.update(|cx| {
-            notify::observe(&providers, cx);
             store.update(cx, |s, cx| {
-                s.providers = providers;
                 s.accounts = sources;
-                s.refreshing = false;
-                let stamp = Instant::now();
-                for id in enabled {
-                    s.refreshed.insert(id, stamp);
-                }
                 cx.notify();
             });
-            tray::sync(cx);
-        })
+        });
     })
     .detach();
     status_poller::spawn_poll(cx, false);
+}
+
+/// Puts a finished round for `ids` in the store, then starts the refresh that
+/// changes during the round still need. Returns the published rows.
+fn publish_round(
+    fetched: live::FetchRound,
+    epochs: &HashMap<ProviderId, u64>,
+    ids: &[ProviderId],
+    cx: &mut App,
+) -> Vec<Provider> {
+    let store = store(cx);
+    // Providers can be turned on or off while the round runs.
+    let enabled = codexbar::settings::Settings::load().get_enabled_provider_ids();
+    let kept = filter_fetch_round(fetched, epochs, ids, &enabled, &store.read(cx).providers);
+    let rows = kept.rows.clone();
+    model::set_live_details(kept.details);
+    model::set_stale_providers(kept.stale);
+    let requested = store.update(cx, |s, cx| {
+        s.providers = kept.rows;
+        s.refreshing = false;
+        let stamp = Instant::now();
+        for &id in ids {
+            if !live::superseded(id, epochs) {
+                s.refreshed.insert(id, stamp);
+            }
+        }
+        cx.notify();
+        s.rerun.take()
+    });
+    tray::sync(cx);
+    let turned_on = enabled.iter().any(|id| !ids.contains(id));
+    let superseded = enabled.iter().any(|&id| live::superseded(id, epochs));
+    if turned_on || (requested.is_none() && superseded) {
+        // Turning a provider on is a user action, but its refresh found this round
+        // running. A superseded provider without a queued refresh was off when its
+        // credentials changed, and was turned on again since.
+        refresh_all(cx);
+    } else if let Some(interaction) = requested {
+        refresh_with(interaction, cx);
+    }
+    rows
 }
 
 /// Clears one provider's refresh stamp, so the next menu open fetches it again.
@@ -425,9 +563,63 @@ pub(crate) fn invalidate_provider_freshness(
 
 /// Called on the UI thread after a credential or account change for `id`, as Tauri's `credentials_changed` does.
 pub fn credentials_changed(cx: &mut App, id: ProviderId) {
-    store(cx).update(cx, |s, _| {
-        invalidate_provider_freshness(&mut s.refreshed, id)
+    credentials_changed_many(cx, &[id], RefreshInteraction::Background);
+}
+
+/// Like `credentials_changed`, for an account switch or sign-in: the refresh is
+/// a user action, as in Tauri.
+pub fn account_changed(cx: &mut App, id: ProviderId) {
+    credentials_changed_many(cx, &[id], RefreshInteraction::UserInitiated);
+}
+
+/// Applies credential changes for several providers: bumps every epoch first,
+/// replaces enabled providers' rows with pending cards, clears disabled ones,
+/// then starts one refresh when at least one enabled provider changed. While a
+/// round runs, that refresh starts when the round ends.
+pub fn credentials_changed_many(cx: &mut App, ids: &[ProviderId], interaction: RefreshInteraction) {
+    if ids.is_empty() {
+        return;
+    }
+    for &id in ids {
+        live::forget_credentials(id);
+    }
+    let settings = codexbar::settings::Settings::load();
+    let enabled = settings.get_enabled_provider_ids();
+    let mut enabled_changed = false;
+    for &id in ids {
+        crate::auto_resume::clear(id);
+        let cli = id.cli_name();
+        model::remove_live_detail(cli);
+        model::remove_stale_provider(cli);
+        if enabled.contains(&id) {
+            enabled_changed = true;
+        }
+    }
+    let store = store(cx);
+    store.update(cx, |s, cx| {
+        for &id in ids {
+            invalidate_provider_freshness(&mut s.refreshed, id);
+            if enabled.contains(&id) {
+                replace_with_pending(&mut s.providers, live::pending_provider(id), &enabled);
+            } else {
+                s.providers.retain(|p| p.id != id.cli_name());
+            }
+        }
+        cx.notify();
     });
+    tray::sync(cx);
+    if !enabled_changed {
+        return;
+    }
+    if store.read(cx).refreshing {
+        store.update(cx, |s, _| {
+            if s.rerun != Some(RefreshInteraction::UserInitiated) {
+                s.rerun = Some(interaction);
+            }
+        });
+    } else {
+        refresh_with(interaction, cx);
+    }
 }
 
 /// Refreshes the enabled providers unless every one was refreshed within
@@ -435,7 +627,7 @@ pub fn credentials_changed(cx: &mut App, id: ProviderId) {
 pub fn refresh_providers_if_stale(ids: &[ProviderId], cx: &mut App) {
     let fresh = provider_cache_is_fresh(&store(cx).read(cx).refreshed, ids, Instant::now());
     if !fresh {
-        refresh_all(cx);
+        refresh_in_background(cx);
     }
 }
 
@@ -2154,7 +2346,7 @@ fn main() {
         })
         .detach();
         if !seeded {
-            refresh_all(cx);
+            refresh_in_background(cx);
             currency_rates::refresh_for_saved_preference(cx);
             // auto_refresh: the saved interval (none when Manual), floored
             // to 30 minutes under Low Power.
@@ -2170,7 +2362,7 @@ fn main() {
                         .await;
                     if interval.is_some_and(|d| last.elapsed() >= d) {
                         last = Instant::now();
-                        cx.update(refresh_all);
+                        cx.update(refresh_in_background);
                     }
                 }
             })
@@ -2180,12 +2372,23 @@ fn main() {
                     cx.background_executor()
                         .timer(auto_resume::REFRESH_INTERVAL)
                         .await;
+                    let epochs = cx.update(|_| live::credential_epochs());
                     cx.background_executor()
-                        .spawn(async {
+                        .spawn(async move {
                             if auto_resume::watcher_interval(&codexbar::settings::Settings::load())
                                 .is_some()
                             {
-                                auto_resume::observe_all(&live::fetch_all());
+                                let fetched =
+                                    live::fetch_all(&epochs, RefreshInteraction::Background);
+                                let rows: Vec<Provider> = fetched
+                                    .rows
+                                    .into_iter()
+                                    .filter(|p| {
+                                        ProviderId::from_cli_name(&p.id)
+                                            .is_none_or(|id| !live::superseded(id, &epochs))
+                                    })
+                                    .collect();
+                                auto_resume::observe_all(&rows);
                             }
                         })
                         .await;
@@ -2224,6 +2427,86 @@ mod provider_staleness_tests {
             &[ProviderId::Codex],
             now
         ));
+    }
+
+    fn provider(id: ProviderId) -> Provider {
+        Provider {
+            id: id.cli_name().to_string(),
+            name: id.display_name().to_string(),
+            plan: None,
+            email: None,
+            updated_at: None,
+            error: None,
+            pace_authoritative: true,
+            windows: Vec::new(),
+            hidden_windows: Vec::new(),
+            source_label: String::new(),
+            cost: None,
+            error_state: codexbar::core::ProviderStateKind::Ready,
+            token_account_id: None,
+            organization: None,
+            account_identity: None,
+            has_successful_claude_cli_quota: false,
+        }
+    }
+
+    #[test]
+    fn filter_drops_superseded_and_disabled_providers_and_keeps_new_rows() {
+        let superseded = ProviderId::Zed;
+        let kept = ProviderId::Devin;
+        live::forget_credentials(superseded);
+        let snapshot = live::credential_epochs();
+        live::forget_credentials(superseded);
+        let round = live::FetchRound {
+            rows: vec![provider(superseded), provider(kept)],
+            details: vec![
+                (
+                    superseded.cli_name().to_string(),
+                    model::LiveDetail::default(),
+                ),
+                (kept.cli_name().to_string(), model::LiveDetail::default()),
+            ],
+            stale: [
+                superseded.cli_name().to_string(),
+                kept.cli_name().to_string(),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let pending = live::pending_provider(superseded);
+        let current = [provider(kept), pending.clone()];
+        let both = [superseded, kept];
+        let kept_round = filter_fetch_round(round, &snapshot, &both, &both, &current);
+        assert_eq!(kept_round.rows.len(), 2);
+        // The pending row stays, in settings order, not the superseded result.
+        assert_eq!(kept_round.rows[0].id, superseded.cli_name());
+        assert_eq!(kept_round.rows[0].error, pending.error);
+        assert_eq!(kept_round.rows[1].id, kept.cli_name());
+        assert_eq!(kept_round.details.len(), 1);
+        assert_eq!(kept_round.details[0].0, kept.cli_name());
+        assert_eq!(kept_round.stale.len(), 1);
+        assert!(kept_round.stale.contains(kept.cli_name()));
+
+        let round = live::FetchRound {
+            rows: vec![provider(superseded), provider(kept)],
+            details: vec![(kept.cli_name().to_string(), model::LiveDetail::default())],
+            stale: [kept.cli_name().to_string()].into_iter().collect(),
+        };
+        let kept_round = filter_fetch_round(round, &snapshot, &both, &[kept], &current);
+        assert_eq!(kept_round.rows.len(), 1);
+        assert_eq!(kept_round.rows[0].id, kept.cli_name());
+
+        // Enabled after the round started: its pending row stays. Disabled: gone.
+        let added = ProviderId::Zai;
+        let current = [provider(kept), live::pending_provider(added)];
+        let round = live::FetchRound {
+            rows: vec![provider(kept)],
+            ..Default::default()
+        };
+        let kept_round = filter_fetch_round(round, &snapshot, &[kept], &[added], &current);
+        assert_eq!(kept_round.rows.len(), 1);
+        assert_eq!(kept_round.rows[0].id, added.cli_name());
+        assert!(kept_round.rows[0].error.is_some());
     }
 
     #[test]

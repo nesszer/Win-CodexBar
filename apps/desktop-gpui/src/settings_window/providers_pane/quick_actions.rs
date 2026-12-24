@@ -88,6 +88,7 @@ fn switch_kiro_login(cx: &mut Context<SettingsView>) {
         });
         this.update(cx, |_, cx| {
             if ok {
+                crate::credentials_changed(cx, ProviderId::Kiro);
                 crate::tray::sync(cx);
                 crate::settings_changed(cx);
             }

@@ -394,6 +394,7 @@ fn swap_run(cx: &mut Context<SettingsView>, ctx: SwapCtx, op: SwapOp, done: Stri
         apply_listed(&target, listed);
         this.update(cx, |_, cx| {
             if applied {
+                crate::account_changed(cx, ProviderId::Claude);
                 crate::tray::sync(cx);
                 crate::settings_changed(cx);
             }

@@ -31,9 +31,15 @@ impl SettingsView {
                 };
                 let value = (!v.is_empty()).then(|| v.to_string());
                 let mut keys = ApiKeys::load();
+                let before = keys.api_version(id.cli_name()).map(str::to_string);
                 keys.set_api_version(id.cli_name(), value);
-                if let Err(e) = keys.save() {
-                    eprintln!("settings: api keys save: {e}");
+                match keys.save() {
+                    Ok(()) => {
+                        if keys.api_version(id.cli_name()) != before.as_deref() {
+                            crate::credentials_changed(cx, id);
+                        }
+                    }
+                    Err(e) => eprintln!("settings: api keys save: {e}"),
                 }
                 cx.notify();
             },

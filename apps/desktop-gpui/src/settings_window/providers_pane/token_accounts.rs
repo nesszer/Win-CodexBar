@@ -68,6 +68,12 @@ fn tok_load(id: ProviderId) -> Result<ProviderAccountData, String> {
         .map_err(|e| e.to_string())
 }
 
+/// The active account's `(id, token)`: the credential the next fetch sends.
+fn active_credentials(data: &ProviderAccountData) -> Option<(String, String)> {
+    data.active_account()
+        .map(|account| (account.id.to_string(), account.token.clone()))
+}
+
 /// Loads, applies one change, saves. A failed load never saves, so unreadable
 /// data is not overwritten. Returns true on success.
 fn tok_persist(
@@ -78,15 +84,18 @@ fn tok_persist(
     let store = TokenAccountStore::new();
     let mut mapping_before = None;
     let mut mapping_after = None;
+    let mut credentials_changed = false;
     let result = store
         .load_provider(id)
         .map_err(|e| e.to_string())
         .and_then(|mut data| {
+            let active_before = active_credentials(&data);
             mapping_before =
                 codexbar::providers::claude::cost_account::mapped_config_directory(&data);
             change(&mut data)?;
             mapping_after =
                 codexbar::providers::claude::cost_account::mapped_config_directory(&data);
+            credentials_changed = active_before != active_credentials(&data);
             store.save_provider(id, &data).map_err(|e| e.to_string())
         });
     let ok = result.is_ok();
@@ -99,7 +108,9 @@ fn tok_persist(
         }
         crate::tray::sync(cx);
         crate::settings_changed(cx);
-        crate::credentials_changed(cx, id);
+        if credentials_changed {
+            crate::credentials_changed(cx, id);
+        }
     }
     cx.notify();
     ok
@@ -219,6 +230,7 @@ pub(crate) fn tok_github_login(cx: &mut Context<SettingsView>) {
         gh_finish(result.err());
         this.update(cx, |_, cx| {
             if ok {
+                crate::credentials_changed(cx, ProviderId::Copilot);
                 crate::tray::sync(cx);
                 crate::settings_changed(cx);
             }
@@ -867,5 +879,48 @@ impl SettingsView {
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::active_credentials;
+    use codexbar::core::{ProviderAccountData, TokenAccount};
+
+    #[test]
+    fn only_a_change_to_the_active_account_credentials_counts() {
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("first", "token-a"));
+        let first = data.accounts[0].id;
+        let initial = active_credentials(&data);
+
+        // Adding a second account that does not become active is a no-op.
+        data.add_account(TokenAccount::new("second", "token-b"));
+        let second = data.accounts[1].id;
+        assert_eq!(active_credentials(&data), initial);
+
+        // Removing a non-active account is a no-op.
+        data.remove_account(second);
+        assert_eq!(active_credentials(&data), initial);
+
+        // Re-selecting the active account is a no-op.
+        data.set_active_by_id(first);
+        assert_eq!(active_credentials(&data), initial);
+
+        // Saving the same token again, even with a new label, is a no-op.
+        data.update_account(first, Some("renamed"), Some("token-a"))
+            .unwrap();
+        assert_eq!(active_credentials(&data), initial);
+
+        // Changing the active token acts.
+        data.update_account(first, None, Some("token-c")).unwrap();
+        assert_ne!(active_credentials(&data), initial);
+
+        // Switching active accounts acts.
+        data.add_account(TokenAccount::new("third", "token-d"));
+        let third = data.accounts[1].id;
+        let before_switch = active_credentials(&data);
+        data.set_active_by_id(third);
+        assert_ne!(active_credentials(&data), before_switch);
     }
 }

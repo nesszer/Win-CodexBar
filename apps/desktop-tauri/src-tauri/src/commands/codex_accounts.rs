@@ -3,6 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use uuid::Uuid;
 
+use codexbar::codex_accounts::file_locations::{
+    codex_account_remove_outcome, resolve_fetched_codex_auth_path,
+};
 use codexbar::codex_accounts::{
     AccountStore, CodexAccount, CodexAccountApi, CodexAccountManager, CodexAccountManagerError,
     CodexAccountRuntime, CodexAccountSource, CodexApiError, CodexSwitchResult, RegistryOperation,
@@ -467,31 +470,6 @@ pub async fn codex_account_switch(
     events::emit_settings_changed(&app);
     accounts_changed(&app);
     Ok(result)
-}
-
-/// Resolve the auth file the Codex fetcher reads: `CODEX_HOME` trimmed and
-/// non-empty when set, otherwise the ambient `~/.codex` home.
-fn resolve_fetched_codex_auth_path(
-    codex_home: Option<&str>,
-    ambient_home: std::path::PathBuf,
-) -> std::path::PathBuf {
-    let home = codex_home
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(std::path::PathBuf::from)
-        .unwrap_or(ambient_home);
-    home.join("auth.json")
-}
-
-fn codex_account_remove_outcome(
-    fetched_auth_existed_before: bool,
-    fetched_auth_exists_after: bool,
-    removal: Result<(), String>,
-) -> (bool, Result<(), String>) {
-    (
-        fetched_auth_existed_before && !fetched_auth_exists_after,
-        removal,
-    )
 }
 
 fn persist_materialized_account(materialized: Option<&CodexAccount>) {
