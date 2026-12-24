@@ -35,12 +35,15 @@ struct Runtime {
     status: ServerStatus,
     /// Dropping this sender stops the running server.
     stop: Option<oneshot::Sender<()>>,
+    /// The last server's thread. The next one waits for it, so the port is free.
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 static RUNTIME: Mutex<Runtime> = Mutex::new(Runtime {
     generation: 0,
     status: ServerStatus::Stopped,
     stop: None,
+    thread: None,
 });
 
 fn state() -> MutexGuard<'static, Runtime> {
@@ -66,26 +69,30 @@ pub(crate) fn stop() {
 /// finished or failed start.
 pub(crate) fn start(config: &HttpServerConfig, notify: mpsc::UnboundedSender<()>) {
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
-    let generation = {
+    let (generation, previous) = {
         let mut runtime = state();
         runtime.generation += 1;
         runtime.stop = Some(stop_tx);
         runtime.status = ServerStatus::Stopped;
-        runtime.generation
+        (runtime.generation, runtime.thread.take())
     };
     let config = config.clone();
     let spawned = std::thread::Builder::new()
         .name("codexbar-http-server".to_string())
         .spawn(move || {
+            if let Some(previous) = previous {
+                let _ = previous.join();
+            }
             let outcome = serve(config, generation, stop_rx);
             set_if_current(generation, outcome);
             let _ = notify.unbounded_send(());
         });
-    if spawned.is_err() {
-        set_if_current(
+    match spawned {
+        Ok(thread) => state().thread = Some(thread),
+        Err(_) => set_if_current(
             generation,
             ServerStatus::Failed(K::HttpServerStatusStartFailed),
-        );
+        ),
     }
 }
 
@@ -108,7 +115,7 @@ fn serve(
     else {
         return ServerStatus::Failed(K::HttpServerStatusStartFailed);
     };
-    runtime.block_on(async move {
+    let outcome = runtime.block_on(async move {
         let bound = match codexbar::cli::serve::bind(config.serve_args()).await {
             Ok(bound) => bound,
             Err(_) => return ServerStatus::Failed(K::HttpServerStatusStartFailed),
@@ -118,7 +125,10 @@ fn serve(
             futures::future::Either::Left(_) => ServerStatus::Failed(K::HttpServerStatusExited),
             futures::future::Either::Right(_) => ServerStatus::Stopped,
         }
-    })
+    });
+    // The listener is closed. Don't wait for a usage fetch that still runs.
+    runtime.shutdown_background();
+    outcome
 }
 
 /// The copy of the server config the pane edits, and where it is saved. The text
@@ -380,12 +390,18 @@ impl SettingsView {
             cx.notify();
             return;
         }
+        let saved_file_exists =
+            |http: &HttpServerUi| http.config_path.as_ref().is_some_and(|path| path.exists());
+        let had_file = saved_file_exists(http);
         let saved = http
             .config_path
             .as_ref()
             .is_some_and(|path| candidate.save_to(path).is_ok());
         if !saved {
-            // The running server still matches the saved file, so it keeps running.
+            // The running server keeps running while its saved file is still there.
+            if had_file && !saved_file_exists(http) {
+                stop();
+            }
             http.notice = Some(K::HttpServerApplyFailed);
             cx.notify();
             return;
@@ -694,7 +710,33 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_on_the_same_port_waits_for_the_old_listener() {
+        let _lock = crate::view_tests::save_lock();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("free port")
+            .port();
+        let config = HttpServerConfig {
+            enabled: true,
+            port: u32::from(port),
+            ..ready_config()
+        };
+        for _ in 0..10 {
+            start(&config, mpsc::unbounded::<()>().0);
+            let begin = std::time::Instant::now();
+            while current_status() == ServerStatus::Stopped
+                && begin.elapsed() < std::time::Duration::from_secs(20)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(current_status(), ServerStatus::Running(config.url()));
+        }
+        stop();
+    }
+
+    #[test]
     fn apply_stops_the_server_only_when_the_saved_file_is_unreadable() {
+        let _lock = crate::view_tests::save_lock();
         let dir = std::env::temp_dir().join(format!("codexbar-http-ui-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let file = dir.join("http_server.json");
