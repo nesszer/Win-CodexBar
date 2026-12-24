@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::transport::WebTransport;
 use super::{OpenCodeGoProvider, RemoteOverlay, WebCookieSession};
-use crate::core::{FetchContext, ProviderError, ProviderFetchResult};
+use crate::core::{FetchContext, ProviderError, ProviderFetchResult, SourceMode};
 
 pub(super) const LOCAL_WEB_SOURCE_LABEL: &str = "local+web";
 pub(super) const COOKIE_DOMAINS: &[&str] = &["opencode.ai"];
@@ -40,6 +40,14 @@ impl SessionCookie {
         }
     }
 
+    /// The session whose Zen balance may sit beside an API-key quota.
+    pub(super) fn for_api_quota(self, source_mode: SourceMode) -> Self {
+        match self {
+            Self::Discover if source_mode == SourceMode::Auto => Self::Disabled,
+            session => session,
+        }
+    }
+
     /// Resolve to a header. `discover` runs only for [`Self::Discover`].
     pub(super) fn resolve(
         self,
@@ -65,6 +73,36 @@ pub(super) fn discover_browser_session() -> Result<String, ProviderError> {
 }
 
 impl OpenCodeGoProvider {
+    /// Authoritative Console quota from the first usable session. A rejected
+    /// session moves on to the next one; any other failure still tries the
+    /// optional Zen balance with that session.
+    pub(super) async fn sessions_quota<T: WebTransport>(
+        ctx: &FetchContext,
+        cookie_headers: impl Iterator<Item = String>,
+        transport: Arc<T>,
+    ) -> RemoteOverlay {
+        for cookie_header in cookie_headers {
+            match Self::fetch_with_transport(ctx, &cookie_header, Arc::clone(&transport)).await {
+                Ok(mut web) => {
+                    web.source_label = LOCAL_WEB_SOURCE_LABEL.to_string();
+                    return RemoteOverlay::Quota(Box::new(web));
+                }
+                Err(ProviderError::AuthRequired | ProviderError::NoCookies) => continue,
+                Err(error) => {
+                    tracing::debug!(
+                        "OpenCode Go session overlay unavailable; keeping estimate: {error}"
+                    );
+                    return RemoteOverlay::Estimate(if ctx.include_credits {
+                        Self::session_zen_balance(ctx, &cookie_header, transport).await
+                    } else {
+                        None
+                    });
+                }
+            }
+        }
+        RemoteOverlay::Estimate(None)
+    }
+
     /// Authoritative Console quota from a session. Errors never escape: a
     /// rejected session adds nothing, and any other failure still tries the
     /// optional Zen balance with the same session.
@@ -73,28 +111,7 @@ impl OpenCodeGoProvider {
         cookie_header: Option<String>,
         transport: Arc<T>,
     ) -> RemoteOverlay {
-        let Some(cookie_header) = cookie_header else {
-            return RemoteOverlay::Estimate(None);
-        };
-        match Self::fetch_with_transport(ctx, &cookie_header, Arc::clone(&transport)).await {
-            Ok(mut web) => {
-                web.source_label = LOCAL_WEB_SOURCE_LABEL.to_string();
-                RemoteOverlay::Quota(Box::new(web))
-            }
-            Err(ProviderError::AuthRequired | ProviderError::NoCookies) => {
-                RemoteOverlay::Estimate(None)
-            }
-            Err(error) => {
-                tracing::debug!(
-                    "OpenCode Go session overlay unavailable; keeping estimate: {error}"
-                );
-                RemoteOverlay::Estimate(if ctx.include_credits {
-                    Self::session_zen_balance(ctx, &cookie_header, transport).await
-                } else {
-                    None
-                })
-            }
-        }
+        Self::sessions_quota(ctx, cookie_header.into_iter(), transport).await
     }
 
     pub(super) async fn session_zen_balance<T: WebTransport>(
@@ -151,6 +168,7 @@ mod tests {
 
     enum UsageOutcome {
         Quota(f64),
+        QuotaExcept(&'static str, f64),
         Rejected,
         Unavailable,
     }
@@ -197,6 +215,17 @@ mod tests {
                 UsageOutcome::Quota(percent) => Ok(console::ConsoleUsage::Snapshot(Box::new(
                     UsageSnapshot::new(RateWindow::with_details(percent, Some(300), None, None)),
                 ))),
+                UsageOutcome::QuotaExcept(stale, _) if cookie_header.contains(stale) => {
+                    Err(ProviderError::AuthRequired)
+                }
+                UsageOutcome::QuotaExcept(_, percent) => Ok(console::ConsoleUsage::Snapshot(
+                    Box::new(UsageSnapshot::new(RateWindow::with_details(
+                        percent,
+                        Some(300),
+                        None,
+                        None,
+                    ))),
+                )),
                 UsageOutcome::Rejected => Err(ProviderError::AuthRequired),
                 UsageOutcome::Unavailable => {
                     Err(ProviderError::Other("console unavailable".to_string()))
@@ -375,6 +404,46 @@ mod tests {
         );
         assert_eq!(result.usage.primary.used_percent, 10.0);
         assert_eq!(result.cost.unwrap().used, 7.5);
+    }
+
+    #[tokio::test]
+    async fn stale_browser_session_moves_on_to_the_next_browser() {
+        let transport = FakeConsole::new(UsageOutcome::QuotaExcept("stale", 42.0), Some(7.5));
+        let stale = "__Host-console_session=stale";
+        let result = OpenCodeGoProvider::sessions_quota(
+            &completeness_ctx(),
+            [stale.to_string(), CONSOLE_COOKIE.to_string()].into_iter(),
+            Arc::clone(&transport),
+        )
+        .await
+        .over(local_estimate());
+
+        assert_eq!(result.source_label, LOCAL_WEB_SOURCE_LABEL);
+        assert_eq!(result.usage.primary.used_percent, 42.0);
+        assert_eq!(
+            transport.usage_cookies.lock().unwrap().as_slice(),
+            [stale, CONSOLE_COOKIE]
+        );
+    }
+
+    #[test]
+    fn api_quota_never_uses_an_automatically_discovered_session() {
+        assert_eq!(
+            SessionCookie::Discover.for_api_quota(SourceMode::Auto),
+            SessionCookie::Disabled
+        );
+        assert_eq!(
+            SessionCookie::Discover.for_api_quota(SourceMode::Cli),
+            SessionCookie::Discover
+        );
+        assert_eq!(
+            SessionCookie::Provided("x".to_string()).for_api_quota(SourceMode::Auto),
+            SessionCookie::Provided("x".to_string())
+        );
+        assert_eq!(
+            SessionCookie::Disabled.for_api_quota(SourceMode::Auto),
+            SessionCookie::Disabled
+        );
     }
 
     #[tokio::test]
