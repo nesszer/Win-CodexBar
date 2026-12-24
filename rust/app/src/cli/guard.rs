@@ -306,7 +306,7 @@ async fn fetch_guard_outcome(
         ..FetchContext::default()
     };
 
-    match provider.fetch_usage(&ctx).await {
+    match crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await {
         Ok(result) => {
             let rate_window = match window {
                 GuardWindow::Session => Some(&result.usage.primary),

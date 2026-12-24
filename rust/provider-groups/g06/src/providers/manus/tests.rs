@@ -32,6 +32,17 @@ async fn token_mock(
     body: &str,
     hits: usize,
 ) -> mockito::Mock {
+    token_mock_with_content_type(server, token, status, "application/json", body, hits).await
+}
+
+async fn token_mock_with_content_type(
+    server: &mut Server,
+    token: &str,
+    status: usize,
+    content_type: &str,
+    body: &str,
+    hits: usize,
+) -> mockito::Mock {
     server
         .mock("POST", CREDITS_PATH)
         .match_header("authorization", format!("Bearer {token}").as_str())
@@ -39,6 +50,7 @@ async fn token_mock(
         .match_header("origin", "https://manus.im")
         .match_body(Matcher::Exact("{}".into()))
         .with_status(status)
+        .with_header("content-type", content_type)
         .with_body(body)
         .expect(hits)
         .create_async()
@@ -262,6 +274,68 @@ async fn sparse_credits_and_numeric_dates_retain_native_projection() {
         )
     );
     mock.assert_async().await;
+}
+
+// --- HTML login pages ---
+
+#[tokio::test]
+async fn html_login_page_advances_to_the_next_candidate() {
+    let mut server = Server::new_async().await;
+    let browser = token_mock(
+        &mut server,
+        "browser",
+        200,
+        "  <!DOCTYPE html><html>Sign in</html>",
+        1,
+    )
+    .await;
+    let next = token_mock(&mut server, "second", 200, r#"{"totalCredits":7}"#, 1).await;
+
+    let snapshot = provider_for(&server)
+        .fetch_automatic(
+            candidates(&["session_id=browser", "session_id=second"]),
+            no_env,
+        )
+        .await
+        .expect("the second candidate should be tried after an HTML login page");
+
+    assert_eq!(snapshot.login_method.as_deref(), Some("Balance: 7 credits"));
+    browser.assert_async().await;
+    next.assert_async().await;
+}
+
+#[tokio::test]
+async fn manual_token_with_html_content_type_is_auth_required() {
+    let mut server = Server::new_async().await;
+    let manual =
+        token_mock_with_content_type(&mut server, "manual", 200, "text/html", "Sign in", 1).await;
+    let ctx = FetchContext {
+        manual_cookie_header: Some("manual".into()),
+        ..FetchContext::default()
+    };
+    let error = provider_for(&server)
+        .fetch_usage(&ctx)
+        .await
+        .expect_err("an HTML login page is an authentication failure");
+
+    assert!(matches!(error, ProviderError::AuthRequired));
+    manual.assert_async().await;
+}
+
+#[tokio::test]
+async fn malformed_json_is_still_a_parse_failure() {
+    let mut server = Server::new_async().await;
+    let broken = token_mock(&mut server, "broken", 200, "{bad", 1).await;
+    let error = provider_for(&server)
+        .fetch_automatic(candidates(&["session_id=broken"]), no_env)
+        .await
+        .expect_err("malformed JSON is a parse failure, not a login page");
+
+    assert!(
+        matches!(&error, ProviderError::Parse(message) if message.contains("Failed to parse Manus response")),
+        "unexpected error: {error:?}"
+    );
+    broken.assert_async().await;
 }
 
 // --- Candidate loop behavior ---

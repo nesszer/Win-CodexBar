@@ -189,6 +189,6 @@ pub use dispatch::{
 #[cfg(test)]
 pub(crate) use fetch_context_builder::test_browser_cookie;
 pub use fetch_context_builder::{
-    build_fetch_context, manual_cookie_fails_closed, provider_cookie_domain,
-    token_account_session_is_passive,
+    browser_choice_applies, build_fetch_context, manual_cookie_fails_closed, manual_cookie_saved,
+    provider_cookie_domain, token_account_session_is_passive,
 };

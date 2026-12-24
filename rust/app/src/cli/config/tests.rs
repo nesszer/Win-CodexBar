@@ -1,10 +1,10 @@
 use super::{
     CONFIG_LOGIN_PROVIDERS, ClaudeCodeCredentialsConsent, ConfigCommand, ConfigFileError,
     ConfigOutputArgs, ConfigSetSourceResult, ConsentAction, CredentialField, apply_consent_action,
-    apply_set_cookie, clean_cookie_header, clear_stored_credentials, config_cookie_provider,
-    config_login_command, config_source_selection, consent_text, credential_fields,
-    ensure_provider_accepts_api_key, load_credential_store, provider_statuses, read_json_config,
-    sanitize_settings_for_dump, set_cookie_source, source_mode_name,
+    apply_set_cookie, clean_cookie_header, clear_stored_credentials, config_browser_selection,
+    config_cookie_provider, config_login_command, config_source_selection, consent_text,
+    credential_fields, ensure_provider_accepts_api_key, load_credential_store, provider_statuses,
+    read_json_config, sanitize_settings_for_dump, set_browser, set_cookie_source, source_mode_name,
 };
 use crate::cli::{Cli, Commands};
 use crate::core::TokenAccountSupport;
@@ -856,6 +856,89 @@ fn set_cookie_source_json_shape() {
         json!({
             "provider": "opencode",
             "cookieSource": "auto",
+            "configPath": "C:/cfg/settings.json"
+        })
+    );
+}
+
+#[test]
+fn set_browser_parses() {
+    let ConfigCommand::SetBrowser {
+        target,
+        browser,
+        output,
+    } = parse_config(&["set-browser", "-p", "gemini", "--browser", "brave"]).unwrap()
+    else {
+        panic!("expected set-browser");
+    };
+    assert_eq!(target.name(), "gemini");
+    assert_eq!(browser, "brave");
+    assert!(!output.is_json());
+}
+
+#[test]
+fn set_browser_accepts_auto_and_known_keys() {
+    let (id, browser) = config_browser_selection("gemini", "auto").unwrap();
+    assert_eq!(id, ProviderId::Gemini);
+    assert_eq!(browser, "");
+
+    let (_, browser) = config_browser_selection("gemini", "chrome-beta").unwrap();
+    assert_eq!(browser, "chrome-beta");
+
+    let error = config_browser_selection("gemini", "netscape")
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        error,
+        "Unknown browser 'netscape'. Use auto or one of: chrome, chrome-beta, chrome-dev, chrome-canary, chrome-for-testing, edge, brave, arc, firefox, chromium, opera, opera-gx, opera-neon, aside."
+    );
+
+    let error = config_browser_selection("openrouter", "brave")
+        .unwrap_err()
+        .to_string();
+    assert_eq!(error, "openrouter does not support config cookies.");
+}
+
+#[test]
+fn set_browser_accepts_only_browser_cookie_importers() {
+    let (id, browser) = config_browser_selection("perplexity", "brave").unwrap();
+    assert_eq!(id, ProviderId::Perplexity);
+    assert_eq!(browser, "brave");
+
+    for provider in ["codex", "antigravity", "kiro", "augment", "kimik2", "lumo"] {
+        let error = config_browser_selection(provider, "brave")
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            format!("{provider} does not import browser cookies automatically.")
+        );
+    }
+
+    assert_eq!(config_cookie_provider("lumo").unwrap(), ProviderId::Lumo);
+}
+
+#[test]
+fn set_browser_rejects_unknown_value() {
+    let error = set_browser("gemini", "netscape", ConfigOutputArgs::default())
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("Unknown browser 'netscape'. Use auto or one of: chrome, "));
+}
+
+#[test]
+fn set_browser_json_shape() {
+    let value = serde_json::to_value(super::ConfigSetBrowserResult {
+        provider: "gemini".into(),
+        browser: "brave".into(),
+        config_path: Some("C:/cfg/settings.json".into()),
+    })
+    .unwrap();
+    assert_eq!(
+        value,
+        json!({
+            "provider": "gemini",
+            "browser": "brave",
             "configPath": "C:/cfg/settings.json"
         })
     );

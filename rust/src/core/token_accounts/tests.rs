@@ -68,6 +68,7 @@ const EXPECTED_SUPPORT_ROWS: &[&str] = &[
     "OpenCodeGo|API keys or sessions|Store labeled OpenCode Go API keys or Cookie headers.|API key or Cookie: ...|env_or_cookie:OPENCODE_API_KEY|false|None",
     "Aixy|API keys|Store multiple Aixy API keys.|Paste Aixy API key…|env:AIXY_API_KEY|false|None",
     "IBMBob|API keys|Store multiple IBM Bob API keys.|Paste API key…|env:BOBSHELL_API_KEY|false|None",
+    "WorkBuddy|Session cookies|All saved sessions use the same User-Agent.|Cookie: …|cookie|true|None",
 ];
 
 #[test]
@@ -86,6 +87,19 @@ fn test_token_account_support() {
     assert!(!TokenAccountSupport::is_supported(ProviderId::Hyper));
     assert!(!TokenAccountSupport::is_supported(ProviderId::GitKraken));
     assert!(!TokenAccountSupport::is_supported(ProviderId::Bifrost));
+}
+
+#[test]
+fn workbuddy_is_the_only_provider_whose_usage_command_projects_a_saved_account() {
+    let projecting: Vec<ProviderId> = ProviderId::all()
+        .iter()
+        .copied()
+        .filter(|&provider| {
+            TokenAccountSupport::for_provider(provider)
+                .is_some_and(|support| support.cli_projects_account)
+        })
+        .collect();
+    assert_eq!(projecting, vec![ProviderId::WorkBuddy]);
 }
 
 #[test]

@@ -53,6 +53,8 @@ pub struct TokenAccountSupport {
     /// Minimum pause between two accounts' refreshes, for providers whose
     /// endpoint is rate limited per caller. `None` means no pause is needed.
     pub minimum_delay_between_account_refreshes: Option<std::time::Duration>,
+    /// Whether the `usage` command applies the selected saved account for this provider.
+    pub cli_projects_account: bool,
 }
 
 impl TokenAccountSupport {
@@ -65,6 +67,7 @@ impl TokenAccountSupport {
             requires_manual_cookie_source: true,
             cookie_name: None,
             minimum_delay_between_account_refreshes: None,
+            cli_projects_account: false,
         }
     }
 
@@ -84,6 +87,7 @@ impl TokenAccountSupport {
             requires_manual_cookie_source: false,
             cookie_name: None,
             minimum_delay_between_account_refreshes: None,
+            cli_projects_account: false,
         }
     }
 
@@ -316,6 +320,14 @@ impl TokenAccountSupport {
                 "Store multiple IBM Bob API keys.",
                 "Paste API key…",
             )),
+            ProviderId::WorkBuddy => Some(Self {
+                title: "Session cookies",
+                cli_projects_account: true,
+                ..Self::cookie(
+                    "All saved sessions use the same User-Agent.",
+                    "Cookie: \u{2026}",
+                )
+            }),
             // These providers don't support token accounts
             ProviderId::Codex
             | ProviderId::Pi
@@ -375,7 +387,6 @@ impl TokenAccountSupport {
             | ProviderId::LithosAI
             | ProviderId::Linkup
             | ProviderId::MuseAI
-            | ProviderId::WorkBuddy
             | ProviderId::SailResearch
             | ProviderId::Sofya
             | ProviderId::TinyApi

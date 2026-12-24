@@ -803,10 +803,25 @@ fn domain_matches(host_key: &str, domain: &str) -> bool {
 /// browser. Providers that validate the session and must move on after an
 /// auth failure iterate a [`BrowserCookieScan`] instead.
 pub fn get_cookies_for_domain(domain: &str) -> Result<Vec<Cookie>, CookieError> {
-    let mut scan = BrowserCookieScan::new(&[domain]);
-    match scan.next() {
-        Some(candidate) => Ok(candidate.cookies),
-        None => Err(scan.exhaustion_error()),
+    in_saved_choice(domain, || {
+        let mut scan = BrowserCookieScan::new(&[domain]);
+        match scan.next() {
+            Some(candidate) => Ok(candidate.cookies),
+            None => Err(scan.exhaustion_error()),
+        }
+    })
+}
+
+/// Run `f` under the provider's saved browser choice for `domain` when no
+/// choice is already scoped on this thread.
+fn in_saved_choice<T>(domain: &str, f: impl FnOnce() -> T) -> T {
+    // Callers on spawn_blocking threads lose the task-local, so recover the
+    // provider's saved choice from its cookie domain.
+    if super::choice::current().is_none() {
+        let browser_id = super::choice::for_domain(&crate::settings::Settings::load(), domain);
+        super::choice::sync_scoped(browser_id, f)
+    } else {
+        f()
     }
 }
 
@@ -816,6 +831,12 @@ pub fn get_cookies_for_domain(domain: &str) -> Result<Vec<Cookie>, CookieError> 
 /// Reads every browser up front; prefer iterating a [`BrowserCookieScan`] so
 /// later browsers are read only when an earlier session is rejected.
 pub fn get_cookie_headers_for_domain(
+    domain: &str,
+) -> Result<Vec<(BrowserType, String)>, CookieError> {
+    in_saved_choice(domain, || get_cookie_headers_for_domain_in_scope(domain))
+}
+
+fn get_cookie_headers_for_domain_in_scope(
     domain: &str,
 ) -> Result<Vec<(BrowserType, String)>, CookieError> {
     let mut scan = BrowserCookieScan::new(&[domain]);
@@ -835,15 +856,17 @@ pub fn get_cookie_headers_for_domain(
 pub fn get_cookies_by_browser_for_domain(
     domain: &str,
 ) -> Result<Vec<(BrowserType, Vec<Cookie>)>, CookieError> {
-    let mut scan = BrowserCookieScan::new(&[domain]);
-    let candidates = scan
-        .by_ref()
-        .map(|candidate| (candidate.browser, candidate.cookies))
-        .collect::<Vec<_>>();
-    if candidates.is_empty() {
-        return Err(scan.exhaustion_error());
-    }
-    Ok(candidates)
+    in_saved_choice(domain, || {
+        let mut scan = BrowserCookieScan::new(&[domain]);
+        let candidates = scan
+            .by_ref()
+            .map(|candidate| (candidate.browser, candidate.cookies))
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return Err(scan.exhaustion_error());
+        }
+        Ok(candidates)
+    })
 }
 
 /// Get a cookie header string for a domain

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::future::Future;
 
@@ -10,21 +11,21 @@ use crate::spend_contract::{CustomPricing, LocalCostEstimate};
 /// price. The alias stays provider-local so shared Claude pricing keeps unknown variants unpriced.
 const ROUTING_VARIANT_SUFFIXES: [&str; 3] = ["-tiered", "-low", "-thinking"];
 
+/// Effort levels Antigravity appends to Claude model names.
+const CLAUDE_EFFORT_SUFFIXES: [&str; 3] = ["-low", "-medium", "-high"];
+
 /// Gemini 3.1 Pro is catalogued only as `gemini-3.1-pro-preview`. Antigravity records it under
 /// product aliases and effort tiers that name no catalogued model (upstream 0.70.0 #4094;
 /// ccusage's Antigravity adapter maps the same IDs). Safety-routed Gemini 3.7 Flash turns record
 /// the same model enum ID as ordinary `gemini-3.7-flash` turns (upstream 0.71.0 #4124). Keys
 /// match case-insensitively.
-const PRICING_MODEL_ALIASES: [(&str, &str); 9] = [
+const PRICING_MODEL_ALIASES: [(&str, &str); 6] = [
     ("gemini-pro-default", "gemini-3.1-pro-preview"),
     ("gemini-pro-agent", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro-high", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro-low", "gemini-3.1-pro-preview"),
     ("gemini-3.7-flash-safety-le", "gemini-3.7-flash"),
-    ("claude-sonnet-5-5-medium", "claude-sonnet-5-5"),
-    ("claude-sonnet-5-5-high", "claude-sonnet-5-5"),
-    ("claude-opus-5-5-high", "claude-opus-5-5"),
 ];
 
 /// `gemini-4-helium` is the ID Antigravity records for standard Gemini Helium turns, while
@@ -62,11 +63,14 @@ fn explicit_catalog_entry(model: &str) -> Option<(&'static str, &'static str)> {
 fn refresh_targets(estimate: &LocalCostEstimate) -> BTreeMap<&'static str, HashSet<String>> {
     let mut targets = BTreeMap::<&'static str, HashSet<String>>::new();
     for model in &estimate.unpriced_models {
-        for name in [Some(model.as_str()), pricing_base_model(model)]
-            .into_iter()
-            .flatten()
+        for name in [
+            Some(Cow::Borrowed(model.as_str())),
+            pricing_base_model(model),
+        ]
+        .into_iter()
+        .flatten()
         {
-            for (provider, model_id) in CostUsagePricing::claude_models_dev_pricing_targets(name) {
+            for (provider, model_id) in CostUsagePricing::claude_models_dev_pricing_targets(&name) {
                 targets.entry(provider).or_default().insert(model_id);
             }
         }
@@ -218,7 +222,7 @@ fn estimate_cost_usd_with(
         .filter(|cost| cost.is_finite() && *cost >= 0.0)
     };
     resolve(model, None)
-        .or_else(|| pricing_base_model(model).and_then(|base| resolve(base, None)))
+        .or_else(|| pricing_base_model(model).and_then(|base| resolve(&base, None)))
         .or_else(|| {
             explicit_catalog_entry(model)
                 .and_then(|(provider_id, model_id)| resolve(model_id, Some(provider_id)))
@@ -227,20 +231,33 @@ fn estimate_cost_usd_with(
 
 /// Pricing base for a recorded model: a product alias's catalogued model, or the base of a
 /// routing variant (itself resolved through the alias table, so `gemini-3.1-pro-thinking`
-/// prices as `gemini-3.1-pro-preview`). Matches case-insensitively and keeps the recorded
-/// spelling of a non-alias base.
-fn pricing_base_model(model: &str) -> Option<&str> {
+/// prices as `gemini-3.1-pro-preview`). Matches case-insensitively. A Claude base is lowercase,
+/// like its catalog key; any other non-alias base keeps the recorded spelling.
+fn pricing_base_model(model: &str) -> Option<Cow<'_, str>> {
     if let Some(alias) = pricing_model_alias(model) {
-        return Some(alias);
+        return Some(Cow::Borrowed(alias));
     }
+    let base = strip_suffix_ignore_case(model, &ROUTING_VARIANT_SUFFIXES);
+    if model.to_ascii_lowercase().starts_with("claude-") {
+        // Claude effort levels change how many tokens a request uses, not what each one costs.
+        // They can sit in front of a routing suffix (`claude-sonnet-5-5-medium-thinking`).
+        let base = base.unwrap_or(model);
+        let base = strip_suffix_ignore_case(base, &CLAUDE_EFFORT_SUFFIXES).unwrap_or(base);
+        let base = base.to_ascii_lowercase();
+        return (base != model).then_some(Cow::Owned(base));
+    }
+    let base = base?;
+    Some(Cow::Borrowed(pricing_model_alias(base).unwrap_or(base)))
+}
+
+/// `model` without the first of `suffixes` it ends with, or `None` when none matches or nothing
+/// would be left.
+fn strip_suffix_ignore_case<'a>(model: &'a str, suffixes: &[&str]) -> Option<&'a str> {
     let lowered = model.to_ascii_lowercase();
-    let suffix = ROUTING_VARIANT_SUFFIXES
-        .iter()
-        .find(|suffix| lowered.ends_with(*suffix))?;
-    let base = model
+    let suffix = suffixes.iter().find(|suffix| lowered.ends_with(*suffix))?;
+    model
         .get(..model.len() - suffix.len())
-        .filter(|base| !base.is_empty())?;
-    Some(pricing_model_alias(base).unwrap_or(base))
+        .filter(|base| !base.is_empty())
 }
 
 fn pricing_model_alias(model: &str) -> Option<&'static str> {
@@ -411,11 +428,11 @@ mod tests {
             );
         }
         assert_eq!(
-            pricing_base_model("Claude-Sonnet-4-6-THINKING"),
-            Some("Claude-Sonnet-4-6")
+            pricing_base_model("Claude-Sonnet-4-6-THINKING").as_deref(),
+            Some("claude-sonnet-4-6")
         );
-        assert_eq!(pricing_base_model("-thinking"), None);
-        assert_eq!(pricing_base_model("claude-sonnet-4-6"), None);
+        assert_eq!(pricing_base_model("-thinking").as_deref(), None);
+        assert_eq!(pricing_base_model("claude-sonnet-4-6").as_deref(), None);
     }
 
     #[test]
@@ -529,19 +546,19 @@ mod pricing_alias_tests {
     fn pricing_base_model_maps_gemini_pro_aliases_and_keeps_routing_bases() {
         // Upstream v0.70.0 AntigravityLocalReaderTests expectations.
         assert_eq!(
-            pricing_base_model("gemini-3.8-flash-tiered"),
+            pricing_base_model("gemini-3.8-flash-tiered").as_deref(),
             Some("gemini-3.8-flash")
         );
         assert_eq!(
-            pricing_base_model("gemini-3.1-pro-low"),
+            pricing_base_model("gemini-3.1-pro-low").as_deref(),
             Some("gemini-3.1-pro-preview")
         );
         assert_eq!(
-            pricing_base_model("claude-opus-4-6-thinking"),
+            pricing_base_model("claude-opus-4-6-thinking").as_deref(),
             Some("claude-opus-4-6")
         );
-        assert_eq!(pricing_base_model("gemini-3.8-flash"), None);
-        assert_eq!(pricing_base_model("-low"), None);
+        assert_eq!(pricing_base_model("gemini-3.8-flash").as_deref(), None);
+        assert_eq!(pricing_base_model("-low").as_deref(), None);
         for alias in [
             "gemini-pro-default",
             "gemini-pro-agent",
@@ -550,13 +567,13 @@ mod pricing_alias_tests {
             "gemini-3.1-pro-thinking",
         ] {
             assert_eq!(
-                pricing_base_model(alias),
+                pricing_base_model(alias).as_deref(),
                 Some("gemini-3.1-pro-preview"),
                 "{alias}"
             );
         }
         assert_eq!(
-            pricing_base_model("Gemini-Pro-Default"),
+            pricing_base_model("Gemini-Pro-Default").as_deref(),
             Some("gemini-3.1-pro-preview")
         );
 
@@ -567,20 +584,61 @@ mod pricing_alias_tests {
             "gemini-3.1-pro-low-low",
         ] {
             assert_eq!(
-                pricing_base_model(variant),
+                pricing_base_model(variant).as_deref(),
                 Some("gemini-3.1-pro-preview"),
                 "{variant}"
             );
         }
         // Near misses stay unaliased: the catalogued row needs no base, other Pro names are
         // not inferred.
-        assert_eq!(pricing_base_model("gemini-3.1-pro-preview"), None);
-        assert_eq!(pricing_base_model("gemini-pro"), None);
-        assert_eq!(pricing_base_model("gemini-3.1-pro-max"), None);
         assert_eq!(
-            pricing_base_model("gemini-3-pro-thinking"),
+            pricing_base_model("gemini-3.1-pro-preview").as_deref(),
+            None
+        );
+        assert_eq!(pricing_base_model("gemini-pro").as_deref(), None);
+        assert_eq!(pricing_base_model("gemini-3.1-pro-max").as_deref(), None);
+        assert_eq!(
+            pricing_base_model("gemini-3-pro-thinking").as_deref(),
             Some("gemini-3-pro")
         );
+    }
+
+    #[test]
+    fn claude_effort_levels_resolve_to_their_base_model() {
+        for base in [
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-sonnet-5-6",
+            "claude-opus-5-6",
+        ] {
+            for suffix in [
+                "-low",
+                "-medium",
+                "-high",
+                "-thinking",
+                "-low-thinking",
+                "-medium-thinking",
+                "-high-thinking",
+                "-high-tiered",
+            ] {
+                let model = format!("{base}{suffix}");
+                let resolved = pricing_base_model(&model)
+                    .unwrap_or_else(|| panic!("{model} should have a base model"));
+                assert_eq!(resolved, base, "{model}");
+            }
+        }
+        assert_eq!(
+            pricing_base_model("Claude-Opus-5-6-Low").as_deref(),
+            Some("claude-opus-5-6")
+        );
+        for model in [
+            "gemini-fixture-a-tiered-high",
+            "gemini-fixture-a-high",
+            "gpt-oss-120b-high",
+            "-medium",
+        ] {
+            assert_eq!(pricing_base_model(model).as_deref(), None, "{model}");
+        }
     }
 
     #[test]
@@ -629,7 +687,7 @@ mod pricing_alias_tests {
         // Upstream 0.71.0 #4124: safety-routed turns record the same model enum ID as ordinary
         // gemini-3.7-flash turns. Only pricing uses the alias; the recorded name stays.
         assert_eq!(
-            pricing_base_model("gemini-3.7-flash-safety-le"),
+            pricing_base_model("gemini-3.7-flash-safety-le").as_deref(),
             Some("gemini-3.7-flash")
         );
         let snapshot = ModelsDevPricingSnapshot::from_catalog_json_for_tests(
@@ -721,18 +779,33 @@ mod pricing_alias_tests {
         let price = snapshot_price(&snapshot);
         let sonnet = 100.0 * 2e-6 + 50.0 * 0.1e-6 + 37.0 * 10e-6;
 
-        for model in ["claude-sonnet-5-5-medium", "claude-sonnet-5-5-high"] {
+        for model in [
+            "claude-sonnet-5-5-low",
+            "claude-sonnet-5-5-medium",
+            "claude-sonnet-5-5-high",
+            "claude-sonnet-5-5-medium-thinking",
+            "Claude-Sonnet-5-5-medium",
+            "Claude-Sonnet-5-5-High-Thinking",
+            "Claude-Sonnet-5-5-thinking",
+            "Claude-Sonnet-5-5",
+        ] {
             assert_close(
                 estimate_cost_usd_with(Some(model), 100, 50, 0, 37, &price),
                 sonnet,
                 model,
             );
         }
-        assert_close(
-            estimate_cost_usd_with(Some("claude-opus-5-5-high"), 100, 50, 0, 37, &price),
-            2.0 * sonnet,
+        for model in [
+            "claude-opus-5-5-low",
             "claude-opus-5-5-high",
-        );
+            "CLAUDE-OPUS-5-5-HIGH",
+        ] {
+            assert_close(
+                estimate_cost_usd_with(Some(model), 100, 50, 0, 37, &price),
+                2.0 * sonnet,
+                model,
+            );
+        }
         assert_eq!(
             estimate_cost_usd_with(Some("claude-opus-5-5-unknown"), 100, 50, 0, 37, &price),
             None,

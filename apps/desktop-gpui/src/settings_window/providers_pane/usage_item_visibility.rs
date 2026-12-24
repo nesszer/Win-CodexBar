@@ -107,6 +107,8 @@ static PROVIDER_LABEL_KEYS: &[(&str, K)] = &[
     ("monthly reset", K::ProviderLabelMonthlyReset),
     ("5-hour window", K::ProviderLabelFiveHourWindow),
     ("token pass 5-hour", K::ProviderLabelTokenPass5Hour),
+    ("monthly usage", K::ProviderLabelMonthlyUsage),
+    ("token pass monthly", K::ProviderLabelTokenPassMonthly),
     ("reset credits", K::ProviderLabelResetCredits),
     ("additional credits", K::ProviderLabelAdditionalCredits),
     ("overage usage", K::ProviderLabelOverageUsage),

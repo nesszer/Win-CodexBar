@@ -247,21 +247,45 @@ impl MiMoProvider {
             .send()
             .await?;
 
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED
-            || response.status() == reqwest::StatusCode::FORBIDDEN
+        let status = response.status();
+        if status.is_redirection()
+            || status == reqwest::StatusCode::UNAUTHORIZED
+            || status == reqwest::StatusCode::FORBIDDEN
         {
             return Err(ProviderError::AuthRequired);
         }
-        if !response.status().is_success() {
+        if !status.is_success() {
             return Err(ProviderError::Other(format!(
-                "MiMo API returned status {}",
-                response.status()
+                "MiMo API returned status {status}"
             )));
         }
-        response
-            .json::<T>()
-            .await
-            .map_err(|e| ProviderError::Parse(format!("Failed to parse MiMo response: {e}")))
+        let is_html = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| {
+                value
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .eq_ignore_ascii_case("text/html")
+            })
+            .unwrap_or(false);
+        if is_html {
+            return Err(ProviderError::AuthRequired);
+        }
+        let body = response.bytes().await?;
+        serde_json::from_slice::<T>(&body).map_err(|_| {
+            let text = String::from_utf8_lossy(&body);
+            let trimmed =
+                text.trim_start_matches(|ch: char| ch.is_whitespace() || ch == '\u{FEFF}');
+            if trimmed.starts_with('<') {
+                ProviderError::AuthRequired
+            } else {
+                ProviderError::Parse("Failed to parse MiMo response".into())
+            }
+        })
     }
 }
 

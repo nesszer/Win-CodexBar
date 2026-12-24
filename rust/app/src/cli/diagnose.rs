@@ -235,7 +235,8 @@ async fn collect_provider_diagnostic(
         source_mode,
         web_timeout,
     );
-    let fetch_result = provider.fetch_usage(&ctx).await;
+    let fetch_result =
+        crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await;
     let (usage, source, error, fetch_attempts) = match fetch_result {
         Ok(result) => {
             let source = Some(result.source_label.clone());

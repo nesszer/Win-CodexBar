@@ -5,6 +5,9 @@ impl SettingsView {
     pub(crate) fn prov_cookie_source(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let values = id.cookie_source_values();
         if values.is_empty() {
+            if let Some(browser) = self.prov_browser_choice(id, cx) {
+                return Self::group(None, vec![browser.into_any_element()], None);
+            }
             return div().hidden();
         }
         let stored = self.settings.cookie_source(id).to_string();
@@ -60,15 +63,16 @@ impl SettingsView {
                 .child(use_auto);
         }
 
-        Self::group(
-            None,
-            vec![Self::field(
-                self.t(K::ProviderCookieSource),
-                help,
-                column.into_any_element(),
-            )],
-            None,
-        )
+        let mut fields: Vec<AnyElement> = vec![Self::field(
+            self.t(K::ProviderCookieSource),
+            help,
+            column.into_any_element(),
+        )];
+        if let Some(browser) = self.prov_browser_choice(id, cx) {
+            fields.push(browser.into_any_element());
+        }
+
+        Self::group(None, fields, None)
     }
 
     fn cookie_source_label(&self, value: &str) -> SharedString {

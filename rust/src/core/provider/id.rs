@@ -207,6 +207,11 @@ impl ProviderId {
         self.spec().cookie_domain
     }
 
+    /// Whether automatic cookie imports read browser cookies for this provider.
+    pub fn imports_browser_cookies(self) -> bool {
+        self.spec().imports_browser_cookies
+    }
+
     /// Shell accent color override for this provider, if any.
     pub fn shell_accent(self) -> Option<u32> {
         self.spec().shell_accent
@@ -504,6 +509,33 @@ mod tests {
         assert_eq!(ProviderId::JetBrains.cookie_domain(), None);
         assert_eq!(ProviderId::HuggingFace.cookie_domain(), None);
         assert_eq!(ProviderId::CodeRabbit.cookie_domain(), None);
+    }
+
+    #[test]
+    fn browser_imports_skip_exactly_six_cookie_providers() {
+        let excluded = [
+            ProviderId::Codex,
+            ProviderId::Antigravity,
+            ProviderId::Kiro,
+            ProviderId::Augment,
+            ProviderId::KimiK2,
+            ProviderId::Lumo,
+        ];
+        for &id in ProviderId::all() {
+            assert_eq!(
+                id.cookie_domain().is_some() && !id.imports_browser_cookies(),
+                excluded.contains(&id),
+                "{id:?}"
+            );
+        }
+        assert_eq!(
+            ProviderId::Gemini.cookie_source_values(),
+            &["manual", "auto", "off"]
+        );
+        assert_eq!(
+            crate::settings::Settings::default().cookie_source(ProviderId::Gemini),
+            "manual"
+        );
     }
 
     #[test]

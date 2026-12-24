@@ -271,6 +271,43 @@ pub fn map_browser_cookie_error(
     }
 }
 
+/// Text that always means the Alibaba console session is gone.
+const SIGNED_OUT_MARKERS: &[&str] = &[
+    "log in",
+    "needlogin",
+    "need login",
+    "please login",
+    "login required",
+    "login expired",
+    "notlogin",
+    "not login",
+    "tokenerror",
+    "sessionexpired",
+    "request has expired",
+    "refresh page",
+    "请求已经过期",
+];
+
+/// Words that turn a bare "login" into a report about the login service itself.
+const LOGIN_OUTAGE_MARKERS: &[&str] = &[
+    "unavailable",
+    "backend",
+    "timeout",
+    "timed out",
+    "server error",
+    "service error",
+    "internal error",
+];
+
+/// True when an Alibaba console error text (code or message) says the user is
+/// signed out. A bare "login" counts too, unless the text describes an outage
+/// of the login service ("login backend unavailable").
+pub fn is_signed_out_message(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let has = |markers: &[&str]| markers.iter().any(|marker| lower.contains(marker));
+    has(SIGNED_OUT_MARKERS) || (lower.contains("login") && !has(LOGIN_OUTAGE_MARKERS))
+}
+
 /// True when `status` is a redirect whose `Location` lands on one of
 /// `login_hosts` (exact host match) over HTTPS with no userinfo and the
 /// default port. Any other host, scheme, port or credential is not a login
@@ -445,13 +482,38 @@ pub fn extract_renewal(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 mod tests {
     use super::{
         BoundedBodyError, browser_cookie_sessions_from, cookie_is_unexpired, first_browser_session,
-        is_login_redirect_target, normalize_cookie_header, normalize_cookie_pairs,
-        read_bounded_stream, strip_cookie_prefix,
+        is_login_redirect_target, is_signed_out_message, normalize_cookie_header,
+        normalize_cookie_pairs, read_bounded_stream, strip_cookie_prefix,
     };
     use crate::browser::detection::BrowserType;
     use crate::browser::session_scan::test_support::FakeCookieStore;
     use crate::core::{FetchContext, ProviderError};
     use futures::stream;
+
+    #[test]
+    fn signed_out_messages_exclude_login_service_outages() {
+        for text in [
+            "ConsoleNeedLogin",
+            "BailianGateway.Login.NotLogined",
+            "PostonlyOrTokenError",
+            "login",
+            "login expired",
+            "Please log in",
+            "Please login: backend session is gone",
+            "Your request has expired. Please refresh page.",
+        ] {
+            assert!(is_signed_out_message(text), "{text}");
+        }
+        for text in [
+            "login backend unavailable",
+            "Login service timeout",
+            "Login.ServiceUnavailable",
+            "internal error",
+            "",
+        ] {
+            assert!(!is_signed_out_message(text), "{text}");
+        }
+    }
 
     #[test]
     fn browser_sessions_never_read_a_browser_when_import_is_disabled() {

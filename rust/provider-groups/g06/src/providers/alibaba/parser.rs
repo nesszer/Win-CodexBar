@@ -1,8 +1,72 @@
 use chrono::{DateTime, TimeZone, Utc};
 
 use crate::core::{ProviderError, RateWindow, UsageSnapshot};
+use crate::providers::is_signed_out_message;
+
+const LOGIN_KEYS: &[&str] = &[
+    "errorCode",
+    "Code",
+    "code",
+    "status",
+    "statusCode",
+    "errorMsg",
+    "errorMessage",
+    "Message",
+    "message",
+    "msg",
+    "statusMessage",
+    "status_msg",
+];
+
+fn embedded_json(text: &str) -> Option<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .filter(|nested| nested.is_object() || nested.is_array())
+}
+
+/// Ports upstream `OneConsole.requiresLogin` over the expanded console JSON.
+fn requires_login(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            let matched = map.iter().any(|(key, nested)| {
+                if LOGIN_KEYS.contains(&key.as_str())
+                    && let Some(text) = nested.as_str()
+                    && embedded_json(text).is_none()
+                {
+                    is_signed_out_message(text)
+                } else {
+                    false
+                }
+            });
+            matched || map.values().any(requires_login)
+        }
+        serde_json::Value::Array(values) => values.iter().any(requires_login),
+        serde_json::Value::String(text) => {
+            embedded_json(text).is_some_and(|nested| requires_login(&nested))
+        }
+        _ => false,
+    }
+}
+
+/// Ports upstream `OneConsole.isLoginHTML`: an HTML page that also carries a
+/// sign-in marker is a login redirect, not a gateway error.
+pub fn is_login_html(data: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(data) else {
+        return false;
+    };
+    let lower = text.to_lowercase();
+    if !lower.contains("<html") && !lower.contains("<!doctype html") {
+        return false;
+    }
+    ["sign in", "signin", "login", "log in"]
+        .iter()
+        .any(|marker| lower.contains(marker))
+}
 
 pub fn parse_response(json: &serde_json::Value) -> Result<UsageSnapshot, ProviderError> {
+    if requires_login(json) {
+        return Err(ProviderError::AuthRequired);
+    }
     let top_code = json.get("code").and_then(|v| v.as_str()).unwrap_or("");
     if !top_code.is_empty() && top_code != "200" {
         if top_code == "401" || top_code == "403" {
@@ -111,20 +175,23 @@ pub fn parse_response(json: &serde_json::Value) -> Result<UsageSnapshot, Provide
         Some(300),
         ms_to_dt("per5HourQuotaNextRefreshTime"),
         detail("per5HourUsedQuota", "per5HourTotalQuota"),
-    );
+    )
+    .with_description_as_detail();
     let weekly = RateWindow::with_details(
         pct("perWeekUsedQuota", "perWeekTotalQuota"),
         Some(7 * 24 * 60),
         ms_to_dt("perWeekQuotaNextRefreshTime"),
         detail("perWeekUsedQuota", "perWeekTotalQuota"),
-    );
+    )
+    .with_description_as_detail();
     let monthly_reset = ms_to_dt("perBillMonthQuotaNextRefreshTime");
     let monthly = RateWindow::with_details(
         pct("perBillMonthUsedQuota", "perBillMonthTotalQuota"),
         RateWindow::monthly_window_minutes(monthly_reset).or(Some(30 * 24 * 60)),
         monthly_reset,
         detail("perBillMonthUsedQuota", "perBillMonthTotalQuota"),
-    );
+    )
+    .with_description_as_detail();
 
     Ok(UsageSnapshot::new(five_hour)
         .with_secondary(weekly)
@@ -330,6 +397,42 @@ mod tests {
         assert_eq!(monthly.window_minutes, Some(30 * 24 * 60));
 
         assert_eq!(usage.login_method.as_deref(), Some("Coding Plan Pro"));
+    }
+
+    #[test]
+    fn token_totals_are_details_and_keep_reset_info() {
+        let usage = parse_response(&sample_response()).unwrap();
+        let weekly = usage.secondary.as_ref().unwrap();
+        let monthly = usage.tertiary.as_ref().unwrap();
+        for window in [&usage.primary, weekly, monthly] {
+            assert!(window.description_is_detail);
+            assert!(
+                window
+                    .reset_description
+                    .as_deref()
+                    .is_some_and(|d| d.contains(" tokens"))
+            );
+            assert!(window.resets_at.is_some());
+        }
+
+        let mut no_reset = sample_response();
+        let quota = no_reset
+            .pointer_mut("/data/DataV2/data/data/codingPlanInstanceInfos/0/codingPlanQuotaInfo")
+            .unwrap();
+        quota
+            .as_object_mut()
+            .unwrap()
+            .remove("perBillMonthQuotaNextRefreshTime");
+        let usage = parse_response(&no_reset).unwrap();
+        let monthly = usage.tertiary.unwrap();
+        assert_eq!(monthly.resets_at, None);
+        assert!(monthly.description_is_detail);
+        assert!(
+            monthly
+                .reset_description
+                .as_deref()
+                .is_some_and(|d| d.contains(" tokens"))
+        );
     }
 
     #[test]
@@ -638,6 +741,73 @@ mod tests {
             }}}}
         });
         assert_eq!(plan_name_for(&json).as_deref(), Some("Coding Plan"));
+    }
+
+    #[test]
+    fn expired_session_bodies_map_to_auth_required() {
+        for body in [
+            r#"{"code":"ConsoleNeedLogin","successResponse":false}"#,
+            r#"{"code":"PostonlyOrTokenError","successResponse":false}"#,
+            r#"{"errorMsg":"Your request has expired. Please refresh page."}"#,
+            r#"{"statusCode":500,"data":{"success":false,"errorCode":"BailianGateway.Login.NotLogined"}}"#,
+        ] {
+            let json: serde_json::Value = serde_json::from_str(body).unwrap();
+            assert!(
+                matches!(parse_response(&json), Err(ProviderError::AuthRequired)),
+                "expected AuthRequired for {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn unrelated_login_text_in_error_message_is_not_auth_required() {
+        let json = serde_json::json!({
+            "code": "500",
+            "message": "internal error",
+            "errorMessage": "login backend unavailable"
+        });
+        assert!(matches!(
+            parse_response(&json),
+            Err(ProviderError::Other(_))
+        ));
+    }
+
+    #[test]
+    fn every_message_key_tells_a_sign_out_from_a_login_outage() {
+        for key in ["message", "errorMessage"] {
+            let outage = serde_json::json!({ "code": "500", key: "login backend unavailable" });
+            assert!(
+                matches!(parse_response(&outage), Err(ProviderError::Other(_))),
+                "{key}"
+            );
+            for text in ["login expired", "Please log in", "NeedLogin"] {
+                let body = serde_json::json!({ "code": "500", key: text });
+                assert!(
+                    matches!(parse_response(&body), Err(ProviderError::AuthRequired)),
+                    "{key}: {text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nested_json_string_payloads_are_checked_for_login() {
+        let json = serde_json::json!({
+            "code": "200",
+            "data": "{\"errorCode\":\"BailianGateway.Login.NotLogined\"}"
+        });
+        assert!(matches!(
+            parse_response(&json),
+            Err(ProviderError::AuthRequired)
+        ));
+    }
+
+    #[test]
+    fn login_html_detection_requires_html_and_login_marker() {
+        assert!(!is_login_html(b"<html>Bad gateway</html>"));
+        assert!(is_login_html(
+            b"<!DOCTYPE html><html><title>Alibaba Cloud Sign In</title></html>"
+        ));
     }
 
     #[test]

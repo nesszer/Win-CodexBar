@@ -184,7 +184,7 @@ For Claude, browser cookies (the `sessionKey`) are preferred, because they match
 
 ## Supported languages
 
-The app ships these 10 languages:
+The app ships these 11 languages:
 
 - English
 - 简体中文
@@ -196,6 +196,7 @@ The app ships these 10 languages:
 - Русский
 - Türkçe
 - Українська
+- Čeština
 
 A new install follows the Windows display language. Pick **System** or a language in **Settings > General**.
 

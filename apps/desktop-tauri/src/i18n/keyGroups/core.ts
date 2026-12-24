@@ -394,6 +394,8 @@ export const CORE_LOCALE_KEYS = [
   "ProviderCodexLastFetchFailedTitle",
   "ProviderCodexNotRunningHelp",
   "ProviderCookieSource",
+  "ProviderCookieBrowser",
+  "ProviderCookieBrowserUnavailable",
   "CookieSourceManual",
   "ProviderRaycastAutoImportHelp",
   "ProviderRaycastManualCookieHelp",

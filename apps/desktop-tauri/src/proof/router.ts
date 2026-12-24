@@ -316,6 +316,8 @@ export function createProofRouter(
       cookieSources.set(stringArg(args, "providerId"), stringArg(args, "source"));
       return null;
     },
+    get_provider_browser_choice: () => ({ selected: "", options: [] }),
+    set_provider_browser: () => null,
     get_provider_chart_data: (args) =>
       providerChartData(current(), stringArg(args, "providerId"), now),
     get_provider_local_usage_summary: (args) =>

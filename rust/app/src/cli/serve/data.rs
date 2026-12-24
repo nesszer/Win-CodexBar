@@ -293,7 +293,7 @@ async fn fetch_usage_row(
     pace_work_days: Option<u8>,
 ) -> Value {
     let provider = instantiate_provider(provider_id);
-    match provider.fetch_usage(&ctx).await {
+    match crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await {
         Ok(result) => usage_row(provider_id, result, pace_work_days),
         Err(error) => provider_error_row(provider.as_ref(), &error),
     }

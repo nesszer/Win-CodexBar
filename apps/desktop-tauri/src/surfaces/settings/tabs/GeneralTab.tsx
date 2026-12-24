@@ -49,6 +49,7 @@ const FALLBACK_LANGUAGE_OPTIONS: LanguageOption[] = [
   { value: "russian", display: "Русский" },
   { value: "turkish", display: "Türkçe" },
   { value: "ukrainian", display: "Українська" },
+  { value: "czech", display: "Čeština" },
 ];
 
 // Mac order (Manual, minutes, Adaptive last) plus the Windows "1 hour",

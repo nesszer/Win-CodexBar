@@ -59,6 +59,14 @@ const LOGIN_TICKET_NAMES: &[&str] = &[
     "qwen_sso_ticket",
 ];
 
+const LOGIN_HOSTS: &[&str] = &[
+    "signin.aliyun.com",
+    "account.aliyun.com",
+    "passport.alibabacloud.com",
+    "login.qwencloud.com",
+    "account.alibabacloud.com",
+];
+
 const FIVE_HOUR_MINUTES: u32 = 5 * 60;
 const WEEKLY_MINUTES: u32 = 7 * 24 * 60;
 const LEGACY_MINUTES: u32 = 30 * 24 * 60;
@@ -309,15 +317,16 @@ impl QwenCloudProvider {
 
         let response = request.send().await?;
         let status = response.status();
-        let body = response.bytes().await?;
-        if !status.is_success() {
-            if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308 | 401 | 403) {
-                return Err(ProviderError::AuthRequired);
-            }
-            return Err(ProviderError::Other(format!(
-                "Qwen Cloud API error: HTTP {status}"
-            )));
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let url = response.url().clone();
+        if let Some(error) = http_status_error(status, location.as_deref(), &url) {
+            return Err(error);
         }
+        let body = response.bytes().await?;
         Ok(body.to_vec())
     }
 
@@ -373,6 +382,7 @@ impl QwenCloudProvider {
                 snapshot.five_hour_resets_at,
                 quota_detail_percent(percent, snapshot.five_hour_total_quota),
             )
+            .with_description_as_detail()
         });
         let legacy = used_percent(
             snapshot.used_quota,
@@ -390,6 +400,7 @@ impl QwenCloudProvider {
                     snapshot.remaining_quota,
                 ),
             )
+            .with_description_as_detail()
         });
         let weekly = snapshot.weekly_used_percent.map(|percent| {
             RateWindow::with_details(
@@ -398,6 +409,7 @@ impl QwenCloudProvider {
                 snapshot.weekly_resets_at,
                 quota_detail_percent(percent, snapshot.weekly_total_quota),
             )
+            .with_description_as_detail()
         });
 
         let monthly = snapshot.monthly_used_percent.map(|percent| {
@@ -407,6 +419,7 @@ impl QwenCloudProvider {
                 snapshot.monthly_resets_at,
                 quota_detail_percent(percent, snapshot.monthly_total_quota),
             )
+            .with_description_as_detail()
         });
 
         // Prefer the 5-hour window, then the legacy 30-day envelope. Individual
@@ -704,7 +717,28 @@ fn quota_totals_from_bytes(data: &[u8], plan_code: &str) -> Option<QuotaTotals> 
         .then_some(totals)
 }
 
+fn http_status_error(
+    status: reqwest::StatusCode,
+    location: Option<&str>,
+    url: &reqwest::Url,
+) -> Option<ProviderError> {
+    if crate::providers::is_login_redirect_target(status.as_u16(), location, url, LOGIN_HOSTS)
+        || matches!(status.as_u16(), 401 | 403)
+    {
+        return Some(ProviderError::AuthRequired);
+    }
+    if !status.is_success() {
+        return Some(ProviderError::Other(format!(
+            "Qwen Cloud API error: HTTP {status}"
+        )));
+    }
+    None
+}
+
 fn throw_if_error_payload(value: &Value) -> Result<(), ProviderError> {
+    if crate::providers::alibabatokenplan::requires_login(value) {
+        return Err(ProviderError::AuthRequired);
+    }
     if let Some(status) = find_first_i64(value, &["statusCode", "status_code", "code"])
         && status != 0
         && status != 200
@@ -724,12 +758,7 @@ fn throw_if_error_payload(value: &Value) -> Result<(), ProviderError> {
     {
         let message = find_first_string(value, &["message", "msg", "Message", "errorMessage"])
             .unwrap_or_else(|| "request failed".to_string());
-        let lower = message.to_lowercase();
-        if lower.contains("needlogin")
-            || lower.contains("login")
-            || lower.contains("log in")
-            || lower.contains("unauthorized")
-        {
+        if message.to_lowercase().contains("unauthorized") {
             return Err(ProviderError::AuthRequired);
         }
         return Err(ProviderError::Other(format!(
@@ -743,13 +772,6 @@ fn throw_if_error_payload(value: &Value) -> Result<(), ProviderError> {
     let message = find_first_string(value, &["message", "msg", "statusMessage"])
         .unwrap_or_default()
         .to_lowercase();
-    if code.contains("needlogin")
-        || code.contains("login")
-        || message.contains("log in")
-        || message.contains("login")
-    {
-        return Err(ProviderError::AuthRequired);
-    }
     if code.contains("forbidden") || code == "403" || message.contains("forbidden") {
         return Err(ProviderError::AuthRequired);
     }
@@ -811,8 +833,11 @@ fn looks_like_login_page(html: &str) -> bool {
 
 fn is_likely_login_html(data: &[u8]) -> bool {
     let text = String::from_utf8_lossy(data).to_lowercase();
-    text.contains("<html")
-        && (text.contains("login") || text.contains("sign in") || text.contains("signin"))
+    (text.contains("<html") || text.contains("<!doctype html"))
+        && (text.contains("sign in")
+            || text.contains("signin")
+            || text.contains("login")
+            || text.contains("log in"))
 }
 
 fn used_percent(used: Option<f64>, total: Option<f64>, remaining: Option<f64>) -> Option<f64> {

@@ -36,6 +36,11 @@ describe("localizeWindowLabel", () => {
     expect(localizeProviderLabel("Reward expiry", t)).toBe("t:ProviderLabelRewardExpiry");
   });
 
+  it("translates the Vercel Token Pass monthly window and row", () => {
+    expect(localizeWindowLabel("Token Pass monthly", t)).toBe("t:ProviderLabelTokenPassMonthly");
+    expect(localizeProviderLabel("Monthly usage", t)).toBe("t:ProviderLabelMonthlyUsage");
+  });
+
   it("fills the duration templates", () => {
     const ru = (key: LocaleKey) =>
       ({ WindowLabelHours: "{} ч", WindowLabelHourQuota: "Квота на {} ч", WindowLabelDays: "{} дн.", ProviderSessionLabel: "Сессия" })[

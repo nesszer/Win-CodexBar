@@ -33,6 +33,7 @@ use crate::providers::{
 
 use region::AlibabaTokenPlanRegion as Region;
 
+pub(crate) use fields::requires_login;
 use fields::{
     REMAINING_QUOTA_KEYS, TOTAL_QUOTA_KEYS, USED_QUOTA_KEYS, date_field, deep_find,
     expand_json_strings, find_first_i64, find_first_string, find_object_containing_any_of,
@@ -291,6 +292,7 @@ impl AlibabaTokenPlanProvider {
                 snapshot.five_hour_resets_at,
                 quota_detail_percent(percent, snapshot.five_hour_total_quota),
             )
+            .with_description_as_detail()
         });
         let legacy = used_percent(
             snapshot.used_quota,
@@ -308,6 +310,7 @@ impl AlibabaTokenPlanProvider {
                     snapshot.remaining_quota,
                 ),
             )
+            .with_description_as_detail()
         });
         let weekly = snapshot.weekly_used_percent.map(|percent| {
             RateWindow::with_details(
@@ -316,6 +319,7 @@ impl AlibabaTokenPlanProvider {
                 snapshot.weekly_resets_at,
                 quota_detail_percent(percent, snapshot.weekly_total_quota),
             )
+            .with_description_as_detail()
         });
         let monthly = snapshot.monthly_used_percent.map(|percent| {
             RateWindow::with_details(
@@ -324,6 +328,7 @@ impl AlibabaTokenPlanProvider {
                 snapshot.monthly_resets_at,
                 quota_detail_percent(percent, snapshot.monthly_total_quota),
             )
+            .with_description_as_detail()
         });
         // Prefer the 5-hour window, then the Team/legacy credit envelope. Personal/Solo
         // payloads sometimes expose only `per1WeekPercentage`; promote that window to
@@ -532,6 +537,9 @@ pub(super) fn decode_console_payload(data: &[u8], scope: &str) -> Result<Value, 
 }
 
 pub(super) fn throw_if_error_payload(value: &Value) -> Result<(), ProviderError> {
+    if requires_login(value) {
+        return Err(ProviderError::AuthRequired);
+    }
     if let Some(status) = find_first_i64(value, &["statusCode", "status_code", "code"])
         && status != 0
         && status != 200
@@ -554,12 +562,7 @@ pub(super) fn throw_if_error_payload(value: &Value) -> Result<(), ProviderError>
         )
         .or_else(|| code.clone())
         .unwrap_or_else(|| "request failed".to_string());
-        let lower = message.to_lowercase();
-        if lower.contains("needlogin")
-            || lower.contains("login")
-            || lower.contains("log in")
-            || lower.contains("unauthorized")
-        {
+        if message.to_lowercase().contains("unauthorized") {
             return Err(ProviderError::AuthRequired);
         }
         return Err(ProviderError::Other(format!(
@@ -567,19 +570,6 @@ pub(super) fn throw_if_error_payload(value: &Value) -> Result<(), ProviderError>
         )));
     }
 
-    let code = find_first_string(value, &["code", "status", "statusCode"])
-        .unwrap_or_default()
-        .to_lowercase();
-    let message = find_first_string(value, &["message", "msg", "statusMessage"])
-        .unwrap_or_default()
-        .to_lowercase();
-    if code.contains("needlogin")
-        || code.contains("login")
-        || message.contains("log in")
-        || message.contains("login")
-    {
-        return Err(ProviderError::AuthRequired);
-    }
     Ok(())
 }
 
@@ -638,8 +628,11 @@ fn extract_sec_token(html: &str) -> Option<String> {
 
 pub(super) fn is_likely_login_html(data: &[u8]) -> bool {
     let text = String::from_utf8_lossy(data).to_lowercase();
-    text.contains("<html")
-        && (text.contains("login") || text.contains("sign in") || text.contains("signin"))
+    (text.contains("<html") || text.contains("<!doctype html"))
+        && (text.contains("sign in")
+            || text.contains("signin")
+            || text.contains("login")
+            || text.contains("log in"))
 }
 
 fn used_percent(used: Option<f64>, total: Option<f64>, remaining: Option<f64>) -> Option<f64> {

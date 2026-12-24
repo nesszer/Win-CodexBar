@@ -9,8 +9,8 @@ use reqwest::{Client, Url};
 use serde::Deserialize;
 
 use crate::core::{
-    CostSnapshot, FetchContext, IconLane, NamedRateWindow, Provider, ProviderError,
-    ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
+    CostSnapshot, FetchContext, IconLane, NamedRateWindow, Provider, ProviderDisplayDetail,
+    ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
 pub use crate::provider_config::sub2api_endpoint::validated_sub2api_base_url;
 
@@ -330,6 +330,7 @@ fn parse_usage_response(response: UsageResponse) -> ParsedUsage {
             .rate_limits
             .unwrap_or_default()
             .into_iter()
+            .filter(|rl| rl.limit > 0.0)
             .map(|rl| ParsedRateLimit {
                 window: rl.window,
                 limit: rl.limit,
@@ -419,22 +420,23 @@ fn snapshot_from_parsed(parsed: ParsedUsage) -> ProviderFetchResult {
                 snap = snap.with_tertiary(tertiary);
             }
             // Surface wallet balance alongside subscription when present.
-            if let Some(balance) = parsed.balance {
+            if let Some(balance) = parsed.balance.filter(|balance| *balance >= 0.0) {
                 cost = Some(
                     CostSnapshot::new(0.0, normalize_currency(&parsed.unit), "balance")
-                        .with_limit(balance.max(0.0)),
+                        .with_limit(balance),
                 );
             }
             snap
         }
         Kind::KeyQuota => {
             // Rate-limit-only payload: promote the 5h window (else the first) to primary.
-            let promoted = if parsed.quota.is_none() {
+            let quota = parsed.quota.as_ref().filter(|q| q.limit > 0.0);
+            let promoted = if quota.is_none() {
                 promoted_rate_limit_index(&parsed.rate_limits)
             } else {
                 None
             };
-            let mut snap = if let Some(quota) = &parsed.quota {
+            let mut snap = if let Some(quota) = quota {
                 UsageSnapshot::new(RateWindow::with_details(
                     used_percent(quota.used, quota.limit),
                     None,
@@ -460,10 +462,12 @@ fn snapshot_from_parsed(parsed: ParsedUsage) -> ProviderFetchResult {
                 .or_else(|| wallet_remaining(&parsed))
                 .unwrap_or(0.0);
             let description = format!("{} balance", currency_string(balance, &parsed.unit));
-            cost = Some(
-                CostSnapshot::new(0.0, normalize_currency(&parsed.unit), "balance")
-                    .with_limit(balance.max(0.0)),
-            );
+            if balance >= 0.0 {
+                cost = Some(
+                    CostSnapshot::new(0.0, normalize_currency(&parsed.unit), "balance")
+                        .with_limit(balance),
+                );
+            }
             UsageSnapshot::new(RateWindow::informational(description))
         }
         Kind::Unknown => {
@@ -542,6 +546,13 @@ fn snapshot_from_parsed(parsed: ParsedUsage) -> ProviderFetchResult {
     let mut result = ProviderFetchResult::new(snapshot, "api");
     if let Some(cost) = cost {
         result = result.with_cost(cost);
+    }
+    if let Some(balance) = parsed.balance.filter(|balance| *balance < 0.0) {
+        result = result.with_display_detail(ProviderDisplayDetail::new(
+            "sub2api-balance",
+            "Balance",
+            currency_string(balance, &parsed.unit),
+        ));
     }
     result
 }
@@ -661,7 +672,7 @@ fn amount_description(used: f64, limit: f64, unit: &str) -> String {
 
 fn currency_string(value: f64, unit: &str) -> String {
     if unit.eq_ignore_ascii_case("USD") {
-        format!("${value:.2}")
+        crate::providers::format::usd(value)
     } else {
         format!("{value:.2} {unit}")
     }

@@ -173,6 +173,7 @@ struct Credits {
 
 #[derive(Debug, Clone, PartialEq)]
 struct TokenPass {
+    granted: Option<f64>,
     remaining: Option<f64>,
     resets_at: DateTime<Utc>,
     window: Option<TokenPassWindow>,
@@ -244,11 +245,19 @@ fn parse_token_pass(value: &Value) -> Result<TokenPass, ProviderError> {
         Some(Value::String(text)) => Some(parse_credit(text)?),
         Some(_) => return Err(parse_failure()),
     };
+    // Undocumented field: an unknown format only leaves out the monthly usage.
+    let granted = object
+        .get("granted")
+        .and_then(Value::as_str)
+        .filter(|text| !text.starts_with('-'))
+        .and_then(parse_amount)
+        .filter(|amount| *amount > 0.0);
     let window = match object.get("window") {
         None | Some(Value::Null) => None,
         Some(value) => Some(parse_token_pass_window(value)?),
     };
     Ok(TokenPass {
+        granted,
         remaining,
         resets_at,
         window,
@@ -383,6 +392,7 @@ fn build_result(credits: Credits) -> ProviderFetchResult {
     let mut usage =
         UsageSnapshot::new(RateWindow::informational(SECTION_LABEL)).with_login_method("API");
     let mut token_rows: Vec<Option<ProviderDisplayDetail>> = Vec::new();
+    let mut monthly_window: Option<RateWindow> = None;
     if let Some(pass) = token_pass {
         token_rows.push(token_pass_row(
             "vercel-token-pass-remaining",
@@ -390,6 +400,24 @@ fn build_result(credits: Credits) -> ProviderFetchResult {
             pass.remaining
                 .map_or_else(|| "Unavailable".to_owned(), format::usd),
         ));
+        if let (Some(granted), Some(remaining)) = (pass.granted, pass.remaining) {
+            let used = (granted - remaining).max(0.0);
+            let amounts = format!("{} / {}", format::usd(used), format::usd(granted));
+            token_rows.push(token_pass_row(
+                "vercel-token-pass-monthly-usage",
+                "Monthly usage",
+                amounts.clone(),
+            ));
+            monthly_window = Some(
+                RateWindow::with_details(
+                    (100.0 * used / granted).clamp(0.0, 100.0),
+                    None,
+                    Some(pass.resets_at),
+                    Some(amounts),
+                )
+                .with_description_as_detail(),
+            );
+        }
         token_rows.push(token_pass_row(
             "vercel-token-pass-monthly-reset",
             "Monthly reset",
@@ -434,6 +462,9 @@ fn build_result(credits: Credits) -> ProviderFetchResult {
                     .with_login_method("API");
             }
         }
+    }
+    if let Some(window) = monthly_window {
+        usage = usage.with_extra_rate_window("token-pass-monthly", "Token Pass monthly", window);
     }
     // `with_balance` clamps to >= 0, so a negative balance is left untyped and
     // stays visible only through the signed display row below.

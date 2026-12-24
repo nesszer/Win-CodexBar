@@ -23,6 +23,7 @@ import type {
   Language,
   LocaleStrings,
   NotificationSoundEvent,
+  ProviderBrowserChoice,
   ProviderCatalogEntry,
   ProviderStatusEntry,
   ProviderStatusEntryWire,
@@ -572,6 +573,14 @@ export function getProviderCookieSourceOptions(
   });
 }
 
+export function getProviderBrowserChoice(
+  providerId: string,
+): Promise<ProviderBrowserChoice> {
+  return invoke<ProviderBrowserChoice>(COMMANDS.get_provider_browser_choice, {
+    providerId,
+  });
+}
+
 export function getProviderRegionOptions(providerId: string): Promise<RegionOption[]> {
   return invoke<RegionOption[]>(COMMANDS.get_provider_region_options, { providerId });
 }
@@ -609,6 +618,10 @@ export function setProviderAutoResumeAfterQuotaReset(
 
 export function setProviderCookieSource(providerId: string, source: string): Promise<void> {
   return invoke<void>(COMMANDS.set_provider_cookie_source, { providerId, source });
+}
+
+export function setProviderBrowser(providerId: string, browser: string): Promise<void> {
+  return invoke<void>(COMMANDS.set_provider_browser, { providerId, browser });
 }
 
 export function setProviderRegion(providerId: string, region: string): Promise<void> {

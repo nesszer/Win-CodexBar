@@ -45,6 +45,8 @@ pub(crate) struct ProviderSpec {
     pub(crate) cli_name: &'static str,
     pub(crate) display_name: &'static str,
     pub(crate) cookie_domain: Option<&'static str>,
+    /// Whether automatic cookie imports read browser cookies for this provider.
+    pub(crate) imports_browser_cookies: bool,
     pub(crate) brand_color: &'static str,
     pub(crate) metadata: ProviderMetadata,
     /// Accepted by `from_cli_name` and listed in `cli_name_map`.
@@ -109,6 +111,14 @@ impl ProviderSpec {
 
     const fn cookie(mut self, domain: &'static str) -> Self {
         self.cookie_domain = Some(domain);
+        self.imports_browser_cookies = true;
+        self
+    }
+
+    /// Mark that this provider's cookie domain is not read by automatic
+    /// browser cookie imports.
+    const fn no_automatic_browser_cookies(mut self) -> Self {
+        self.imports_browser_cookies = false;
         self
     }
 
@@ -263,6 +273,7 @@ const fn spec(
         cli_name,
         display_name,
         cookie_domain: None,
+        imports_browser_cookies: false,
         brand_color,
         metadata: ProviderMetadata {
             id,
@@ -316,6 +327,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Codex, "codex", "Codex", "#49A3B0")
         .labels("Session", "Weekly")
         .cookie("chatgpt.com")
+        .no_automatic_browser_cookies()
         .fetch_timeout(75)
         .shell_accent(0x49a3b0)
         .cookie_source_help(&[
@@ -378,6 +390,8 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Gemini, "gemini", "Gemini", "#AB87EA")
         .labels("Daily", "Daily")
         .cookie("gemini.google.com")
+        .cookie_sources(&["manual", "auto", "off"])
+        .cookie_source_help(&[("auto", K::CookieHelpAutoBrowserCookies)])
         .shell_accent(0xab87ea)
         .default_enabled()
         .dashboard("https://aistudio.google.com")
@@ -386,6 +400,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Antigravity, "antigravity", "Antigravity", "#60BA7E")
         .labels("Claude", "Gemini Pro")
         .cookie("antigravity.ai")
+        .no_automatic_browser_cookies()
         .opus()
         .aliases(&["agy"])
         .usage_decrease_tolerance(
@@ -419,6 +434,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Kiro, "kiro", "Kiro", "#9046FF")
         .labels("Session", "Monthly")
         .cookie("kiro.dev")
+        .no_automatic_browser_cookies()
         .credits()
         .dashboard("https://kiro.dev/account")
         .status("https://health.aws.amazon.com")
@@ -433,6 +449,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Augment, "augment", "Augment", "#1AA049")
         .labels("Session", "Monthly")
         .cookie("app.augmentcode.com")
+        .no_automatic_browser_cookies()
         .credits()
         .dashboard("https://app.augmentcode.com/account")
         .status("https://status.augmentcode.com"),
@@ -460,6 +477,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::KimiK2, "kimik2", "Kimi K2 (removed)", "#4C00FF")
         .labels("Balance", "Cash")
         .cookie("platform.moonshot.cn")
+        .no_automatic_browser_cookies()
         .cookie_sources(&["manual", "auto", "off"])
         .cookie_source_help(&[
             ("auto", K::CookieHelpAutoBrowserCookies),
@@ -1082,6 +1100,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Lumo, "lumo", "Proton Lumo", "#6D4AFF")
         .labels("Balance", "Balance")
         .cookie("lumo.proton.me")
+        .no_automatic_browser_cookies()
         .dashboard("https://lumo.proton.me/docs/api#api-usage")
         .balance_only()
         .balance_details(&["balance"])

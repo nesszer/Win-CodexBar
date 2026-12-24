@@ -289,13 +289,13 @@ impl AlibabaProvider {
         }
 
         let body = resp.bytes().await?;
-        let first_nonws = body.iter().find(|&&b| !b.is_ascii_whitespace()).copied();
-        if first_nonws == Some(b'<') {
-            return Err(ProviderError::AuthRequired);
-        }
-
-        let json: serde_json::Value =
-            serde_json::from_slice(&body).map_err(|e| ProviderError::Parse(e.to_string()))?;
+        let json: serde_json::Value = serde_json::from_slice(&body).map_err(|e| {
+            if parser::is_login_html(&body) {
+                ProviderError::AuthRequired
+            } else {
+                ProviderError::Parse(e.to_string())
+            }
+        })?;
         parse_response(&json)
     }
 }

@@ -169,11 +169,13 @@ mod tests {
     #[test]
     fn polling_pauses_while_a_seen_page_is_hidden() {
         let html = render_shell(60);
-        assert!(html.contains("refreshDue: false"));
-        assert!(html.contains("if (hasBeenVisible && document.hidden) state.refreshDue = true;"));
+        assert!(html.contains("refreshAt: Infinity"));
+        assert!(html.contains("state.refreshAt = Date.now() + delay;"));
+        assert!(html.contains("if (hasBeenVisible && document.hidden) state.refreshAt = 0;"));
         assert!(html.contains("if (!hasBeenVisible && document.hidden) return;"));
         assert!(html.contains("document.onvisibilitychange"));
-        assert!(html.contains("if (state.refreshDue) refresh();"));
+        assert!(html.contains("if (Date.now() >= state.refreshAt) refresh();"));
+        assert!(!html.contains("refreshDue"));
     }
 
     #[test]
