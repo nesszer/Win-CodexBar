@@ -6,11 +6,12 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
-use chrono::Local;
+use chrono::{Duration, Local, SecondsFormat, Utc};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
 use super::{CodexLocalProjectUsageSnapshot, CodexWorkspacesIndex, short_session_id};
+use crate::cost_reporting_period::cost_bucket_zone;
 
 fn write_session(home: &Path, id: &str, cwd: &Path, input: i32, output: i32) {
     let day = Local::now().date_naive().format("%Y-%m-%d").to_string();
@@ -217,4 +218,175 @@ fn independent_chats_follow_the_desktop_marker_on_fresh_and_cached_loads() {
     assert!(!unmarked.projects[0].is_projectless);
     assert_eq!(unmarked.projects[0].display_name, "chat-folder");
     assert_eq!(unmarked.total, fresh.total);
+}
+
+fn zst_bytes(text: &str) -> Vec<u8> {
+    ruzstd::encoding::compress_to_vec(text.as_bytes(), ruzstd::encoding::CompressionLevel::Fastest)
+}
+
+fn dated_folder(home: &Path, day: &str) -> std::path::PathBuf {
+    let parts: Vec<_> = day.split('-').collect();
+    home.join("sessions")
+        .join(parts[0])
+        .join(parts[1])
+        .join(parts[2])
+}
+
+fn tool_rollout(id: &str, item_id: &str, timestamp: &str) -> String {
+    format!(
+        concat!(
+            r#"{{"timestamp":"{timestamp}","type":"session_meta","payload":{{"session_id":"{id}"}}}}"#,
+            "\n",
+            r#"{{"timestamp":"{timestamp}","type":"event_msg","payload":{{"type":"item_completed","thread_id":"{id}","turn_id":"turn-zst","item":{{"type":"CommandExecution","id":"{item_id}","exit_code":0,"status":"completed","duration":{{"secs":1,"nanos":0}}}}}}}}"#,
+            "\n",
+        ),
+        timestamp = timestamp,
+        id = id,
+        item_id = item_id,
+    )
+}
+
+fn turn_rollout(id: &str, turn: &str, start: chrono::DateTime<Utc>) -> String {
+    let context_at = start.to_rfc3339_opts(SecondsFormat::Millis, true);
+    let record_at = (start + Duration::seconds(5)).to_rfc3339_opts(SecondsFormat::Millis, true);
+    let complete_at = (start + Duration::seconds(10)).to_rfc3339_opts(SecondsFormat::Millis, true);
+    let started_at = start.timestamp();
+    [
+        format!(
+            r#"{{"timestamp":"{context_at}","type":"session_meta","payload":{{"session_id":"{id}"}}}}"#
+        ),
+        format!(
+            r#"{{"type":"turn_context","timestamp":"{context_at}","payload":{{"turn_id":"{turn}","model":"gpt-5.5","effort":"high"}}}}"#
+        ),
+        format!(
+            r#"{{"type":"event_msg","timestamp":"{context_at}","payload":{{"type":"task_started","turn_id":"{turn}"}}}}"#
+        ),
+        format!(
+            r#"{{"type":"token_usage_record","timestamp":"{record_at}","payload":{{"thread_id":"{id}","response_id":"{turn}-response","turn_id":"{turn}","model":"gpt-5.5","usage":{{"input_tokens":1000,"cached_input_tokens":250,"output_tokens":40,"reasoning_output_tokens":0}},"thread_token_usage":{{"input_tokens":1000000,"cached_input_tokens":1000000,"output_tokens":1000000,"reasoning_output_tokens":0}},"turn_token_usage":{{"input_tokens":1000,"cached_input_tokens":250,"output_tokens":40,"reasoning_output_tokens":0}}}}}}"#
+        ),
+        format!(
+            r#"{{"type":"event_msg","timestamp":"{complete_at}","payload":{{"type":"task_complete","turn_id":"{turn}","duration_ms":10000,"time_to_first_token_ms":1500,"started_at":{started_at},"error":null}}}}"#
+        ),
+    ]
+    .join("\n")
+        + "\n"
+}
+
+#[test]
+fn tool_activity_reads_zst_only_rollouts_of_an_indexed_session() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("codex");
+    let project = tmp.path().join("project");
+    fs::create_dir_all(&project).unwrap();
+    let now = Utc::now();
+    let day = cost_bucket_zone().date(now).format("%Y-%m-%d").to_string();
+    let id = "sess-zst-tools";
+    write_session(&home, id, &project, 1_000, 100);
+
+    let recent = (now - Duration::minutes(1)).to_rfc3339();
+    let dated = dated_folder(&home, &day);
+    fs::write(
+        dated.join("rollout-zst-dated.jsonl.zst"),
+        zst_bytes(&tool_rollout(id, "zst-dated", &recent)),
+    )
+    .unwrap();
+    let archived = home.join("archived_sessions");
+    fs::create_dir_all(&archived).unwrap();
+    fs::write(
+        archived.join("rollout-zst-flat.jsonl.zst"),
+        zst_bytes(&tool_rollout(id, "zst-flat", &recent)),
+    )
+    .unwrap();
+
+    let index = CodexWorkspacesIndex::new(30)
+        .with_codex_home(&home)
+        .with_sidecar_path(tmp.path().join("sidecar.sqlite"));
+    let activity = index
+        .load_session_tool_activity_at(id, now)
+        .expect("tool activity");
+
+    let mut ids: Vec<_> = activity
+        .operations
+        .iter()
+        .map(|operation| operation.item_id.as_str())
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["zst-dated", "zst-flat"]);
+    assert!(!activity.is_partial);
+}
+
+#[test]
+fn turn_performance_reads_zst_only_rollouts_of_an_indexed_session() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("codex");
+    let project = tmp.path().join("project");
+    fs::create_dir_all(&project).unwrap();
+    let now = Utc::now();
+    let day = cost_bucket_zone().date(now).format("%Y-%m-%d").to_string();
+    let id = "sess-zst-turns";
+    write_session(&home, id, &project, 1_000, 100);
+
+    let start = now - Duration::minutes(10);
+    let archived = home.join("archived_sessions");
+    fs::create_dir_all(&archived).unwrap();
+    fs::write(
+        archived.join("rollout-zst-turns.jsonl.zst"),
+        zst_bytes(&turn_rollout(id, "turn-zst", start)),
+    )
+    .unwrap();
+    // A zst-only rollout of a session that is not indexed adds no session row.
+    let dated = dated_folder(&home, &day);
+    fs::write(
+        dated.join("rollout-zst-orphan.jsonl.zst"),
+        zst_bytes(&turn_rollout("sess-zst-orphan", "turn-orphan", start)),
+    )
+    .unwrap();
+
+    let index = CodexWorkspacesIndex::new(30)
+        .with_codex_home(&home)
+        .with_sidecar_path(tmp.path().join("sidecar.sqlite"));
+    let snapshot = index.load_snapshot_at(true, |_| {}, now).unwrap();
+
+    assert_eq!(snapshot.sessions.len(), 1);
+    assert_eq!(snapshot.total.input_tokens, 1_000);
+    assert_eq!(snapshot.total.output_tokens, 100);
+    let session = snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == id)
+        .expect("indexed session");
+    let performance = session.turn_performance.as_ref().expect("turn performance");
+    assert_eq!(performance.sample_count, 1);
+    assert_eq!(performance.details.groups.len(), 1);
+}
+
+#[test]
+fn a_damaged_archive_of_the_session_marks_its_tool_activity_partial() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("codex");
+    let project = tmp.path().join("project");
+    fs::create_dir_all(&project).unwrap();
+    let now = Utc::now();
+    let id = "019f79b9-1790-7921-8d6f-258a1e92b192";
+    write_session(&home, id, &project, 1_000, 100);
+    write_session(&home, "other-session", &project, 1_000, 100);
+    let archived = home.join("archived_sessions");
+    fs::create_dir_all(&archived).unwrap();
+    fs::write(
+        archived.join(format!("rollout-zst-{id}.jsonl.zst")),
+        b"not a zstd frame",
+    )
+    .unwrap();
+
+    let index = CodexWorkspacesIndex::new(30)
+        .with_codex_home(&home)
+        .with_sidecar_path(tmp.path().join("sidecar.sqlite"));
+    let partial = |id: &str| {
+        index
+            .load_session_tool_activity_at(id, now)
+            .expect("tool activity")
+            .is_partial
+    };
+    assert!(partial(id));
+    assert!(!partial("other-session"));
 }

@@ -297,9 +297,13 @@ impl CostUsagePricing {
     /// Cost in USD of one day/model bucket priced per request. Requests at or
     /// below the threshold (`short`) use forced short-context rates, so their sum
     /// never switches to the long tier. Requests above it (`long`) use the
-    /// whole-request long-context rates. Fast keys multiply the short part by the
-    /// Fast multiplier and price the long part through the Fast lane. `None` when
-    /// the model has no rate or no Fast lane.
+    /// whole-request long-context rates. A fork's long bucket holds net input,
+    /// which can total the long-context threshold or less although each request
+    /// was long, and pricing is linear above the threshold, so the bucket is
+    /// anchored above the threshold and the anchor's own cost subtracted. Fast
+    /// keys multiply the short part by the Fast multiplier and price the long
+    /// part through the Fast lane. `None` when the model has no rate or no Fast
+    /// lane.
     pub fn codex_split_cost_usd(
         model: &str,
         short: [u64; 3],
@@ -331,8 +335,27 @@ impl CostUsagePricing {
             ) * multiplier;
         }
         if long.iter().any(|value| *value > 0) {
-            total +=
-                Self::codex_day_aggregate_cost_usd(model, long[0], long[1], long[2], pricing_date)?;
+            // A fork's long bucket holds net input, which can total 272,000 or
+            // less although each request was long. Pricing is linear above the
+            // threshold, so anchor the bucket above it and subtract the
+            // anchor's own cost to keep long-context rates for the whole net
+            // bucket.
+            let anchor = if long[0] > CODEX_LONG_CONTEXT_THRESHOLD {
+                0
+            } else {
+                CODEX_LONG_CONTEXT_THRESHOLD + 1
+            };
+            let mut cost = Self::codex_day_aggregate_cost_usd(
+                model,
+                long[0].saturating_add(anchor),
+                long[1].min(long[0]),
+                long[2],
+                pricing_date,
+            )?;
+            if anchor > 0 {
+                cost -= Self::codex_day_aggregate_cost_usd(model, anchor, 0, 0, pricing_date)?;
+            }
+            total += cost;
         }
         Some(total)
     }
@@ -790,6 +813,48 @@ mod properties {
             target[2] = target[2].saturating_add(request.output);
         }
         (short, long, expected)
+    }
+
+    /// A fork's long bucket holds net input, so it can total the long-context
+    /// threshold or less even though every request was long. Pricing the
+    /// bucket through a threshold anchor keeps the long-context rates for the
+    /// whole net bucket; pricing is linear above the threshold, so subtracting
+    /// the anchor's own cost leaves exactly the net bucket's long-context cost.
+    #[test]
+    fn a_long_bucket_below_the_threshold_keeps_long_rates() {
+        let day = NaiveDate::from_ymd_opt(2026, 9, 8).expect("2026-09-08 is a valid date");
+        for model in ["gpt-6-astra", "gpt-6-astra-priority"] {
+            let agg = |input, cached, output| {
+                CostUsagePricing::codex_day_aggregate_cost_usd(
+                    model,
+                    input,
+                    cached,
+                    output,
+                    Some(day),
+                )
+                .expect("a bundled Codex model is priced")
+            };
+            let actual = CostUsagePricing::codex_split_cost_usd(
+                model,
+                [0, 0, 0],
+                [100, 40, 1000],
+                Some(day),
+            )
+            .expect("a bundled Codex model split is priced");
+            let expected = agg(300_000, 40, 1000) - agg(299_900, 0, 0);
+            assert!(
+                (actual - expected).abs() < 1e-9,
+                "{model} long [100,40,1000]: expected {expected}, got {actual}"
+            );
+            let actual =
+                CostUsagePricing::codex_split_cost_usd(model, [0, 0, 0], [0, 0, 1000], Some(day))
+                    .expect("a bundled Codex model split is priced");
+            let expected = agg(300_000, 0, 1000) - agg(300_000, 0, 0);
+            assert!(
+                (actual - expected).abs() < 1e-9,
+                "{model} long [0,0,1000]: expected {expected}, got {actual}"
+            );
+        }
     }
 
     proptest! {

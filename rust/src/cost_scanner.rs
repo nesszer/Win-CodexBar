@@ -41,6 +41,7 @@ mod claude_scan;
 mod claude_transcript_cache;
 mod claude_usage;
 mod codex;
+pub(crate) use codex::archived_only_cache as reduced_codex_cache;
 pub use codex::hydrate_request_splits as hydrate_codex_request_splits;
 mod daily_history;
 mod hourly;

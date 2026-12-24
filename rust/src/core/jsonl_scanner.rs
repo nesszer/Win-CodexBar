@@ -431,6 +431,11 @@ pub struct CostUsageFileUsage {
     /// True when a fork cannot be billed safely until its parent is available.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub codex_unresolved_fork_parent: bool,
+    /// Set on an unresolved fork to the live parent's baseline its own rows were
+    /// read against and still could not be billed. Reading it again cannot help
+    /// until that baseline or the fork's file changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_fork_rejected_baseline: Option<CodexTotals>,
     /// Typed-request state that lets an append pass reconcile request twins
     /// across the cached boundary (upstream #4195).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -442,7 +447,7 @@ pub struct CostUsageFileUsage {
     /// Request-level long-context split of `days`, built from the same parsed
     /// records. Pricing uses it only when the file has no stored source rows (a
     /// file still being written) and only for buckets it matches exactly. Forks
-    /// keep it empty. Old caches load without it and keep the aggregate rule.
+    /// record only requests whose full input is known. Old caches load without it and keep the aggregate rule.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub codex_request_split: CodexFileRequestSplits,
 }
@@ -538,6 +543,12 @@ pub struct CodexForkResumeState {
     pub saw_interleaved_totals: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paginated_baseline_checked: bool,
+    /// Always written. `None` is a state saved before these two were tracked;
+    /// it cannot be continued, so the fork is parsed again from byte zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_skipped: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_above_baseline: Option<bool>,
 }
 
 /// Snapshot of the last validated cost report, persisted so spend surfaces keep
@@ -572,6 +583,9 @@ pub struct CodexParseResult {
     /// Individual token-count deltas used for per-request pricing, paired
     /// with the end offset of the source JSONL line that produced each.
     pub records: Vec<(CodexUsageRecord, i64)>,
+    /// Full request input of each record whose row carried `last_token_usage`,
+    /// keyed by the source end offset of its line.
+    pub full_request_inputs: HashMap<i64, i64>,
     /// Records an earlier pass counted that this append pass replaced with a
     /// twin row; the caller takes them out of the cached day totals.
     pub retracted_records: Vec<(CodexUsageRecord, i64)>,
@@ -675,7 +689,7 @@ pub use codex::priority::{
 pub(crate) use codex::{
     CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_fork_inherited_totals,
     codex_listing_rollout_path, codex_paginated_implied_baseline, codex_rollout_presence,
-    codex_rollout_source,
+    codex_rollout_source, open_codex_rollout,
 };
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
 mod persistence;
