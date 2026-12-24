@@ -38,7 +38,7 @@ Or download a build from [GitHub Releases](https://github.com/nesszer/Win-CodexB
 - CLI only: `CodexBarCLI-v<version>-windows-x64.zip`
 - Each file has a `.sha256` checksum next to it.
 
-Windows shows "Windows protected your PC" for unsigned downloads. Check the file first: in your download folder, run `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) on the file you downloaded (for example `Get-FileHash .\CodexBar-0.88.2-Setup.exe`) and compare the hash with the one in its `.sha256` file. Only if they match, click **More info**, then **Run anyway**. If they differ, delete the file.
+Windows shows "Windows protected your PC" for unsigned downloads. Check the file first: in your download folder, run `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) on the file you downloaded (for example `Get-FileHash .\CodexBar-0.88.3-Setup.exe`) and compare the hash with the one in its `.sha256` file. Only if they match, click **More info**, then **Run anyway**. If they differ, delete the file.
 
 The installer installs the WebView2 runtime if it is missing. Release builds link the C runtime statically, so they don't need the VC++ redistributable.
 
@@ -241,7 +241,7 @@ A source build names the CLI `codexbar.exe`. See [docs/CLI.md](docs/CLI.md).
 To build a release locally on Windows, use the cached release builder:
 
 ```powershell
-.\scripts\windows-release-build.ps1 -Ref v0.88.2 -SmokeInstall
+.\scripts\windows-release-build.ps1 -Ref v0.88.3 -SmokeInstall
 ```
 
 It builds the Tauri release binary and the console CLI, checks the installer dependencies, packages the installer with Inno Setup, writes the installer and portable files with SHA-256 checksums, and with `-SmokeInstall` runs a silent install and uninstall test. See [docs/BUILDING.md](docs/BUILDING.md#build-a-release-on-windows) and [docs/release/ci-cd.md](docs/release/ci-cd.md).
@@ -270,7 +270,7 @@ See [docs/PRIVACY.md](docs/PRIVACY.md).
 | WSL setup and sign-in tips | [docs/WSL.md](docs/WSL.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
-See [CHANGELOG.md](CHANGELOG.md) for the release history. The current release is 0.88.2.
+See [CHANGELOG.md](CHANGELOG.md) for the release history. The current release is 0.88.3.
 
 ## Local integrations
 

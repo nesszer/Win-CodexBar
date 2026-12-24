@@ -1,6 +1,6 @@
 [package]
 name = "codexbar-base"
-version = "0.88.2"
+version = "0.88.3"
 edition = "2024"
 authors = ["CodexBar Contributors"]
 description = "Windows and WSL system tray app for monitoring AI provider usage limits"

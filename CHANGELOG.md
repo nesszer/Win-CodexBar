@@ -1,8 +1,8 @@
 # Changelog
 
-## [Windows] 0.88.2 - 2026-12-24
+## [Windows] 0.88.3 - 2026-12-25
 
-Windows port of upstream CodexBar **0.87.0 → 0.88.2**, plus a GPUI preview of the desktop app, opt-in error reports, a Minimal Overview layout and much faster Claude history scans. Four upstream items are not ported yet: Muse's Usage source choice (upstream #5714), the plugin secret CLI (upstream #5464), Google AI Ultra (upstream #5514) and the Codex "No cap" credits row (upstream #5550). Three upstream speed changes also wait for timings on a large Windows history (upstream #5754, #5737, #5741).
+Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a GPUI preview of the desktop app, opt-in error reports, a Minimal Overview layout and much faster Claude history scans. Five upstream items are not ported yet: Muse's Usage source choice (upstream #5714), the plugin secret CLI (upstream #5464), Google AI Ultra (upstream #5514), the Codex "No cap" credits row (upstream #5550) and Mistral's fallback to a saved API key (upstream #5804). Six upstream cost-history changes also wait for timings on Windows (upstream #5754, #5737, #5741, #5837, #5843, #5862).
 
 ### Added
 
@@ -35,6 +35,10 @@ Windows port of upstream CodexBar **0.87.0 → 0.88.2**, plus a GPUI preview of 
 - Mistral: the installed Vibe CLI version is detected. (upstream #5618, #1424)
 - Proton Lumo: new provider that shows the Lumo API credit balance from the Lumo Code sign-in file or one `AUTH` cookie. Off by default, and not yet checked with a real login. (upstream #5734, #1459)
 - Antigravity: `gemini-4-helium` usage is priced. (upstream #5787, #5792, #1459)
+- Browser cookies: for each provider that imports cookies automatically, choose which browser they are read from, in Settings, the GPUI preview or with `codexbar config set-browser`. Only the chosen browser is read; if it is missing, no other browser is used instead. (upstream #5838, #5844, #5860, #1463)
+- Czech language. The translation was made by a model and has not been checked by a native speaker. Versions before 0.88.3 can't read settings saved in Czech and reset them, so pick another language before going back to one. (upstream #5801, #1463; #1464)
+- WorkBuddy: several saved accounts when the cookie source is Manual. (upstream #5842, #5860, #1463)
+- Vercel AI Gateway: Token Pass shows its monthly credit. (upstream #5835, #1463)
 
 ### Fixed
 
@@ -110,6 +114,14 @@ Windows port of upstream CodexBar **0.87.0 → 0.88.2**, plus a GPUI preview of 
 - An environment variable with invalid text no longer crashes the app or the CLI, and an unusable proxy variable is named in the log without its value. Contributed by @hedge2004. (#1438)
 - `codexbar diagnose` no longer sends a saved cookie when the cookie source is Off. Contributed by @hedge2004. (#1438)
 - Overview: the total includes the priced part of partly priced rows, and the Minimal layout follows the Countdown + Clock choice. Contributed by @hedge2004. (#1438)
+- Alibaba Coding Plan, Alibaba Token Plan and Qwen Cloud: more expired-session replies are treated as signed out, and credit totals no longer read as reset times. (upstream #5805 to #5828, #1463)
+- Manus and Xiaomi MiMo: a login page returned with HTTP 200 is treated as signed out, so the next browser session is tried. (upstream #5830, #1463)
+- Sub2API: windows without a limit are skipped and negative balances are shown. (upstream #5830, #1463)
+- Antigravity: Claude usage is priced at every effort level. (upstream #5850, #5860, #1463)
+- DeepSeek: the same session found in several Chrome profiles counts as one, so there is no need to choose a profile. (upstream #5863, #5864, #1463)
+- Kiro: plans with credit pooling show the credits used instead of an error. (upstream #5865, #1463)
+- WorkBuddy: an expired-session error names the setting and the account to fix. (upstream #5868, #1463)
+- CLI: the served dashboard refreshes when a tab that is overdue is shown again. (upstream #5868, #1463)
 
 ### Changed
 
@@ -125,6 +137,7 @@ Windows port of upstream CodexBar **0.87.0 → 0.88.2**, plus a GPUI preview of 
 - CLI: `codexbar hooks watch` sleeps once per interval instead of waking five times a second. (upstream #5738, #1459)
 - CLI: the served dashboard stops polling while its tab is hidden. (upstream #5783, #1459)
 - Muse: the usage cache file is left alone when nothing changed. (upstream #5753, #1459)
+- The models.dev price list is downloaded only when it changed. (upstream #5837, #1463)
 
 > Release artifacts are unsigned (SignPath onboarding pending); verify them against the attached `.sha256` sidecar files.
 
