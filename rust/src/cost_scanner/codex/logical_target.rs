@@ -1,5 +1,8 @@
 use super::*;
-use crate::core::{CodexArchiveState, codex_archive_state, codex_rollout_source};
+use crate::core::{
+    CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_rollout_presence,
+    codex_rollout_source,
+};
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -33,6 +36,7 @@ struct CodexLineageNode {
     may_infer_missing_parent: bool,
     may_author_parent: bool,
     initially_unsafe: bool,
+    cached_fork_state_validated: bool,
 }
 
 struct CodexLineageGraph {
@@ -76,6 +80,7 @@ impl CodexLineageGraph {
                 may_infer_missing_parent: locally_inferred,
                 may_author_parent: !locally_inferred && !usage.codex_unresolved_fork_parent,
                 initially_unsafe: usage.codex_unresolved_fork_parent,
+                cached_fork_state_validated: codex_fork_cached_state_validated(usage),
             });
         }
 
@@ -145,6 +150,7 @@ impl CodexLineageGraph {
                     }),
                     initially_unsafe: cached_fallback
                         .is_some_and(|usage| usage.codex_unresolved_fork_parent),
+                    cached_fork_state_validated: false,
                 });
                 candidate_node_indices.push(nodes.len() - 1);
             }
@@ -307,6 +313,15 @@ impl CodexLineageGraph {
                     && node.candidate_index.is_none()
                     && **gate == CodexLineageGate::Unsafe
                     && !node.initially_unsafe
+                    // A validated cached fork baseline stays counted when its
+                    // parent is gone; it is not reread or wiped. A parent that is
+                    // still known but unsafe (two files claim its id) proves
+                    // nothing, so the child waits like any other.
+                    && !(node.cached_fork_state_validated
+                        && node
+                            .parent_id
+                            .as_deref()
+                            .is_none_or(|parent| !self.session_owners.contains_key(parent)))
                     // Upstream keeps archived rows; their parent may be gone. A
                     // state that cannot be told keeps them too: an archived
                     // child's days cannot be rebuilt from its `.zst`.
@@ -373,7 +388,9 @@ impl CodexLineagePlanner {
         let locally_resolved = super::codex_fork_uses_local_inference(usage);
         match self.decision_for_usage(cache, usage) {
             CodexLineageDecision::Root => true,
-            CodexLineageDecision::ParentAbsent => locally_resolved,
+            CodexLineageDecision::ParentAbsent => {
+                locally_resolved || codex_fork_cached_state_validated(usage)
+            }
             CodexLineageDecision::ParentReady(_) => !locally_resolved,
             CodexLineageDecision::Unsafe => false,
         }
@@ -447,9 +464,8 @@ impl CodexLineagePlanner {
         // own replay (`archived_parent_baseline`). A parent whose archive state
         // cannot be told is treated the same way, so a cached child's days are
         // not dropped, and it never supplies a baseline to a new child.
-        if codex_archive_state(Path::new(&graph.nodes[node_index].path))
-            != CodexArchiveState::NotArchived
-        {
+        let parent_path = Path::new(&graph.nodes[node_index].path);
+        if codex_rollout_presence(parent_path) != CodexRolloutPresence::Plain {
             return CodexLineageDecision::ParentAbsent;
         }
         self.parent_owner_baseline(cache, node_index, child_fork_timestamp)
@@ -645,6 +661,24 @@ impl CodexLineageDecision {
             }
         }
     }
+}
+
+/// Whether a cached fork entry carries a persisted baseline state that still
+/// belongs to it: inherited totals are present, the baseline was not inferred
+/// locally, and the state's identity matches the entry's own session, parent
+/// and fork timestamp. Such an entry keeps its days when its parent is absent
+/// (archived or deleted) instead of being reread on every scan.
+pub(super) fn codex_fork_cached_state_validated(usage: &CostUsageFileUsage) -> bool {
+    usage
+        .codex_fork_accounting_state
+        .as_ref()
+        .is_some_and(|state| {
+            state.inherited_totals.is_some()
+                && !state.locally_resolved
+                && state.session_id == usage.codex_session_id
+                && state.forked_from_id == usage.codex_forked_from_id
+                && state.fork_timestamp == usage.codex_fork_timestamp
+        })
 }
 
 pub(super) fn cached_codex_file_is_fresh(

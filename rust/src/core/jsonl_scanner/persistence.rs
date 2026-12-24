@@ -258,6 +258,8 @@ impl JsonlScanner {
         let Ok(json) = serde_json::to_string(cache) else {
             return;
         };
+        let mut json = json;
+        let mut is_reduced = false;
 
         // F19 (upstream 0.48.0): after bounded encode, if the artifact still
         // exceeds MAX_LOAD_BYTES, refuse persistence. Also remove any existing
@@ -274,11 +276,28 @@ impl JsonlScanner {
                 max_load_bytes,
             )
         {
-            // Best-effort removal; ignore errors (file may not exist).
-            let _cleared = fs::remove_file(cache_path);
-            return;
+            // The scanner that owns the bounded cache may know a smaller part of
+            // it that must survive. The caller's cache is never changed: the
+            // summary is built from it after the save.
+            let reduced_json = crate::cost_scanner::reduced_codex_cache(cache)
+                .and_then(|reduced| serde_json::to_string(&reduced).ok());
+            if let Some(reduced_json) = reduced_json.filter(|reduced_json| {
+                !crate::core::CostUsageCacheBudget::should_refuse_persistence(
+                    reduced_json.len(),
+                    max_load_bytes,
+                )
+            }) {
+                json = reduced_json;
+                is_reduced = true;
+            } else {
+                // Best-effort removal; ignore errors (file may not exist).
+                let _cleared = fs::remove_file(cache_path);
+                return;
+            }
         }
-        if save_skip::skip_unchanged_save(cache_path, cache, &json) {
+        // Skipping would remember the full scan's time for the reduced file, and
+        // the next scan would then trust it as recent.
+        if !is_reduced && save_skip::skip_unchanged_save(cache_path, cache, &json) {
             return;
         }
 

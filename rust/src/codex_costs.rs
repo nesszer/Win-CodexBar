@@ -24,7 +24,7 @@ pub(crate) use summary_contract::{
 
 use crate::core::{CodexRequestSplit, CodexRequestSplits};
 use chrono::{Duration, NaiveDate, Utc};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::core::{
     CodexUsageRecord, CostUsageCache, CostUsageDayRange, CostUsagePricing, JsonlScanner,
@@ -191,24 +191,56 @@ pub(crate) fn merge_codex_records_into_request_split(
     records: &[(CodexUsageRecord, i64)],
     retract: bool,
 ) {
-    for (record, _) in records {
+    merge_records_into_request_split(split, records, retract, None);
+}
+
+/// Add fork records to a file's request-level split. A fork record's input is
+/// net of the inherited baseline, so the long-context decision uses the larger
+/// of the record's net input and the full request input recorded by the parse.
+/// Records without a recorded full input are skipped, leaving their bucket
+/// unverified so it keeps the aggregate rule.
+pub(crate) fn merge_codex_fork_records_into_request_split(
+    split: &mut crate::core::CodexFileRequestSplits,
+    records: &[(CodexUsageRecord, i64)],
+    full_request_inputs: &HashMap<i64, i64>,
+) {
+    merge_records_into_request_split(split, records, false, Some(full_request_inputs));
+}
+
+fn merge_records_into_request_split(
+    split: &mut crate::core::CodexFileRequestSplits,
+    records: &[(CodexUsageRecord, i64)],
+    retract: bool,
+    full_request_inputs: Option<&HashMap<i64, i64>>,
+) {
+    for (record, source_end_offset) in records {
         if !CostUsagePricing::counts_toward_codex_subscription(&record.model)
             || !CostUsagePricing::codex_request_split_applies(&record.model)
         {
             continue;
         }
         let input = record.input.max(0);
+        let context_input = match full_request_inputs {
+            Some(inputs) => {
+                let Some(full_input) = inputs.get(source_end_offset).copied() else {
+                    continue;
+                };
+                input.max(full_input.max(0))
+            }
+            None => input,
+        };
         let values = [input, record.cached.max(0), record.output.max(0)];
         let bucket = split
             .entry(record.day_key.clone())
             .or_default()
             .entry(record.model.clone())
             .or_default();
-        let target = if CostUsagePricing::codex_request_is_long_context(input.unsigned_abs()) {
-            &mut bucket.long
-        } else {
-            &mut bucket.short
-        };
+        let target =
+            if CostUsagePricing::codex_request_is_long_context(context_input.unsigned_abs()) {
+                &mut bucket.long
+            } else {
+                &mut bucket.short
+            };
         for (slot, value) in target.iter_mut().zip(values) {
             *slot = if retract {
                 slot.saturating_sub(value)
