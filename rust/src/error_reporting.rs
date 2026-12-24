@@ -27,7 +27,7 @@ pub type RegistryLayer =
 pub const SERVER_NAME_PLACEHOLDER: &str = "codexbar";
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-static ENABLED_AT_LAUNCH: AtomicBool = AtomicBool::new(false);
+static WEBVIEW_ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Everything [`init`] needs, built by the binary that owns the DSN.
 pub struct ErrorReportingConfig {
@@ -61,10 +61,12 @@ pub const fn traces_sample_rate(debug: bool) -> f32 {
 /// absent, blank or unparseable. The returned guard must be kept alive for as
 /// long as reports should be sent.
 pub fn init(config: &ErrorReportingConfig) -> Option<sentry::ClientInitGuard> {
-    ENABLED_AT_LAUNCH.store(config.enabled, Relaxed);
     if !config.enabled {
+        WEBVIEW_ENABLED.store(false, Relaxed);
         return None;
     }
+    let proxy = crate::core::reporter_proxy();
+    WEBVIEW_ENABLED.store(webview_may_report(&proxy), Relaxed);
     let Some(raw_dsn) = config.dsn.map(str::trim).filter(|dsn| !dsn.is_empty()) else {
         tracing::debug!("error reporting is off: no build-time DSN");
         return None;
@@ -82,7 +84,7 @@ pub fn init(config: &ErrorReportingConfig) -> Option<sentry::ClientInitGuard> {
 
     let mut options = client_options(config);
     options.dsn = Some(dsn);
-    match crate::core::reporter_proxy() {
+    match proxy {
         crate::core::ReporterProxy::Unchanged => {}
         crate::core::ReporterProxy::Through(url) => {
             options.http_proxy = Some(url.clone().into());
@@ -104,6 +106,12 @@ pub fn init(config: &ErrorReportingConfig) -> Option<sentry::ClientInitGuard> {
         tracing::info!("error reporting enabled");
     }
     Some(guard)
+}
+
+/// The webview's reporter can't use the app proxy, so it runs only when that
+/// proxy is off. Otherwise its reports would go out around the proxy.
+fn webview_may_report(proxy: &crate::core::ReporterProxy) -> bool {
+    matches!(proxy, crate::core::ReporterProxy::Unchanged)
 }
 
 #[expect(
@@ -144,10 +152,10 @@ pub fn set_shell_tag(shell: &'static str) {
     }
 }
 
-/// The switch as it stood when the process started, which is what the
-/// webview is told: changing the setting takes effect on the next launch.
-pub fn enabled_at_launch() -> bool {
-    ENABLED_AT_LAUNCH.load(Relaxed)
+/// Whether the webview may start its own reporter: the switch and the proxy
+/// setting as they stood at launch. Changes take effect on the next launch.
+pub fn webview_enabled() -> bool {
+    WEBVIEW_ENABLED.load(Relaxed)
 }
 
 /// Blocks briefly so queued reports are sent before the process exits.
@@ -698,5 +706,16 @@ mod tests {
             !is_active(),
             "a rejected config must not activate reporting"
         );
+    }
+
+    #[test]
+    fn the_webview_reports_only_without_an_app_proxy() {
+        use crate::core::ReporterProxy;
+
+        assert!(webview_may_report(&ReporterProxy::Unchanged));
+        assert!(!webview_may_report(&ReporterProxy::Blocked));
+        assert!(!webview_may_report(&ReporterProxy::Through(
+            "http://127.0.0.1:7890/".into()
+        )));
     }
 }
