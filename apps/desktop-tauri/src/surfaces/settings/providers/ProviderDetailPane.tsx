@@ -536,12 +536,7 @@ export function ProviderDetailPane({
         <RegionSection
           providerId={detail.id}
           currentValue={detail.region}
-          options={
-            detail.id === "gemini" &&
-            (detail.usageSource !== "web" || detail.cookieSource === "off")
-              ? []
-              : regionOptions
-          }
+          options={regionOptions}
           t={t}
           onChanged={reload}
         />

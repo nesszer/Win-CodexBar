@@ -947,6 +947,14 @@ impl Provider for AntigravityProvider {
         false
     }
 
+    fn opens_cli_login(&self, usage_source: &str) -> bool {
+        usage_source == "auto"
+    }
+
+    fn launch_cli_login(&self) -> Result<(), String> {
+        launch_agy_login()
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::Antigravity
     }

@@ -865,6 +865,13 @@ impl Provider for GrokProvider {
         ProviderId::Grok
     }
 
+    fn local_token_history(
+        &self,
+        days: u32,
+    ) -> Option<crate::spend_contract::LocalTokenHistorySummary> {
+        Some(local_sessions::summarize(days).history())
+    }
+
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         // The sign-in hint is applied to the final result only: auto steps
         // inside the block still match on `AuthRequired` to fall through.

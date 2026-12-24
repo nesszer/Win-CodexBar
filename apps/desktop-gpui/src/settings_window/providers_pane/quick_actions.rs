@@ -108,7 +108,8 @@ impl SettingsView {
     pub(crate) fn prov_quick_actions(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let meta = id.metadata();
         // Antigravity with automatic usage gets the Google sign-in row even without links.
-        let agy_login = id == ProviderId::Antigravity && self.settings.usage_source(id) == "auto";
+        let provider = codexbar::providers::instantiate_provider(id);
+        let agy_login = provider.opens_cli_login(self.settings.usage_source(id));
         // Tauri renders nothing when the provider has no dashboard and no status page.
         if !agy_login && meta.dashboard_url.is_none() && meta.status_page_url.is_none() {
             return div().hidden();
@@ -119,7 +120,7 @@ impl SettingsView {
             buttons.push(
                 Self::button("quick-agy-login", self.t(K::ActionLoginWithGoogle), false)
                     .on_press(cx.listener(move |_, _, _, cx| {
-                        if let Err(err) = codexbar::providers::antigravity::launch_agy_login() {
+                        if let Err(err) = provider.launch_cli_login() {
                             SWITCH.with(|s| s.borrow_mut().error = Some(err));
                         }
                         cx.notify();

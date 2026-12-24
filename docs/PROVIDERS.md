@@ -1488,7 +1488,7 @@ The Settings pane id is `usageSpend`. The pane and the Overview read one shared 
 - Codex and Claude local logs are first-class sources.
 - Routed OpenCodex usage is added to the matching Codex, OpenCode Go, Kimi or DeepSeek subscription. It doesn't appear as a separate provider.
 - xAI and OpenRouter can report exact daily USD spend from the provider when their management credentials are set.
-- Grok local sessions add tokens only. The scan covers exactly the requested number of local calendar days, including today.
+- Grok local sessions add tokens and API-equivalent cost estimates from completed local turns, priced at public rates or custom-pricing overrides. Unknown models stay unpriced, never a false `$0`. The scan covers exactly the requested number of local calendar days, including today.
 - A missing spend source stays unknown. It never shows as `$0`.
 - Totals are never converted across currencies.
 

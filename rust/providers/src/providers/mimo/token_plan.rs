@@ -23,10 +23,12 @@ pub(super) const REGIONS: &[ApiRegionOption] = &[
     ApiRegionOption {
         value: "cn",
         label_key: LocaleKey::RegionMiMoChinaMainland,
+        literal_label: None,
     },
     ApiRegionOption {
         value: "sgp",
         label_key: LocaleKey::RegionMiMoSingapore,
+        literal_label: None,
     },
 ];
 

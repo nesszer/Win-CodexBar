@@ -13,8 +13,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::core::{
-    ApiRegionOption, FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId,
-    RateWindow, SourceMode, UsageSnapshot,
+    ApiRegionOption, EnvAuthConfig, FetchContext, Provider, ProviderError, ProviderFetchResult,
+    ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
 use crate::locale::LocaleKey;
 
@@ -27,6 +27,7 @@ const STEPFUN_WEB_ID: &str = "c8a1002d2c457e758785a9979832217c7c0b884c";
 const REGION_MISMATCH: &str = "The Oasis-Token does not match the selected StepFun region.";
 const CREDIT_LABEL: &str = "Credit";
 const NO_CREDIT_BALANCE: &str = "No credit balance reported";
+const STEPFUN_TOKEN_ENVS: [&str; 2] = ["STEPFUN_OASIS_TOKEN", "STEPFUN_TOKEN"];
 
 /// StepFun's two console gateways. Login, refresh and quota requests never
 /// cross between them.
@@ -90,10 +91,12 @@ const REGIONS: &[ApiRegionOption] = &[
     ApiRegionOption {
         value: "cn",
         label_key: LocaleKey::RegionStepFunChina,
+        literal_label: None,
     },
     ApiRegionOption {
         value: "intl",
         label_key: LocaleKey::RegionStepFunInternational,
+        literal_label: None,
     },
 ];
 
@@ -282,11 +285,7 @@ impl StepFunProvider {
     }
 
     fn token(api_key: Option<&str>, region: Region) -> Result<String, ProviderError> {
-        resolve_token(
-            api_key,
-            region.credential_target(),
-            &["STEPFUN_OASIS_TOKEN", "STEPFUN_TOKEN"],
-        )
+        resolve_token(api_key, region.credential_target(), &STEPFUN_TOKEN_ENVS)
     }
 
     async fn fetch_token(
@@ -713,6 +712,19 @@ impl Provider for StepFunProvider {
 
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::OAuth]
+    }
+
+    fn env_auth_modes(
+        &self,
+        env: &std::collections::HashMap<String, String>,
+        _config: EnvAuthConfig<'_>,
+    ) -> Vec<&'static str> {
+        let has_value = |name: &str| env.get(name).is_some_and(|value| !value.trim().is_empty());
+        if STEPFUN_TOKEN_ENVS.iter().any(|name| has_value(name)) {
+            vec!["manual_cookie"]
+        } else {
+            Vec::new()
+        }
     }
 }
 
@@ -1152,5 +1164,34 @@ mod tests {
             }
         }
         never.assert_async().await;
+    }
+}
+
+#[cfg(test)]
+mod env_auth_modes_tests {
+    use super::*;
+
+    #[test]
+    fn env_auth_modes_stepfun() {
+        let provider = StepFunProvider::new();
+        let config = EnvAuthConfig {
+            api_region: None,
+            cookie_source: "auto",
+        };
+        let stepfun =
+            std::collections::HashMap::from([("STEPFUN_TOKEN".to_string(), "fixture".to_string())]);
+        assert_eq!(
+            provider.env_auth_modes(&stepfun, config),
+            vec!["manual_cookie"]
+        );
+        let stepfun_username = std::collections::HashMap::from([(
+            "STEPFUN_USERNAME".to_string(),
+            "fixture".to_string(),
+        )]);
+        assert!(
+            provider
+                .env_auth_modes(&stepfun_username, config)
+                .is_empty()
+        );
     }
 }

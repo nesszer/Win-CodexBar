@@ -2,7 +2,7 @@
 import type { LocalCostEstimate } from "./LocalCostEstimate";
 import type { UsageSpendDailyPoint } from "./UsageSpendDailyPoint";
 
-export type UsageSpendRow = { providerId: string, displayName: string, sevenDay: number | null, thirtyDay: number | null, sevenDayEstimate?: LocalCostEstimate, thirtyDayEstimate?: LocalCostEstimate, sevenDayTokens: number | null, thirtyDayTokens: number | null, 
+export type UsageSpendRow = { providerId: string, displayName: string, sevenDay: number | null, thirtyDay: number | null, sevenDayEstimate?: LocalCostEstimate, thirtyDayEstimate?: LocalCostEstimate, periodEstimate?: LocalCostEstimate, sevenDayTokens: number | null, thirtyDayTokens: number | null, 
 /**
  * The token figure is a floor from an incomplete scan ("at least N").
  */
@@ -11,6 +11,11 @@ sevenDayTokensLowerBound?: boolean, thirtyDayTokensLowerBound?: boolean,
  * Cost over the selected reporting period (History window).
  */
 periodCost: number | null, 
+/**
+ * True when the selected period's local history has no complete total
+ * (unpriced/unmetered requests or a partial scan).
+ */
+periodCostIsPartial?: boolean, 
 /**
  * Tokens over the selected reporting period.
  */

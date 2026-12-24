@@ -200,6 +200,8 @@ pub(super) fn build_usage_spend_summary(
             .unwrap_or_else(|| provider_id.clone());
 
         let mut local_cost_estimates = None;
+        let mut local_period_estimate = None;
+        let mut period_cost_is_partial = false;
         let mut token_lower_bounds = (false, false, false);
         let mut spend = match provider_id.as_str() {
             "codex" => {
@@ -310,6 +312,8 @@ pub(super) fn build_usage_spend_summary(
                 if let Some(state) = state {
                     token_lower_bounds = state.lower_bounds;
                     local_cost_estimates = Some(state.estimates);
+                    local_period_estimate = Some(state.period_estimate);
+                    period_cost_is_partial = state.period_cost_is_partial;
                 }
                 spend
             }
@@ -330,6 +334,8 @@ pub(super) fn build_usage_spend_summary(
                 if let Some(state) = state {
                     token_lower_bounds = state.lower_bounds;
                     local_cost_estimates = Some(state.estimates);
+                    local_period_estimate = Some(state.period_estimate);
+                    period_cost_is_partial = state.period_cost_is_partial;
                 }
                 spend
             }
@@ -339,11 +345,15 @@ pub(super) fn build_usage_spend_summary(
                 let thirty = local_sessions::summarize(30);
                 let selected = local_sessions::summarize(period_scan_days);
                 let mut spend = cached_spend(cached_snapshot, period, now);
+                // A provider-reported period cost is exact and stays authoritative.
+                let provider_reported_period_cost = spend.period_cost.is_some();
                 // Upstream 0.64: the app refreshes unknown-model pricing in the
                 // background; a later read (provider refresh or Refresh) reprices.
                 if let Some(refresh) = local_sessions::background_pricing_refresh(&thirty) {
                     super::spawn_background(refresh);
                 }
+                let local_history_available =
+                    thirty.coverage != local_sessions::LocalHistoryCoverage::Unavailable;
                 {
                     use codexbar::providers::antigravity::local_sessions::LocalHistoryCoverage;
                     spend.seven_day_tokens =
@@ -355,13 +365,21 @@ pub(super) fn build_usage_spend_summary(
                     spend.period_tokens =
                         matches!(selected.coverage, LocalHistoryCoverage::Complete)
                             .then_some(selected.total_tokens);
+                    if !provider_reported_period_cost {
+                        spend.period_cost = selected.total_usd();
+                    }
                     if matches!(thirty.coverage, LocalHistoryCoverage::Complete) {
                         spend.source = "local Antigravity history".to_string();
                     }
                 }
                 let spend = antigravity_spend_values(spend, &seven, &thirty);
                 token_lower_bounds = (seven.lower_bound, thirty.lower_bound, false);
-                local_cost_estimates = Some((seven.cost_estimate, thirty.cost_estimate));
+                local_cost_estimates =
+                    Some((seven.cost_estimate.clone(), thirty.cost_estimate.clone()));
+                if local_history_available && !provider_reported_period_cost {
+                    local_period_estimate = Some(selected.cost_estimate.clone());
+                    period_cost_is_partial = selected.total_usd().is_none();
+                }
                 spend
             }
             _ => cached_spend(cached_snapshot, period, now),
@@ -396,11 +414,13 @@ pub(super) fn build_usage_spend_summary(
             thirty_day: spend.thirty_day,
             seven_day_estimate,
             thirty_day_estimate,
+            period_estimate: local_period_estimate,
             seven_day_tokens: spend.seven_day_tokens,
             thirty_day_tokens: spend.thirty_day_tokens,
             seven_day_tokens_lower_bound: token_lower_bounds.0,
             thirty_day_tokens_lower_bound: token_lower_bounds.1,
             period_cost: spend.period_cost,
+            period_cost_is_partial,
             period_tokens: spend.period_tokens,
             period_tokens_lower_bound: token_lower_bounds.2,
             currency,
@@ -645,6 +665,8 @@ struct LocalHistorySpendState {
         codexbar::spend_contract::LocalCostEstimate,
         codexbar::spend_contract::LocalCostEstimate,
     ),
+    period_estimate: codexbar::spend_contract::LocalCostEstimate,
+    period_cost_is_partial: bool,
 }
 
 fn local_history_spend_values(
@@ -661,12 +683,15 @@ fn local_history_spend_values(
     }
     let mut spend = local_estimate_spend_values(cached, seven, thirty, source_name);
     spend.period_tokens = selected.published_tokens();
-    spend.period_cost = selected.total_usd();
+    let period_cost = selected.total_usd();
+    spend.period_cost = period_cost;
     (
         spend,
         Some(LocalHistorySpendState {
             lower_bounds: (seven.lower_bound, thirty.lower_bound, selected.lower_bound),
             estimates: (seven.cost_estimate.clone(), thirty.cost_estimate.clone()),
+            period_estimate: selected.cost_estimate.clone(),
+            period_cost_is_partial: period_cost.is_none(),
         }),
     )
 }
@@ -1414,6 +1439,8 @@ mod model_source_tests {
         assert_eq!(state.lower_bounds, (true, true, true));
         assert_eq!(state.estimates.0, seven.cost_estimate);
         assert_eq!(state.estimates.1, thirty.cost_estimate);
+        assert_eq!(state.period_estimate, selected.cost_estimate);
+        assert!(state.period_cost_is_partial);
 
         let unavailable = codexbar::spend_contract::LocalTokenHistorySummary {
             coverage: LocalHistoryCoverage::Unavailable,
@@ -1430,5 +1457,68 @@ mod model_source_tests {
         assert_eq!(spend.seven_day, None);
         assert_eq!(spend.thirty_day, None);
         assert_eq!(spend.source, "unavailable");
+    }
+
+    #[test]
+    fn unpriced_local_history_row_keeps_the_known_subtotal_and_marks_partial() {
+        use codexbar::spend_contract::{
+            CostCoverageCounts, LocalCostEstimate, LocalHistoryCoverage, LocalTokenHistorySummary,
+        };
+
+        let complete = LocalTokenHistorySummary {
+            total_tokens: 100,
+            session_count: 1,
+            coverage: LocalHistoryCoverage::Complete,
+            cost_estimate: LocalCostEstimate {
+                known_subtotal_usd: Some(5.0),
+                coverage: CostCoverageCounts {
+                    priced: 1,
+                    unpriced: 0,
+                    unmetered: 0,
+                    estimated: 1,
+                },
+                ..LocalCostEstimate::default()
+            },
+            lower_bound: false,
+        };
+        let unpriced = LocalTokenHistorySummary {
+            total_tokens: 100,
+            session_count: 1,
+            coverage: LocalHistoryCoverage::Complete,
+            cost_estimate: LocalCostEstimate {
+                known_subtotal_usd: Some(5.0),
+                coverage: CostCoverageCounts {
+                    priced: 0,
+                    unpriced: 1,
+                    unmetered: 0,
+                    estimated: 1,
+                },
+                ..LocalCostEstimate::default()
+            },
+            lower_bound: false,
+        };
+        let (spend, state) = local_history_spend_values(
+            cached_spend_values(),
+            &complete,
+            &complete,
+            &unpriced,
+            "local Grok sessions",
+        );
+        let state = state.expect("unpriced history still publishes an estimate");
+        assert_eq!(spend.period_cost, None);
+        assert_eq!(state.period_estimate.known_subtotal_usd, Some(5.0));
+        assert!(state.period_cost_is_partial);
+
+        let (spend, state) = local_history_spend_values(
+            cached_spend_values(),
+            &complete,
+            &complete,
+            &complete,
+            "local Grok sessions",
+        );
+        let state = state.expect("complete history publishes an estimate");
+        assert_eq!(spend.period_cost, Some(5.0));
+        assert_eq!(state.period_estimate.known_subtotal_usd, Some(5.0));
+        assert!(!state.period_cost_is_partial);
     }
 }

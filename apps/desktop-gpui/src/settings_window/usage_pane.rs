@@ -163,6 +163,43 @@ fn mark_lower_bound(text: String, lower_bound: bool) -> String {
     }
 }
 
+/// `formatSpendMetric` (lib/usageSpendSharing.ts): complete cost, else a known
+/// subtotal template, then tokens; both cost and tokens carry a floor sign when
+/// the scan is a lower bound. Unknown values are left out; all unknown is "—".
+pub(super) fn format_spend_metric(
+    cost: Option<f64>,
+    tokens: Option<f64>,
+    currency: &str,
+    token_label: &str,
+    known_subtotal: Option<f64>,
+    known_subtotal_template: &str,
+    lower_bound: bool,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(cost) = cost.filter(|c| c.is_finite()) {
+        parts.push(mark_lower_bound(
+            format_money(Some(cost), currency),
+            lower_bound,
+        ));
+    } else if let Some(subtotal) = known_subtotal.filter(|s| s.is_finite()) {
+        parts.push(known_subtotal_template.replace("{}", &format_money(Some(subtotal), currency)));
+    }
+    if let Some(tokens) = tokens.filter(|t| t.is_finite()) {
+        parts.push(mark_lower_bound(
+            format!(
+                "{} {token_label}",
+                group_thousands(tokens.max(0.0).round() as u64)
+            ),
+            lower_bound,
+        ));
+    }
+    if parts.is_empty() {
+        "—".to_string()
+    } else {
+        parts.join(" · ")
+    }
+}
+
 fn trim_point(v: f64, unit: &str) -> String {
     let s = format!("{v:.1}");
     let s = s.strip_suffix(".0").unwrap_or(&s);
@@ -182,6 +219,19 @@ fn array<'a>(v: &'a Value, key: &str) -> &'a [Value] {
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[])
+}
+
+fn value_flag(v: &Value, key: &str) -> bool {
+    v.get(key).and_then(Value::as_bool) == Some(true)
+}
+
+fn estimate_subtotal(row: &Value, key: &str) -> Option<f64> {
+    row.get(key)
+        .and_then(|estimate| num(estimate, "knownSubtotalUsd"))
+}
+
+fn row_period_cost(row: &Value) -> Option<f64> {
+    num(row, "periodCost").or_else(|| estimate_subtotal(row, "periodEstimate"))
 }
 
 /// `visibleUsageSpendSummary`: hidden sources drop out of rows, the
@@ -242,15 +292,20 @@ fn totals_by_currency(rows: &[Value]) -> Vec<CurrencyTotal> {
             tokens_lower_bound: false,
             sources: 0,
         });
-        if let Some(c) = num(row, "periodCost") {
+        let complete_cost = num(row, "periodCost");
+        let cost = complete_cost.or_else(|| estimate_subtotal(row, "periodEstimate"));
+        if let Some(c) = cost {
             entry.cost = Some(entry.cost.unwrap_or(0.0) + c);
-            entry.cost_lower_bound |=
-                row.get("periodTokensLowerBound").and_then(Value::as_bool) == Some(true);
+        }
+        if value_flag(row, "periodCostIsPartial") {
+            entry.cost_lower_bound = true;
+        }
+        if complete_cost.is_some() && value_flag(row, "periodTokensLowerBound") {
+            entry.cost_lower_bound = true;
         }
         if let Some(t) = num(row, "periodTokens") {
             entry.tokens = Some(entry.tokens.unwrap_or(0.0) + t);
-            entry.tokens_lower_bound |=
-                row.get("periodTokensLowerBound").and_then(Value::as_bool) == Some(true);
+            entry.tokens_lower_bound |= value_flag(row, "periodTokensLowerBound");
         }
         entry.sources += 1;
     }
@@ -626,7 +681,7 @@ impl SettingsView {
                                 t(K::UsageSpendEstimatedSpend),
                                 mark_lower_bound(
                                     format_money(total.cost, &total.currency),
-                                    total.cost_lower_bound,
+                                    total.cost.is_some() && total.cost_lower_bound,
                                 ),
                             ))
                             .child(Self::stat(
@@ -808,18 +863,11 @@ impl SettingsView {
         let pal = self.pal;
         let lang = self.lang();
         let tokens_word = get_text(lang, K::UsageSpendTokens);
-        let tokens = |n: Option<f64>| match n {
-            Some(n) => format!(
-                "{} {tokens_word}",
-                group_thousands(n.max(0.0).round() as u64)
-            ),
-            None => get_text(lang, K::UsageSpendUnknown),
-        };
         let mut rows: Vec<&Value> = array(summary, "rows").iter().collect();
         rows.sort_by(|a, b| {
             let key = |r: &Value| {
                 (
-                    num(r, "periodCost").unwrap_or(-1.0),
+                    row_period_cost(r).unwrap_or(-1.0),
                     num(r, "periodTokens").unwrap_or(-1.0),
                 )
             };
@@ -861,6 +909,8 @@ impl SettingsView {
                     ""
                 };
                 parts.push(format!("{prefix}{}", format_money(Some(cost), currency)));
+            } else if let Some(subtotal) = estimate_subtotal(row, "periodEstimate") {
+                parts.push(format!("≥{}", format_money(Some(subtotal), currency)));
             }
             if let Some(n) = num(row, "periodTokens") {
                 let period_lower_bound = lower_bound("periodTokensLowerBound");
@@ -877,28 +927,31 @@ impl SettingsView {
             } else {
                 parts.join(" · ")
             };
-            let seven_tokens = num(row, "sevenDayTokens");
-            let thirty_tokens = num(row, "thirtyDayTokens");
+            let known_template = get_text(lang, K::UsageSpendKnownSubtotal);
+            let seven_day = format_spend_metric(
+                num(row, "sevenDay"),
+                num(row, "sevenDayTokens"),
+                currency,
+                &tokens_word,
+                estimate_subtotal(row, "sevenDayEstimate"),
+                &known_template,
+                lower_bound("sevenDayTokensLowerBound"),
+            );
+            let thirty_day = format_spend_metric(
+                num(row, "thirtyDay"),
+                num(row, "thirtyDayTokens"),
+                currency,
+                &tokens_word,
+                estimate_subtotal(row, "thirtyDayEstimate"),
+                &known_template,
+                lower_bound("thirtyDayTokensLowerBound"),
+            );
             let mut detail = format!(
-                "{}: {} · {} · {}: {} · {} · {}",
+                "{}: {} · {}: {} · {}",
                 get_text(lang, K::UsageSpendCol7d),
-                mark_lower_bound(
-                    format_money(num(row, "sevenDay"), currency),
-                    num(row, "sevenDay").is_some() && lower_bound("sevenDayTokensLowerBound"),
-                ),
-                mark_lower_bound(
-                    tokens(seven_tokens),
-                    seven_tokens.is_some() && lower_bound("sevenDayTokensLowerBound"),
-                ),
+                seven_day,
                 get_text(lang, K::UsageSpendCol30d),
-                mark_lower_bound(
-                    format_money(num(row, "thirtyDay"), currency),
-                    num(row, "thirtyDay").is_some() && lower_bound("thirtyDayTokensLowerBound"),
-                ),
-                mark_lower_bound(
-                    tokens(thirty_tokens),
-                    thirty_tokens.is_some() && lower_bound("thirtyDayTokensLowerBound"),
-                ),
+                thirty_day,
                 string(row, "source"),
             );
             if row.get("refreshing").and_then(Value::as_bool) == Some(true) {
@@ -1358,6 +1411,35 @@ mod tests {
             "periodTokens": 5.0
         })]);
         assert!(!unflagged[0].cost_lower_bound);
+    }
+
+    #[test]
+    fn totals_count_known_subtotals_and_mark_partial_rows() {
+        let rows = vec![
+            serde_json::json!({"currency": "USD", "periodCost": 20.0, "periodTokens": 100.0}),
+            serde_json::json!({
+                "currency": "USD",
+                "periodCost": null,
+                "periodTokens": 50.0,
+                "periodEstimate": {"knownSubtotalUsd": 5.0},
+                "periodCostIsPartial": true
+            }),
+        ];
+        let totals = totals_by_currency(&rows);
+        assert_eq!(totals[0].cost, Some(25.0));
+        assert!(totals[0].cost_lower_bound);
+
+        let rows = vec![
+            serde_json::json!({"currency": "USD", "periodCost": 20.0, "periodTokens": 100.0}),
+            serde_json::json!({
+                "currency": "USD",
+                "periodCost": null,
+                "periodCostIsPartial": true
+            }),
+        ];
+        let totals = totals_by_currency(&rows);
+        assert_eq!(totals[0].cost, Some(20.0));
+        assert!(totals[0].cost_lower_bound);
     }
 
     #[test]

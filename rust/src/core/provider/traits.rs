@@ -13,6 +13,17 @@ use crate::settings::Settings;
 pub struct ApiRegionOption {
     pub value: &'static str,
     pub label_key: crate::locale::LocaleKey,
+    /// Literal label shown instead of localizing `label_key`, for labels that
+    /// are not translated (such as a Gemini `/u/N` account slot).
+    pub literal_label: Option<&'static str>,
+}
+
+/// Saved settings values that decide which environment credentials count for a
+/// provider in diagnostics.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EnvAuthConfig<'a> {
+    pub api_region: Option<&'a str>,
+    pub cookie_source: &'a str,
 }
 
 /// How the shell should treat a failed refresh when a prior good snapshot exists.
@@ -161,6 +172,13 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether Automatic metric selection keeps the session window while it
+    /// has room and otherwise uses the secondary window, so an exhausted
+    /// session does not hide spare credits.
+    fn automatic_prefers_window_with_room(&self) -> bool {
+        false
+    }
+
     /// Id prefix of extra rate windows that Automatic metric selection falls
     /// back to when the provider reports no core quota lane (an informational
     /// primary and no secondary, model-specific or tertiary lane). The most
@@ -231,6 +249,18 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Whether the shell's provider login button opens the provider's own CLI
+    /// sign-in flow for this usage source instead of the dashboard URL.
+    fn opens_cli_login(&self, _usage_source: &str) -> bool {
+        false
+    }
+
+    /// Start the provider's CLI sign-in flow. Called only when
+    /// [`Self::opens_cli_login`] returns true.
+    fn launch_cli_login(&self) -> Result<(), String> {
+        Err("CLI login is not available for this provider".to_string())
+    }
+
     /// Whether cookies only enrich an API-backed result instead of being a
     /// usage source of their own. The shell then keeps the configured usage
     /// source, forwards a manual cookie as-is, and reads a browser only when
@@ -272,6 +302,42 @@ pub trait Provider: Send + Sync {
     /// Empty means the provider declares none here.
     fn api_region_options(&self) -> &'static [ApiRegionOption] {
         &[]
+    }
+
+    /// Credential modes visible from environment variables, for diagnostics.
+    /// Returns mode names only; never the values.
+    fn env_auth_modes(
+        &self,
+        _env: &std::collections::HashMap<String, String>,
+        _config: EnvAuthConfig<'_>,
+    ) -> Vec<&'static str> {
+        Vec::new()
+    }
+
+    /// Whether a saved API key can be used as an API key. The default accepts
+    /// any non-blank key.
+    fn saved_key_is_usable(&self, key: &str) -> bool {
+        !key.trim().is_empty()
+    }
+
+    /// Heading locale key for the Settings region picker.
+    fn api_region_heading(&self) -> crate::locale::LocaleKey {
+        crate::locale::LocaleKey::ProviderRegion
+    }
+
+    /// Whether the region picker applies to the current usage and cookie source.
+    fn region_applies(&self, _usage_source: &str, _cookie_source: &str) -> bool {
+        true
+    }
+
+    /// Local token history for the CLI cost reports, when the provider scans
+    /// its own local session logs. `None` leaves the provider to the shared
+    /// cost scanner or marks local cost scanning unsupported.
+    fn local_token_history(
+        &self,
+        _days: u32,
+    ) -> Option<crate::spend_contract::LocalTokenHistorySummary> {
+        None
     }
 
     /// The region used when none is saved in Settings, for a provider whose

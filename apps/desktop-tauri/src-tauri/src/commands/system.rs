@@ -310,12 +310,6 @@ pub fn open_provider_status_page(provider_id: String) -> Result<(), String> {
     open_url_in_browser(&url)
 }
 
-/// Antigravity opens the agy Google login only when its usage source is Auto.
-/// Other sources keep the dashboard URL fallback.
-fn antigravity_opens_agy_login(id: ProviderId, usage_source: &str) -> bool {
-    id == ProviderId::Antigravity && usage_source == "auto"
-}
-
 #[tauri::command]
 pub async fn trigger_provider_login(
     app: tauri::AppHandle,
@@ -332,8 +326,9 @@ pub async fn trigger_provider_login(
         return run_cli_provider_login(&app, &provider_id, "kiro", 120).await;
     }
 
-    if antigravity_opens_agy_login(id, codexbar::settings::Settings::load().usage_source(id)) {
-        return codexbar::providers::antigravity::launch_agy_login();
+    let provider = codexbar::providers::instantiate_provider(id);
+    if provider.opens_cli_login(codexbar::settings::Settings::load().usage_source(id)) {
+        return provider.launch_cli_login();
     }
 
     // For other providers, surface the dashboard URL as the login flow
@@ -472,13 +467,12 @@ mod tests {
 
     #[test]
     fn antigravity_opens_agy_login_only_for_antigravity_on_auto() {
-        assert!(antigravity_opens_agy_login(ProviderId::Antigravity, "auto"));
-        assert!(!antigravity_opens_agy_login(ProviderId::Antigravity, "cli"));
-        assert!(!antigravity_opens_agy_login(
-            ProviderId::Antigravity,
-            "oauth"
-        ));
-        assert!(!antigravity_opens_agy_login(ProviderId::Codex, "auto"));
+        let antigravity = codexbar::providers::instantiate_provider(ProviderId::Antigravity);
+        assert!(antigravity.opens_cli_login("auto"));
+        assert!(!antigravity.opens_cli_login("cli"));
+        assert!(!antigravity.opens_cli_login("oauth"));
+        let codex = codexbar::providers::instantiate_provider(ProviderId::Codex);
+        assert!(!codex.opens_cli_login("auto"));
     }
 }
 

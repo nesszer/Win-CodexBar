@@ -277,3 +277,36 @@ fn doubao_reset_header_keeps_epoch_and_rejects_zero_or_negative() {
     assert_eq!(parse_reset_time("-30", now), None);
     assert_eq!(parse_reset_time("", now), None);
 }
+
+#[test]
+fn env_auth_modes_doubao_needs_key_or_access_pair() {
+    let provider = DoubaoProvider::new();
+    let config = EnvAuthConfig {
+        api_region: None,
+        cookie_source: "auto",
+    };
+    let pair = std::collections::HashMap::from([
+        (
+            "VOLCENGINE_ACCESS_KEY_ID".to_string(),
+            "fixture".to_string(),
+        ),
+        (
+            "VOLCENGINE_SECRET_ACCESS_KEY".to_string(),
+            "fixture".to_string(),
+        ),
+    ]);
+    assert_eq!(provider.env_auth_modes(&pair, config), vec!["api_key"]);
+
+    let access_id_only = std::collections::HashMap::from([(
+        "VOLCENGINE_ACCESS_KEY_ID".to_string(),
+        "fixture".to_string(),
+    )]);
+    assert!(provider.env_auth_modes(&access_id_only, config).is_empty());
+}
+
+#[test]
+fn doubao_saved_access_key_id_is_not_usable() {
+    let provider = DoubaoProvider::new();
+    assert!(!provider.saved_key_is_usable("AKLT-fixture"));
+    assert!(provider.saved_key_is_usable("fixture"));
+}

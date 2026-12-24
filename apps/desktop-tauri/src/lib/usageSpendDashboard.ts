@@ -130,10 +130,16 @@ export function spendTotalsByCurrency(rows: readonly UsageSpendRow[]): CurrencyT
     const currency = (row.currency || "USD").toUpperCase();
     const totals = byCurrency.get(currency) ?? { currency, cost: null, tokens: null, sources: 0 };
     totals.sources += 1;
-    if (row.periodCost != null && Number.isFinite(row.periodCost)) {
-      totals.cost = (totals.cost ?? 0) + row.periodCost;
-      if (row.periodTokensLowerBound === true) totals.costIsLowerBound = true;
+    const completeCost =
+      row.periodCost != null && Number.isFinite(row.periodCost) ? row.periodCost : null;
+    const knownSubtotal = row.periodEstimate?.knownSubtotalUsd;
+    const cost =
+      completeCost ?? (knownSubtotal != null && Number.isFinite(knownSubtotal) ? knownSubtotal : null);
+    if (cost != null) {
+      totals.cost = (totals.cost ?? 0) + cost;
     }
+    if (row.periodCostIsPartial === true) totals.costIsLowerBound = true;
+    if (completeCost != null && row.periodTokensLowerBound === true) totals.costIsLowerBound = true;
     if (row.periodTokens != null && Number.isFinite(row.periodTokens) && row.periodTokens >= 0) {
       totals.tokens = (totals.tokens ?? 0) + row.periodTokens;
       if (row.periodTokensLowerBound === true) totals.tokensAreLowerBound = true;

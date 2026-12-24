@@ -352,3 +352,16 @@ fn monthly_refunds_keep_their_currency_when_the_net_spend_is_zero() {
     assert_eq!(summary.today_cost, -3.0);
     assert_eq!(summary.month_cost, 0.0);
 }
+
+#[test]
+fn env_auth_modes_deepseek() {
+    let provider = DeepSeekProvider::new();
+    let env = HashMap::from([("DEEPSEEK_API_KEY".to_string(), "fixture".to_string())]);
+    let config = EnvAuthConfig {
+        api_region: None,
+        cookie_source: "auto",
+    };
+    assert_eq!(provider.env_auth_modes(&env, config), vec!["api_key"]);
+    let empty = HashMap::new();
+    assert!(provider.env_auth_modes(&empty, config).is_empty());
+}

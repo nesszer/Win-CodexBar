@@ -187,6 +187,35 @@ describe("usage spend sharing", () => {
     expect(cells[2]).not.toContain("900");
   });
 
+  it("shows a partial local history's known subtotal with ≥ in the share card", () => {
+    const row: UsageSpendRow = {
+      providerId: "grok",
+      displayName: "Grok",
+      sevenDay: null,
+      thirtyDay: null,
+      sevenDayTokens: null,
+      thirtyDayTokens: null,
+      sevenDayEstimate: {
+        knownSubtotalUsd: 1,
+        coverage: { priced: 0, unpriced: 1, unmetered: 0, estimated: 1 },
+      },
+      periodCost: null,
+      periodTokens: 900,
+      periodCostIsPartial: true,
+      periodEstimate: {
+        knownSubtotalUsd: 5,
+        coverage: { priced: 0, unpriced: 1, unmetered: 0, estimated: 1 },
+      },
+      currency: "USD",
+      source: "local Grok sessions · known API list-price subtotal",
+      includedInOverview: true,
+      daily: [],
+    };
+    const cells = usageSpendShareColumns("Month to date").cellsFor(row);
+    expect(cells[1]).toBe(`≥${formatUsd(5, "USD")} · 900 tokens`);
+    expect(cells[2]).toMatch(/^≥.* known$/);
+  });
+
   it("shows a lower-bound token count with a leading ≥ in its share cell", () => {
     const flagged: UsageSpendRow = {
       providerId: "codex",

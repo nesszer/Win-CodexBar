@@ -564,3 +564,31 @@ fn env_session_cookie_does_not_read_the_source_without_an_env_cookie() {
     });
     assert_eq!(got, None);
 }
+
+#[test]
+fn env_auth_modes_minimax_cookie_needs_auto_source() {
+    let provider = MiniMaxProvider::new();
+    let env =
+        std::collections::HashMap::from([("MINIMAX_COOKIE".to_string(), "fixture".to_string())]);
+    assert_eq!(
+        provider.env_auth_modes(
+            &env,
+            EnvAuthConfig {
+                api_region: None,
+                cookie_source: "auto",
+            },
+        ),
+        vec!["manual_cookie"]
+    );
+    assert!(
+        provider
+            .env_auth_modes(
+                &env,
+                EnvAuthConfig {
+                    api_region: None,
+                    cookie_source: "manual",
+                },
+            )
+            .is_empty()
+    );
+}

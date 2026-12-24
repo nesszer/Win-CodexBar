@@ -12,8 +12,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::core::{
-    FetchContext, IconLane, NamedRateWindow, Provider, ProviderError, ProviderFetchResult,
-    ProviderId, RateWindow, SourceMode, UsageSnapshot, hex, hmac_sha256, sha256_hex,
+    EnvAuthConfig, FetchContext, IconLane, NamedRateWindow, Provider, ProviderError,
+    ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot, hex, hmac_sha256,
+    sha256_hex,
 };
 use crate::providers::resolve_api_key;
 
@@ -28,6 +29,10 @@ const DOUBAO_CREDENTIAL_TARGET: &str = "codexbar-doubao";
 /// Coding Plan alias the API-key probe sends. The alias follows the account's current model,
 /// so individual model IDs (which retire) are not probed.
 const PROBE_MODEL: &str = "ark-code-latest";
+const DOUBAO_API_KEY_ENVS: [&str; 3] = ["ARK_API_KEY", "DOUBAO_API_KEY", "VOLCENGINE_API_KEY"];
+const DOUBAO_ACCESS_KEY_ID_ENVS: [&str; 2] = ["VOLCENGINE_ACCESS_KEY_ID", "DOUBAO_ACCESS_KEY_ID"];
+const DOUBAO_SECRET_ACCESS_KEY_ENVS: [&str; 2] =
+    ["VOLCENGINE_SECRET_ACCESS_KEY", "DOUBAO_SECRET_ACCESS_KEY"];
 
 pub struct DoubaoProvider {
     client: Client,
@@ -50,11 +55,7 @@ impl DoubaoProvider {
     }
 
     fn api_key(api_key: Option<&str>) -> Result<String, ProviderError> {
-        resolve_api_key(
-            api_key,
-            DOUBAO_CREDENTIAL_TARGET,
-            &["ARK_API_KEY", "DOUBAO_API_KEY", "VOLCENGINE_API_KEY"],
-        )
+        resolve_api_key(api_key, DOUBAO_CREDENTIAL_TARGET, &DOUBAO_API_KEY_ENVS)
     }
 
     fn coding_plan_credentials(api_key: Option<&str>) -> Option<DoubaoCodingPlanCredentials> {
@@ -344,10 +345,12 @@ struct DoubaoCodingPlanCredentials {
 
 impl DoubaoCodingPlanCredentials {
     fn from_env() -> Option<Self> {
-        let access_key_id = cleaned_env("VOLCENGINE_ACCESS_KEY_ID")
-            .or_else(|| cleaned_env("DOUBAO_ACCESS_KEY_ID"))?;
-        let secret_access_key = cleaned_env("VOLCENGINE_SECRET_ACCESS_KEY")
-            .or_else(|| cleaned_env("DOUBAO_SECRET_ACCESS_KEY"))?;
+        let access_key_id = DOUBAO_ACCESS_KEY_ID_ENVS
+            .iter()
+            .find_map(|name| cleaned_env(name))?;
+        let secret_access_key = DOUBAO_SECRET_ACCESS_KEY_ENVS
+            .iter()
+            .find_map(|name| cleaned_env(name))?;
         let region = cleaned_env("VOLCENGINE_REGION")
             .or_else(|| cleaned_env("DOUBAO_REGION"))
             .unwrap_or_else(|| "cn-beijing".to_string());
@@ -748,6 +751,29 @@ impl Provider for DoubaoProvider {
             }
             _ => error.state_kind(),
         }
+    }
+
+    fn env_auth_modes(
+        &self,
+        env: &std::collections::HashMap<String, String>,
+        _config: EnvAuthConfig<'_>,
+    ) -> Vec<&'static str> {
+        let has_value = |name: &str| env.get(name).is_some_and(|value| !value.trim().is_empty());
+        let direct_key = DOUBAO_API_KEY_ENVS.iter().any(|name| has_value(name));
+        let access_pair = DOUBAO_ACCESS_KEY_ID_ENVS.iter().any(|name| has_value(name))
+            && DOUBAO_SECRET_ACCESS_KEY_ENVS
+                .iter()
+                .any(|name| has_value(name));
+        if direct_key || access_pair {
+            vec!["api_key"]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn saved_key_is_usable(&self, key: &str) -> bool {
+        let key = key.trim();
+        !(key.starts_with("AKLT") && !key.contains('|') && !key.starts_with('{'))
     }
 }
 

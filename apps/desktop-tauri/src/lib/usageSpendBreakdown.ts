@@ -13,6 +13,8 @@ export interface SpendProviderGroup {
   tokensAreLowerBound?: boolean;
   /** True when the cost is a lower bound (unpriced models) and renders with "~". */
   costIsPartial: boolean;
+  /** True when costUsd is a known subtotal rather than a complete total; renders with "≥". */
+  costIsKnownSubtotal?: boolean;
   /** True when model history is incomplete, so the model list is a partial view. */
   hasPartialModelHistory: boolean;
   models: SpendModelRow[];
@@ -82,10 +84,16 @@ export function buildSpendProviderRowGroups(
   return rows
     .map((row): SpendProviderGroup => {
       const isContract = row.providerId === contract.providerId;
+      const completeCost =
+        row.periodCost != null && Number.isFinite(row.periodCost) ? row.periodCost : null;
+      const knownSubtotal = row.periodEstimate?.knownSubtotalUsd;
+      const subtotal =
+        knownSubtotal != null && Number.isFinite(knownSubtotal) ? knownSubtotal : null;
       return {
         providerId: row.providerId,
         displayName: row.displayName,
-        costUsd: row.periodCost,
+        costUsd: completeCost ?? subtotal,
+        costIsKnownSubtotal: completeCost == null && subtotal != null,
         totalTokens: row.periodTokens,
         tokensAreLowerBound: row.periodTokensLowerBound,
         costIsPartial: isContract && contract.priceCoverage.unpriced > 0,

@@ -214,9 +214,11 @@ async fn run_with_settings(
                 let report = crate::providers::muse::local_usage::scan(days, None);
                 (CostSummary::default(), true, Some(report.into()))
             }
-            ProviderId::Grok => (CostSummary::default(), true, Some(grok_token_history(days))),
-            // Other providers don't have local logs to scan
-            _ => (CostSummary::default(), false, None),
+            // Providers that scan their own local session logs.
+            _ => match crate::providers::instantiate_provider(provider).local_token_history(days) {
+                Some(history) => (CostSummary::default(), true, Some(history)),
+                None => (CostSummary::default(), false, None),
+            },
         };
         results.push(CostResult {
             provider: provider.cli_name().to_string(),
@@ -250,10 +252,6 @@ async fn run_with_settings(
     }
 
     Ok(())
-}
-
-fn grok_token_history(days: u32) -> crate::spend_contract::LocalTokenHistorySummary {
-    crate::providers::grok::local_sessions::summarize(days).history()
 }
 
 /// Cost result for a provider
@@ -747,7 +745,11 @@ mod grok_cost_tests {
             display_name: ProviderId::Grok.display_name().to_string(),
             summary: CostSummary::default(),
             supported: true,
-            token_history: Some(grok_token_history(1)),
+            token_history: Some(
+                crate::providers::instantiate_provider(ProviderId::Grok)
+                    .local_token_history(1)
+                    .unwrap(),
+            ),
         };
         let mut out = String::new();
         render_result_text(

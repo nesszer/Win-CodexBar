@@ -5,11 +5,13 @@
 //! disabled when the Kimi cookie source is `off`. The shared token chain is
 //! manual cookie header → Kimi Desktop session → browser cookie import →
 //! Chromium local-storage `access_token` (upstream `KimiWebEnrichmentTokenResolver`
-//! and #3923), used both by the web fetch itself and
-//! by the Code-API/CLI monthly enrichment. A Desktop session keeps its
-//! provenance as a [`KimiWebCredential`] and is revalidated before each
-//! request (upstream #4416); a changed session stops the chain instead of
-//! falling back to another credential.
+//! and #3923). The web fetch accepts an explicit manual header or environment
+//! token whatever the cookie source (upstream), while the Code-API/CLI monthly
+//! enrichment resolves no credentials at all when the source is `off`, so an
+//! API-key account cannot borrow another account's web session. A Desktop
+//! session keeps its provenance as a [`KimiWebCredential`] and is revalidated
+//! before each request (upstream #4416); a changed session stops the chain
+//! instead of falling back to another credential.
 
 use reqwest::Client;
 
@@ -126,20 +128,40 @@ fn explicit_header(
         .map(|token| format!("kimi-auth={token}"))
 }
 
-/// Web auth token chain for both the web fetch and the Code-API enrichment
-/// (upstream `KimiWebEnrichmentTokenResolver.resolve`):
-/// 1. Manual cookie header (its `kimi-auth`/auth cookie), source-independent.
+/// Web auth token chain for the Code-API enrichment (upstream
+/// `KimiWebEnrichmentTokenResolver.resolve`). Cookie source `off` resolves no
+/// credentials at all, before reading the header or the environment, so an
+/// API-key account cannot pick up another account's web session. Otherwise:
+/// 1. Manual cookie header, `KIMI_MANUAL_COOKIE` or `KIMI_AUTH_TOKEN` /
+///    `kimi_auth_token` (authoritative; any source except `off`).
 /// 2. Kimi Desktop session token (automatic source only).
 /// 3. Browser cookie import (automatic source only).
 /// 4. Chromium local-storage `access_token` for the region (automatic source only).
+///
+/// The web fetch itself (`fetch_web_session`) accepts the manual header and
+/// environment token whatever the cookie source, as upstream does.
 pub(super) fn web_auth_credentials(
     manual_header: Option<&str>,
     region: KimiRegion,
 ) -> Vec<KimiWebCredential> {
-    let header = explicit_header(manual_header, |key| std::env::var(key).ok());
+    web_auth_credentials_for_source(manual_header, region, &cookie_source(), |key| {
+        std::env::var(key).ok()
+    })
+}
+
+fn web_auth_credentials_for_source(
+    manual_header: Option<&str>,
+    region: KimiRegion,
+    cookie_source: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Vec<KimiWebCredential> {
+    if cookie_source.eq_ignore_ascii_case("off") {
+        return Vec::new();
+    }
+    let header = explicit_header(manual_header, lookup);
     resolve_web_tokens(&WebTokenInput {
         manual_header: header.as_deref(),
-        cookie_source: &cookie_source(),
+        cookie_source,
         region,
         desktop_token: desktop_credential,
         browser_token: browser_auth_token,
@@ -1269,5 +1291,48 @@ mod tests {
         assert!(failure.had_token);
         assert!(matches!(failure.error, ProviderError::AuthRequired));
         assert_eq!(sent, ["eyJ.env.token"]);
+    }
+
+    #[test]
+    fn code_api_credentials_ignore_explicit_env_when_cookie_source_is_off() {
+        let lookup = env_lookup(&[
+            ("KIMI_MANUAL_COOKIE", "kimi-auth=env-cookie"),
+            ("KIMI_AUTH_TOKEN", "eyJ.env.token"),
+        ]);
+        assert!(web_auth_credentials_for_source(None, KimiRegion::China, "off", lookup).is_empty());
+        let read = std::cell::Cell::new(false);
+        let credentials = web_auth_credentials_for_source(
+            Some("kimi-auth=manual-cookie"),
+            KimiRegion::China,
+            "OFF",
+            |_| {
+                read.set(true);
+                None
+            },
+        );
+        assert!(credentials.is_empty());
+        assert!(
+            !read.get(),
+            "cookie source off must not read the environment"
+        );
+    }
+
+    #[test]
+    fn code_api_credentials_accept_the_env_token_for_auto_and_manual() {
+        for source in ["auto", "manual"] {
+            let credentials = web_auth_credentials_for_source(
+                None,
+                KimiRegion::China,
+                source,
+                env_lookup(&[("KIMI_AUTH_TOKEN", "eyJ.env.token")]),
+            );
+            assert_eq!(
+                credentials
+                    .iter()
+                    .map(KimiWebCredential::token)
+                    .collect::<Vec<_>>(),
+                ["eyJ.env.token"]
+            );
+        }
     }
 }

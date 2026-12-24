@@ -26,8 +26,8 @@ use std::path::PathBuf;
 
 use crate::browser::session_scan::{BrowserCookieScan, BrowserCookieStore, SystemCookieStore};
 use crate::core::{
-    FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
-    UsageSnapshot,
+    EnvAuthConfig, FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId,
+    RateWindow, SourceMode, UsageSnapshot,
 };
 use crate::providers::is_login_redirect;
 use billing::{MiniMaxBillingSummary, attach_billing_summary, parse_billing_summary};
@@ -795,6 +795,23 @@ impl Provider for MiniMaxProvider {
     fn owns_browser_cookie_resolution(&self) -> bool {
         true
     }
+
+    fn env_auth_modes(
+        &self,
+        env: &std::collections::HashMap<String, String>,
+        config: EnvAuthConfig<'_>,
+    ) -> Vec<&'static str> {
+        let has_value = |name: &str| env.get(name).is_some_and(|value| !value.trim().is_empty());
+        let mut modes = Vec::new();
+        if has_value("MINIMAX_API_KEY") {
+            modes.push("api_key");
+        }
+        if MINIMAX_COOKIE_ENVS.iter().any(|name| has_value(name)) && config.cookie_source == "auto"
+        {
+            modes.push("manual_cookie");
+        }
+        modes
+    }
 }
 
 /// The key for the legacy billing path: a saved key wins over `MINIMAX_API_KEY`.
@@ -806,11 +823,13 @@ fn legacy_api_key(saved: Option<&str>, env_key: Option<String>) -> Option<String
         .or(env_key)
 }
 
+const MINIMAX_COOKIE_ENVS: [&str; 2] = ["MINIMAX_COOKIE", "MINIMAX_COOKIE_HEADER"];
+
 /// The cookie in `MINIMAX_COOKIE` or `MINIMAX_COOKIE_HEADER`, read through
 /// `lookup`: the first name with a usable value wins. Surrounding quotes and
 /// a `Cookie:` label are stripped; an empty or rejected value moves on.
 fn env_cookie(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
-    ["MINIMAX_COOKIE", "MINIMAX_COOKIE_HEADER"]
+    MINIMAX_COOKIE_ENVS
         .into_iter()
         .filter_map(lookup)
         .find_map(|raw| {

@@ -622,6 +622,10 @@ impl Provider for QoderProvider {
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::Web]
     }
+
+    fn automatic_prefers_window_with_room(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

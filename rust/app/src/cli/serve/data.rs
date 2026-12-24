@@ -510,9 +510,9 @@ fn cost_row(provider_id: ProviderId, period: CostReportingPeriod) -> Value {
         stamp_period(&mut payload, period);
         return payload;
     }
-    if provider_id == ProviderId::Grok {
-        let history = crate::providers::grok::local_sessions::summarize(days).history();
-        let mut payload = crate::spend_contract::local_token_history_json("grok", &history, days);
+    if let Some(history) = instantiate_provider(provider_id).local_token_history(days) {
+        let mut payload =
+            crate::spend_contract::local_token_history_json(provider_id.cli_name(), &history, days);
         stamp_period(&mut payload, period);
         return payload;
     }

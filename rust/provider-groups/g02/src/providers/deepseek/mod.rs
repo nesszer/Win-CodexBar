@@ -18,12 +18,14 @@ mod session_resolver;
 mod usage_wire;
 
 use crate::core::{
-    CostSnapshot, FetchContext, LastGoodFailurePolicy, Provider, ProviderDisplayDetail,
-    ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
+    CostSnapshot, EnvAuthConfig, FetchContext, LastGoodFailurePolicy, Provider,
+    ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
+    UsageSnapshot,
 };
 
 const DEEPSEEK_API_BASE: &str = "https://api.deepseek.com";
 const DEEPSEEK_CREDENTIAL_TARGET: &str = "codexbar-deepseek";
+const DEEPSEEK_API_KEY_ENVS: [&str; 2] = ["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"];
 
 /// Upper bound for importing Chrome sessions and validating them. Staying
 /// under the shell's fetch timeout keeps a slow resolution attributable: it
@@ -189,7 +191,7 @@ impl DeepSeekProvider {
             return Ok(token);
         }
 
-        for env in ["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"] {
+        for env in DEEPSEEK_API_KEY_ENVS {
             if let Ok(token) = std::env::var(env)
                 && !token.trim().is_empty()
             {
@@ -622,6 +624,19 @@ impl Provider for DeepSeekProvider {
             LastGoodFailurePolicy::Preserve
         } else {
             LastGoodFailurePolicy::Replace
+        }
+    }
+
+    fn env_auth_modes(
+        &self,
+        env: &std::collections::HashMap<String, String>,
+        _config: EnvAuthConfig<'_>,
+    ) -> Vec<&'static str> {
+        let has_value = |name: &str| env.get(name).is_some_and(|value| !value.trim().is_empty());
+        if DEEPSEEK_API_KEY_ENVS.iter().any(|name| has_value(name)) {
+            vec!["api_key"]
+        } else {
+            Vec::new()
         }
     }
 }

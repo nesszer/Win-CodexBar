@@ -353,6 +353,12 @@ fn provider_region_lookup_roundtrips_known_providers() {
         provider_region_lookup(&s, "alibaba").as_deref(),
         Some("china")
     );
+    assert_eq!(
+        provider_region_lookup(&s, "gemini").as_deref(),
+        Some("auto")
+    );
+    super::provider_region_set(&mut s, "gemini", "3".to_string()).unwrap();
+    assert_eq!(provider_region_lookup(&s, "gemini").as_deref(), Some("3"));
     // Non-regional providers return None.
     assert!(provider_region_lookup(&s, "claude").is_none());
 }

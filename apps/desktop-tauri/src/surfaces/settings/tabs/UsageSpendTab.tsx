@@ -390,7 +390,7 @@ function DashboardBody({
           <h4 className="usage-spend__currency-code">{entry.currency}</h4>
           <p className="settings-section__caption">{t("UsageSpendLocalHistory")}</p>
           <dl className="usage-spend__strip">
-            <Stat label={t("UsageSpendEstimatedSpend")} value={`${entry.costIsLowerBound ? "≥" : ""}${formatUsd(entry.cost, entry.currency)}`} large />
+            <Stat label={t("UsageSpendEstimatedSpend")} value={`${entry.cost != null && entry.costIsLowerBound ? "≥" : ""}${formatUsd(entry.cost, entry.currency)}`} large />
             <Stat label={t("UsageSpendTrackedTokens")} value={`${entry.tokensAreLowerBound ? "≥" : ""}${formatCompactTokens(entry.tokens)}`} large />
             <Stat label={t("UsageSpendSources")} value={entry.sources.toLocaleString()} large />
           </dl>

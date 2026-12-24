@@ -82,25 +82,47 @@ fn row_flag(row: &Value, key: &str) -> bool {
 pub(crate) fn cells_for(row: &Value) -> [String; 6] {
     let raw = string(row, "currency");
     let currency = if raw.is_empty() { "USD" } else { raw };
-    [
-        string(row, "displayName").to_string(),
+    let complete_cost = num(row, "periodCost");
+    let period_cost = if complete_cost.is_none()
+        && let Some(subtotal) = super::estimate_subtotal(row, "periodEstimate")
+    {
+        super::format_spend_metric(
+            None,
+            num(row, "periodTokens"),
+            currency,
+            "tokens",
+            Some(subtotal),
+            "≥{}",
+            row_flag(row, "periodTokensLowerBound"),
+        )
+    } else {
         metric_text(
-            num(row, "periodCost"),
+            complete_cost,
             num(row, "periodTokens"),
             row_flag(row, "periodTokensLowerBound"),
             currency,
-        ),
-        metric_text(
+        )
+    };
+    [
+        string(row, "displayName").to_string(),
+        period_cost,
+        super::format_spend_metric(
             num(row, "sevenDay"),
             num(row, "sevenDayTokens"),
-            row_flag(row, "sevenDayTokensLowerBound"),
             currency,
+            "tokens",
+            super::estimate_subtotal(row, "sevenDayEstimate"),
+            "≥{} known",
+            row_flag(row, "sevenDayTokensLowerBound"),
         ),
-        metric_text(
+        super::format_spend_metric(
             num(row, "thirtyDay"),
             num(row, "thirtyDayTokens"),
-            row_flag(row, "thirtyDayTokensLowerBound"),
             currency,
+            "tokens",
+            super::estimate_subtotal(row, "thirtyDayEstimate"),
+            "≥{} known",
+            row_flag(row, "thirtyDayTokensLowerBound"),
         ),
         currency.to_string(),
         string(row, "source").to_string(),

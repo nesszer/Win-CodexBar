@@ -10,11 +10,9 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::core::{
-    CostSnapshot, FetchContext, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
-    SourceMode,
+    CostSnapshot, EnvAuthConfig, FetchContext, ProviderError, ProviderFetchResult, ProviderId,
+    RateWindow, SourceMode,
 };
-use crate::providers::zai::ZaiRegion;
-use crate::providers::zai::settings::ZaiSettingsReader;
 use crate::providers::{instantiate_provider, manual_cookie_fails_closed};
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 
@@ -304,80 +302,6 @@ fn configured_source_mode(
     SourceMode::parse(settings.usage_source(provider_id)).unwrap_or(SourceMode::Auto)
 }
 
-/// Environment variable names that show a credential is available for a provider.
-/// Returns mode names only; never the values. Values count only when trimmed non-empty.
-fn env_auth_modes(
-    provider_id: ProviderId,
-    env: &std::collections::HashMap<String, String>,
-    settings: &Settings,
-) -> Vec<&'static str> {
-    let has_value = |name: &str| env.get(name).is_some_and(|value| !value.trim().is_empty());
-    let mut modes = Vec::new();
-
-    match provider_id {
-        ProviderId::Zai => {
-            let configured_region = settings
-                .provider_config(provider_id)
-                .and_then(|config| config.api_region.as_deref())
-                .map(str::trim)
-                .filter(|raw| !raw.is_empty());
-            let region = match configured_region {
-                Some(raw) => ZaiRegion::from_settings_value(Some(raw)),
-                None => ZaiSettingsReader::inferred_region(env),
-            };
-            let home_value = ["USERPROFILE", "HOME"]
-                .iter()
-                .find_map(|name| env.get(*name).filter(|value| !value.trim().is_empty()));
-            let home = home_value.map(std::path::PathBuf::from).unwrap_or_default();
-            if ZaiSettingsReader::api_token(env, &home, region).is_some() {
-                modes.push("api_key");
-            }
-        }
-        ProviderId::Doubao => {
-            let direct_key = ["ARK_API_KEY", "DOUBAO_API_KEY", "VOLCENGINE_API_KEY"]
-                .iter()
-                .any(|name| has_value(name));
-            let access_pair = (has_value("VOLCENGINE_ACCESS_KEY_ID")
-                || has_value("DOUBAO_ACCESS_KEY_ID"))
-                && (has_value("VOLCENGINE_SECRET_ACCESS_KEY")
-                    || has_value("DOUBAO_SECRET_ACCESS_KEY"));
-            if direct_key || access_pair {
-                modes.push("api_key");
-            }
-        }
-        ProviderId::DeepSeek => {
-            if has_value("DEEPSEEK_API_KEY") || has_value("DEEPSEEK_KEY") {
-                modes.push("api_key");
-            }
-        }
-        ProviderId::StepFun => {
-            if has_value("STEPFUN_OASIS_TOKEN") || has_value("STEPFUN_TOKEN") {
-                modes.push("manual_cookie");
-            }
-        }
-        ProviderId::MiniMax => {
-            if has_value("MINIMAX_API_KEY") {
-                modes.push("api_key");
-            }
-            if (has_value("MINIMAX_COOKIE") || has_value("MINIMAX_COOKIE_HEADER"))
-                && settings.cookie_source(ProviderId::MiniMax) == "auto"
-            {
-                modes.push("manual_cookie");
-            }
-        }
-        _ => {}
-    }
-
-    modes
-}
-
-/// A Doubao saved key that looks like an access key id (AKLT...) without its
-/// secret is not a usable API key on its own.
-fn is_doubao_access_key_id_only(key: &str) -> bool {
-    let key = key.trim();
-    key.starts_with("AKLT") && !key.contains('|') && !key.starts_with('{')
-}
-
 fn auth_summary(
     provider_id: ProviderId,
     settings: &Settings,
@@ -388,17 +312,14 @@ fn auth_summary(
     let mut modes = Vec::new();
     let cli_name = provider_id.cli_name();
 
-    let saved_api_key = if provider_id == ProviderId::Doubao {
-        [
-            api_keys.get(cli_name),
-            Some(settings.api_token(provider_id).trim()).filter(|token| !token.is_empty()),
-        ]
-        .into_iter()
-        .flatten()
-        .any(|key| !is_doubao_access_key_id_only(key))
-    } else {
-        api_keys.has_key(cli_name) || !settings.api_token(provider_id).trim().is_empty()
-    };
+    let provider = instantiate_provider(provider_id);
+    let saved_api_key = [
+        api_keys.get(cli_name),
+        Some(settings.api_token(provider_id).trim()).filter(|token| !token.is_empty()),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|key| provider.saved_key_is_usable(key));
     if saved_api_key {
         modes.push("api_key".to_string());
     }
@@ -408,19 +329,25 @@ fn auth_summary(
         modes.push("manual_cookie".to_string());
     }
     let env: std::collections::HashMap<String, String> = std::env::vars().collect();
-    let env_modes = env_auth_modes(provider_id, &env, settings);
+    let env_config = EnvAuthConfig {
+        api_region: settings
+            .provider_config(provider_id)
+            .and_then(|config| config.api_region.as_deref()),
+        cookie_source: settings.cookie_source(provider_id),
+    };
+    let env_modes = provider.env_auth_modes(&env, env_config);
     for mode in &env_modes {
         if !modes.iter().any(|existing| existing.as_str() == *mode) {
             modes.push(mode.to_string());
         }
     }
-    if instantiate_provider(provider_id).supports_oauth() {
+    if provider.supports_oauth() {
         modes.push("oauth_supported".to_string());
     }
-    if instantiate_provider(provider_id).supports_cli() {
+    if provider.supports_cli() {
         modes.push("cli_supported".to_string());
     }
-    if instantiate_provider(provider_id).supports_web() {
+    if provider.supports_web() {
         modes.push("web_supported".to_string());
     }
 
@@ -849,87 +776,25 @@ mod tests {
         assert!(!selected.is_empty());
     }
 
-    fn env_map(pairs: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
-        pairs
-            .iter()
-            .map(|(name, value)| (name.to_string(), value.to_string()))
-            .collect()
-    }
-
     #[test]
-    fn env_auth_modes_zai_region_selects_bigmodel_key() {
-        let env = env_map(&[("BIGMODEL_API_KEY", "fixture")]);
-        let mut settings = Settings::default();
-        settings.set_api_region(ProviderId::Zai, "bigmodel-cn");
+    fn env_auth_modes_go_through_the_provider_trait() {
+        let env = std::collections::HashMap::from([(
+            "DEEPSEEK_API_KEY".to_string(),
+            "fixture".to_string(),
+        )]);
+        let config = EnvAuthConfig {
+            api_region: None,
+            cookie_source: "auto",
+        };
         assert_eq!(
-            env_auth_modes(ProviderId::Zai, &env, &settings),
+            instantiate_provider(ProviderId::DeepSeek).env_auth_modes(&env, config),
             vec!["api_key"]
         );
-
-        settings.set_api_region(ProviderId::Zai, "global");
-        assert!(env_auth_modes(ProviderId::Zai, &env, &settings).is_empty());
-    }
-
-    #[test]
-    fn env_auth_modes_zai_infers_region_from_host() {
-        let env = env_map(&[
-            ("Z_AI_API_HOST", "open.bigmodel.cn"),
-            ("BIGMODEL_API_KEY", "fixture"),
-        ]);
-        let settings = Settings::default();
-        assert_eq!(
-            env_auth_modes(ProviderId::Zai, &env, &settings),
-            vec!["api_key"]
+        assert!(
+            instantiate_provider(ProviderId::Zai)
+                .env_auth_modes(&env, config)
+                .is_empty()
         );
-    }
-
-    #[test]
-    fn env_auth_modes_deepseek_and_stepfun() {
-        let settings = Settings::default();
-        let deepseek = env_map(&[("DEEPSEEK_API_KEY", "fixture")]);
-        assert_eq!(
-            env_auth_modes(ProviderId::DeepSeek, &deepseek, &settings),
-            vec!["api_key"]
-        );
-
-        let stepfun = env_map(&[("STEPFUN_TOKEN", "fixture")]);
-        assert_eq!(
-            env_auth_modes(ProviderId::StepFun, &stepfun, &settings),
-            vec!["manual_cookie"]
-        );
-
-        let stepfun_username = env_map(&[("STEPFUN_USERNAME", "fixture")]);
-        assert!(env_auth_modes(ProviderId::StepFun, &stepfun_username, &settings).is_empty());
-    }
-
-    #[test]
-    fn env_auth_modes_doubao_needs_key_or_access_pair() {
-        let settings = Settings::default();
-        let pair = env_map(&[
-            ("VOLCENGINE_ACCESS_KEY_ID", "fixture"),
-            ("VOLCENGINE_SECRET_ACCESS_KEY", "fixture"),
-        ]);
-        assert_eq!(
-            env_auth_modes(ProviderId::Doubao, &pair, &settings),
-            vec!["api_key"]
-        );
-
-        let access_id_only = env_map(&[("VOLCENGINE_ACCESS_KEY_ID", "fixture")]);
-        assert!(env_auth_modes(ProviderId::Doubao, &access_id_only, &settings).is_empty());
-    }
-
-    #[test]
-    fn env_auth_modes_minimax_cookie_needs_auto_source() {
-        let env = env_map(&[("MINIMAX_COOKIE", "fixture")]);
-        let mut settings = Settings::default();
-        settings.set_cookie_source(ProviderId::MiniMax, "auto");
-        assert_eq!(
-            env_auth_modes(ProviderId::MiniMax, &env, &settings),
-            vec!["manual_cookie"]
-        );
-
-        settings.set_cookie_source(ProviderId::MiniMax, "manual");
-        assert!(env_auth_modes(ProviderId::MiniMax, &env, &settings).is_empty());
     }
 
     #[test]
