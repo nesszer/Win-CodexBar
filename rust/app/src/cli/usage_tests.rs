@@ -1736,3 +1736,143 @@ fn serve_usage_runs_a_provider_with_its_active_token_account_or_stored_key() {
     .unwrap();
     assert_eq!(ctx.api_key.as_deref(), Some("sk-or-v1-stored"));
 }
+
+// Value places: every provider's value reaches the CLI text, brief and JSON output.
+// Loops over `ProviderId::all()`, so a new provider is covered without edits here.
+fn value_places_short(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ")
+        .chars()
+        .take(160)
+        .collect()
+}
+
+fn value_places_metered() -> ProviderFetchResult {
+    let window = RateWindow {
+        window_minutes: Some(300),
+        // The renderers read the real clock, so the reset is relative to it.
+        resets_at: Some(Utc::now() + chrono::Duration::hours(2)),
+        ..RateWindow::new(37.0)
+    };
+    fetch_result(UsageSnapshot::new(window))
+}
+
+fn value_places_balance(id: ProviderId) -> ProviderFetchResult {
+    let headline = RateWindow::informational("$12.34")
+        .hidden_on_card()
+        .with_description_as_detail();
+    let detail = id
+        .balance_display_detail_ids()
+        .first()
+        .and_then(|key| ProviderDisplayDetail::new(*key, "Balance", "$12.34"));
+    fetch_result(UsageSnapshot::new(headline)).with_display_detail(detail)
+}
+
+fn value_places_probe() -> ProviderFetchResult {
+    value_places_metered().with_display_detail(ProviderDisplayDetail::new(
+        "probe",
+        "Probe detail",
+        "42 probes",
+    ))
+}
+
+#[test]
+fn every_provider_value_reaches_every_cli_place() {
+    let mut misses: Vec<String> = Vec::new();
+    let mut check =
+        |name: &str, case: &str, place: &str, expected: &str, got: &str, shown: bool| {
+            if !shown {
+                misses.push(format!(
+                    "{name} / {case} / {place}: expected \"{expected}\", got \"{}\"",
+                    value_places_short(got)
+                ));
+            }
+        };
+    for &id in ProviderId::all() {
+        let name = id.cli_name();
+        let metered = value_places_metered();
+        let text = render_text_with_status(id, &metered, None, false, None);
+        let brief = render_brief_text(id, &metered);
+        let json = render_json_result(id, metered, None, None).to_string();
+        let shows_metered = |s: &str| s.contains("37%") || s.contains("63%");
+        check(
+            name,
+            "metered",
+            "cli text",
+            "37 or 63",
+            &text,
+            shows_metered(&text),
+        );
+        check(
+            name,
+            "metered",
+            "cli brief",
+            "37 or 63",
+            &brief,
+            shows_metered(&brief),
+        );
+        check(
+            name,
+            "metered",
+            "cli json",
+            "37.0",
+            &json,
+            json.contains("\"used_percent\":37.0") || json.contains("\"usedPercent\":37.0"),
+        );
+
+        if id.is_balance_only() || !id.balance_display_detail_ids().is_empty() {
+            let balance = value_places_balance(id);
+            let text = render_text_with_status(id, &balance, None, false, None);
+            let brief = render_brief_text(id, &balance);
+            let json = render_json_result(id, balance, None, None).to_string();
+            check(
+                name,
+                "balance",
+                "cli text",
+                "$12.34",
+                &text,
+                text.contains("$12.34"),
+            );
+            check(
+                name,
+                "balance",
+                "cli brief",
+                "$12.34",
+                &brief,
+                brief.contains("$12.34"),
+            );
+            check(
+                name,
+                "balance",
+                "cli json",
+                "$12.34",
+                &json,
+                json.contains("$12.34"),
+            );
+        }
+
+        let probe = value_places_probe();
+        let text = render_text_with_status(id, &probe, None, false, None);
+        let json = render_json_result(id, probe, None, None).to_string();
+        check(
+            name,
+            "detail",
+            "cli text",
+            "Probe detail: 42 probes",
+            &text,
+            text.contains("Probe detail: 42 probes"),
+        );
+        check(
+            name,
+            "detail",
+            "cli json",
+            "42 probes",
+            &json,
+            json.contains("42 probes"),
+        );
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}

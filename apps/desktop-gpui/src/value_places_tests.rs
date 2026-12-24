@@ -1,0 +1,197 @@
+//! Each provider's value must reach every GPUI place that shows it. These loop
+//! over `ProviderId::all()`, so a new provider is covered without edits here.
+
+use super::*;
+use crate::model::RowKind;
+use chrono::{DateTime, Duration, Utc};
+use codexbar::core::{
+    ProviderDisplayDetail, ProviderFetchResult, ProviderId, RateWindow, UsageSnapshot,
+};
+use codexbar::settings::Settings;
+
+const ANY_PROVIDER: &[&str] = &["*"];
+const NON_BALANCE_ONLY: &[&str] = &[
+    "nous",
+    "lithosai",
+    "trustedrouter",
+    "tripo",
+    "siliconflow",
+    "meshy",
+    "higgsfield",
+];
+
+/// (providers, case, place): each listed miss is expected to stay. A listed
+/// provider that no longer misses fails the test, so fixed entries must be removed.
+const KNOWN_GAPS: &[(&[&str], &str, &str)] = &[
+    // Display details are not carried into the GPUI Provider: to_provider
+    // (apps/desktop-gpui/src/live.rs:140) never reads them.
+    (ANY_PROVIDER, "detail", "gpui flyout"),
+    // balance_text is set only when is_balance_only() (apps/desktop-gpui/src/live.rs:176).
+    (NON_BALANCE_ONLY, "balance", "gpui flyout"),
+    // The tray drops a provider with no selected window and no balance() (tray_plan.rs:253).
+    (NON_BALANCE_ONLY, "balance", "gpui tray"),
+    // The float bar shows no balance without balance_text (live.rs:176).
+    (NON_BALANCE_ONLY, "balance", "gpui float bar"),
+];
+
+const PLACES: [&str; 3] = ["gpui flyout", "gpui tray", "gpui float bar"];
+
+fn short(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ")
+        .chars()
+        .take(160)
+        .collect()
+}
+
+fn has_balance(id: ProviderId) -> bool {
+    id.is_balance_only() || !id.balance_display_detail_ids().is_empty()
+}
+
+/// The real time: some places read the clock themselves, so a fixed date would
+/// put the reset in the past one day.
+fn now() -> DateTime<Utc> {
+    Utc::now()
+}
+
+fn metered() -> ProviderFetchResult {
+    let window = RateWindow {
+        window_minutes: Some(300),
+        resets_at: Some(now() + Duration::hours(2)),
+        ..RateWindow::new(37.0)
+    };
+    ProviderFetchResult::new(UsageSnapshot::new(window), "test")
+}
+
+fn balance(id: ProviderId) -> ProviderFetchResult {
+    let headline = RateWindow::informational("$12.34")
+        .hidden_on_card()
+        .with_description_as_detail();
+    let detail = id
+        .balance_display_detail_ids()
+        .first()
+        .and_then(|key| ProviderDisplayDetail::new(*key, "Balance", "$12.34"));
+    ProviderFetchResult::new(UsageSnapshot::new(headline), "test").with_display_detail(detail)
+}
+
+fn probe() -> ProviderFetchResult {
+    metered().with_display_detail(ProviderDisplayDetail::new(
+        "probe",
+        "Probe detail",
+        "42 probes",
+    ))
+}
+
+fn look(providers: &[Provider]) -> Look {
+    Look {
+        theme: Default::default(),
+        display: Display::from_settings(&Settings::default(), providers),
+        now: now(),
+        overview: false,
+        all_accounts: false,
+        hide_personal_info: false,
+        ask_error_reports: false,
+        keep_height: false,
+    }
+}
+
+fn provider(id: ProviderId, result: ProviderFetchResult) -> Provider {
+    crate::live::to_provider(id, Ok(result), None, now())
+}
+
+/// Value text for the flyout (percent, balance and detail values, no Debug output),
+/// the tray status line with the provider enabled, and the float bar labels.
+fn place_texts(id: ProviderId, result: ProviderFetchResult) -> [String; 3] {
+    let p = provider(id, result);
+    let rows = rows_of(&p, &look(std::slice::from_ref(&p)));
+    let flyout = rows
+        .iter()
+        .flat_map(|r| {
+            let info = match &r.kind {
+                RowKind::Info { primary, .. } => Some(primary.clone()),
+                _ => None,
+            };
+            [info, r.percent_text.clone(), r.detail_text.clone()]
+        })
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let settings = Settings {
+        enabled_providers: std::iter::once(id.cli_name().to_string()).collect(),
+        ..Settings::default()
+    };
+    let tray = crate::tray_plan::resolve(&settings, std::slice::from_ref(&p))
+        .status_rows
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let float = crate::floatbar::value_place_labels(&p).join(" | ");
+    [flyout, tray, float]
+}
+
+#[test]
+fn every_provider_value_reaches_every_gpui_place() {
+    let cases: [(&str, &[&str]); 2] = [("metered", &["37%", "63%"]), ("balance", &["$12.34"])];
+    // (provider, case, place, message)
+    let mut misses: Vec<(String, &str, &str, String)> = Vec::new();
+    for &id in ProviderId::all() {
+        let name = id.cli_name();
+        for (case, wanted) in cases {
+            if case == "balance" && !has_balance(id) {
+                continue;
+            }
+            let result = if case == "metered" {
+                metered()
+            } else {
+                balance(id)
+            };
+            for (&place, text) in PLACES.iter().zip(place_texts(id, result)) {
+                if !wanted.iter().any(|w| text.contains(w)) {
+                    let message = format!(
+                        "{name} / {case} / {place}: expected \"{}\", got \"{}\"",
+                        wanted.join("\" or \""),
+                        short(&text)
+                    );
+                    misses.push((name.to_string(), case, place, message));
+                }
+            }
+        }
+        let flyout = place_texts(id, probe())[0].clone();
+        if !flyout.contains("42 probes") {
+            let message = format!(
+                "{name} / detail / gpui flyout: expected \"42 probes\", got \"{}\"",
+                short(&flyout)
+            );
+            misses.push((name.to_string(), "detail", "gpui flyout", message));
+        }
+    }
+
+    let mut problems: Vec<String> = misses
+        .iter()
+        .filter(|(provider, case, place, _)| {
+            !KNOWN_GAPS.iter().any(|(providers, gap_case, gap_place)| {
+                gap_case == case
+                    && gap_place == place
+                    && (providers.contains(&"*") || providers.contains(&provider.as_str()))
+            })
+        })
+        .map(|miss| miss.3.clone())
+        .collect();
+    for (providers, case, place) in KNOWN_GAPS {
+        for provider in providers.iter() {
+            let still_missing = misses.iter().any(|(name, miss_case, miss_place, _)| {
+                miss_case == case && miss_place == place && (*provider == "*" || name == provider)
+            });
+            if !still_missing {
+                problems.push(format!(
+                    "known gap no longer happens: {provider} / {case} / {place}"
+                ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

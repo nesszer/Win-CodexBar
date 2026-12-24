@@ -950,6 +950,19 @@ pub fn toggle(cx: &mut App) {
     }
 }
 
+/// Pill segment labels for one provider, for the value-places tests.
+#[cfg(test)]
+pub(crate) fn value_place_labels(p: &Provider) -> Vec<String> {
+    let s = Settings {
+        enabled_providers: std::iter::once(p.id.clone()).collect(),
+        ..Settings::default()
+    };
+    pills(std::slice::from_ref(p), &s)
+        .iter()
+        .flat_map(|pill| pill.segments.iter().map(|x| x.label.clone()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
