@@ -296,11 +296,6 @@ pub struct CostUsageCache {
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_priority_turns_cursor: Option<CodexPriorityTurnsCursor>,
-    /// What decoding a `.jsonl.zst` archive proved about its length, keyed by
-    /// rollout path, so a refresh does not decode an unchanged archive again
-    /// only to compare it with a plain copy.
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub codex_archive_lengths: HashMap<String, CodexArchiveLength>,
     /// Trace-database path and presence seen by the last full scan
     /// (`sqlite:<path>` or `missing:<path>`, upstream
     /// `codexPriorityMetadataKey`). A database that appears later bypasses
@@ -324,27 +319,6 @@ pub struct CostUsageCache {
     /// rows on load and in `rebuild_cache_days`. Never persisted.
     #[serde(skip)]
     pub codex_request_splits: CodexRequestSplits,
-}
-
-/// The measured decompressed length of one archive, valid while the archive
-/// file itself is unchanged.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodexArchiveLength {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_identity: Option<String>,
-    pub size: i64,
-    pub mtime_unix_ms: i64,
-    pub measured: CodexMeasuredLength,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CodexMeasuredLength {
-    /// The archive holds exactly this many decompressed bytes.
-    Exact(u64),
-    /// Decoding stopped here with bytes left.
-    MoreThan(u64),
-    /// The archive is damaged and cannot be decoded.
-    Unreadable,
 }
 
 /// Pricing evidence attached to one cached Codex request row.
@@ -708,10 +682,9 @@ pub use codex::priority::{
     CodexPriorityTurnMetadata, CodexPriorityTurnsCursor,
 };
 pub(crate) use codex::{
-    CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexArchiveState, CodexRolloutPresence, CodexZstLength,
-    codex_archive_state, codex_fork_inherited_totals, codex_listing_rollout_path,
-    codex_paginated_implied_baseline, codex_rollout_presence, codex_rollout_source,
-    codex_zst_decompressed_len, open_codex_rollout,
+    CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_fork_inherited_totals,
+    codex_listing_rollout_path, codex_paginated_implied_baseline, codex_rollout_presence,
+    codex_rollout_source, open_codex_rollout,
 };
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
 mod persistence;

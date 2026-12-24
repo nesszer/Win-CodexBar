@@ -92,13 +92,6 @@ impl CodexLineageGraph {
                     .files
                     .get(&candidate.path.to_string_lossy().to_string());
                 let cached_identity_matches = cached.is_some_and(|usage| {
-                    // An archive that replaced a plain root parse has no plain file to stat;
-                    // its cached entry still names the session, even when the twin cannot be read.
-                    if super::cached_entry_was_parsed_plain_root(usage)
-                        && codex_rollout_presence(&candidate.path) == CodexRolloutPresence::Archived
-                    {
-                        return true;
-                    }
                     let Ok(metadata) = fs::metadata(&candidate.path) else {
                         return false;
                     };

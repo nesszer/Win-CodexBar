@@ -2,9 +2,8 @@ use super::cache_days::days_from_codex_source_rows;
 use super::*;
 use crate::codex_costs::{add_codex_days_map_to_summary_split, codex_cache_sessions_in_range};
 use crate::core::{
-    CodexArchiveState, CodexSourceRowCache, CodexSourceUsageRow, codex_archive_state,
-    codex_rollout_source, read_source_rows, recover_rows, row_cache, row_cache_matches,
-    row_cache_needs_recovery,
+    CodexSourceRowCache, CodexSourceUsageRow, codex_rollout_source, read_source_rows, recover_rows,
+    row_cache, row_cache_matches, row_cache_needs_recovery,
 };
 use crate::cost_reporting_period::cost_bucket_zone;
 use crate::opencodego_local::codex_history;
@@ -471,9 +470,8 @@ pub(super) fn scan_codex_detailed_with_cache(
         scanner.options.codex_max_session_file_bytes
     };
     let mut bytes_read_this_refresh = 0_i64;
-    // Parse bytes, a newly saved fork baseline or an archive measured for the
-    // next refresh count as progress; fork replay checks are budgeted but are
-    // not progress on their own.
+    // Parse bytes or a newly saved fork baseline count as progress; fork replay
+    // checks are budgeted but are not progress on their own.
     let mut made_progress = false;
     let mut pending_next = cache.codex_pending_paths.clone();
     let pending_paths_before_pass = cache.codex_pending_paths.clone();
@@ -625,9 +623,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         if is_live {
             live_bytes_read = live_bytes_read.saturating_add(outcome.bytes_read.max(0));
         }
-        made_progress |= outcome.bytes_read > outcome.replay_bytes
-            || outcome.baseline_established
-            || outcome.archive_measured;
+        made_progress |= outcome.bytes_read > outcome.replay_bytes || outcome.baseline_established;
         stats.codex_bytes_read = stats
             .codex_bytes_read
             .saturating_add(u64::try_from(outcome.bytes_read.max(0)).unwrap_or(u64::MAX));
@@ -663,12 +659,6 @@ pub(super) fn scan_codex_detailed_with_cache(
         }
     }
     pending_next.extend(incomplete_processed);
-    if discovery_complete && !is_cancelled(cancel) {
-        cache
-            .codex_archive_lengths
-            .retain(|path, _| codex_archive_state(Path::new(path)) == CodexArchiveState::Archived);
-    }
-
     refresh_codex_archived_markers(
         &mut cache,
         &pending_next,

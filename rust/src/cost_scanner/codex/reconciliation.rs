@@ -209,10 +209,7 @@ pub(super) fn refresh_codex_archived_markers(
                     usage.codex_archived = None;
                 }
             }
-            CodexRolloutPresence::Archived if !pending.contains(path.as_str()) => {
-                usage.codex_archived = Some(true);
-            }
-            CodexRolloutPresence::Archived => {}
+            CodexRolloutPresence::Archived => usage.codex_archived = Some(true),
             CodexRolloutPresence::Absent if may_clear_path => usage.codex_archived = None,
             CodexRolloutPresence::Absent | CodexRolloutPresence::Unknown => {}
         }

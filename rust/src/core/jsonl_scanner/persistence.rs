@@ -276,45 +276,11 @@ impl JsonlScanner {
                 max_load_bytes,
             )
         {
-            // Archived Codex rollouts have no plain file left to re-read, so
-            // dropping the whole artifact would lose their cost for good.
-            // Reduce a clone (never the caller's files or days, which the
-            // summary is built from after the save) to the archived entries
-            // and persist it when it fits the load cap.
-            let reduced_json = if provider == ProviderId::Codex {
-                let mut reduced = cache.clone();
-                let _removed =
-                    crate::core::keep_archived_only(&mut reduced.files, &mut reduced.days);
-                if reduced.files.is_empty() {
-                    None
-                } else {
-                    reduced
-                        .codex_source_rows
-                        .retain(|key, _| reduced.files.contains_key(key));
-                    reduced
-                        .codex_fork_rows
-                        .retain(|key, _| reduced.files.contains_key(key));
-                    // Subtracting plain file days cannot undo a Priority
-                    // overlay, so the day totals are added up again.
-                    crate::cost_scanner::rebuild_codex_cache_days(&mut reduced);
-                    // This ledger is not complete: the next scan must read the
-                    // live sessions again.
-                    reduced.codex_scan_incomplete = true;
-                    reduced.codex_pending_scan_since_key = None;
-                    reduced.codex_pending_scan_until_key = None;
-                    reduced.codex_pending_scan_root_paths.clear();
-                    reduced.codex_pending_scan_timezone = None;
-                    reduced.scan_since_key = None;
-                    reduced.scan_until_key = None;
-                    reduced.codex_pending_paths.clear();
-                    reduced.codex_scan_pause_reason = None;
-                    reduced.last_scan_unix_ms = 0;
-                    reduced.previous_report = None;
-                    serde_json::to_string(&reduced).ok()
-                }
-            } else {
-                None
-            };
+            // The scanner that owns the bounded cache may know a smaller part of
+            // it that must survive. The caller's cache is never changed: the
+            // summary is built from it after the save.
+            let reduced_json = crate::cost_scanner::reduced_codex_cache(cache)
+                .and_then(|reduced| serde_json::to_string(&reduced).ok());
             if let Some(reduced_json) = reduced_json.filter(|reduced_json| {
                 !crate::core::CostUsageCacheBudget::should_refuse_persistence(
                     reduced_json.len(),

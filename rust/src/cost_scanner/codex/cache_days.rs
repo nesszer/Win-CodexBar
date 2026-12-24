@@ -107,7 +107,41 @@ pub fn hydrate_request_splits(cache: &mut CostUsageCache) {
     cache.codex_request_splits = derive_request_splits(cache);
 }
 
-pub(crate) fn rebuild_cache_days(cache: &mut CostUsageCache) {
+/// The part of an oversized cache that must still be saved: archived rollouts
+/// have no plain file left to read again, so dropping them would lose their cost
+/// for good. `None` when nothing is archived. The result is marked incomplete,
+/// so the next scan reads the live sessions again.
+pub(crate) fn archived_only_cache(cache: &CostUsageCache) -> Option<CostUsageCache> {
+    let mut reduced = cache.clone();
+    let _removed = crate::core::keep_archived_only(&mut reduced.files, &mut reduced.days);
+    if reduced.files.is_empty() {
+        return None;
+    }
+    let files = &reduced.files;
+    reduced
+        .codex_source_rows
+        .retain(|key, _| files.contains_key(key));
+    reduced
+        .codex_fork_rows
+        .retain(|key, _| files.contains_key(key));
+    // Subtracting plain file days cannot undo a Priority overlay, so the day
+    // totals are added up again.
+    rebuild_cache_days(&mut reduced);
+    reduced.codex_scan_incomplete = true;
+    reduced.codex_pending_scan_since_key = None;
+    reduced.codex_pending_scan_until_key = None;
+    reduced.codex_pending_scan_root_paths.clear();
+    reduced.codex_pending_scan_timezone = None;
+    reduced.scan_since_key = None;
+    reduced.scan_until_key = None;
+    reduced.codex_pending_paths.clear();
+    reduced.codex_scan_pause_reason = None;
+    reduced.last_scan_unix_ms = 0;
+    reduced.previous_report = None;
+    Some(reduced)
+}
+
+pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
     cache.days.clear();
     let files = &cache.files;
     cache.codex_fork_rows.retain(|path, _| {

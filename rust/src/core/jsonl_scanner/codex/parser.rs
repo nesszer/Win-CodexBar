@@ -638,7 +638,11 @@ impl CodexParserState {
                     ledger.observe_turn(turn_id, false);
                 }
             }
-            CodexFastEvent::TokenCount { timestamp, payload } => {
+            CodexFastEvent::TokenCount {
+                timestamp,
+                payload,
+                root_model,
+            } => {
                 let parsed_timestamp = parse_codex_timestamp(timestamp);
                 self.observe_token_timestamp(timestamp, parsed_timestamp.as_ref());
                 let Some(parsed_timestamp) = parsed_timestamp else {
@@ -650,6 +654,7 @@ impl CodexParserState {
                 }
                 self.record_fast_token_count(
                     payload,
+                    root_model,
                     timestamp,
                     day_key,
                     parsed_timestamp
@@ -759,6 +764,7 @@ impl CodexParserState {
     fn record_fast_token_count(
         &mut self,
         payload: CodexFastPayload<'_>,
+        root_model: Option<&str>,
         timestamp_text: &str,
         day_key: String,
         timestamp: Option<DateTime<Utc>>,
@@ -796,6 +802,7 @@ impl CodexParserState {
             .as_ref()
             .and_then(|info| info.model.or(info.model_name))
             .or(payload.model)
+            .or(root_model)
             .and_then(model_evidence);
         // Prefer current turn_context model over a conflicting event model,
         // matching upstream precedence. Fall back to unattributed (not gpt-5).

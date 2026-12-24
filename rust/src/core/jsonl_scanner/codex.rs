@@ -8,11 +8,10 @@ pub(crate) mod priority;
 mod request_ledger;
 pub(crate) mod source_rows;
 
+use self::codex_zst::{CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexZstReader, codex_zst_twin_path};
 pub(crate) use self::codex_zst::{
-    CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexZstLength, codex_listing_rollout_path,
-    codex_rollout_source, codex_zst_decompressed_len, open_codex_rollout,
+    codex_listing_rollout_path, codex_rollout_source, open_codex_rollout,
 };
-use self::codex_zst::{CodexZstReader, codex_zst_twin_path};
 use helpers::{
     BoundedJsonlLine, CODEX_JSONL_MAX_LINE_BYTES, nonempty_json_string, parse_rfc3339_timestamp,
     read_bounded_jsonl_line, read_bounded_jsonl_line_until, session_meta_field,

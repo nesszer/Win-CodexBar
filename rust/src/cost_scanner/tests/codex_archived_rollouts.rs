@@ -496,96 +496,6 @@ fn an_archived_parent_that_grew_unscanned_is_not_a_baseline() {
 }
 
 #[test]
-fn an_archived_root_rollout_that_grew_after_its_plain_scan_counts_the_growth() {
-    let codex = CodexHome::new();
-    let base = recent_codex_fixture_time();
-    let start = base - Duration::minutes(5);
-    let path = write_codex_fork_session_fixture(
-        &codex.sessions,
-        "rollout-grown-root.jsonl",
-        "grown-root-session",
-        None,
-        base,
-        start,
-        &[100],
-    );
-    let (before, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
-    assert_eq!(before.input_tokens, 100);
-    assert_eq!(archived_marker(&cache, &path), None);
-
-    // Rewrite with a second token row and archive the larger body.
-    write_codex_fork_session_fixture(
-        &codex.sessions,
-        "rollout-grown-root.jsonl",
-        "grown-root-session",
-        None,
-        base,
-        start,
-        &[100, 180],
-    );
-    let body = std::fs::read(&path).unwrap();
-    let zst = ruzstd::encoding::compress_to_vec(
-        body.as_slice(),
-        ruzstd::encoding::CompressionLevel::Fastest,
-    );
-    archive_with_zst(&path, &zst, &codex.graveyard);
-
-    let (after, stats, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
-    assert_eq!(after.input_tokens, 180);
-    assert_eq!(after.sessions_count, 1);
-    assert!(stats.codex_history_read_paths.contains(&key(&path)));
-    assert_eq!(cached_input_total(cached_file(&cache, &path)), 180);
-    assert_eq!(archived_marker(&cache, &path), Some(true));
-
-    // A third scan after success must not decode the archive again.
-    let (again, again_stats, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
-    assert_eq!(again.input_tokens, 180);
-    assert_eq!(again.sessions_count, 1);
-    assert!(!again_stats.codex_history_read_paths.contains(&key(&path)));
-}
-
-#[test]
-fn an_archived_root_rollout_growth_over_budget_keeps_the_cached_total() {
-    let codex = CodexHome::new();
-    let base = recent_codex_fixture_time();
-    let start = base - Duration::minutes(5);
-    let path = write_codex_fork_session_fixture(
-        &codex.sessions,
-        "rollout-grown-root-budget.jsonl",
-        "grown-root-budget-session",
-        None,
-        base,
-        start,
-        &[100],
-    );
-    let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
-    assert_eq!(before.input_tokens, 100);
-
-    write_codex_fork_session_fixture(
-        &codex.sessions,
-        "rollout-grown-root-budget.jsonl",
-        "grown-root-budget-session",
-        None,
-        base,
-        start,
-        &[100, 180],
-    );
-    let body = std::fs::read(&path).unwrap();
-    let decompressed_len = i64::try_from(body.len()).unwrap();
-    let zst = ruzstd::encoding::compress_to_vec(
-        body.as_slice(),
-        ruzstd::encoding::CompressionLevel::Fastest,
-    );
-    archive_with_zst(&path, &zst, &codex.graveyard);
-
-    let (budgeted, _, cache) = budget_scan(&codex, decompressed_len - 1, false);
-    assert_eq!(budgeted.input_tokens, 100);
-    assert_eq!(cached_input_total(cached_file(&cache, &path)), 100);
-    assert!(cache.codex_pending_paths.contains(&key(&path)));
-    assert_eq!(archived_marker(&cache, &path), None);
-}
-
-#[test]
 fn a_restored_replacement_resumes_from_byte_zero() {
     // The replacement at the same path has a changed early token row and only
     // non-token rows appended, so it is larger than the cached entry.
@@ -2400,6 +2310,10 @@ fn a_flat_copy_of_a_zst_only_dated_rollout_counts_once() {
     assert_eq!(summary.sessions_count, 1);
 }
 
+/// One padding line that costs a full `serde_json::Value` parse but produces
+/// no usage record: `"usage"` keeps it off the cheap non-candidate path and
+/// the top-level `"type"` returns before any record is built. It carries no
+/// token/task markers, so the fast event path never sees it.
 fn rollout_decode_padding_line() -> String {
     format!(
         r#"{{"timestamp":"2000-01-01T00:00:00.000Z","type":"event_msg","payload":{{"type":"agent_message","message":"{}","usage":{{"pad":"{}"}}}}}}"#,
@@ -2488,29 +2402,6 @@ fn a_capped_archive_does_not_pause_background_scans() {
 }
 
 #[test]
-fn an_unreadable_archived_root_is_not_left_pending_under_a_byte_budget() {
-    let codex = CodexHome::new();
-    let base = recent_codex_fixture_time();
-    let path = write_codex_fork_session_fixture(
-        &codex.sessions,
-        "rollout-corrupt-root.jsonl",
-        "corrupt-root-session",
-        None,
-        base,
-        base,
-        &[100],
-    );
-    explicit_scan(7, &codex.dirs(), &codex.cache_root);
-    archive_in_place(&path, &codex.graveyard);
-
-    let (summary, _, cache) = budget_scan(&codex, 1024, false);
-    assert_eq!(summary.input_tokens, 100);
-    assert!(!cache.codex_pending_paths.contains(&key(&path)));
-    assert!(!cache.codex_scan_incomplete);
-    assert_eq!(archived_marker(&cache, &path), Some(true));
-}
-
-#[test]
 fn a_child_whose_deleted_parent_is_now_claimed_by_two_files_is_not_counted() {
     let codex = CodexHome::new();
     let fork_at = recent_codex_fixture_time();
@@ -2534,93 +2425,4 @@ fn a_child_whose_deleted_parent_is_now_claimed_by_two_files_is_not_counted() {
         0
     );
     assert!(cache.codex_pending_paths.contains(&key(&child)));
-}
-
-#[test]
-fn measuring_an_archive_costs_budget_and_is_not_repeated() {
-    let codex = CodexHome::new();
-    let base = recent_codex_fixture_time();
-    let write = |totals: &[i64]| {
-        write_codex_fork_session_fixture(
-            &codex.sessions,
-            "rollout-measured-root.jsonl",
-            "measured-root-session",
-            None,
-            base,
-            base - Duration::minutes(5),
-            totals,
-        )
-    };
-    let path = write(&[100]);
-    explicit_scan(7, &codex.dirs(), &codex.cache_root);
-    write(&[100, 180]);
-    let body = std::fs::read(&path).unwrap();
-    let len = i64::try_from(body.len()).unwrap();
-    let zst = ruzstd::encoding::compress_to_vec(
-        body.as_slice(),
-        ruzstd::encoding::CompressionLevel::Fastest,
-    );
-    archive_with_zst(&path, &zst, &codex.graveyard);
-
-    // Too small to reach the end: the bytes are charged once, then remembered.
-    let (_, stats, _) = budget_scan(&codex, len - 1, true);
-    assert_eq!(stats.codex_bytes_read, u64::try_from(len - 1).unwrap());
-    let (_, stats, _) = budget_scan(&codex, len - 1, true);
-    assert_eq!(stats.codex_bytes_read, 0);
-    // Large enough to measure, but not to decode as well. That is progress, so the
-    // next background refresh is not paused and decodes without measuring again.
-    let (_, stats, cache) = budget_scan(&codex, len, true);
-    assert_eq!(stats.codex_bytes_read, u64::try_from(len).unwrap());
-    assert_eq!(cached_input_total(cached_file(&cache, &path)), 100);
-    assert!(cache.codex_pending_paths.contains(&key(&path)));
-    assert!(cache.codex_scan_pause_reason.is_none());
-    let (summary, stats, cache) = budget_scan(&codex, len, false);
-    assert_eq!(summary.input_tokens, 180);
-    assert_eq!(stats.codex_bytes_read, u64::try_from(len).unwrap());
-    assert!(cache.codex_pending_paths.is_empty());
-}
-
-#[test]
-fn a_grown_archive_that_fails_to_decode_keeps_its_source_rows() {
-    let codex = CodexHome::new();
-    let base = recent_codex_fixture_time();
-    let write = |totals: &[i64]| {
-        write_codex_fork_session_fixture(
-            &codex.sessions,
-            "rollout-damaged-root.jsonl",
-            "damaged-root-session",
-            None,
-            base,
-            base - Duration::minutes(5),
-            totals,
-        )
-    };
-    let path = write(&[100]);
-    let (_, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
-    let rows = cache.codex_source_rows[&key(&path)].rows.clone();
-    assert!(!rows.is_empty());
-    write(&[100, 180]);
-    let body = std::fs::read(&path).unwrap();
-    let len = i64::try_from(body.len()).unwrap();
-    let zst = ruzstd::encoding::compress_to_vec(
-        body.as_slice(),
-        ruzstd::encoding::CompressionLevel::Fastest,
-    );
-    archive_with_zst(&path, &zst, &codex.graveyard);
-    budget_scan(&codex, len, true);
-
-    // Damaged after it was measured, with the same size and time.
-    let twin = zst_twin(&path);
-    let modified = std::fs::metadata(&twin).unwrap().modified().unwrap();
-    std::fs::write(&twin, vec![0; zst.len()]).unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(&twin)
-        .unwrap()
-        .set_modified(modified)
-        .unwrap();
-    let (summary, _, cache) = budget_scan(&codex, len, true);
-    assert_eq!(summary.input_tokens, 100);
-    assert_eq!(cached_input_total(cached_file(&cache, &path)), 100);
-    assert_eq!(cache.codex_source_rows[&key(&path)].rows, rows);
 }

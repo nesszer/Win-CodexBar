@@ -7,7 +7,6 @@
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 
@@ -147,52 +146,6 @@ impl Read for CodexZstReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.reader.read(buf)
     }
-}
-
-/// Outcome of measuring the decompressed length of an `X.jsonl.zst` archive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CodexZstLength {
-    /// The archive decoded to exactly this many decompressed bytes.
-    Bytes(u64),
-    /// The stream still had bytes past `limit` (a truncated read is not a
-    /// length).
-    OverLimit,
-    /// The archive could not be opened or decoded.
-    Unreadable,
-    /// The scan was cancelled before the length was known.
-    Cancelled,
-}
-
-/// Decompressed length of an `X.jsonl.zst` archive, or why it has no length:
-/// `Unreadable` when it cannot be opened or decoded, `OverLimit` when its
-/// stream exceeds `limit` (a truncated read is not a length). The second value
-/// is the decompressed bytes read to find out.
-pub(crate) fn codex_zst_decompressed_len(
-    path: &Path,
-    limit: u64,
-    cancel: Option<&AtomicBool>,
-) -> (CodexZstLength, u64) {
-    let Ok(mut reader) = CodexZstReader::open_with_limit(path, limit) else {
-        return (CodexZstLength::Unreadable, 0);
-    };
-    let mut buf = [0_u8; 16 * 1024];
-    let mut total = 0_u64;
-    loop {
-        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return (CodexZstLength::Cancelled, total);
-        }
-        match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(read) => total = total.saturating_add(u64::try_from(read).unwrap_or(u64::MAX)),
-            Err(_) => return (CodexZstLength::Unreadable, total),
-        }
-    }
-    let length = if reader.truncated() {
-        CodexZstLength::OverLimit
-    } else {
-        CodexZstLength::Bytes(total)
-    };
-    (length, total)
 }
 
 impl BufRead for CodexZstReader {

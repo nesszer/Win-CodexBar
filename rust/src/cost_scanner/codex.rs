@@ -1,12 +1,10 @@
 use super::*;
 use crate::core::codex_included_pricing::mark_included_records;
 use crate::core::{
-    CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexForkAccountingState, CodexParseMode,
-    CodexRequestLedgerState, CodexSessionLineage, CodexSessionMetadata, CodexZstLength,
-    codex_listing_rollout_path, codex_rollout_source, codex_zst_decompressed_len,
+    CodexForkAccountingState, CodexParseMode, CodexRequestLedgerState, CodexSessionLineage,
+    CodexSessionMetadata, codex_listing_rollout_path, codex_rollout_source,
 };
 
-mod archive_length;
 mod cache_days;
 pub use cache_days::hydrate_request_splits;
 mod flat_sources;
@@ -16,8 +14,8 @@ mod pending_range;
 mod priority_trace;
 mod reconciliation;
 mod scan;
-use archive_length::measure_codex_archive;
-pub(crate) use cache_days::rebuild_cache_days;
+pub(crate) use cache_days::archived_only_cache;
+use cache_days::rebuild_cache_days;
 use flat_sources::{
     CodexFlatListing, CodexPhysicalKeys, codex_dated_roots, drop_codex_cache_path,
     earliest_archived_codex_day, earliest_flat_codex_day, is_flat_codex_path_in_scan_window,
@@ -133,22 +131,10 @@ fn cached_archive_is_reusable(
         })
 }
 
-/// A cached entry parsed from the plain file (never from its `.zst` twin)
-/// for a root rollout that is not waiting on an unresolved fork parent. Such
-/// an entry cannot prove an archive that replaced its plain file has not
-/// grown, so it is never reused as an archived entry without a length check.
-fn cached_entry_was_parsed_plain_root(entry: &CostUsageFileUsage) -> bool {
-    entry.codex_archived != Some(true)
-        && entry.codex_forked_from_id.is_none()
-        && !entry.codex_lineage.uses_parent_baseline()
-        && !entry.codex_unresolved_fork_parent
-}
-
 /// Collection-time reuse of an archived rollout's cached entry. Like the
 /// plain path's `cached_codex_file_is_complete_for_range`, a locally inferred
 /// baseline always becomes a candidate again so the full lineage planner can
-/// re-decide it against this pass's files. An entry parsed from the plain
-/// file is also a candidate: its archive may hold growth after that parse.
+/// re-decide it against this pass's files.
 fn keep_cached_archive_entry(
     cache: &CostUsageCache,
     planner: &CodexLineagePlanner,
@@ -162,10 +148,6 @@ fn keep_cached_archive_entry(
             .files
             .get(path_key)
             .is_some_and(codex_fork_uses_local_inference)
-        && !cache
-            .files
-            .get(path_key)
-            .is_some_and(cached_entry_was_parsed_plain_root)
 }
 
 /// `<CODEX_HOME>/logs_2.sqlite`, else `~/.codex/logs_2.sqlite`.
@@ -259,9 +241,6 @@ struct CodexFileScanOutcome {
     /// A fork's archived-parent baseline was accepted and saved. That is
     /// progress even when no byte was left to parse.
     baseline_established: bool,
-    /// An archive that grew was measured, and its decode waits for a refresh
-    /// with room for it. That is progress: the next refresh skips measuring.
-    archive_measured: bool,
 }
 
 /// Cost usage scanner
@@ -515,42 +494,6 @@ impl CostScanner {
         prepared_candidate: Option<&CodexPreparedCandidate>,
         planner: &CodexLineagePlanner,
     ) -> CodexFileScanOutcome {
-        let mut measured_bytes = 0;
-        let mut outcome = self.parse_codex_file_measured(
-            path,
-            range,
-            summary,
-            cache,
-            cancel,
-            stats,
-            max_bytes_to_read,
-            prepared_candidate,
-            planner,
-            &mut measured_bytes,
-        );
-        // Measuring an archive costs budget but parses nothing.
-        outcome.bytes_read = outcome.bytes_read.saturating_add(measured_bytes);
-        outcome.replay_bytes = outcome.replay_bytes.saturating_add(measured_bytes);
-        outcome
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "bounded file scan carries shared scan state"
-    )]
-    fn parse_codex_file_measured(
-        &self,
-        path: &Path,
-        range: &CostUsageDayRange,
-        summary: &mut CostSummary,
-        cache: &mut CostUsageCache,
-        cancel: Option<&AtomicBool>,
-        stats: &mut CostScanStats,
-        max_bytes_to_read: Option<i64>,
-        prepared_candidate: Option<&CodexPreparedCandidate>,
-        planner: &CodexLineagePlanner,
-        measured_bytes: &mut i64,
-    ) -> CodexFileScanOutcome {
         if is_cancelled(cancel) {
             return CodexFileScanOutcome::default();
         }
@@ -580,90 +523,10 @@ impl CostScanner {
         // unresolved fork parent, and its baseline is still authoritative
         // under the lineage planner; otherwise the cached entry is ignored
         // and the archive is decoded from byte zero.
-        let mut cached = cached.filter(|_| {
+        let cached = cached.filter(|_| {
             archived_source.is_none()
                 || cached_archive_is_reusable(cache, planner, &path_key, range)
         });
-        let mut archive_grew = false;
-        if let Some(zst_path) = archived_source.as_deref()
-            && let Some(entry) = cached
-                .as_ref()
-                .filter(|entry| cached_entry_was_parsed_plain_root(entry))
-        {
-            // The plain parse cannot prove the archive holds no new rows.
-            // Measure the decompressed stream within the remaining allowance
-            // (and the archive cap); only decode the whole archive when it
-            // grew past the cached plain parse.
-            let decompressed_limit = self
-                .options
-                .codex_zst_max_decompressed_bytes
-                .unwrap_or(CODEX_ZST_MAX_DECOMPRESSED_BYTES);
-            let len_limit = max_bytes_to_read.map_or(decompressed_limit, |limit| {
-                u64::try_from(limit.max(0))
-                    .unwrap_or(0)
-                    .min(decompressed_limit)
-            });
-            let (length, bytes) = measure_codex_archive(
-                &mut cache.codex_archive_lengths,
-                &path_key,
-                zst_path,
-                len_limit,
-                cancel,
-            );
-            *measured_bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
-            match length {
-                CodexZstLength::Cancelled => return CodexFileScanOutcome::default(),
-                CodexZstLength::OverLimit => {
-                    let per_file_limit = if self.options.codex_max_session_file_bytes <= 0 {
-                        i64::MAX
-                    } else {
-                        self.options.codex_max_session_file_bytes
-                    };
-                    let allowance_cut = max_bytes_to_read.is_some_and(|limit| {
-                        let limit_bytes = u64::try_from(limit.max(0)).unwrap_or(0);
-                        limit_bytes < decompressed_limit && limit < per_file_limit
-                    });
-                    return CodexFileScanOutcome {
-                        is_complete: !allowance_cut,
-                        ..CodexFileScanOutcome::default()
-                    };
-                }
-                CodexZstLength::Bytes(len) => {
-                    let cached_len =
-                        u64::try_from(entry.parsed_bytes.unwrap_or(entry.size).max(0)).unwrap_or(0);
-                    if len <= cached_len {
-                        return CodexFileScanOutcome {
-                            is_complete: true,
-                            ..CodexFileScanOutcome::default()
-                        };
-                    }
-                    // Measuring used part of the allowance. When the decode does
-                    // not fit in the rest, the remembered length lets the next
-                    // refresh decode without measuring again.
-                    let decode_bytes = i64::try_from(len).unwrap_or(i64::MAX);
-                    if max_bytes_to_read
-                        .is_some_and(|limit| decode_bytes > limit.saturating_sub(*measured_bytes))
-                    {
-                        return CodexFileScanOutcome {
-                            archive_measured: *measured_bytes > 0,
-                            ..CodexFileScanOutcome::default()
-                        };
-                    }
-                }
-                CodexZstLength::Unreadable => {
-                    return CodexFileScanOutcome {
-                        is_complete: true,
-                        ..CodexFileScanOutcome::default()
-                    };
-                }
-            }
-            // The archive grew: decode it whole into the existing parse path,
-            // never replacing the cached entry with a truncated decode. The
-            // old source rows describe the smaller plain file and go with the
-            // cached entry, once its replacement has been read.
-            archive_grew = true;
-            cached = None;
-        }
         if archived_source.is_some() && cached.is_some() {
             return CodexFileScanOutcome {
                 is_complete: true,
@@ -696,7 +559,6 @@ impl CostScanner {
                 is_complete: false,
                 replay_bytes: 0,
                 baseline_established: false,
-                archive_measured: false,
             };
         }
         let cache_entry_is_fresh = |entry: &CostUsageFileUsage| {
@@ -804,9 +666,6 @@ impl CostScanner {
             // Priority evidence lives in `codex_fork_rows`; a fork whose parent
             // baseline is unresolved or ambiguous must not keep stale rows.
             cache.codex_fork_rows.remove(&path_key);
-            if archive_grew {
-                cache.codex_source_rows.remove(&path_key);
-            }
             cache.files.insert(
                 path_key,
                 CostUsageFileUsage {
@@ -837,7 +696,6 @@ impl CostScanner {
                 is_complete: false,
                 replay_bytes: 0,
                 baseline_established: false,
-                archive_measured: false,
             }
         };
         let is_fork = codex_lineage.uses_parent_baseline();
@@ -900,7 +758,6 @@ impl CostScanner {
             is_complete: false,
             replay_bytes: bytes,
             baseline_established: false,
-            archive_measured: false,
         };
         let cached_inherited =
             matching_cached_fork_state.and_then(|state| state.inherited_totals.as_ref());
@@ -1129,7 +986,6 @@ impl CostScanner {
                     is_complete: parse_result.is_complete,
                     replay_bytes: 0,
                     baseline_established: false,
-                    archive_measured: false,
                 };
                 cache.files.insert(
                     path_key,
@@ -1354,7 +1210,6 @@ impl CostScanner {
             // with its new identity, so the next scan resumes from it even when
             // the check used the whole allowance.
             baseline_established: accepted_archived_replay || kept_by_current_file,
-            archive_measured: false,
         });
         let locally_resolved = parse_result.fork_baseline_locally_resolved;
         let codex_fork_accounting_state = if is_fork
@@ -1375,9 +1230,6 @@ impl CostScanner {
         } else {
             None
         };
-        if archive_grew {
-            cache.codex_source_rows.remove(&path_key);
-        }
         cache.files.insert(
             path_key,
             CostUsageFileUsage {
@@ -1455,7 +1307,6 @@ fn skip_fresh_codex_file(
         is_complete: true,
         replay_bytes: 0,
         baseline_established: false,
-        archive_measured: false,
     }
 }
 

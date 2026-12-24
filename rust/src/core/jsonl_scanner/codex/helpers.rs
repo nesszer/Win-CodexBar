@@ -87,6 +87,7 @@ pub(super) enum CodexFastEvent<'a> {
     TokenCount {
         timestamp: &'a str,
         payload: CodexFastPayload<'a>,
+        root_model: Option<&'a str>,
     },
     /// A `task_started` event opens a turn; later token rows belong to it.
     TaskStarted { turn_id: Option<&'a str> },
@@ -330,6 +331,7 @@ pub(super) fn parse_codex_fast_event(line: &str) -> Option<CodexFastEvent<'_>> {
                 Some("token_count") => Some(CodexFastEvent::TokenCount {
                     timestamp: parsed.timestamp?,
                     payload,
+                    root_model: parsed.model,
                 }),
                 Some("task_started") => Some(CodexFastEvent::TaskStarted {
                     turn_id: payload.turn_id.or(payload.id).and_then(model_evidence),
