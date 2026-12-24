@@ -1,4 +1,4 @@
-use super::cache_days::days_from_codex_source_rows;
+use super::cache_days::{days_from_codex_source_rows, file_request_splits_from_source_rows};
 use super::*;
 use crate::codex_costs::{add_codex_days_map_to_summary_split, codex_cache_sessions_in_range};
 use crate::core::{
@@ -103,6 +103,7 @@ fn apply_codex_source_row_plan(
         // would silently price an appended row that has no validated
         // historical evidence.
         usage.days = days_from_codex_source_rows(&source_cache.rows);
+        usage.codex_request_split = file_request_splits_from_source_rows(&source_cache.rows);
     }
     cache
         .codex_source_rows

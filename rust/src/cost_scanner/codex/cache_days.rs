@@ -1,11 +1,33 @@
 use super::*;
 use crate::core::{
-    CodexPriorityOverlay, CodexRequestSplit, CodexRequestSplits, CodexSourceUsageRow,
-    CodexUsageRecord, CostUsagePricing, row_priced_model,
+    CodexFileRequestSplits, CodexPriorityOverlay, CodexPriorityTurnsCursor, CodexRequestSplit,
+    CodexRequestSplits, CodexSourceUsageRow, CodexUsageRecord, CostUsagePricing, row_priced_model,
 };
 use std::collections::BTreeMap;
 
 type DayModels = HashMap<String, HashMap<String, Vec<i64>>>;
+
+/// Resolve a file's Priority/Ultrafast overlaid days using the same row sources
+/// as [`rebuild_cache_days`], so split derivation and day aggregation always
+/// address identical `(day, model)` buckets.
+fn resolved_file_days<'a>(
+    cache: &'a CostUsageCache,
+    path: &str,
+    usage: &'a CostUsageFileUsage,
+    cursor: Option<&'a CodexPriorityTurnsCursor>,
+) -> (Option<DayModels>, Option<CodexPriorityOverlay<'a>>) {
+    let overlay_rows = cache
+        .codex_source_rows
+        .get(path)
+        .map(|source| source.rows.as_slice())
+        .or_else(|| cache.codex_fork_rows.get(path).map(Vec::as_slice));
+    let overlay = cursor.and_then(|cursor| cursor.overlay_for_file(Path::new(path)));
+    let overlaid = overlay
+        .as_ref()
+        .zip(overlay_rows)
+        .and_then(|(overlay, rows)| priority_days(rows, &usage.days, overlay));
+    (overlaid, overlay)
+}
 
 /// Derives the request-level long-context splits of every day/model bucket from
 /// `files`, their source rows and the priority overlay. It reads neither
@@ -19,37 +41,41 @@ pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplit
         // unverified and keep the whole-aggregate rule, which is never below main.
         let forked =
             usage.codex_forked_from_id.is_some() || usage.codex_lineage.uses_parent_baseline();
-        let rows = if forked {
-            None
-        } else {
-            cache
-                .codex_source_rows
-                .get(path)
-                .map(|source| source.rows.as_slice())
-        };
-        let overlay = cursor.and_then(|cursor| cursor.overlay_for_file(Path::new(path)));
-        let overlaid = overlay
-            .as_ref()
-            .zip(rows)
-            .and_then(|(overlay, rows)| priority_days(rows, &usage.days, overlay));
+        let (overlaid, overlay) = resolved_file_days(cache, path, usage, cursor);
         let file_days = overlaid.as_ref().unwrap_or(&usage.days);
+        let source_rows = (!forked)
+            .then(|| {
+                cache
+                    .codex_source_rows
+                    .get(path)
+                    .map(|source| source.rows.as_slice())
+            })
+            .flatten();
         // Only rows that reproduce a bucket exactly are trusted. A bucket this
         // file cannot verify poisons its day/model total, which then keeps the
         // whole-aggregate rule.
         let split_overlay = overlaid.as_ref().and(overlay.as_ref());
-        // A file without stored rows (still being written) falls back to the
-        // split it saved at parse time. Forks never have one.
-        let file_splits = match rows {
-            Some(rows) => request_splits_by_bucket(rows, split_overlay),
-            None if !forked => persisted_request_splits(&usage.codex_request_split),
-            None => CodexRequestSplits::new(),
-        };
+        let row_splits = source_rows.map(|rows| request_splits_by_bucket(rows, split_overlay));
+        // When no Priority overlay remapped `usage.days`, prefer the file's
+        // parse-time split over `codex_source_rows` (which can lag behind
+        // `usage.days` on an active append or rewrite with an unfinished tail),
+        // falling back to `codex_source_rows` for older caches without a saved
+        // split. Forks never keep a persisted split.
+        let persisted_splits =
+            (!forked && overlaid.is_none()).then_some(&usage.codex_request_split);
         for (day, models) in file_days {
             for (model, packed) in models {
-                let verified = file_splits
-                    .get(day)
+                let verified = persisted_splits
+                    .and_then(|splits| splits.get(day))
                     .and_then(|models| models.get(model))
-                    .filter(|split| split.matches_packed(packed));
+                    .filter(|split| split.matches_packed(packed))
+                    .or_else(|| {
+                        row_splits
+                            .as_ref()
+                            .and_then(|splits| splits.get(day))
+                            .and_then(|models| models.get(model))
+                            .filter(|split| split.matches_packed(packed))
+                    });
                 let slot = split_acc
                     .entry(day.clone())
                     .or_default()
@@ -78,19 +104,6 @@ pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplit
         .collect()
 }
 
-fn persisted_request_splits(split: &crate::core::CodexFileRequestSplits) -> CodexRequestSplits {
-    split
-        .iter()
-        .map(|(day, models)| {
-            let models = models
-                .iter()
-                .map(|(model, split)| (model.clone(), *split))
-                .collect();
-            (day.clone(), models)
-        })
-        .collect()
-}
-
 /// Derives the splits of a cache loaded from disk. Only `codex_request_splits`
 /// is written; `days` is left exactly as loaded.
 pub fn hydrate_request_splits(cache: &mut CostUsageCache) {
@@ -109,16 +122,7 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
     cache.codex_request_splits = derive_request_splits(cache);
     let cursor = cache.codex_priority_turns_cursor.as_ref();
     for (path, usage) in &cache.files {
-        let rows = cache
-            .codex_source_rows
-            .get(path)
-            .map(|source| source.rows.as_slice())
-            .or_else(|| cache.codex_fork_rows.get(path).map(Vec::as_slice));
-        let overlay = cursor.and_then(|cursor| cursor.overlay_for_file(Path::new(path)));
-        let overlaid = overlay
-            .as_ref()
-            .zip(rows)
-            .and_then(|(overlay, rows)| priority_days(rows, &usage.days, overlay));
+        let (overlaid, _) = resolved_file_days(cache, path, usage, cursor);
         let file_days = overlaid.as_ref().unwrap_or(&usage.days);
         for (day, models) in file_days {
             let day_entry = cache.days.entry(day.clone()).or_default();
@@ -185,7 +189,9 @@ fn request_splits_by_bucket(
     for row in rows {
         let model = row_priced_model(row, overlay)
             .unwrap_or_else(|| CostUsagePricing::CODEX_UNATTRIBUTED_MODEL.to_string());
-        if !CostUsagePricing::codex_request_split_applies(&model) {
+        if !CostUsagePricing::counts_toward_codex_subscription(&model)
+            || !CostUsagePricing::codex_request_split_applies(&model)
+        {
             continue;
         }
         let input = row.input.max(0);
@@ -205,6 +211,15 @@ fn request_splits_by_bucket(
         }
     }
     splits
+}
+
+pub(super) fn file_request_splits_from_source_rows(
+    rows: &[CodexSourceUsageRow],
+) -> CodexFileRequestSplits {
+    request_splits_by_bucket(rows, None)
+        .into_iter()
+        .map(|(day, models)| (day, models.into_iter().collect()))
+        .collect()
 }
 
 /// Day totals for one file with Priority trace evidence applied, or `None`

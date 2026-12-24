@@ -185,7 +185,7 @@ pub(crate) fn merge_codex_records_into_days(
 /// Add (or, with `retract`, take back) records in one file's request-level
 /// long-context split, keyed like [`merge_codex_records_into_days`]. Models
 /// that are not priced per request are left out, so their buckets keep the
-/// aggregate rule.
+/// aggregate rule. Retracting ignores missing buckets and prunes empty ones.
 pub(crate) fn merge_codex_records_into_request_split(
     split: &mut crate::core::CodexFileRequestSplits,
     records: &[(CodexUsageRecord, i64)],
@@ -199,22 +199,42 @@ pub(crate) fn merge_codex_records_into_request_split(
         }
         let input = record.input.max(0);
         let values = [input, record.cached.max(0), record.output.max(0)];
-        let bucket = split
-            .entry(record.day_key.clone())
-            .or_default()
-            .entry(record.model.clone())
-            .or_default();
-        let target = if CostUsagePricing::codex_request_is_long_context(input.unsigned_abs()) {
-            &mut bucket.long
-        } else {
-            &mut bucket.short
-        };
-        for (slot, value) in target.iter_mut().zip(values) {
-            *slot = if retract {
-                slot.saturating_sub(value)
-            } else {
-                slot.saturating_add(value)
+        let is_long = CostUsagePricing::codex_request_is_long_context(input.unsigned_abs());
+        if retract {
+            let Some(models) = split.get_mut(&record.day_key) else {
+                continue;
             };
+            let Some(bucket) = models.get_mut(&record.model) else {
+                continue;
+            };
+            let target = if is_long {
+                &mut bucket.long
+            } else {
+                &mut bucket.short
+            };
+            for (slot, value) in target.iter_mut().zip(values) {
+                *slot = slot.saturating_sub(value);
+            }
+            if bucket.short == [0, 0, 0] && bucket.long == [0, 0, 0] {
+                models.remove(&record.model);
+            }
+            if models.is_empty() {
+                split.remove(&record.day_key);
+            }
+        } else {
+            let bucket = split
+                .entry(record.day_key.clone())
+                .or_default()
+                .entry(record.model.clone())
+                .or_default();
+            let target = if is_long {
+                &mut bucket.long
+            } else {
+                &mut bucket.short
+            };
+            for (slot, value) in target.iter_mut().zip(values) {
+                *slot = slot.saturating_add(value);
+            }
         }
     }
 }

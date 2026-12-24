@@ -413,3 +413,403 @@ fn fork_files_keep_the_aggregate_rule() {
         "expected {aggregate}, got {cost}"
     );
 }
+
+#[test]
+fn a_previously_complete_file_that_grows_with_an_unfinished_line_keeps_per_request_pricing() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    let day = base.with_timezone(&Local).date_naive();
+    let dir = partition_dir(&sessions, day);
+    std::fs::create_dir_all(&dir).unwrap();
+    let t0 = base.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let body = format!(
+        "{}\n{}\n",
+        format_args!(
+            r#"{{"timestamp":"{t0}","type":"session_meta","payload":{{"id":"0199a213-81c0-7800-8aa1-000000000901","timestamp":"{t0}","cwd":"/work"}}}}"#
+        ),
+        astra_request_line(0, 1),
+    );
+    let path = dir.join("rollout-complete-then-active.jsonl");
+    std::fs::write(&path, body).unwrap();
+    let key = path.to_string_lossy().to_string();
+
+    // Scan 1 finishes cleanly and populates `codex_source_rows`.
+    let (first, _, first_cache) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert_eq!(
+        first_cache
+            .codex_source_rows
+            .get(&key)
+            .map(|entry| entry.rows.len()),
+        Some(1),
+        "precondition: Scan 1 stores one source row"
+    );
+    let one_request_cost = 2.0 + 5.0 * 5e-5;
+    assert!(
+        (first.total_cost_usd - one_request_cost).abs() < 1e-9,
+        "scan 1: expected {one_request_cost}, got {}",
+        first.total_cost_usd
+    );
+
+    // Codex starts a second turn: writes one complete 200K request and starts
+    // streaming the next line. `codex_source_rows` stays stale at 1 row while
+    // `usage.days` and `usage.codex_request_split` advance to 2 requests.
+    append(
+        &path,
+        &format!("{}\n{UNFINISHED_LINE}", astra_request_line(1, 2)),
+    );
+    let (second, _, second_cache) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert_eq!(
+        second_cache
+            .codex_source_rows
+            .get(&key)
+            .map(|entry| entry.rows.len()),
+        Some(1),
+        "precondition: stale source rows from Scan 1 remain while the tail is unfinished"
+    );
+    let day_key = CostUsageDayRange::day_key(day);
+    assert_eq!(
+        second_cache
+            .codex_request_splits
+            .get(&day_key)
+            .and_then(|models| models.get("gpt-6-astra"))
+            .copied(),
+        Some(crate::core::CodexRequestSplit {
+            short: [400_000, 0, 10],
+            long: [0, 0, 0],
+        }),
+        "persisted split must be used when cached source rows are stale"
+    );
+    let report = JsonlScanner::cached_cost_report_for_range(
+        &second_cache,
+        &CostUsageDayRange::new(day, day),
+    );
+    assert!(
+        (report.total_cost_usd - TWO_ASTRA_REQUESTS_COST).abs() < 1e-9,
+        "cached day report with stale source rows: expected {TWO_ASTRA_REQUESTS_COST}, got {}",
+        report.total_cost_usd
+    );
+    let (_, day_summary_cost) = daily_history::codex_day_summary(
+        &day_key,
+        &second_cache.days[&day_key],
+        &second_cache.codex_request_splits,
+    )
+    .expect("valid day key");
+    assert!(
+        (day_summary_cost - TWO_ASTRA_REQUESTS_COST).abs() < 1e-9,
+        "daily history: expected {TWO_ASTRA_REQUESTS_COST}, got {day_summary_cost}"
+    );
+    // Reloading from disk and hydrating splits reproduces the same cost.
+    let mut reloaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    crate::cost_scanner::hydrate_codex_request_splits(&mut reloaded);
+    let reloaded_report =
+        JsonlScanner::cached_cost_report_for_range(&reloaded, &CostUsageDayRange::new(day, day));
+    assert!(
+        (reloaded_report.total_cost_usd - TWO_ASTRA_REQUESTS_COST).abs() < 1e-9,
+        "reloaded hydrated report: expected {TWO_ASTRA_REQUESTS_COST}, got {}",
+        reloaded_report.total_cost_usd
+    );
+    let _ = second;
+}
+
+#[test]
+fn a_rewritten_active_file_with_same_token_sum_does_not_underprice_from_stale_source_rows() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    let day = base.with_timezone(&Local).date_naive();
+    let dir = partition_dir(&sessions, day);
+    std::fs::create_dir_all(&dir).unwrap();
+    let stamp = |offset: i64| {
+        (base + Duration::seconds(offset))
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string()
+    };
+    let (t0, t1) = (stamp(0), stamp(1));
+    let path = dir.join("rollout-rewrite-same-sum.jsonl");
+
+    // Scan 1: two 150K short requests (total 300K, short cost = $3.00 + output).
+    let two_short = format!(
+        r#"{{"timestamp":"{t0}","type":"session_meta","payload":{{"id":"0199a213-81c0-7800-8aa1-000000000902","timestamp":"{t0}","cwd":"/work"}}}}
+{{"timestamp":"{t0}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-6-astra","last_token_usage":{{"input_tokens":150000,"cached_input_tokens":0,"output_tokens":5}},"total_token_usage":{{"input_tokens":150000,"cached_input_tokens":0,"output_tokens":5}}}}}}}}
+{{"timestamp":"{t1}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-6-astra","last_token_usage":{{"input_tokens":150000,"cached_input_tokens":0,"output_tokens":5}},"total_token_usage":{{"input_tokens":300000,"cached_input_tokens":0,"output_tokens":10}}}}}}}}
+"#
+    );
+    std::fs::write(&path, two_short).unwrap();
+    let (first, _, first_cache) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    let key = path.to_string_lossy().to_string();
+    assert_eq!(first_cache.codex_source_rows[&key].rows.len(), 2);
+    assert!((first.total_cost_usd - (3.0 + 10.0 * 5e-5)).abs() < 1e-9);
+
+    // File is rewritten to a single 300K long-context request (same 300K sum!)
+    // plus an unfinished tail, so `codex_source_rows` stays stale at [150K, 150K].
+    let one_long = format!(
+        r#"{{"timestamp":"{t0}","type":"session_meta","payload":{{"id":"0199a213-81c0-7800-8aa1-000000000903","timestamp":"{t0}","cwd":"/work"}}}}
+{{"timestamp":"{t0}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-6-astra","last_token_usage":{{"input_tokens":300000,"cached_input_tokens":0,"output_tokens":10}},"total_token_usage":{{"input_tokens":300000,"cached_input_tokens":0,"output_tokens":10}}}}}}}}
+{UNFINISHED_LINE}"#
+    );
+    std::fs::write(&path, one_long).unwrap();
+    let (second, _, second_cache) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert_eq!(
+        second_cache.codex_source_rows[&key].rows.len(),
+        2,
+        "precondition: stale source rows from before rewrite remain in cache"
+    );
+    let day_key = CostUsageDayRange::day_key(day);
+    assert_eq!(
+        second_cache
+            .codex_request_splits
+            .get(&day_key)
+            .and_then(|models| models.get("gpt-6-astra"))
+            .copied(),
+        Some(crate::core::CodexRequestSplit {
+            short: [0, 0, 0],
+            long: [300_000, 0, 10],
+        }),
+        "rewritten file must use its fresh parse-time long split, not stale source rows"
+    );
+    // One 300K long-context request: 300,000 * 2e-5 + 10 * 7.5e-5 = $6.00075.
+    let expected_long = 6.0 + 10.0 * 7.5e-5;
+    let report = JsonlScanner::cached_cost_report_for_range(
+        &second_cache,
+        &CostUsageDayRange::new(day, day),
+    );
+    assert!(
+        (report.total_cost_usd - expected_long).abs() < 1e-9,
+        "rewritten long request must not underprice from stale source rows: expected {expected_long}, got {}",
+        report.total_cost_usd
+    );
+    let mut reloaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    crate::cost_scanner::hydrate_codex_request_splits(&mut reloaded);
+    let reloaded_report =
+        JsonlScanner::cached_cost_report_for_range(&reloaded, &CostUsageDayRange::new(day, day));
+    assert!(
+        (reloaded_report.total_cost_usd - expected_long).abs() < 1e-9,
+        "reloaded hydrated report: expected {expected_long}, got {}",
+        reloaded_report.total_cost_usd
+    );
+    let _ = second;
+}
+
+#[test]
+fn priority_overlaid_fork_does_not_poison_unrelated_standard_bucket() {
+    use crate::core::{CodexPriorityTurnMetadata, CodexPriorityTurnsCursor};
+    use std::collections::BTreeMap;
+
+    let home = PathBuf::from("/codex-home");
+    let standard_path = home
+        .join("sessions/standard.jsonl")
+        .to_string_lossy()
+        .to_string();
+    let fork_path = home
+        .join("sessions/fork.jsonl")
+        .to_string_lossy()
+        .to_string();
+    let priority_path = home
+        .join("sessions/priority.jsonl")
+        .to_string_lossy()
+        .to_string();
+
+    let mut cache = CostUsageCache::default();
+    // Non-fork standard file: two 200K gpt-6-astra requests = $4.00 per request ($8.00 aggregate).
+    cache.files.insert(
+        standard_path.clone(),
+        cached_usage_with_packed(DAY, "gpt-6-astra", vec![400_000, 0, 0]),
+    );
+    cache.codex_source_rows.insert(
+        standard_path,
+        CodexSourceRowCache {
+            file_identity: "id-standard".to_string(),
+            size: 2,
+            mtime_unix_ms: 1,
+            prefix_hash: 0,
+            rows: vec![
+                CodexSourceUsageRow {
+                    day_key: DAY.to_string(),
+                    timestamp: None,
+                    model: "gpt-6-astra".to_string(),
+                    input: 200_000,
+                    cached: 0,
+                    output: 0,
+                    reasoning: None,
+                    source_end_offset: 1,
+                    pricing: CodexSourcePricingEvidence {
+                        pricing_model: Some("gpt-6-astra".to_string()),
+                        pricing_mode: None,
+                    },
+                    turn_id: None,
+                },
+                CodexSourceUsageRow {
+                    day_key: DAY.to_string(),
+                    timestamp: None,
+                    model: "gpt-6-astra".to_string(),
+                    input: 200_000,
+                    cached: 0,
+                    output: 0,
+                    reasoning: None,
+                    source_end_offset: 2,
+                    pricing: CodexSourcePricingEvidence {
+                        pricing_model: Some("gpt-6-astra".to_string()),
+                        pricing_mode: None,
+                    },
+                    turn_id: None,
+                },
+            ],
+            scan_since_key: None,
+            scan_until_key: None,
+        },
+    );
+
+    // Fork file: parsed as gpt-6-astra (100K), but its turn is Priority so
+    // `rebuild_cache_days` moves all 100K into `gpt-6-astra-priority`.
+    let mut fork_usage = cached_usage_with_packed(DAY, "gpt-6-astra", vec![100_000, 0, 0]);
+    fork_usage.codex_forked_from_id = Some("parent-session".to_string());
+    cache.files.insert(fork_path.clone(), fork_usage);
+    cache.codex_fork_rows.insert(
+        fork_path,
+        vec![CodexSourceUsageRow {
+            day_key: DAY.to_string(),
+            timestamp: None,
+            model: "gpt-6-astra".to_string(),
+            input: 100_000,
+            cached: 0,
+            output: 0,
+            reasoning: None,
+            source_end_offset: 1,
+            pricing: CodexSourcePricingEvidence {
+                pricing_model: Some("gpt-6-astra".to_string()),
+                pricing_mode: None,
+            },
+            turn_id: Some("turn-priority".to_string()),
+        }],
+    );
+
+    // Non-fork Priority file on the same day: two 200K `gpt-6-astra-priority` requests.
+    // Because the fork contributes to `gpt-6-astra-priority`, that bucket MUST stay unsplit.
+    cache.files.insert(
+        priority_path.clone(),
+        cached_usage_with_packed(DAY, "gpt-6-astra-priority", vec![400_000, 0, 0]),
+    );
+    cache.codex_source_rows.insert(
+        priority_path,
+        CodexSourceRowCache {
+            file_identity: "id-priority".to_string(),
+            size: 2,
+            mtime_unix_ms: 1,
+            prefix_hash: 0,
+            rows: vec![
+                CodexSourceUsageRow {
+                    day_key: DAY.to_string(),
+                    timestamp: None,
+                    model: "gpt-6-astra".to_string(),
+                    input: 200_000,
+                    cached: 0,
+                    output: 0,
+                    reasoning: None,
+                    source_end_offset: 1,
+                    pricing: CodexSourcePricingEvidence {
+                        pricing_model: Some("gpt-6-astra".to_string()),
+                        pricing_mode: Some("priority".to_string()),
+                    },
+                    turn_id: None,
+                },
+                CodexSourceUsageRow {
+                    day_key: DAY.to_string(),
+                    timestamp: None,
+                    model: "gpt-6-astra".to_string(),
+                    input: 200_000,
+                    cached: 0,
+                    output: 0,
+                    reasoning: None,
+                    source_end_offset: 2,
+                    pricing: CodexSourcePricingEvidence {
+                        pricing_model: Some("gpt-6-astra".to_string()),
+                        pricing_mode: Some("priority".to_string()),
+                    },
+                    turn_id: None,
+                },
+            ],
+            scan_since_key: None,
+            scan_until_key: None,
+        },
+    );
+
+    cache.codex_priority_turns_cursor = Some(CodexPriorityTurnsCursor {
+        database_path: home.join("logs_2.sqlite").to_string_lossy().to_string(),
+        request_sources: BTreeMap::from([(
+            "turn-priority".to_string(),
+            BTreeMap::from([(
+                1,
+                CodexPriorityTurnMetadata {
+                    turn_id: "turn-priority".to_string(),
+                    model: Some("gpt-6-astra".to_string()),
+                    ..CodexPriorityTurnMetadata::default()
+                },
+            )]),
+        )]),
+        ..CodexPriorityTurnsCursor::default()
+    });
+
+    rebuild_cache_days(&mut cache);
+    assert_eq!(cache.days[DAY]["gpt-6-astra"], vec![400_000, 0, 0]);
+    assert_eq!(cache.days[DAY]["gpt-6-astra-priority"], vec![500_000, 0, 0]);
+    assert_eq!(
+        cache
+            .codex_request_splits
+            .get(DAY)
+            .and_then(|models| models.get("gpt-6-astra"))
+            .copied(),
+        Some(crate::core::CodexRequestSplit {
+            short: [400_000, 0, 0],
+            long: [0, 0, 0],
+        }),
+        "standard bucket has no fork tokens and must keep its per-request split"
+    );
+    assert!(
+        cache
+            .codex_request_splits
+            .get(DAY)
+            .and_then(|models| models.get("gpt-6-astra-priority"))
+            .is_none(),
+        "priority bucket receives fork tokens and must keep aggregate pricing"
+    );
+    // Standard: 2 x 200K short = $4.00. Priority: 500K aggregate long Fast = 500K * 2e-5 * 2 = $20.00.
+    let cost = day_cost(&cache);
+    assert!((cost - 24.0).abs() < 1e-9, "expected 24.00, got {cost}");
+}
+
+#[test]
+fn retracting_request_split_ignores_missing_and_prunes_empty_buckets() {
+    use crate::codex_costs::merge_codex_records_into_request_split;
+    use crate::core::{CodexFileRequestSplits, CodexUsageRecord};
+
+    let record = (
+        CodexUsageRecord {
+            day_key: DAY.to_string(),
+            timestamp: None,
+            model: "gpt-6-astra".to_string(),
+            input: 200_000,
+            cached: 0,
+            output: 5,
+            reasoning: None,
+            turn_id: None,
+        },
+        10,
+    );
+    let mut split = CodexFileRequestSplits::new();
+    merge_codex_records_into_request_split(&mut split, std::slice::from_ref(&record), true);
+    assert!(
+        split.is_empty(),
+        "retracting from an empty map must not insert zero entries"
+    );
+
+    merge_codex_records_into_request_split(&mut split, std::slice::from_ref(&record), false);
+    assert_eq!(split[DAY]["gpt-6-astra"].short, [200_000, 0, 5]);
+    merge_codex_records_into_request_split(&mut split, std::slice::from_ref(&record), true);
+    assert!(
+        split.is_empty(),
+        "retracting all tokens from a bucket must prune empty model and day entries"
+    );
+}

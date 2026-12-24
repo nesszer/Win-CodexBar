@@ -160,6 +160,26 @@ fn codex_source_recovery_keeps_appended_duplicate_unpriced_after_cache_reload() 
         usage.days[&day][CostUsagePricing::CODEX_UNATTRIBUTED_MODEL],
         vec![100, 0, 5]
     );
+    assert_eq!(
+        usage
+            .codex_request_split
+            .get(&day)
+            .and_then(|models| models.get("gpt-5.5-priority"))
+            .copied(),
+        Some(crate::core::CodexRequestSplit {
+            short: [100, 0, 5],
+            long: [0, 0, 0],
+        }),
+        "recovered source rows keep the persisted request split in sync with usage.days"
+    );
+    assert!(
+        usage
+            .codex_request_split
+            .get(&day)
+            .and_then(|models| models.get("gpt-5"))
+            .is_none(),
+        "pre-recovery model key must not remain in codex_request_split"
+    );
 }
 
 #[test]
