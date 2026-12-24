@@ -53,6 +53,34 @@ fn automatic_selects_the_highest_real_window() {
     );
 }
 
+fn qoder_snapshot(session: f64, credits: f64) -> ProviderUsageSnapshot {
+    let mut snapshot = snapshot();
+    snapshot.provider_id = "qoder".to_string();
+    snapshot.primary = window(session);
+    snapshot.secondary = Some(window(credits));
+    snapshot
+}
+
+#[test]
+fn qoder_automatic_moves_past_an_exhausted_session_to_credits_with_room() {
+    let snapshot = qoder_snapshot(100.0, 24.0);
+
+    assert_eq!(
+        selected_usage_window(&snapshot, &Settings::default()).used_percent,
+        24.0
+    );
+}
+
+#[test]
+fn qoder_automatic_keeps_the_session_while_it_has_room() {
+    let snapshot = qoder_snapshot(20.0, 90.0);
+
+    assert_eq!(
+        selected_usage_window(&snapshot, &Settings::default()).used_percent,
+        20.0
+    );
+}
+
 #[test]
 fn copilot_automatic_uses_seat_credit_progress_without_metered_quota() {
     let mut snapshot = snapshot();

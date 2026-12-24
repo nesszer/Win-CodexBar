@@ -112,6 +112,7 @@ fn balance_result_is_informational_with_typed_balance_and_rows() {
     let result = build_result(Credits {
         balance: 95.5,
         total_used: 4.5,
+        token_pass: None,
     });
     assert!(result.usage.primary.is_informational);
     assert!(result.usage.secondary.is_none());
@@ -137,6 +138,7 @@ fn zero_balance_is_a_typed_zero_and_negative_stays_display_only() {
     let zero = build_result(Credits {
         balance: 0.0,
         total_used: 4.5,
+        token_pass: None,
     });
     assert_eq!(zero.cost.as_ref().unwrap().balance, Some(0.0));
     assert_eq!(zero.display_details()[0].value(), "$0.00");
@@ -144,6 +146,7 @@ fn zero_balance_is_a_typed_zero_and_negative_stays_display_only() {
     let negative = build_result(Credits {
         balance: -1.25,
         total_used: 4.5,
+        token_pass: None,
     });
     assert_eq!(negative.cost.as_ref().unwrap().balance, None);
     assert_eq!(negative.display_details()[0].value(), "-$1.25");
@@ -285,6 +288,206 @@ async fn malformed_success_body_is_a_parse_error() {
     server.join().expect("test server thread");
     assert!(matches!(error, ProviderError::Parse(_)), "{error}");
     assert!(!error.to_string().contains("private-response"));
+}
+
+/// Upstream `VercelTokenPassPluginTests.active`, wrapped in the credits body.
+const ACTIVE_TOKEN_PASS: &str = r#"{"remaining":"12.34","resets_at":"2026-12-01T00:00:00.000Z",
+"window":{"limit":"4.00","used":"1.25","started_at":"2026-11-15T12:00:00.000Z",
+"resets_at":"2026-11-15T17:00:00.000Z"}}"#;
+
+fn token_pass_payload(pass: &str) -> String {
+    format!(r#"{{"balance":"95.50","total_used":"4.50","token_pass":{pass}}}"#)
+}
+
+#[test]
+fn token_pass_active_reports_a_separate_five_hour_quota() {
+    let body = token_pass_payload(ACTIVE_TOKEN_PASS);
+    let result = build_result(parse_credits(body.as_bytes()).unwrap());
+    let rows: Vec<_> = result
+        .display_details()
+        .iter()
+        .map(|row| (row.section_title(), row.title(), row.value()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (None, "Available balance", "$95.50"),
+            (None, "Lifetime spend", "$4.50"),
+            (Some("Token Pass"), "Remaining credit", "$12.34"),
+            (Some("Token Pass"), "Monthly reset", "Dec 1"),
+            (Some("Token Pass"), "5-hour window", "$1.25 / $4.00"),
+        ]
+    );
+    let primary = &result.usage.primary;
+    assert!(!primary.is_informational);
+    assert_eq!(primary.used_percent, 31.25);
+    assert_eq!(primary.window_minutes, Some(300));
+    assert_eq!(
+        primary.resets_at,
+        Some(parse_timestamp("2026-11-15T17:00:00Z").unwrap())
+    );
+    assert_eq!(primary.reset_description.as_deref(), Some("$1.25 / $4.00"));
+    assert!(primary.description_is_detail);
+    assert_eq!(
+        result.usage.primary_label.as_deref(),
+        Some("Token Pass 5-hour")
+    );
+    assert_eq!(result.usage.login_method.as_deref(), Some("API"));
+}
+
+#[test]
+fn token_pass_availability_cannot_exceed_monthly_credit() {
+    let monthly_reset = parse_timestamp("2026-12-01T00:00:00Z").unwrap();
+    for (remaining, expected_percent) in [("1.00", 75.0), ("0", 100.0)] {
+        let pass = ACTIVE_TOKEN_PASS.replacen("\"12.34\"", &format!("\"{remaining}\""), 1);
+        let body = token_pass_payload(&pass);
+        let result = build_result(parse_credits(body.as_bytes()).unwrap());
+        let primary = &result.usage.primary;
+        assert_eq!(primary.used_percent, expected_percent, "{remaining}");
+        assert_eq!(primary.resets_at, Some(monthly_reset), "{remaining}");
+        assert_eq!(primary.reset_description, None, "{remaining}");
+        assert!(!primary.description_is_detail, "{remaining}");
+        assert_eq!(primary.window_minutes, Some(300), "{remaining}");
+        assert_eq!(
+            result.usage.primary_label.as_deref(),
+            Some("Token Pass 5-hour"),
+            "{remaining}"
+        );
+        let window = result
+            .display_details()
+            .iter()
+            .find(|row| row.title() == "5-hour window")
+            .expect("window row");
+        assert_eq!(window.value(), "$1.25 / $4.00", "{remaining}");
+    }
+}
+
+#[test]
+fn token_pass_idle_window_keeps_unknown_remaining_distinct_from_zero() {
+    let pass = r#"{"remaining":null,"resets_at":"2026-12-01T00:00:00Z",
+"window":{"limit":"4.00","used":"0","started_at":null,"resets_at":null}}"#;
+    let body = token_pass_payload(pass);
+    let result = build_result(parse_credits(body.as_bytes()).unwrap());
+    let rows: Vec<_> = result
+        .display_details()
+        .iter()
+        .map(|row| (row.title(), row.value()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Available balance", "$95.50"),
+            ("Lifetime spend", "$4.50"),
+            ("Remaining credit", "Unavailable"),
+            ("Monthly reset", "Dec 1"),
+            ("5-hour window", "$0.00 / $4.00"),
+        ]
+    );
+    let primary = &result.usage.primary;
+    assert!(!primary.is_informational);
+    assert_eq!(primary.used_percent, 0.0);
+    assert_eq!(primary.window_minutes, Some(300));
+    assert_eq!(primary.resets_at, None);
+    assert_eq!(primary.reset_description, None);
+    assert!(!primary.description_is_detail);
+}
+
+#[test]
+fn token_pass_absent_null_or_without_window_has_no_quota() {
+    let absent = build_result(parse_credits(credits_payload("95.50").as_bytes()).unwrap());
+    assert!(absent.usage.primary.is_informational);
+    assert_eq!(absent.usage.primary_label, None);
+    assert_eq!(absent.display_details().len(), 2);
+
+    let null_body = br#"{"balance":"95.50","total_used":"4.50","token_pass":null}"#;
+    let null = build_result(parse_credits(null_body).unwrap());
+    assert!(null.usage.primary.is_informational);
+    assert_eq!(null.usage.primary_label, None);
+    assert_eq!(null.display_details().len(), 2);
+
+    let no_window = token_pass_payload(
+        r#"{"remaining":"7.00","resets_at":"2026-12-01T00:00:00Z","window":null}"#,
+    );
+    let result = build_result(parse_credits(no_window.as_bytes()).unwrap());
+    assert!(result.usage.primary.is_informational);
+    assert_eq!(result.usage.primary_label, None);
+    let rows: Vec<_> = result
+        .display_details()
+        .iter()
+        .map(|row| (row.title(), row.value()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Available balance", "$95.50"),
+            ("Lifetime spend", "$4.50"),
+            ("Remaining credit", "$7.00"),
+            ("Monthly reset", "Dec 1"),
+        ]
+    );
+
+    let zero_limit = token_pass_payload(
+        r#"{"remaining":"7.00","resets_at":"2026-12-01T00:00:00Z","window":{"limit":"0","used":"0","resets_at":null}}"#,
+    );
+    let zero = build_result(parse_credits(zero_limit.as_bytes()).unwrap());
+    assert!(zero.usage.primary.is_informational);
+    assert_eq!(zero.usage.primary_label, None);
+    assert!(
+        zero.display_details()
+            .iter()
+            .any(|row| row.title() == "5-hour window" && row.value() == "$0.00 / $0.00")
+    );
+}
+
+#[test]
+fn rejects_malformed_token_pass_without_echoing_response_data() {
+    let passes = [
+        "[]".to_owned(),
+        "\"private-response\"".to_owned(),
+        "{}".to_owned(),
+        ACTIVE_TOKEN_PASS.replacen("\"12.34\"", "\"-1\"", 1),
+        ACTIVE_TOKEN_PASS.replacen("\"4.00\"", "\"private-response\"", 1),
+        ACTIVE_TOKEN_PASS.replacen("\"4.00\"", "\"-4.00\"", 1),
+        ACTIVE_TOKEN_PASS.replacen("2026-12-01", "2026-02-30", 1),
+        ACTIVE_TOKEN_PASS.replacen("2026-11-15T17", "2026-11-31T17", 1),
+        ACTIVE_TOKEN_PASS.replacen(
+            "2026-11-15T12:00:00.000Z",
+            "private-response",
+            1,
+        ),
+        ACTIVE_TOKEN_PASS.replacen("2026-12-01T00:00:00.000Z", "2026-12-01 00:00:00Z", 1),
+        ACTIVE_TOKEN_PASS.replacen("2026-12-01T00:00:00.000Z", "2026-12-01T24:00:00Z", 1),
+        ACTIVE_TOKEN_PASS.replacen("2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00", 1),
+        r#"{"remaining":"1.00","resets_at":"2026-12-01T00:00:00Z","window":[]}"#.to_owned(),
+        r#"{"remaining":"1.00","resets_at":"2026-12-01T00:00:00Z","window":{}}"#.to_owned(),
+        r#"{"remaining":12.34,"resets_at":"2026-12-01T00:00:00Z"}"#.to_owned(),
+        r#"{"remaining":"1.00"}"#.to_owned(),
+        r#"{"remaining":"1.00","resets_at":"2026-12-01T00:00:00Z","window":{"limit":"4.00","used":"1.25","started_at":"private-response"}}"#.to_owned(),
+    ];
+    for pass in passes {
+        let body = token_pass_payload(&pass);
+        match parse_credits(body.as_bytes()) {
+            Err(ProviderError::Parse(message)) => {
+                assert_eq!(
+                    message,
+                    "Vercel AI Gateway returned an unrecognized credits response."
+                );
+                assert!(!message.contains("private-response"), "{message}");
+            }
+            other => panic!("expected parse failure for {pass}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn forbidden_asks_for_a_team_gateway_key() {
+    match status_error(StatusCode::FORBIDDEN) {
+        ProviderError::Other(message) => assert_eq!(
+            message,
+            "Vercel AI Gateway returned HTTP 403. Use a team AI Gateway API key to read credits and Token Pass usage."
+        ),
+        other => panic!("unexpected {other:?}"),
+    }
 }
 
 #[test]

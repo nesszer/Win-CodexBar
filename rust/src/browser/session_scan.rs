@@ -98,6 +98,8 @@ pub struct BrowserCookieScan<S: BrowserCookieStore = SystemCookieStore> {
     per_domain_sessions: bool,
     /// Browsers App-Bound Encryption blocked, in scan order without repeats.
     app_bound_encryption_blocked: Vec<BrowserType>,
+    /// Replace each browser with one entry per profile, so every candidate holds one profile's cookies.
+    per_profile: bool,
 }
 
 impl BrowserCookieScan<SystemCookieStore> {
@@ -122,6 +124,7 @@ impl<S: BrowserCookieStore> BrowserCookieScan<S> {
             yielded: Vec::new(),
             per_domain_sessions: false,
             app_bound_encryption_blocked: Vec::new(),
+            per_profile: false,
         }
     }
 
@@ -136,6 +139,14 @@ impl<S: BrowserCookieStore> BrowserCookieScan<S> {
     /// domain's cookies to a different host. By default it is skipped.
     pub fn per_domain_sessions(mut self) -> Self {
         self.per_domain_sessions = true;
+        self
+    }
+
+    /// Read each browser profile on its own, so every candidate holds one
+    /// profile's cookies. For callers whose cookies are only valid as one
+    /// profile's set. Off by default: a browser's profiles are merged.
+    pub fn per_profile(mut self) -> Self {
+        self.per_profile = true;
         self
     }
 
@@ -180,6 +191,23 @@ impl<S: BrowserCookieStore> BrowserCookieScan<S> {
                         .iter()
                         .position(|selected| *selected == browser.browser_type)
                 });
+            }
+            if self.per_profile {
+                detected = detected
+                    .into_iter()
+                    .flat_map(|browser| {
+                        browser
+                            .profiles
+                            .iter()
+                            .cloned()
+                            .map(|profile| DetectedBrowser {
+                                browser_type: browser.browser_type,
+                                user_data_dir: browser.user_data_dir.clone(),
+                                profiles: vec![profile],
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
             }
             self.browsers = Some(detected);
         }
@@ -271,6 +299,50 @@ impl<S: BrowserCookieStore> Iterator for BrowserCookieScan<S> {
             }
         }
         None
+    }
+}
+
+/// Builds a provider's cookie header from one browser profile's cookies.
+pub type CookieHeaderFn = fn(&[Cookie]) -> Option<String>;
+
+/// Build a header from one browser profile at a time. Each profile is read on
+/// its own, `scope` (when given) narrows its cookies, and `header` runs on
+/// them; the first profile that yields a header wins. A profile whose read
+/// fails is skipped. When no profile yields a header, the first App-Bound
+/// Encryption error is returned so the caller can name the blocked browser.
+/// Cookie values are never logged.
+pub fn profile_session_header<S: BrowserCookieStore>(
+    store: S,
+    browser: &DetectedBrowser,
+    scan_domain: &str,
+    scope: Option<CookieRequestScope>,
+    header: CookieHeaderFn,
+) -> Result<Option<String>, CookieError> {
+    let mut first_blocked: Option<CookieError> = None;
+    for profile in &browser.profiles {
+        let single = DetectedBrowser {
+            browser_type: browser.browser_type,
+            user_data_dir: browser.user_data_dir.clone(),
+            profiles: vec![profile.clone()],
+        };
+        match store.read_cookies(&single, scan_domain) {
+            Ok(mut cookies) => {
+                if let Some(scope) = &scope {
+                    scope.retain(&mut cookies);
+                }
+                if let Some(value) = header(&cookies) {
+                    return Ok(Some(value));
+                }
+            }
+            Err(error @ CookieError::AppBoundEncryption { .. }) => {
+                first_blocked.get_or_insert(error);
+            }
+            Err(_) => {}
+        }
+    }
+    match first_blocked {
+        Some(error) => Err(error),
+        None => Ok(None),
     }
 }
 
@@ -618,5 +690,194 @@ mod tests {
         assert!(
             matches!(scan.exhaustion_error(), CookieError::NotFound(domains) if domains == "a.test, b.test")
         );
+    }
+
+    /// One Chrome browser with two profiles; each profile holds its own cookie.
+    struct TwoProfileStore;
+
+    impl TwoProfileStore {
+        fn profile(name: &str) -> crate::browser::detection::BrowserProfile {
+            crate::browser::detection::BrowserProfile {
+                name: name.into(),
+                path: std::path::PathBuf::from(format!("fake/{name}")),
+                is_default: name == "A",
+            }
+        }
+    }
+
+    impl BrowserCookieStore for TwoProfileStore {
+        fn detect_browsers(&self) -> Vec<DetectedBrowser> {
+            vec![DetectedBrowser {
+                browser_type: BrowserType::Chrome,
+                user_data_dir: std::path::PathBuf::from("fake"),
+                profiles: vec![Self::profile("A"), Self::profile("B")],
+            }]
+        }
+
+        fn read_cookies(
+            &self,
+            browser: &DetectedBrowser,
+            domain: &str,
+        ) -> Result<Vec<Cookie>, CookieError> {
+            Ok(browser
+                .profiles
+                .iter()
+                .map(|profile| {
+                    let value = if profile.name == "A" { "a" } else { "b" };
+                    Cookie {
+                        name: "s".into(),
+                        value: value.into(),
+                        domain: domain.to_string(),
+                        path: "/".into(),
+                        expires: None,
+                        is_secure: true,
+                        is_http_only: true,
+                    }
+                })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn per_profile_yields_one_candidate_per_profile() {
+        let per_profile: Vec<BrowserCookieCandidate> =
+            BrowserCookieScan::with_store(TwoProfileStore, &["a.test"])
+                .per_profile()
+                .collect();
+        assert_eq!(per_profile.len(), 2);
+        assert_eq!(per_profile[0].cookies[0].value, "a");
+        assert_eq!(per_profile[1].cookies[0].value, "b");
+        assert!(
+            per_profile
+                .iter()
+                .all(|candidate| candidate.cookies.len() == 1)
+        );
+    }
+
+    #[test]
+    fn profiles_are_merged_without_per_profile() {
+        let merged: Vec<BrowserCookieCandidate> =
+            BrowserCookieScan::with_store(TwoProfileStore, &["a.test"]).collect();
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].cookies.len(), 2);
+    }
+
+    /// What one profile's read returns in `ProfileReadStore`.
+    #[derive(Clone, Copy)]
+    enum ProfileRead {
+        Session(&'static str),
+        NoSession,
+        AppBoundEncryption,
+        Failure,
+    }
+
+    /// One Chrome browser with profiles A and B; each profile's read is set by the test.
+    struct ProfileReadStore {
+        reads: [(&'static str, ProfileRead); 2],
+    }
+
+    impl BrowserCookieStore for ProfileReadStore {
+        fn detect_browsers(&self) -> Vec<DetectedBrowser> {
+            vec![DetectedBrowser {
+                browser_type: BrowserType::Chrome,
+                user_data_dir: std::path::PathBuf::from("fake"),
+                profiles: vec![TwoProfileStore::profile("A"), TwoProfileStore::profile("B")],
+            }]
+        }
+
+        fn read_cookies(
+            &self,
+            browser: &DetectedBrowser,
+            domain: &str,
+        ) -> Result<Vec<Cookie>, CookieError> {
+            let profile = &browser.profiles[0];
+            let read = self
+                .reads
+                .iter()
+                .find(|(name, _)| *name == profile.name.as_str())
+                .map(|(_, read)| *read)
+                .expect("profile has a read");
+            let cookie = |name: &str, value: &str| Cookie {
+                name: name.into(),
+                value: value.into(),
+                domain: domain.to_string(),
+                path: "/".into(),
+                expires: None,
+                is_secure: true,
+                is_http_only: true,
+            };
+            match read {
+                ProfileRead::Session(value) => Ok(vec![cookie("session", value)]),
+                ProfileRead::NoSession => Ok(vec![cookie("theme", "dark")]),
+                ProfileRead::AppBoundEncryption => Err(CookieError::AppBoundEncryption {
+                    browsers: vec![browser.browser_type],
+                }),
+                ProfileRead::Failure => Err(CookieError::Decryption("fake".into())),
+            }
+        }
+    }
+
+    fn session_header(cookies: &[Cookie]) -> Option<String> {
+        cookies
+            .iter()
+            .find(|cookie| cookie.name == "session")
+            .map(|cookie| format!("session={}", cookie.value))
+    }
+
+    fn chrome_browser(store: &ProfileReadStore) -> DetectedBrowser {
+        store.detect_browsers().remove(0)
+    }
+
+    #[test]
+    fn profile_session_header_returns_the_header_of_the_profile_with_a_session() {
+        let store = ProfileReadStore {
+            reads: [
+                ("A", ProfileRead::NoSession),
+                ("B", ProfileRead::Session("b")),
+            ],
+        };
+        let browser = chrome_browser(&store);
+        let header = profile_session_header(store, &browser, "a.test", None, session_header);
+        assert_eq!(header.expect("no error"), Some("session=b".to_string()));
+    }
+
+    #[test]
+    fn profile_session_header_skips_a_profile_whose_read_fails() {
+        let store = ProfileReadStore {
+            reads: [
+                ("A", ProfileRead::Failure),
+                ("B", ProfileRead::Session("b")),
+            ],
+        };
+        let browser = chrome_browser(&store);
+        let header = profile_session_header(store, &browser, "a.test", None, session_header);
+        assert_eq!(header.expect("no error"), Some("session=b".to_string()));
+    }
+
+    #[test]
+    fn profile_session_header_without_a_session_anywhere_is_none() {
+        let store = ProfileReadStore {
+            reads: [("A", ProfileRead::NoSession), ("B", ProfileRead::NoSession)],
+        };
+        let browser = chrome_browser(&store);
+        let header = profile_session_header(store, &browser, "a.test", None, session_header);
+        assert_eq!(header.expect("no error"), None);
+    }
+
+    #[test]
+    fn profile_session_header_returns_app_bound_encryption_when_every_profile_is_blocked() {
+        let store = ProfileReadStore {
+            reads: [
+                ("A", ProfileRead::AppBoundEncryption),
+                ("B", ProfileRead::AppBoundEncryption),
+            ],
+        };
+        let browser = chrome_browser(&store);
+        match profile_session_header(store, &browser, "a.test", None, session_header) {
+            Err(CookieError::AppBoundEncryption { browsers }) => {
+                assert_eq!(browsers, vec![BrowserType::Chrome])
+            }
+            other => panic!("expected AppBoundEncryption, got {other:?}"),
+        }
     }
 }

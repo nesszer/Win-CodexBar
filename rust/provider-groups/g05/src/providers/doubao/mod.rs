@@ -6,7 +6,7 @@
 mod arkcli;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
@@ -58,9 +58,19 @@ impl DoubaoProvider {
     }
 
     fn coding_plan_credentials(api_key: Option<&str>) -> Option<DoubaoCodingPlanCredentials> {
-        api_key
-            .and_then(DoubaoCodingPlanCredentials::parse)
-            .or_else(DoubaoCodingPlanCredentials::from_env)
+        Self::coding_plan_credentials_or(api_key, DoubaoCodingPlanCredentials::from_env)
+    }
+
+    /// A saved Ark key wins over signed credentials from the environment, so
+    /// `from_env` is read only when no key is saved.
+    fn coding_plan_credentials_or(
+        api_key: Option<&str>,
+        from_env: impl FnOnce() -> Option<DoubaoCodingPlanCredentials>,
+    ) -> Option<DoubaoCodingPlanCredentials> {
+        match api_key.map(str::trim).filter(|key| !key.is_empty()) {
+            Some(key) => DoubaoCodingPlanCredentials::parse(key),
+            None => from_env(),
+        }
     }
 
     async fn fetch_api(&self, api_key: &str) -> Result<UsageSnapshot, ProviderError> {
@@ -194,7 +204,8 @@ fn probe_result_from_response(
 ) -> DoubaoProbeResult {
     let remaining = int_header(headers, "x-ratelimit-remaining-requests");
     let limit = int_header(headers, "x-ratelimit-limit-requests");
-    let resets_at = string_header(headers, "x-ratelimit-reset-requests").and_then(parse_reset_time);
+    let resets_at = string_header(headers, "x-ratelimit-reset-requests")
+        .and_then(|value| parse_reset_time(&value, Utc::now()));
     let total_tokens = body
         .get("usage")
         .and_then(|usage| usage.get("total_tokens"))
@@ -276,14 +287,52 @@ fn string_header(headers: &reqwest::header::HeaderMap, name: &str) -> Option<Str
         .map(|value| value.to_string())
 }
 
-fn parse_reset_time(value: String) -> Option<DateTime<Utc>> {
+/// Parses an `x-ratelimit-reset-requests` value. Accepts, in order: an RFC 3339 date; duration
+/// strings such as `500ms` or `1m30.5s` (added to `now`); bare seconds (added to `now`); and
+/// epoch seconds (absolute) for values of 1e9 or more. Empty, zero, negative and other values give `None`.
+fn parse_reset_time(value: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     let trimmed = value.trim();
-    if let Ok(ts) = trimmed.parse::<i64>() {
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+        return Some(dt.with_timezone(&Utc));
+    }
+
+    let lowered = trimmed.to_ascii_lowercase();
+    let pattern = regex_lite::Regex::new(r"(\d+(?:\.\d+)?)(ms|[dhms])").ok()?;
+    let mut seconds = 0.0_f64;
+    for caps in pattern.captures_iter(&lowered) {
+        let (Some(num), Some(unit)) = (caps.get(1), caps.get(2)) else {
+            continue;
+        };
+        let Ok(num) = num.as_str().parse::<f64>() else {
+            continue;
+        };
+        match unit.as_str() {
+            "d" => seconds += num * 86_400.0,
+            "h" => seconds += num * 3_600.0,
+            "m" => seconds += num * 60.0,
+            "s" => seconds += num,
+            "ms" => seconds += num / 1_000.0,
+            _ => {}
+        }
+    }
+    if seconds > 0.0 {
+        let delta = std::time::Duration::try_from_secs_f64(seconds).ok()?;
+        return now.checked_add_signed(TimeDelta::from_std(delta).ok()?);
+    }
+
+    let bare: f64 = trimmed.parse().ok()?;
+    if !bare.is_finite() || bare <= 0.0 {
+        return None;
+    }
+    let whole = std::time::Duration::try_from_secs_f64(bare).ok()?;
+    if bare >= 1_000_000_000.0 {
+        let ts = i64::try_from(whole.as_secs()).ok()?;
         return Utc.timestamp_opt(ts, 0).single();
     }
-    DateTime::parse_from_rfc3339(trimmed)
-        .ok()
-        .map(|dt| dt.with_timezone(&Utc))
+    now.checked_add_signed(TimeDelta::from_std(whole).ok()?)
 }
 
 #[derive(Debug)]

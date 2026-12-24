@@ -756,6 +756,9 @@ fn preserve_last_good_transient_failure_with_policy(
     else {
         return snapshot;
     };
+    previous
+        .display_details
+        .retain(|row| row.hides_at.is_none_or(|at| at > Utc::now()));
     // Preserved quota remains useful for display, but the failed current
     // attempt cannot prove that Claude CLI is available for account actions.
     previous.has_successful_claude_cli_quota = false;
@@ -963,7 +966,12 @@ pub fn get_cached_providers(
 
     snapshots
         .into_iter()
-        .map(|snapshot| ProviderUsagePresentationSnapshot::new(snapshot, &settings))
+        .map(|mut snapshot| {
+            snapshot
+                .display_details
+                .retain(|row| row.hides_at.is_none_or(|at| at > Utc::now()));
+            ProviderUsagePresentationSnapshot::new(snapshot, &settings)
+        })
         .collect()
 }
 

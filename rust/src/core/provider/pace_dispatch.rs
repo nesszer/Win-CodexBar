@@ -132,7 +132,9 @@ pub fn pace_capability(id: ProviderId) -> ProviderPaceCapability {
         | ProviderId::TrustedRouter
         | ProviderId::Tripo
         | ProviderId::OpenDesign
-        | ProviderId::GoogleDeveloper => ProviderPaceCapability::UNSUPPORTED,
+        | ProviderId::GoogleDeveloper
+        | ProviderId::Meshy
+        | ProviderId::Higgsfield => ProviderPaceCapability::UNSUPPORTED,
     }
 }
 
@@ -149,6 +151,7 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         ProviderId::Langdock => limit_reset::LANGDOCK_LIMIT_RESET_POLICY,
         ProviderId::Exa => limit_reset::EXA_LIMIT_RESET_POLICY,
         ProviderId::Grok => limit_reset::GROK_LIMIT_RESET_POLICY,
+        ProviderId::Antigravity => limit_reset::ANTIGRAVITY_LIMIT_RESET_POLICY,
         ProviderId::Copilot
         | ProviderId::Cursor
         | ProviderId::Kimi
@@ -165,7 +168,6 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::OpenCodeGo
         | ProviderId::Pi
         | ProviderId::Gemini
-        | ProviderId::Antigravity
         | ProviderId::AtlasCloud
         | ProviderId::Synthetic
         | ProviderId::ClawRouter
@@ -261,7 +263,9 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::TrustedRouter
         | ProviderId::Tripo
         | ProviderId::OpenDesign
-        | ProviderId::GoogleDeveloper => ProviderLimitResetPolicy::DEFAULT,
+        | ProviderId::GoogleDeveloper
+        | ProviderId::Meshy
+        | ProviderId::Higgsfield => ProviderLimitResetPolicy::DEFAULT,
     }
 }
 

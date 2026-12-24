@@ -6,6 +6,8 @@ use reqwest::{Client, StatusCode};
 use serde_json::Value;
 use std::time::Duration;
 
+use crate::browser::cookies::CookieRequestScope;
+use crate::browser::session_scan::{BrowserCookieStore, SystemCookieStore};
 use crate::core::{
     CostSnapshot, FetchContext, Provider, ProviderDisplayDetail, ProviderError,
     ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
@@ -26,6 +28,19 @@ enum Tenant {
 }
 
 impl Tenant {
+    fn cookie_scope(self) -> CookieRequestScope {
+        match self {
+            Self::Helmcode => CookieRequestScope {
+                scan_domain: "helmcode.com",
+                host: "cloud-api.helmcode.com",
+            },
+            Self::NanBuilders => CookieRequestScope {
+                scan_domain: "nan.builders",
+                host: "cloud-api.nan.builders",
+            },
+        }
+    }
+
     fn domain(self) -> &'static str {
         match self {
             Self::Helmcode => "helmcode.com",
@@ -114,6 +129,14 @@ impl HelmcodeProvider {
     }
 
     async fn fetch_web(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
+        self.fetch_web_from(ctx, SystemCookieStore).await
+    }
+
+    async fn fetch_web_from<S: BrowserCookieStore + Copy>(
+        &self,
+        ctx: &FetchContext,
+        store: S,
+    ) -> Result<ProviderFetchResult, ProviderError> {
         let manual_tenant = ctx
             .workspace_id
             .as_deref()
@@ -129,19 +152,23 @@ impl HelmcodeProvider {
         };
         let mut rejected = false;
         for tenant in candidates {
-            let cookies: Box<dyn Iterator<Item = String> + Send> =
-                match ctx.manual_cookie_header.as_deref() {
-                    Some(raw) => Box::new(std::iter::once(
-                        crate::providers::normalize_cookie_header(raw)
-                            .ok_or(ProviderError::NoCookies)?,
-                    )),
-                    // A signed-out browser session moves on to the next browser.
-                    None => Box::new(crate::providers::browser_cookie_sessions(
-                        ctx,
-                        &[tenant.domain()],
-                    )),
-                };
-            for cookie in cookies {
+            if let Some(raw) = ctx.manual_cookie_header.as_deref() {
+                let cookie = crate::providers::normalize_cookie_header(raw)
+                    .ok_or(ProviderError::NoCookies)?;
+                match self.fetch_tenant(tenant, &cookie).await {
+                    Ok(result) => return Ok(result),
+                    Err(ProviderError::AuthRequired) => rejected = true,
+                    Err(error) => return Err(error),
+                }
+                continue;
+            }
+            // A signed-out browser session moves on to the next browser.
+            let mut sessions = crate::providers::browser_cookie_request_sessions_from(
+                store,
+                ctx,
+                tenant.cookie_scope(),
+            );
+            for cookie in sessions.by_ref() {
                 match self.fetch_tenant(tenant, &cookie).await {
                     Ok(result) => return Ok(result),
                     Err(ProviderError::AuthRequired) => rejected = true,
@@ -317,6 +344,9 @@ impl Provider for HelmcodeProvider {
     }
     fn supports_web(&self) -> bool {
         true
+    }
+    fn cookie_request_scope(&self) -> Option<CookieRequestScope> {
+        Some(Tenant::Helmcode.cookie_scope())
     }
     fn owns_browser_cookie_resolution(&self) -> bool {
         true
@@ -661,6 +691,8 @@ fn parse_failure(field: impl AsRef<str>) -> ProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browser::detection::BrowserType;
+    use crate::browser::session_scan::test_support::FakeCookieStore;
     use crate::providers::test_support::{
         mock_response, mock_response_expect, mock_status, mock_status_expect,
     };
@@ -738,6 +770,144 @@ mod tests {
         billing.assert_async().await;
         credits.assert_async().await;
         result
+    }
+
+    fn browser_context() -> FetchContext {
+        FetchContext {
+            source_mode: SourceMode::Web,
+            ..FetchContext::default()
+        }
+    }
+
+    /// Mocks the Helmcode flow for one exact Cookie header (probe, quota, billing, credits).
+    async fn mock_cookie_flow(
+        server: &mut mockito::ServerGuard,
+        cookie: &str,
+    ) -> Vec<mockito::Mock> {
+        vec![
+            server
+                .mock("GET", "/api/usage/credits")
+                .match_header("cookie", cookie)
+                .with_status(404)
+                .expect(1)
+                .create_async()
+                .await,
+            server
+                .mock("GET", "/api/usage/quota")
+                .match_header("cookie", cookie)
+                .with_status(200)
+                .with_body(QUOTA_GOLDEN)
+                .expect(1)
+                .create_async()
+                .await,
+            server
+                .mock("GET", "/api/billing")
+                .match_header("cookie", cookie)
+                .with_status(200)
+                .with_body(BILLING_FREE)
+                .expect(1)
+                .create_async()
+                .await,
+            server
+                .mock("GET", "/api/billing/credits")
+                .match_header("cookie", cookie)
+                .with_status(200)
+                .with_body(CREDITS)
+                .expect(1)
+                .create_async()
+                .await,
+        ]
+    }
+
+    #[tokio::test]
+    async fn browser_cookies_reach_helmcode_only_when_the_request_scope_allows_them() {
+        let store = FakeCookieStore::default().host_cookies(
+            BrowserType::Chrome,
+            "helmcode.com",
+            &[
+                (".helmcode.com", "domain_session", "domain-value"),
+                ("cloud-api.helmcode.com", "api_session", "api-value"),
+                ("helmcode.com", "bare_session", "bare-value"),
+                ("cloud.helmcode.com", "cloud_session", "cloud-value"),
+            ],
+        );
+        let mut server = mockito::Server::new_async().await;
+        // Exact header: the domain cookie and the host cookie are sent; the two
+        // host-only cookies never are.
+        let mocks = mock_cookie_flow(
+            &mut server,
+            "domain_session=domain-value; api_session=api-value",
+        )
+        .await;
+
+        let result = provider_at(&server.url())
+            .fetch_web_from(&browser_context(), &store)
+            .await;
+
+        assert!(result.is_ok());
+        for mock in mocks {
+            mock.assert_async().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn host_only_browser_cookies_never_reach_helmcode() {
+        let store = FakeCookieStore::default().host_cookies(
+            BrowserType::Chrome,
+            "helmcode.com",
+            &[
+                ("helmcode.com", "bare_session", "bare-value"),
+                ("cloud.helmcode.com", "cloud_session", "cloud-value"),
+            ],
+        );
+        let mut server = mockito::Server::new_async().await;
+        // No request may reach the mock: host-only cookies are not in scope.
+        let probe = server
+            .mock("GET", "/api/usage/credits")
+            .expect(0)
+            .create_async()
+            .await;
+
+        let result = provider_at(&server.url())
+            .fetch_web_from(&browser_context(), &store)
+            .await;
+
+        assert!(matches!(result, Err(ProviderError::NotInstalled(_))));
+        probe.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn browser_cookies_reach_nan_builders_only_when_the_request_scope_allows_them() {
+        let store = FakeCookieStore::default().host_cookies(
+            BrowserType::Chrome,
+            "nan.builders",
+            &[
+                (".nan.builders", "domain_session", "domain-value"),
+                ("cloud-api.nan.builders", "api_session", "api-value"),
+                ("nan.builders", "bare_session", "bare-value"),
+                ("cloud.nan.builders", "cloud_session", "cloud-value"),
+            ],
+        );
+        let mut server = mockito::Server::new_async().await;
+        let mocks = mock_cookie_flow(
+            &mut server,
+            "domain_session=domain-value; api_session=api-value",
+        )
+        .await;
+
+        let result = provider_at(&server.url())
+            .fetch_web_from(&browser_context(), &store)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            result.usage.account_organization.as_deref(),
+            Some("NaN Builders")
+        );
+        // NaN Builders makes no prepaid balance request, so the fourth mock stays unused.
+        for mock in &mocks[..3] {
+            mock.assert_async().await;
+        }
     }
 
     #[test]

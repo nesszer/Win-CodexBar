@@ -141,7 +141,7 @@ impl SettingsView {
                                 .h(px(16.0))
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight(600.0))
-                                .child(format_compact(num(mix, field))),
+                                .child(token_mix_text(contract, num(mix, field))),
                         ),
                 );
             }
@@ -739,6 +739,15 @@ impl SettingsView {
     }
 }
 
+/// One token-mix value; a count from an incomplete scan is only a floor.
+fn token_mix_text(contract: &Value, value: Option<f64>) -> String {
+    let partial = contract
+        .get("historyCoverageEstablished")
+        .and_then(Value::as_bool)
+        != Some(true);
+    mark_lower_bound(format_compact(value), value.is_some() && partial)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,5 +765,16 @@ mod tests {
         let known = serde_json::json!({"knownUsd": 4.1, "unknownTokens": 0});
         assert_eq!(plain_usd(Some(&partial)), "~$12.75");
         assert_eq!(plain_usd(Some(&known)), "$4.10");
+    }
+
+    #[test]
+    fn token_mix_lower_bound_marks_only_known_partial_values() {
+        let partial = serde_json::json!({"historyCoverageEstablished": false});
+        let complete = serde_json::json!({"historyCoverageEstablished": true});
+        let missing = serde_json::json!({});
+        assert_eq!(token_mix_text(&partial, Some(700.0)), "≥700");
+        assert_eq!(token_mix_text(&partial, None), format_compact(None));
+        assert_eq!(token_mix_text(&complete, Some(700.0)), "700");
+        assert_eq!(token_mix_text(&missing, Some(700.0)), "≥700");
     }
 }

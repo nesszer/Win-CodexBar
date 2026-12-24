@@ -375,6 +375,9 @@ pub(crate) fn merge_cached_snapshot_at<Tz: TimeZone>(
         detail.extra_rate_windows = snapshot.extra_rate_windows.clone();
         detail.inventory = snapshot.inventory.clone();
         detail.display_details = snapshot.display_details.clone();
+        detail
+            .display_details
+            .retain(|row| row.hides_at.is_none_or(|at| at > Utc::now()));
         detail.subscription = snapshot.subscription.clone();
         detail.cost = snapshot.cost.clone();
         detail.pace = snapshot.pace.clone();

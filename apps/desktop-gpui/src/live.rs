@@ -163,6 +163,7 @@ fn to_provider(
         token_account_id: None,
         organization: None,
         account_identity: None,
+        balance_text: None,
         has_successful_claude_cli_quota: false,
     };
     let result = match result {
@@ -174,6 +175,23 @@ fn to_provider(
         }
     };
     let u = &result.usage;
+    p.balance_text = id
+        .is_balance_only()
+        .then(|| {
+            let headline = &u.primary;
+            if !headline.is_informational
+                && (headline.window_minutes.is_some() || headline.resets_at.is_some())
+            {
+                return None;
+            }
+            headline
+                .reset_description
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        })
+        .flatten();
     let allows = result.pace_authoritative;
     p.pace_authoritative = allows;
     let blocked = BlockedWindows::evaluate(id, u, now);

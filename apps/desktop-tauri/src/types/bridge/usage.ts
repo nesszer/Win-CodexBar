@@ -16,6 +16,8 @@ export type { OpenAiApiLineItemSnapshot } from "../generated/OpenAiApiLineItemSn
 export type { OpenAiApiModelUsageSnapshot } from "../generated/OpenAiApiModelUsageSnapshot";
 export type { OpenAiApiUsageSnapshot } from "../generated/OpenAiApiUsageSnapshot";
 export type { PaceSnapshot } from "../generated/PaceSnapshot";
+export type { ProviderDisplayChartPointSnapshot } from "../generated/ProviderDisplayChartPointSnapshot";
+export type { ProviderDisplayChartSnapshot } from "../generated/ProviderDisplayChartSnapshot";
 export type { ProviderDisplayDetailSnapshot } from "../generated/ProviderDisplayDetailSnapshot";
 export type { ProviderDisplayProgressSnapshot } from "../generated/ProviderDisplayProgressSnapshot";
 export type { ProviderInventoryItemSnapshot } from "../generated/ProviderInventoryItemSnapshot";

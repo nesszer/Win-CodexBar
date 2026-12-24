@@ -25,6 +25,15 @@ describe("usage spend sharing", () => {
     expect(exact).toBe(`${(1_500).toLocaleString()} tokens`);
   });
 
+  it("marks both cost and tokens from an incomplete scan with a floor sign", () => {
+    const floor = formatSpendMetric(1.5, 900, "USD", "tokens", null, undefined, true);
+    const [costPart, tokenPart] = floor.split(" · ");
+    expect(costPart).toBe(`≥${formatUsd(1.5, "USD")}`);
+    expect(tokenPart).toBe("≥900 tokens");
+    const exact = formatSpendMetric(1.5, 900, "USD", "tokens", null, undefined, false);
+    expect(exact).not.toContain("≥");
+  });
+
   it("keeps the localized subtotal label next to a lower-bound token count", () => {
     const metric = formatSpendMetric(null, 500, "USD", "Token", 6, "{} (teilweise)", true);
     expect(metric).toBe(`${formatUsd(6, "USD")} (teilweise) · ≥500 Token`);
@@ -176,6 +185,27 @@ describe("usage spend sharing", () => {
     expect(cells).toHaveLength(withPeriod.colW.length);
     expect(cells[1]).toContain("900");
     expect(cells[2]).not.toContain("900");
+  });
+
+  it("shows a lower-bound token count with a leading ≥ in its share cell", () => {
+    const flagged: UsageSpendRow = {
+      providerId: "codex",
+      displayName: "Codex",
+      sevenDay: null,
+      thirtyDay: null,
+      periodCost: null,
+      periodTokens: 900,
+      periodTokensLowerBound: true,
+      currency: "USD",
+      source: "local",
+      includedInOverview: true,
+      sevenDayTokens: null,
+      thirtyDayTokens: null,
+      daily: [],
+    };
+    const cells = usageSpendShareColumns("Month to date").cellsFor(flagged);
+    expect(cells[1]).toBe("≥900 tokens");
+    expect(cells[2]).toBe("—");
   });
 
 

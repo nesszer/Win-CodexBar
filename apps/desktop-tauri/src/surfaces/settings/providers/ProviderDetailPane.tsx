@@ -479,6 +479,7 @@ export function ProviderDetailPane({
           onBuyCredits={handleBuyCredits}
           loginProgress={loginProgress}
           onCodeCopied={markLoginCodeCopied}
+          showAgyLogin={detail.id === "antigravity" && detail.usageSource === "auto"}
           t={t}
         />
       </SettingsGroup>
@@ -535,7 +536,12 @@ export function ProviderDetailPane({
         <RegionSection
           providerId={detail.id}
           currentValue={detail.region}
-          options={regionOptions}
+          options={
+            detail.id === "gemini" &&
+            (detail.usageSource !== "web" || detail.cookieSource === "off")
+              ? []
+              : regionOptions
+          }
           t={t}
           onChanged={reload}
         />

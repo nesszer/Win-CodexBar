@@ -22,7 +22,7 @@ use crate::spend_contract::build_local_spend_contract_from_summary;
 /// Arguments for the cost command
 #[derive(Args, Debug, Default)]
 pub struct CostArgs {
-    /// Provider to query (codex, claude, pi, muse, antigravity, cursor, gemini, copilot, all, both)
+    /// Provider to query (codex, claude, pi, muse, grok, antigravity, cursor, gemini, copilot, all, both)
     #[arg(short, long)]
     pub provider: Option<String>,
 
@@ -214,6 +214,7 @@ async fn run_with_settings(
                 let report = crate::providers::muse::local_usage::scan(days, None);
                 (CostSummary::default(), true, Some(report.into()))
             }
+            ProviderId::Grok => (CostSummary::default(), true, Some(grok_token_history(days))),
             // Other providers don't have local logs to scan
             _ => (CostSummary::default(), false, None),
         };
@@ -249,6 +250,10 @@ async fn run_with_settings(
     }
 
     Ok(())
+}
+
+fn grok_token_history(days: u32) -> crate::spend_contract::LocalTokenHistorySummary {
+    crate::providers::grok::local_sessions::summarize(days).history()
 }
 
 /// Cost result for a provider
@@ -660,3 +665,119 @@ fn is_terminal() -> bool {
 mod golden_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) static GROK_HOME_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+mod grok_cost_tests {
+    use super::*;
+    use chrono::{Days, Local, NaiveDate, SecondsFormat, TimeZone, Utc};
+    use std::ffi::OsString;
+    use std::fs;
+
+    struct GrokHomeGuard {
+        previous: Option<OsString>,
+    }
+
+    impl Drop for GrokHomeGuard {
+        fn drop(&mut self) {
+            match &self.previous {
+                // SAFETY: the test holds GROK_HOME_TEST_LOCK, so no other test reads or
+                // writes the environment concurrently.
+                Some(value) => unsafe { std::env::set_var("GROK_HOME", value) },
+                // SAFETY: the test holds GROK_HOME_TEST_LOCK, so no other test reads or
+                // writes the environment concurrently.
+                None => unsafe { std::env::remove_var("GROK_HOME") },
+            }
+        }
+    }
+
+    fn local_timestamp(date: NaiveDate, hour: u32, minute: u32) -> String {
+        Local
+            .from_local_datetime(&date.and_hms_opt(hour, minute, 0).unwrap())
+            .earliest()
+            .unwrap()
+            .with_timezone(&Utc)
+            .to_rfc3339_opts(SecondsFormat::Secs, true)
+    }
+
+    #[test]
+    fn grok_cost_prints_local_tokens_and_list_price_subtotal() {
+        let _lock = GROK_HOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let session = temp.path().join("sessions").join("project").join("session");
+        fs::create_dir_all(&session).unwrap();
+        let today = Local::now().date_naive();
+        let yesterday = today.checked_sub_days(Days::new(1)).unwrap();
+        let usage = format!(
+            r#"{{"turns":[
+              {{"endedAt":"{}","totalTokens":700,"costUsdTicks":10000000000}},
+              {{"endedAt":"{}","totalTokens":125000,"costUsdTicks":850000000,
+               "primaryModelId":"grok-4.7-build","inputTokens":125000,"cachedReadTokens":0,"outputTokens":0}},
+              {{"endedAt":"{}","totalTokens":100}}
+            ]}}"#,
+            local_timestamp(yesterday, 23, 59),
+            local_timestamp(today, 0, 1),
+            local_timestamp(today, 0, 2),
+        );
+        fs::write(session.join("usage.json"), usage).unwrap();
+        let _restore = GrokHomeGuard {
+            previous: std::env::var_os("GROK_HOME"),
+        };
+        // SAFETY: the test holds GROK_HOME_TEST_LOCK, so no other test reads or
+        // writes the environment concurrently.
+        unsafe { std::env::set_var("GROK_HOME", temp.path()) };
+
+        assert_eq!(
+            ProviderSelection::from_arg(Some("grok")).unwrap().as_list(),
+            vec![ProviderId::Grok]
+        );
+        let summary = crate::providers::grok::local_sessions::summarize(1);
+        assert_eq!(summary.total_tokens, 125_100);
+        assert_eq!(summary.daily.len(), 1);
+        assert_eq!(summary.daily[0].day, today.format("%Y-%m-%d").to_string());
+        let day_cost = summary.daily[0].cost_usd.unwrap();
+        assert!((day_cost - 0.25).abs() < 1e-9);
+
+        let result = CostResult {
+            provider: ProviderId::Grok.cli_name().to_string(),
+            display_name: ProviderId::Grok.display_name().to_string(),
+            summary: CostSummary::default(),
+            supported: true,
+            token_history: Some(grok_token_history(1)),
+        };
+        let mut out = String::new();
+        render_result_text(
+            &mut out,
+            &result,
+            false,
+            CostReportingPeriod::Rolling(1),
+            CostGroupBy::None,
+            false,
+            &registered_extension,
+        );
+        assert!(out.contains("Grok Token History (Today)"), "{out}");
+        assert!(out.contains("Tokens:   125,100 total"), "{out}");
+        assert!(
+            out.contains("Known API list-price subtotal: $0.25 (1 unpriced requests)"),
+            "{out}"
+        );
+
+        let payloads = build_json_payloads(
+            &[result],
+            CostReportingPeriod::Rolling(1),
+            1,
+            &Settings::default(),
+        );
+        let payload = &payloads[0];
+        assert_eq!(payload["provider"], "grok");
+        assert_eq!(payload["tokens"]["total"], 125_100);
+        assert!(payload["cost"]["total_usd"].is_null());
+        assert_eq!(payload["cost"]["known_subtotal_usd"], 0.25);
+        assert_eq!(payload["historyCoverage"], "complete");
+        assert!(payload["note"].as_str().unwrap().contains("subtotal"));
+    }
+}

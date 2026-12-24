@@ -134,7 +134,9 @@ export default function ProviderGrid({
         )}
         <span className="provider-grid__label">{t("PanelAllProvidersShort")}</span>
       </button>
-      {visibleProviders.map((p) => (
+      {visibleProviders.map((p) => {
+        const weeklyPercent = gridPercent(p);
+        return (
         <button
           key={p.providerId}
           type="button"
@@ -182,17 +184,18 @@ export default function ProviderGrid({
         >
           {showProviderIcons && <ProviderIcon providerId={p.providerId} size={16} />}
           <span className="provider-grid__label">{labelFor(p.displayName)}</span>
-          {!p.error && !isProviderPlaceholder(p) && (
+          {!p.error && !isProviderPlaceholder(p) && weeklyPercent !== null && (
             <span
               className="provider-grid__weekly-track"
               style={{
-                "--weekly-pct": `${gridPercent(p)}%`,
+                "--weekly-pct": `${weeklyPercent}%`,
                 "--weekly-color": getProviderIcon(p.providerId).brandColor,
               } as CSSProperties}
             />
           )}
         </button>
-      ))}
+        );
+      })}
       {shouldCollapse && (
         <button
           type="button"

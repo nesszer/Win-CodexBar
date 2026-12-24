@@ -214,6 +214,7 @@ export function providerChartData(
       tokens: spend ? Math.round(spend.tokensPerDay * factor(daysAgo)) : 0,
     })),
     tokensIncomplete: false,
+    costIncomplete: false,
     quotaWindowHistory:
       scenario.quotaWindowHistory?.find((history) => history.providerId === providerId) ?? null,
   };

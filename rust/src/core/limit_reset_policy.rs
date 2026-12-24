@@ -33,6 +33,11 @@ pub enum WeeklyResetRule {
     /// earlier boundary may replace an unconfirmed seed, and a confirmed
     /// period cannot be rewound by stale samples.
     ElapsedBoundary,
+    /// Like `ElapsedBoundary`, and the new boundary must also lie after the
+    /// observation time. With no boundary on either side the high-to-low
+    /// crossing still counts, so a lane that never reports a boundary is not
+    /// silenced.
+    ElapsedFutureBoundary,
 }
 
 /// What the detector does with a sample that carries no account identity.

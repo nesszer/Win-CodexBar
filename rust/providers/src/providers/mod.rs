@@ -73,8 +73,8 @@ pub use codexbar_providers_g06::providers::{
 };
 pub use codexbar_providers_g07::providers::{
     abliteration, aerostack, aiand, atlascloud, azureopenai, codebuff, crossmodel, deepgram, fal,
-    fireworks, infini, linkup, longcat, meta, nanogpt, pi, poe, sailresearch, t3chat, tripo,
-    trustedrouter, typesafe, v0, warp, wayfinder, windsurf, xkiro, zenmux,
+    fireworks, higgsfield, infini, linkup, longcat, meshy, meta, nanogpt, pi, poe, sailresearch,
+    t3chat, tripo, trustedrouter, typesafe, v0, warp, wayfinder, windsurf, xkiro, zenmux,
 };
 pub use commandcode::CommandCodeProvider;
 pub use copilot::CopilotProvider;
@@ -100,6 +100,7 @@ pub use googledeveloper::GoogleDeveloperProvider;
 pub use grok::GrokProvider;
 pub use groq::GroqProvider;
 pub use helmcode::HelmcodeProvider;
+pub use higgsfield::HiggsfieldProvider;
 pub use huggingface::HuggingFaceProvider;
 pub use hyper::HyperProvider;
 pub use ibmbob::IBMBobProvider;
@@ -117,6 +118,7 @@ pub use llmman::LLMManProvider;
 pub use llmproxy::LLMProxyProvider;
 pub use longcat::LongCatProvider;
 pub use manus::ManusProvider;
+pub use meshy::MeshyProvider;
 pub use meta::MetaProvider;
 pub use mimo::MiMoProvider;
 pub use minimax::{MiniMaxProvider, MiniMaxRegion};

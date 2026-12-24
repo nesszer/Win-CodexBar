@@ -510,6 +510,12 @@ fn cost_row(provider_id: ProviderId, period: CostReportingPeriod) -> Value {
         stamp_period(&mut payload, period);
         return payload;
     }
+    if provider_id == ProviderId::Grok {
+        let history = crate::providers::grok::local_sessions::summarize(days).history();
+        let mut payload = crate::spend_contract::local_token_history_json("grok", &history, days);
+        stamp_period(&mut payload, period);
+        return payload;
+    }
     let scanner = CostScanner::for_period(period).with_options(CostScanOptions::app_driven());
     let (summary, daily) = match provider_id {
         ProviderId::Codex => (scanner.scan_codex(), None),
@@ -1540,6 +1546,67 @@ mod tests {
         assert_eq!(rows[1]["totalCost"], 4.25);
         assert_eq!(rows[0]["totalCost"], 0.0);
         assert!(rows[2]["totalCost"].is_null());
+    }
+
+    #[test]
+    fn grok_cost_row_uses_local_session_history() {
+        use chrono::{Days, Local, SecondsFormat, TimeZone, Utc};
+        let _lock = crate::cli::cost::GROK_HOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let session = temp.path().join("sessions").join("project").join("session");
+        std::fs::create_dir_all(&session).unwrap();
+        let today = Local::now().date_naive();
+        let yesterday = today.checked_sub_days(Days::new(1)).unwrap();
+        let stamp = |date: chrono::NaiveDate, hour: u32, minute: u32| {
+            Local
+                .from_local_datetime(&date.and_hms_opt(hour, minute, 0).unwrap())
+                .earliest()
+                .unwrap()
+                .with_timezone(&Utc)
+                .to_rfc3339_opts(SecondsFormat::Secs, true)
+        };
+        let usage = format!(
+            r#"{{"turns":[
+              {{"endedAt":"{}","totalTokens":700,"costUsdTicks":10000000000}},
+              {{"endedAt":"{}","totalTokens":125000,"costUsdTicks":850000000,
+               "primaryModelId":"grok-4.7-build","inputTokens":125000,"cachedReadTokens":0,"outputTokens":0}},
+              {{"endedAt":"{}","totalTokens":100}}
+            ]}}"#,
+            stamp(yesterday, 23, 59),
+            stamp(today, 0, 1),
+            stamp(today, 0, 2),
+        );
+        std::fs::write(session.join("usage.json"), usage).unwrap();
+        let previous = std::env::var_os("GROK_HOME");
+        struct Restore(Option<std::ffi::OsString>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                match &self.0 {
+                    // SAFETY: the test holds GROK_HOME_TEST_LOCK, so no other test reads or
+                    // writes the environment concurrently.
+                    Some(value) => unsafe { std::env::set_var("GROK_HOME", value) },
+                    // SAFETY: the test holds GROK_HOME_TEST_LOCK, so no other test reads or
+                    // writes the environment concurrently.
+                    None => unsafe { std::env::remove_var("GROK_HOME") },
+                }
+            }
+        }
+        let _restore = Restore(previous);
+        // SAFETY: the test holds GROK_HOME_TEST_LOCK, so no other test reads or
+        // writes the environment concurrently.
+        unsafe { std::env::set_var("GROK_HOME", temp.path()) };
+
+        let row = cost_row(ProviderId::Grok, CostReportingPeriod::Rolling(1));
+        assert_eq!(row["provider"], "grok");
+        assert_eq!(row["supported"], Value::Bool(true));
+        assert_eq!(row["tokens"]["total"], 125_100);
+        assert!(row["cost"]["total_usd"].is_null());
+        assert_eq!(row["cost"]["known_subtotal_usd"], 0.25);
+        assert_eq!(row["historyCoverage"], "complete");
+        assert_eq!(row["reportingPeriod"], "rolling:1");
+        assert_eq!(row["historyLabel"], "Today");
     }
 
     #[test]

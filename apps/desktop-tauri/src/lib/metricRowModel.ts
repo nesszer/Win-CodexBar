@@ -178,12 +178,22 @@ function sameLocalDay(a: Date, b: Date): boolean {
   );
 }
 
-function absoluteResetDescription(target: Date, now: Date, t: Translate): string {
+/**
+ * Format an absolute reset time: today shows the time, tomorrow uses the
+ * localized tomorrow wording, resets two to six calendar days ahead name the
+ * localized weekday, and resets a week or more away show the month and day.
+ */
+export function absoluteResetDescription(target: Date, now: Date, t: Translate): string {
   const locale = intlLocale(t);
   const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
   if (sameLocalDay(target, now)) return time.format(target);
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   if (sameLocalDay(target, tomorrow)) return fill(t("ResetTomorrowAt"), time.format(target));
+  const nextWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+  if (target.getTime() > now.getTime() && target.getTime() < nextWeek.getTime()) {
+    const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" }).format(target);
+    return `${weekday} ${time.format(target)}`;
+  }
   return new Intl.DateTimeFormat(locale, {
     month: "short",
     day: "numeric",
@@ -208,6 +218,7 @@ export function metricResetText(
   relative: boolean,
   now: number,
   t: Translate,
+  showBoth = false,
 ): string | null {
   const target = snap.resetsAt ? Date.parse(snap.resetsAt) : Number.NaN;
   if (!Number.isFinite(target)) {
@@ -215,6 +226,13 @@ export function metricResetText(
   }
   if (snap.resetRegenerates) {
     return regenText((target - now) / 1000, t);
+  }
+  if (showBoth) {
+    // Upstream `.combined`: the countdown followed by the local clock, or only
+    // the due-now wording once the reset has passed.
+    const duration = formatCountdown((target - now) / 1000, RESET_KEYS, t);
+    if (duration === null) return t("ProviderTextResetsNow");
+    return `${duration} (${absoluteResetDescription(new Date(target), new Date(now), t)})`;
   }
   if (!relative) {
     return fill(t("ResetsAtLabel"), absoluteResetDescription(new Date(target), new Date(now), t));

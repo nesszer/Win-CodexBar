@@ -55,6 +55,7 @@
   "showAllTokenAccountsInMenu": false,
   "enableAnimations": false,
   "resetTimeRelative": false,
+  "resetTimeShowBoth": false,
   "showResetWhenExhausted": false,
   "menuBarDisplayMode": "",
   "overviewLayout": "",

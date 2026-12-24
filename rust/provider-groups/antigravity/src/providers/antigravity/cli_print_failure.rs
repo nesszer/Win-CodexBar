@@ -84,7 +84,7 @@ static AUTHENTICATION_PROMPTS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     .map(|pattern| Regex::new(pattern).expect("valid agy authentication prompt pattern"))
 });
 
-const SIGN_IN_MARKERS: [&str; 7] = [
+const SIGN_IN_MARKERS: [&str; 9] = [
     "not logged in",
     "not signed in",
     "unauthenticated",
@@ -92,6 +92,8 @@ const SIGN_IN_MARKERS: [&str; 7] = [
     "login required",
     "please log in",
     "please sign in",
+    "invalid_grant",
+    "token has been expired or revoked",
 ];
 
 const ELIGIBILITY_MARKERS: [&str; 5] = [
@@ -265,6 +267,20 @@ mod tests {
             "Error: Not signed in",
             "please log in to continue",
             "UNAUTHENTICATED: request had invalid credentials",
+        ] {
+            assert_eq!(
+                classify_exit(1, stderr.as_bytes()),
+                ExitClassification::SignedOut,
+                "{stderr}"
+            );
+        }
+    }
+
+    #[test]
+    fn revoked_or_expired_token_markers_mean_signed_out() {
+        for stderr in [
+            "Error: invalid_grant: refresh failed",
+            "Token has been expired or revoked. Run agy login.",
         ] {
             assert_eq!(
                 classify_exit(1, stderr.as_bytes()),

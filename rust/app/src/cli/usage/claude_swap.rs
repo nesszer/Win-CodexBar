@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::sync::atomic::Ordering;
 
 use super::parallel::fetch_in_selection_order;
 use super::{
@@ -51,7 +52,12 @@ fn claude_swap_cli_context() -> Option<ClaudeSwapCliContext> {
 /// plain error strings (already sanitized by the adapter).
 fn read_claude_swap_accounts(ctx: &ClaudeSwapCliContext) -> Result<Vec<ClaudeSwapAccount>, String> {
     claude_swap::read_account_list(&ctx.executable_path, ctx.source)
-        .map(|list| claude_swap::project_accounts(&list, ctx.source, ctx.hide_personal_info))
+        .map(|list| {
+            let mut accounts =
+                claude_swap::project_accounts(&list, ctx.source, ctx.hide_personal_info);
+            claude_swap::expire_stale_usage(&mut accounts, chrono::Utc::now());
+            accounts
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -113,7 +119,23 @@ pub(super) fn claude_swap_json_payload(
     if let Some(status) = status {
         payload["status"] = status_json(status);
     }
+    if last_known_row(account)
+        && let Some(historical) = &account.historical_usage
+    {
+        payload["ageSeconds"] = serde_json::json!(last_known_age_seconds(
+            historical.fetched_at,
+            chrono::Utc::now()
+        ));
+    }
     payload
+}
+
+/// Seconds since a last-good measurement was captured, never negative.
+fn last_known_age_seconds(
+    fetched_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> i64 {
+    (now - fetched_at).num_seconds().max(0)
 }
 
 fn claude_swap_windows(account: &ClaudeSwapAccount) -> Vec<String> {
@@ -203,10 +225,12 @@ pub(super) fn render_claude_swap_text(
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
-        if !details.is_empty() {
+        let captured = historical.fetched_at.to_rfc3339();
+        if details.is_empty() {
+            lines.push(format!("  Last known usage (captured {captured})"));
+        } else {
             lines.push(format!(
-                "  Last known usage (captured {}): {}",
-                historical.fetched_at.to_rfc3339(),
+                "  Last known usage (captured {captured}): {}",
                 details.join(" | ")
             ));
         }
@@ -295,19 +319,40 @@ enum AutoUsageRoute {
 /// `ok` and `unavailable` rows; any other status falls back to the row's
 /// last-good measurement, which keeps its own timestamp and diagnostic.
 fn slot_has_usable_usage(account: &ClaudeSwapAccount) -> bool {
-    let live = matches!(account.status.as_str(), "ok" | "unavailable")
-        && (account.five_hour.is_some()
-            || account.seven_day.is_some()
-            || !account.scoped.is_empty()
-            || account.spend.is_some());
-    let last_known = account.status != "ok"
-        && account.historical_usage.as_ref().is_some_and(|historical| {
-            historical.five_hour.is_some()
-                || historical.seven_day.is_some()
-                || !historical.scoped.is_empty()
-                || historical.spend.is_some()
-        });
-    live || last_known
+    let live =
+        matches!(account.status.as_str(), "ok" | "unavailable") && live_usage_present(account);
+    live || last_known_row(account)
+}
+
+/// A row whose live measurement is not served (status other than `ok`) and
+/// that carries a last-good measurement with its own timestamp.
+fn last_known_row(account: &ClaudeSwapAccount) -> bool {
+    account.status != "ok" && account.historical_usage.is_some()
+}
+
+fn live_usage_present(account: &ClaudeSwapAccount) -> bool {
+    account.five_hour.is_some()
+        || account.seven_day.is_some()
+        || !account.scoped.is_empty()
+        || account.spend.is_some()
+}
+
+fn historical_usage_present(historical: &ClaudeSwapHistoricalUsageDto) -> bool {
+    historical.five_hour.is_some()
+        || historical.seven_day.is_some()
+        || !historical.scoped.is_empty()
+        || historical.spend.is_some()
+}
+
+/// A last-known row with no rate window or spend left in either its live or
+/// its last-good data: the Auto active slot has nothing to show.
+fn last_known_unavailable(account: &ClaudeSwapAccount) -> bool {
+    last_known_row(account)
+        && !live_usage_present(account)
+        && !account
+            .historical_usage
+            .as_ref()
+            .is_some_and(historical_usage_present)
 }
 
 /// Only the active row may answer. An inactive healthy slot is never borrowed.
@@ -372,7 +417,15 @@ async fn provider_json_rows(
     match resolve_auto_usage_route(command, provider_id) {
         AutoUsageRoute::ActiveSlot(account) => {
             let status = claude_swap_provider_status(command).await;
-            vec![claude_swap_json_payload(&account, status.as_ref())]
+            let mut payload = claude_swap_json_payload(&account, status.as_ref());
+            if last_known_unavailable(&account) {
+                command.usage_unavailable.store(true, Ordering::Relaxed);
+                payload["error"] =
+                    serde_json::json!(account.error.as_deref().unwrap_or("Usage unavailable."));
+                payload["errorKind"] =
+                    serde_json::json!(crate::cli::error_kind::ERROR_KIND_UNKNOWN);
+            }
+            vec![payload]
         }
         AutoUsageRoute::Fallback(source) => vec![
             fetch_provider_json_output(provider_id, command, &fallback_label_suffix(source)).await,
@@ -448,6 +501,9 @@ async fn provider_text_sections(provider_id: ProviderId, command: &UsageCommand)
     match resolve_auto_usage_route(command, provider_id) {
         AutoUsageRoute::ActiveSlot(account) => {
             let status = claude_swap_provider_status(command).await;
+            if last_known_unavailable(&account) {
+                command.usage_unavailable.store(true, Ordering::Relaxed);
+            }
             let text = if command.brief {
                 render_claude_swap_brief(
                     account.source,
@@ -490,7 +546,8 @@ pub(super) async fn collect_usage_output(command: &UsageCommand) -> UsageOutput 
 mod tests {
     use super::{
         ClaudeSwapAccountSource, active_slot_for_usage, claude_swap_error_payload,
-        claude_swap_json_payload, fallback_label_suffix, render_claude_swap_text,
+        claude_swap_json_payload, fallback_label_suffix, last_known_age_seconds,
+        last_known_unavailable, render_claude_swap_text,
     };
     use crate::providers::claude::claude_swap::{
         ClaudeSwapAccount, parse_account_list, project_accounts,
@@ -616,5 +673,54 @@ mod tests {
                 "errorKind": "unknown",
             })
         );
+    }
+
+    fn token_expired_last_good(number: u32, fetched_at: &str) -> serde_json::Value {
+        json!([{
+            "number": number, "email": "active@example.com", "active": true,
+            "usageStatus": "token_expired",
+            "lastGoodUsage": {"fiveHour": {"pct": 50.0}},
+            "lastGoodFetchedAt": fetched_at
+        }])
+    }
+
+    #[test]
+    fn last_known_row_without_window_or_spend_is_unavailable_but_keeps_its_capture_time() {
+        let mut accounts = project(token_expired_last_good(3, "2026-10-18T12:00:00Z"), Some(3));
+        assert!(
+            !last_known_unavailable(&accounts[0]),
+            "last-good window answers"
+        );
+        let mut account = accounts.pop().expect("one row");
+        account
+            .historical_usage
+            .as_mut()
+            .expect("last-good usage")
+            .five_hour = None;
+        assert!(last_known_unavailable(&account));
+        let account = active_slot_for_usage(vec![account]).expect("capture time still answers");
+        let text = render_claude_swap_text(&account, None, false);
+        assert!(text.contains("  Last known usage (captured 2026-10-18T12:00:00+00:00)"));
+        assert!(!text.contains("(captured 2026-10-18T12:00:00+00:00):"));
+    }
+
+    #[test]
+    fn last_known_json_row_carries_its_age() {
+        let accounts = project(token_expired_last_good(3, "2026-10-18T12:00:00Z"), Some(3));
+        let account = active_slot_for_usage(accounts).expect("last-good usage answers");
+        let payload = claude_swap_json_payload(&account, None);
+        let age = payload["ageSeconds"]
+            .as_i64()
+            .expect("ageSeconds on a last-known row");
+        assert!(age > 0, "age is measured from the capture time: {age}");
+    }
+
+    #[test]
+    fn last_known_age_is_clamped_at_zero() {
+        let fetched = "2026-10-18T12:00:00Z".parse().expect("timestamp");
+        let earlier = "2026-10-18T11:59:30Z".parse().expect("timestamp");
+        let later = "2026-10-18T12:01:30Z".parse().expect("timestamp");
+        assert_eq!(last_known_age_seconds(fetched, earlier), 0);
+        assert_eq!(last_known_age_seconds(fetched, later), 90);
     }
 }

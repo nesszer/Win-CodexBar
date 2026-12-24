@@ -461,6 +461,23 @@ describe("UsageSpendTab", () => {
     await screen.findByText("USD");
     expect(screen.queryByTestId("token-activity")).toBeNull();
   });
+
+  it("marks the token mix as a floor when history coverage is partial", async () => {
+    tauriMocks.getUsageSpendSummary.mockResolvedValue({
+      ...summary("rolling:30"),
+      contract: { ...contract("rolling:30"), historyCoverageEstablished: false },
+    });
+    renderTab();
+    await waitFor(() => expect(stat("UsageSpendTokenInput")).toBe("≥700"));
+    expect(stat("UsageSpendTokenOutput")).toBe("≥200");
+    expect(stat("UsageSpendTokenCacheRead")).toBe("—");
+  });
+
+  it("leaves the token mix unmarked when history coverage is complete", async () => {
+    renderTab();
+    await waitFor(() => expect(stat("UsageSpendTokenInput")).toBe("700"));
+    expect(stat("UsageSpendTokenOutput")).toBe("200");
+  });
 });
 
 function withContract(base: UsageSpendSummary, overrides: Partial<SpendContract>): UsageSpendSummary {

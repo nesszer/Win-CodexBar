@@ -11,11 +11,13 @@ type Translate = (key: LocaleKey) => string;
  */
 const SENTENCES: Record<string, LocaleKey> = {
   "no quota reported": "ProviderTextNoQuotaReported",
+  "1 request": "ProviderTextOneRequest",
   "no quota data": "ProviderTextNoQuotaData",
   "usage unavailable": "ProviderTextUsageUnavailable",
   "no balance information returned": "ProviderTextNoBalanceInfo",
   unlimited: "ProviderTextUnlimited",
   unavailable: "ProviderTextUnavailable",
+  "weekly limit reached": "ProviderTextWeeklyLimitReached",
   expired: "ProviderTextExpired",
   "overdue invoices": "ProviderTextOverdueInvoices",
   "subscription active": "ProviderTextSubscriptionActive",
@@ -99,6 +101,9 @@ const EXACT: Record<string, LocaleKey> = {
 const UNITS: Record<string, LocaleKey> = {
   requests: "ProviderTextRequests",
   tokens: "ProviderTextTokens",
+  in: "ProviderTextTokensIn",
+  cached: "ProviderTextTokensCached",
+  out: "ProviderTextTokensOut",
   credits: "ProviderTextCredits",
   "weekly credits": "ProviderTextWeeklyCredits",
   "add-on credits": "ProviderTextAddOnCredits",
@@ -161,6 +166,7 @@ const PREFIXES: Array<[string, LocaleKey]> = [
   ["output ", "ProviderTextOutputPrefix"],
   ["exp. ", "ProviderTextExpPrefix"],
   ["expires ", "ProviderTextExpiresPrefix"],
+  ["resets ", "ResetsAtLabel"],
   ["monthly spend ", "ProviderTextMonthlySpendPrefix"],
   ["deployment: ", "ProviderTextDeploymentPrefix"],
   ["balance ", "ProviderTextBalancePrefix"],

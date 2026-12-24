@@ -243,7 +243,15 @@ pub(super) fn slug(raw: &str) -> String {
 fn rate_window_from_quota(quota: &QuotaInfo) -> RateWindow {
     let remaining = quota.remaining_fraction.unwrap_or(1.0);
     let used_percent = (1.0 - remaining) * 100.0;
-    RateWindow::with_details(used_percent, None, None, quota.reset_time.clone())
+    RateWindow::with_details(
+        used_percent,
+        None,
+        None,
+        quota
+            .reset_time
+            .clone()
+            .filter(|raw| !super::quota_summary::is_unscheduled_reset(raw)),
+    )
 }
 
 fn clean_model_label(label: &str) -> String {
@@ -450,5 +458,36 @@ mod tests {
 
         assert!(snapshot.primary.is_informational);
         assert!(!snapshot.primary.usage_known);
+    }
+
+    #[test]
+    fn reset_at_epoch_zero_is_not_scheduled_but_a_real_reset_is_kept() {
+        let snapshot_for = |reset_time: &str| {
+            let response: UserStatusResponse = serde_json::from_value(json!({
+                "userStatus": {
+                    "cascadeModelConfigData": {
+                        "clientModelConfigs": [{
+                            "label": "Claude Sonnet 4",
+                            "quotaInfo": { "remainingFraction": 0.5, "resetTime": reset_time }
+                        }]
+                    }
+                }
+            }))
+            .unwrap();
+            parse_user_status(response).unwrap()
+        };
+
+        assert_eq!(
+            snapshot_for("1970-01-01T00:00:00Z")
+                .primary
+                .reset_description,
+            None
+        );
+        assert_eq!(
+            snapshot_for("2026-09-17T18:40:27Z")
+                .primary
+                .reset_description,
+            Some("2026-09-17T18:40:27Z".to_string())
+        );
     }
 }

@@ -182,7 +182,7 @@ const POLICIES: Readonly<Record<string, UsageSourcePolicy>> = {
         value: "web",
         label: "Browser cookies",
         labelKey: "ProviderMiMoBrowserCookies",
-        description: "Uses the platform.xiaomimimo.com browser session or manual cookie header only.",
+        description: "Uses the mimo.mi.com browser session or manual cookie header only.",
         descriptionKey: "ProviderMiMoUsageSourceWebHelp",
       },
     ],
@@ -204,6 +204,31 @@ const POLICIES: Readonly<Record<string, UsageSourcePolicy>> = {
         value: "web",
         label: "Browser cookies",
         description: "Uses the commandcode.ai browser session or manual cookie header only.",
+      },
+    ],
+    hideCookieSourceValues: ["oauth"],
+  },
+  // Upstream #5588: a saved manual cookie keeps Web in Auto; otherwise the API key wins, then browser cookies.
+  sakana: {
+    options: [
+      {
+        value: "auto",
+        label: "Auto",
+        description: "Uses a saved cookie header when there is one; otherwise the Sakana API key, then the browser session.",
+        descriptionKey: "UsageSourceSakanaAutoDesc",
+      },
+      {
+        value: "oauth",
+        label: "API",
+        description: "Uses the configured Sakana API key only; browser cookies are never read.",
+        descriptionKey: "UsageSourceSakanaApiDesc",
+      },
+      {
+        value: "web",
+        label: "Browser cookies",
+        labelKey: "ProviderMiMoBrowserCookies",
+        description: "Uses the console.sakana.ai browser session or manual cookie header only.",
+        descriptionKey: "UsageSourceSakanaWebDesc",
       },
     ],
     hideCookieSourceValues: ["oauth"],

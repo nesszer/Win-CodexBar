@@ -134,7 +134,7 @@ function RowDetail({ row, t }: { row: NonNullable<SpendProviderGroup["row"]>; t:
 
 function groupMetric(group: SpendProviderGroup, tokenLabel: string): string {
   const parts: string[] = [];
-  if (group.costUsd != null) parts.push(`${group.costIsPartial ? "~" : ""}${formatUsd(group.costUsd, group.currency ?? "USD")}`);
-  if (group.totalTokens != null) parts.push(`${group.totalTokens.toLocaleString()} ${tokenLabel}`);
+  if (group.costUsd != null) parts.push(`${group.tokensAreLowerBound ? "≥" : group.costIsPartial ? "~" : ""}${formatUsd(group.costUsd, group.currency ?? "USD")}`);
+  if (group.totalTokens != null) parts.push(`${group.tokensAreLowerBound ? "≥" : ""}${group.totalTokens.toLocaleString()} ${tokenLabel}`);
   return parts.length > 0 ? parts.join(" · ") : "—";
 }

@@ -52,6 +52,12 @@ fn switch_dashboard_url(id: ProviderId) -> Option<String> {
     }
 }
 
+pub(super) fn region_dashboard_url(id: ProviderId, region: &str, fallback: &str) -> String {
+    codexbar::providers::instantiate_provider(id)
+        .dashboard_url_for_region(region)
+        .unwrap_or_else(|| fallback.to_string())
+}
+
 /// Tauri run_cli_provider_login for Kiro, with its error strings.
 fn switch_kiro_login(cx: &mut Context<SettingsView>) {
     if SWITCH.with(|s| s.borrow().busy) {
@@ -101,12 +107,26 @@ fn switch_kiro_login(cx: &mut Context<SettingsView>) {
 impl SettingsView {
     pub(crate) fn prov_quick_actions(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let meta = id.metadata();
+        // Antigravity with automatic usage gets the Google sign-in row even without links.
+        let agy_login = id == ProviderId::Antigravity && self.settings.usage_source(id) == "auto";
         // Tauri renders nothing when the provider has no dashboard and no status page.
-        if meta.dashboard_url.is_none() && meta.status_page_url.is_none() {
+        if !agy_login && meta.dashboard_url.is_none() && meta.status_page_url.is_none() {
             return div().hidden();
         }
         let mut buttons: Vec<AnyElement> = Vec::new();
         let busy = SWITCH.with(|s| s.borrow().busy);
+        if agy_login {
+            buttons.push(
+                Self::button("quick-agy-login", self.t(K::ActionLoginWithGoogle), false)
+                    .on_press(cx.listener(move |_, _, _, cx| {
+                        if let Err(err) = codexbar::providers::antigravity::launch_agy_login() {
+                            SWITCH.with(|s| s.borrow_mut().error = Some(err));
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
         if meta.dashboard_url.is_some() {
             let label = if busy {
                 self.t(K::LoginPhaseRequesting)
@@ -138,13 +158,15 @@ impl SettingsView {
             );
         }
         if let Some(url) = meta.dashboard_url {
+            let url =
+                region_dashboard_url(id, codexbar::settings::Settings::load().api_region(id), url);
             buttons.push(
                 Self::button(
                     "quick-usage-dashboard",
                     self.t(K::ActionUsageDashboard),
                     false,
                 )
-                .on_press(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+                .on_press(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                 .into_any_element(),
             );
         }
@@ -158,9 +180,11 @@ impl SettingsView {
         if meta.supports_credits
             && let Some(url) = meta.dashboard_url
         {
+            let url =
+                region_dashboard_url(id, codexbar::settings::Settings::load().api_region(id), url);
             buttons.push(
                 Self::button("quick-buy-credits", self.t(K::ActionBuyCredits), false)
-                    .on_press(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+                    .on_press(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                     .into_any_element(),
             );
         }
@@ -173,6 +197,15 @@ impl SettingsView {
                 .children(buttons)
                 .into_any_element(),
         ];
+        if agy_login {
+            body.push(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(rgb(crate::theme::current().text_2))
+                    .child(self.t(K::AntigravityLoginHint))
+                    .into_any_element(),
+            );
+        }
         if let Some(err) = SWITCH.with(|s| s.borrow().error.clone()) {
             body.push(
                 div()
@@ -184,5 +217,35 @@ impl SettingsView {
             );
         }
         SettingsView::group(None, body, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn region_dashboard_url_follows_the_stepfun_region() {
+        let fallback = "https://platform.stepfun.com/plan-usage";
+        assert_eq!(
+            region_dashboard_url(ProviderId::StepFun, "intl", fallback),
+            "https://platform.stepfun.ai/plan-usage"
+        );
+        assert_eq!(
+            region_dashboard_url(ProviderId::StepFun, "cn", fallback),
+            fallback
+        );
+        assert_eq!(
+            region_dashboard_url(ProviderId::StepFun, "", fallback),
+            fallback
+        );
+        assert_eq!(
+            region_dashboard_url(
+                ProviderId::Meshy,
+                "",
+                "https://www.meshy.ai/developers/keys"
+            ),
+            "https://www.meshy.ai/developers/keys"
+        );
     }
 }

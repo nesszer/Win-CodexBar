@@ -9,6 +9,8 @@ export interface SpendProviderGroup {
   displayName: string;
   costUsd: number | null;
   totalTokens: number | null;
+  /** True when the token total is a lower bound from an incomplete scan; renders with a leading ≥. */
+  tokensAreLowerBound?: boolean;
   /** True when the cost is a lower bound (unpriced models) and renders with "~". */
   costIsPartial: boolean;
   /** True when model history is incomplete, so the model list is a partial view. */
@@ -85,6 +87,7 @@ export function buildSpendProviderRowGroups(
         displayName: row.displayName,
         costUsd: row.periodCost,
         totalTokens: row.periodTokens,
+        tokensAreLowerBound: row.periodTokensLowerBound,
         costIsPartial: isContract && contract.priceCoverage.unpriced > 0,
         hasPartialModelHistory: isContract && contract.models.length > 0 && !contract.historyCoverageEstablished,
         models: isContract ? contract.models : [],

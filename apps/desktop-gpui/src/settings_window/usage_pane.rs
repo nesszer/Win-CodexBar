@@ -154,6 +154,15 @@ pub fn format_compact(n: Option<f64>) -> String {
     trim_point(n.round(), "")
 }
 
+/// Marks a token figure that is only a floor from an incomplete scan (#5458).
+fn mark_lower_bound(text: String, lower_bound: bool) -> String {
+    if lower_bound {
+        format!("≥{text}")
+    } else {
+        text
+    }
+}
+
 fn trim_point(v: f64, unit: &str) -> String {
     let s = format!("{v:.1}");
     let s = s.strip_suffix(".0").unwrap_or(&s);
@@ -211,7 +220,9 @@ fn visible_summary(summary: &Value, hidden: &[String]) -> Value {
 struct CurrencyTotal {
     currency: String,
     cost: Option<f64>,
+    cost_lower_bound: bool,
     tokens: Option<f64>,
+    tokens_lower_bound: bool,
     sources: usize,
 }
 
@@ -226,14 +237,20 @@ fn totals_by_currency(rows: &[Value]) -> Vec<CurrencyTotal> {
         let entry = by.entry(currency.clone()).or_insert(CurrencyTotal {
             currency,
             cost: None,
+            cost_lower_bound: false,
             tokens: None,
+            tokens_lower_bound: false,
             sources: 0,
         });
         if let Some(c) = num(row, "periodCost") {
             entry.cost = Some(entry.cost.unwrap_or(0.0) + c);
+            entry.cost_lower_bound |=
+                row.get("periodTokensLowerBound").and_then(Value::as_bool) == Some(true);
         }
         if let Some(t) = num(row, "periodTokens") {
             entry.tokens = Some(entry.tokens.unwrap_or(0.0) + t);
+            entry.tokens_lower_bound |=
+                row.get("periodTokensLowerBound").and_then(Value::as_bool) == Some(true);
         }
         entry.sources += 1;
     }
@@ -607,12 +624,18 @@ impl SettingsView {
                             .child(Self::stat(
                                 pal,
                                 t(K::UsageSpendEstimatedSpend),
-                                format_money(total.cost, &total.currency),
+                                mark_lower_bound(
+                                    format_money(total.cost, &total.currency),
+                                    total.cost_lower_bound,
+                                ),
                             ))
                             .child(Self::stat(
                                 pal,
                                 t(K::UsageSpendTrackedTokens),
-                                format_compact(total.tokens),
+                                mark_lower_bound(
+                                    format_compact(total.tokens),
+                                    total.tokens_lower_bound,
+                                ),
                             ))
                             .child(Self::stat(
                                 pal,
@@ -827,18 +850,26 @@ impl SettingsView {
                 .and_then(|c| num(c, "unpriced"))
                 .unwrap_or(0.0);
             let cost_partial = is_contract && unpriced > 0.0;
+            let lower_bound = |key: &str| row.get(key).and_then(Value::as_bool) == Some(true);
             let mut parts = Vec::new();
             if let Some(cost) = num(row, "periodCost") {
-                parts.push(format!(
-                    "{}{}",
-                    if cost_partial { "~" } else { "" },
-                    format_money(Some(cost), currency)
-                ));
+                let prefix = if lower_bound("periodTokensLowerBound") {
+                    "≥"
+                } else if cost_partial {
+                    "~"
+                } else {
+                    ""
+                };
+                parts.push(format!("{prefix}{}", format_money(Some(cost), currency)));
             }
             if let Some(n) = num(row, "periodTokens") {
-                parts.push(format!(
-                    "{} {tokens_word}",
-                    group_thousands(n.max(0.0).round() as u64)
+                let period_lower_bound = lower_bound("periodTokensLowerBound");
+                parts.push(mark_lower_bound(
+                    format!(
+                        "{} {tokens_word}",
+                        group_thousands(n.max(0.0).round() as u64)
+                    ),
+                    period_lower_bound,
                 ));
             }
             let metric = if parts.is_empty() {
@@ -846,14 +877,28 @@ impl SettingsView {
             } else {
                 parts.join(" · ")
             };
+            let seven_tokens = num(row, "sevenDayTokens");
+            let thirty_tokens = num(row, "thirtyDayTokens");
             let mut detail = format!(
                 "{}: {} · {} · {}: {} · {} · {}",
                 get_text(lang, K::UsageSpendCol7d),
-                format_money(num(row, "sevenDay"), currency),
-                tokens(num(row, "sevenDayTokens")),
+                mark_lower_bound(
+                    format_money(num(row, "sevenDay"), currency),
+                    num(row, "sevenDay").is_some() && lower_bound("sevenDayTokensLowerBound"),
+                ),
+                mark_lower_bound(
+                    tokens(seven_tokens),
+                    seven_tokens.is_some() && lower_bound("sevenDayTokensLowerBound"),
+                ),
                 get_text(lang, K::UsageSpendCol30d),
-                format_money(num(row, "thirtyDay"), currency),
-                tokens(num(row, "thirtyDayTokens")),
+                mark_lower_bound(
+                    format_money(num(row, "thirtyDay"), currency),
+                    num(row, "thirtyDay").is_some() && lower_bound("thirtyDayTokensLowerBound"),
+                ),
+                mark_lower_bound(
+                    tokens(thirty_tokens),
+                    thirty_tokens.is_some() && lower_bound("thirtyDayTokensLowerBound"),
+                ),
                 string(row, "source"),
             );
             if row.get("refreshing").and_then(Value::as_bool) == Some(true) {
@@ -1262,6 +1307,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mark_lower_bound_marks_only_flagged_tokens() {
+        assert_eq!(
+            mark_lower_bound("1.2M tokens".to_string(), true),
+            "≥1.2M tokens"
+        );
+        assert_eq!(
+            mark_lower_bound("1.2M tokens".to_string(), false),
+            "1.2M tokens"
+        );
+    }
+
+    #[test]
     fn money_matches_intl() {
         assert_eq!(format_money(Some(126.3), "USD"), "$126.30");
         assert_eq!(format_money(Some(1234567.891), "USD"), "$1,234,567.89");
@@ -1284,6 +1341,23 @@ mod tests {
         let v = visible_summary(&s, &["codex".to_string()]);
         assert_eq!(array(&v, "rows").len(), 1);
         assert_eq!(array(&v["contract"], "daily").len(), 1);
+    }
+
+    #[test]
+    fn cost_lower_bound_follows_partial_scan_rows() {
+        let flagged = totals_by_currency(&[serde_json::json!({
+            "currency": "USD",
+            "periodCost": 1.0,
+            "periodTokens": 5.0,
+            "periodTokensLowerBound": true
+        })]);
+        assert!(flagged[0].cost_lower_bound);
+        let unflagged = totals_by_currency(&[serde_json::json!({
+            "currency": "USD",
+            "periodCost": 1.0,
+            "periodTokens": 5.0
+        })]);
+        assert!(!unflagged[0].cost_lower_bound);
     }
 
     #[test]

@@ -53,6 +53,12 @@ export interface OverviewRowOptions {
   accountWord: string;
   /** Localized "No usage data", shown for an account with no cached usage. */
   unavailableText: string;
+  /**
+   * Localized "Current", suffixed to the Claude card when no pool account is active.
+   * Optional so callers that never show a live login (the Codex-only card tests)
+   * need not pass it; without it the Claude card keeps its plain name.
+   */
+  currentWord?: string;
 }
 
 const CODEX_PROVIDER_ID = "codex";
@@ -61,6 +67,8 @@ const CLAUDE_PROVIDER_ID = "claude";
 /**
  * Expand each Overview provider into one row per cached account. Only the
  * already-selected providers are passed in, so rows never take a provider slot.
+ * When claude-swap reports no active account, the Claude card gains a
+ * "<name> · <current>" row first, showing the live login's own snapshot.
  *
  * Codex expands over its managed accounts. Claude expands over its claude-swap
  * or tcr pool accounts when two or more are listed, which takes precedence, and
@@ -87,6 +95,22 @@ export function expandOverviewAccountRows(
       return codexAccountRows(provider, codex, options);
     }
     if (provider.providerId === CLAUDE_PROVIDER_ID) {
+      if (claudeSwap && claudeSwap.showCurrentLogin && claudeSwap.accounts.length >= 1) {
+        return [
+          {
+            key: provider.providerId,
+            provider: {
+              ...provider,
+              displayName: options.currentWord
+                ? `${provider.displayName} · ${options.currentWord}`
+                : provider.displayName,
+            },
+            accountId: null,
+            accountSession: null,
+          },
+          ...claudeSwapAccountRows(provider, claudeSwap, options),
+        ];
+      }
       if (claudeSwap && claudeSwap.accounts.length > 1) {
         return claudeSwapAccountRows(provider, claudeSwap, options);
       }

@@ -8,9 +8,10 @@
 use chrono::{DateTime, Utc};
 
 use crate::core::{ProviderError, ProviderFetchResult, RateWindow, UsageSnapshot};
+use crate::providers::is_login_redirect;
 
 use super::{
-    JSON_ACCEPT, MiniMaxProvider, MiniMaxRegion, attach_billing_summary, coding_plan,
+    JSON_ACCEPT, LOGIN_HOSTS, MiniMaxProvider, MiniMaxRegion, attach_billing_summary, coding_plan,
     coding_plan_html, console_get, format_count, http_client, is_auth_status, scalar_string,
     value_i64,
 };
@@ -84,13 +85,14 @@ pub(crate) async fn fetch_token_plan_with_cookie(
 }
 
 /// Shared GET envelope for the token-plan console endpoints (the remains
-/// request shape). Network errors propagate; callers map statuses.
+/// request shape). Network errors propagate; callers map statuses. A cookie
+/// request redirected to a MiniMax sign-in host is AuthRequired.
 async fn token_plan_get(
     cookie_header: &str,
     url: &str,
     region: MiniMaxRegion,
 ) -> Result<reqwest::Response, ProviderError> {
-    Ok(console_get(
+    let response = console_get(
         &http_client()?,
         url,
         cookie_header,
@@ -99,7 +101,11 @@ async fn token_plan_get(
         true,
     )
     .send()
-    .await?)
+    .await?;
+    if !cookie_header.trim().is_empty() && is_login_redirect(&response, &LOGIN_HOSTS) {
+        return Err(ProviderError::AuthRequired);
+    }
+    Ok(response)
 }
 
 /// (a) `charge/token_plan/usage`. 401/403 → AuthRequired; any other

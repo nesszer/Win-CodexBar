@@ -43,6 +43,8 @@ describe("localizeProviderText", () => {
     ["Model: gpt-5 · Cost: $1.20", "Model: gpt-5 · Cost: $1.20"],
     ["expires Jan 5 at 3:00 PM", "expires Jan 5 at 3:00 PM"],
     ["Last 7 days · attributed", "Last 7 days · attributed"],
+    ["1 request · $0.01", "1 request · $0.01"],
+    ["55.1M in · 52.1M cached · 397.5K out", "55.1M in · 52.1M cached · 397.5K out"],
   ])("keeps English output unchanged for %j", (text, expected) => {
     expect(localizeProviderText(text, en)).toBe(expected);
   });
@@ -79,6 +81,8 @@ describe("localizeProviderText", () => {
     ["5 credits expire on Jan 5", "5 кредитов сгорят 5 янв."],
     ["No OpenAI API balance available", "Нет баланса API OpenAI"],
     ["Limits not available", "Лимиты недоступны"],
+    ["1 request · $0.01", "Запросов: 1 · $0.01"],
+    ["55.1M in · 52.1M cached · 397.5K out", "Вход: 55.1M · Кэш: 52.1M · Выход: 397.5K"],
   ])("translates %j", (text, expected) => {
     expect(localizeProviderText(text, ru)).toBe(expected);
   });
@@ -113,5 +117,12 @@ describe("localizeDates", () => {
     expect(localizeDates("Jan 5 at 3:00 PM UTC", ru)).toBe("5 янв., 15:00 UTC");
     expect(localizeDates("Mar 3, 2026", ru)).toMatch(/^3 мар\. 2026/);
     expect(localizeDates("Feb 30", ru)).toBe("Feb 30");
+  });
+});
+
+describe("weekly limit reached status", () => {
+  it("keeps the English text and translates it in Russian", () => {
+    expect(localizeProviderText("Weekly limit reached", en)).toBe("Weekly limit reached");
+    expect(localizeProviderText("Weekly limit reached", ru)).toBe("Недельный лимит исчерпан");
   });
 });

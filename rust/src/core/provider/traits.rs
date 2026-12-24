@@ -305,6 +305,14 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Header builder for providers whose session cookies are only valid as a
+    /// set from one browser profile. When this returns `Some`, a browser
+    /// import builds the header from one profile at a time with this function
+    /// instead of merging cookies across profiles.
+    fn profile_cookie_header(&self) -> Option<crate::browser::session_scan::CookieHeaderFn> {
+        None
+    }
+
     /// Whether the cookie source only scopes the browser session the
     /// provider may use, leaving the selected usage source in charge of
     /// routing.

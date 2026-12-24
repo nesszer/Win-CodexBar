@@ -229,11 +229,11 @@ const fn spec(
     }
 }
 
-const COUNT: usize = 120;
+const COUNT: usize = 122;
 
 pub(crate) static ALL: [ProviderId; COUNT] = {
     // Indexing SPECS by discriminant relies on rows following declaration order.
-    assert!(P::GoogleDeveloper as usize + 1 == COUNT);
+    assert!(P::Higgsfield as usize + 1 == COUNT);
     let mut ids = [P::Codex; COUNT];
     let mut i = 0;
     while i < COUNT {
@@ -553,9 +553,9 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .dashboard("https://manus.im"),
     spec(P::MiMo, "mimo", "Xiaomi MiMo", "#FF6900")
         .labels("Credits", "Window")
-        .cookie("platform.xiaomimimo.com")
+        .cookie("mimo.mi.com")
         .credits()
-        .dashboard("https://platform.xiaomimimo.com/#/console/balance")
+        .dashboard("https://mimo.mi.com/platform/console/balance")
         .aliases(&["xiaomimimo", "xiaomi-mimo"])
         .parse_aliases(&["xiaomi", "xiaomi mimo"]),
     spec(P::Doubao, "doubao", "Doubao", "#3370FF")
@@ -571,7 +571,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .parse_aliases(&["command code"]),
     spec(P::StepFun, "stepfun", "StepFun", "#2196F2")
         .labels("5-hour", "Weekly")
-        .dashboard("https://platform.stepfun.com/dashboard")
+        .dashboard("https://platform.stepfun.com/plan-usage")
         .aliases(&["step-fun"])
         .parse_aliases(&["step fun"]),
     spec(P::Venice, "venice", "Venice", "#3C8FDD")
@@ -989,4 +989,12 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     .cookie_sources(&["auto", "manual", "off"])
     .aliases(&["google-developer"])
     .parse_aliases(&["google developer program"]),
+    spec(P::Meshy, "meshy", "Meshy", "#B3F12A")
+        .labels("Credits", "Credits")
+        .dashboard("https://www.meshy.ai/developers/keys")
+        .balance_details(&["balance"]),
+    spec(P::Higgsfield, "higgsfield", "Higgsfield", "#C4FF38")
+        .labels("Credits", "Credits")
+        .dashboard("https://higgsfield.ai/me/settings")
+        .balance_details(&["balance"]),
 ];

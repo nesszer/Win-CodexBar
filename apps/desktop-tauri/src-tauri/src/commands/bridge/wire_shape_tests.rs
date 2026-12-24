@@ -90,6 +90,8 @@ fn full_snapshot() -> ProviderUsageSnapshot {
                 used: 120.0,
                 total: 500.0,
             }),
+            chart: None,
+            hides_at: None,
         }],
         balance_text: None,
         cost: Some(CostSnapshotBridge {
@@ -299,6 +301,42 @@ fn full_usage_presentation_wire_shape() {
         &presentation,
         include_str!("fixtures/usage_presentation_full.json"),
     );
+}
+
+#[test]
+fn display_detail_chart_serializes_points_only_when_present() {
+    let detail = ProviderDisplayDetailSnapshot {
+        id: "daily".to_string(),
+        section_title: Some("Daily requests (UTC)".to_string()),
+        title: "Daily requests (UTC)".to_string(),
+        value: "2".to_string(),
+        secondary_value: None,
+        progress: None,
+        chart: Some(ProviderDisplayChartSnapshot {
+            points: vec![
+                ProviderDisplayChartPointSnapshot {
+                    label: "2026-12-20".to_string(),
+                    value: 3,
+                },
+                ProviderDisplayChartPointSnapshot {
+                    label: "2026-12-21".to_string(),
+                    value: 1,
+                },
+            ],
+        }),
+        hides_at: None,
+    };
+    let json = serde_json::to_value(&detail).unwrap();
+    assert_eq!(json["chart"]["points"][0]["label"], "2026-12-20");
+    assert_eq!(json["chart"]["points"][0]["value"], 3);
+    assert_eq!(json["chart"]["points"][1]["value"], 1);
+
+    let plain = ProviderDisplayDetailSnapshot {
+        chart: None,
+        ..detail
+    };
+    let plain_json = serde_json::to_value(&plain).unwrap();
+    assert!(plain_json.get("chart").is_none());
 }
 
 #[test]

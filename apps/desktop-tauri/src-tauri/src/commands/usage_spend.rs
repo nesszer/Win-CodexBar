@@ -69,6 +69,9 @@ pub struct UsageSpendRow {
     /// Tokens over the selected reporting period.
     #[ts(type = "number | null")]
     pub period_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
+    pub period_tokens_lower_bound: bool,
     pub currency: String,
     pub source: String,
     /// Included in the shared Overview spend denominator.

@@ -11,6 +11,7 @@
 //! Entries hold the pool slot, the label Settings already shows (the email, or
 //! the email with its organization when two accounts share one), and the rate
 //! windows with their update time. Tokens and organization IDs are never stored.
+//! The store also holds whether some pool account was active at the last read.
 //! Hide personal information is applied when the cache is read.
 
 use std::collections::BTreeMap;
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use codexbar::providers::claude::claude_swap::{
     self, ClaudeSwapAccount, ClaudeSwapAccountList, ClaudeSwapAccountSource, project_accounts,
 };
@@ -57,6 +58,8 @@ pub struct ClaudeSwapAccountRecord {
 pub struct ClaudeSwapUsageCache {
     pub source: Option<ClaudeSwapAccountSource>,
     pub accounts: BTreeMap<String, ClaudeSwapAccountRecord>,
+    /// Whether some pool account was active at the last read. None when unknown.
+    pub has_active_account: Option<bool>,
 }
 
 /// Cache plus the counters that keep writes and reads in order. Lives in
@@ -105,6 +108,9 @@ pub struct ClaudeSwapOverviewAccount {
 pub struct ClaudeSwapOverviewAccountsBridge {
     pub accounts: Vec<ClaudeSwapOverviewAccount>,
     pub usage: BTreeMap<String, AccountUsageEntry>,
+    /// Show a "Claude · Current" row: no pool account is active and no saved
+    /// Claude token account is either.
+    pub show_current_login: bool,
 }
 
 /// On-disk form. Holds pool slots, labels and rate windows only.
@@ -116,6 +122,8 @@ struct ClaudeSwapUsageStore {
     source: Option<ClaudeSwapAccountSource>,
     #[serde(default)]
     accounts: BTreeMap<String, ClaudeSwapAccountRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    has_active_account: Option<bool>,
 }
 
 fn window(
@@ -241,30 +249,73 @@ pub(crate) fn apply_observation(
             } else {
                 BTreeMap::new()
             };
+            let has_active = Some(accounts.iter().any(|a| a.is_active));
             let next = next_accounts(accounts, &previous);
             if same_source && next == previous {
+                usage.cache.has_active_account = has_active;
                 return false;
             }
             usage.cache = ClaudeSwapUsageCache {
                 source: Some(*source),
                 accounts: next,
+                has_active_account: has_active,
             };
             true
         }
     }
 }
 
+/// A rate window is dropped once its reset time is at or before `now`. A
+/// window with no parseable reset time is dropped once `now` is at least its
+/// length in minutes past the entry's fetch time. Returns `None` when dropped.
+fn expire_window(
+    window: Option<AccountUsageWindow>,
+    updated_at: Option<DateTime<FixedOffset>>,
+    now: DateTime<Utc>,
+) -> Option<AccountUsageWindow> {
+    let window = window?;
+    if let Some(reset) = window
+        .resets_at
+        .as_deref()
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+    {
+        return (reset.with_timezone(&Utc) > now).then_some(window);
+    }
+    let aged_out = match (window.window_minutes, updated_at) {
+        (Some(minutes), Some(updated)) => {
+            (now - updated.with_timezone(&Utc)).num_seconds() >= i64::from(minutes) * 60
+        }
+        _ => false,
+    };
+    (!aged_out).then_some(window)
+}
+
+/// The entry with its expired windows removed. The entry and its
+/// `updated_at` stay, so the account still shows when it was last read.
+fn live_entry(entry: &AccountUsageEntry, now: DateTime<Utc>) -> AccountUsageEntry {
+    let updated_at = DateTime::parse_from_rfc3339(&entry.updated_at).ok();
+    AccountUsageEntry {
+        primary: expire_window(entry.primary.clone(), updated_at, now),
+        secondary: expire_window(entry.secondary.clone(), updated_at, now),
+        updated_at: entry.updated_at.clone(),
+    }
+}
+
 /// Overview rows for the pool the integration is configured to read. A cache
 /// from another source, or from an integration that is now off, shows nothing.
+/// `token_account_active` says whether a saved Claude token account is active.
 pub(crate) fn overview_accounts(
     cache: &ClaudeSwapUsageCache,
     active_source: Option<ClaudeSwapAccountSource>,
+    now: DateTime<Utc>,
+    token_account_active: bool,
 ) -> ClaudeSwapOverviewAccountsBridge {
     let matches_active = active_source.is_some_and(|source| cache.source == Some(source));
     if !matches_active {
         return ClaudeSwapOverviewAccountsBridge {
             accounts: Vec::new(),
             usage: BTreeMap::new(),
+            show_current_login: false,
         };
     }
     let mut accounts: Vec<ClaudeSwapOverviewAccount> = cache
@@ -277,12 +328,26 @@ pub(crate) fn overview_accounts(
         })
         .collect();
     accounts.sort_by_key(|account| account.slot);
-    let usage = cache
+    let usage: BTreeMap<String, AccountUsageEntry> = cache
         .accounts
         .iter()
-        .filter_map(|(id, record)| record.usage.clone().map(|entry| (id.clone(), entry)))
+        .filter_map(|(id, record)| {
+            record
+                .usage
+                .as_ref()
+                .map(|entry| (id.clone(), live_entry(entry, now)))
+        })
         .collect();
-    ClaudeSwapOverviewAccountsBridge { accounts, usage }
+    // The tcr pool never gets the current-login row; nor does a pool that
+    // already marks an active account.
+    let show_current_login = cache.source != Some(ClaudeSwapAccountSource::Tcr)
+        && cache.has_active_account == Some(false)
+        && !token_account_active;
+    ClaudeSwapOverviewAccountsBridge {
+        accounts,
+        usage,
+        show_current_login,
+    }
 }
 
 fn encode_cache(cache: &ClaudeSwapUsageCache) -> serde_json::Result<String> {
@@ -290,6 +355,7 @@ fn encode_cache(cache: &ClaudeSwapUsageCache) -> serde_json::Result<String> {
         version: STORE_VERSION,
         source: cache.source,
         accounts: cache.accounts.clone(),
+        has_active_account: cache.has_active_account,
     })
 }
 
@@ -299,6 +365,7 @@ fn decode_cache(raw: &str) -> Option<ClaudeSwapUsageCache> {
     (store.version == STORE_VERSION).then_some(ClaudeSwapUsageCache {
         source: store.source,
         accounts: store.accounts,
+        has_active_account: store.has_active_account,
     })
 }
 
@@ -377,6 +444,19 @@ pub(crate) fn begin_pool_read(app: &tauri::AppHandle) -> Option<u64> {
     Some(begin_read(&mut state.claude_swap_usage))
 }
 
+/// Apply one read. Returns the snapshot to persist when the saved state changed:
+/// the entries, or whether some pool account was active. `None` otherwise.
+fn apply_and_snapshot(
+    usage: &mut ClaudeSwapUsageState,
+    read: u64,
+    observation: &PoolObservation,
+) -> Option<ClaudeSwapCacheSnapshot> {
+    let had_active = usage.cache.has_active_account;
+    let changed = apply_observation(usage, read, observation);
+    (changed || usage.cache.has_active_account != had_active)
+        .then(|| claude_swap_snapshot_after_change(usage))
+}
+
 /// Record one pool read's observation, persist the change, and tell open
 /// windows to reload their Overview rows.
 pub(crate) fn record_observation(
@@ -394,10 +474,10 @@ pub(crate) fn record_observation(
         let Ok(mut state) = state.lock() else {
             return;
         };
-        if !apply_observation(&mut state.claude_swap_usage, read, observation) {
-            return;
-        }
-        claude_swap_snapshot_after_change(&mut state.claude_swap_usage)
+        apply_and_snapshot(&mut state.claude_swap_usage, read, observation)
+    };
+    let Some(snapshot) = snapshot else {
+        return;
     };
     persist_claude_swap_usage(&snapshot);
     let _ = app.emit(crate::events::CLAUDE_SWAP_USAGE_UPDATED, ());
@@ -534,11 +614,17 @@ pub fn get_claude_swap_overview_accounts(
     let active_source = (settings.claude_swap_enabled()
         && !settings.claude_swap_executable_path().trim().is_empty())
     .then(|| settings.claude_swap_source());
+    // A load error reads as "no saved token account is active".
+    let token_account_active = codexbar::core::TokenAccountStore::new()
+        .load_provider(codexbar::core::ProviderId::Claude)
+        .is_ok_and(|data| data.active_account().is_some());
     let state = app.state::<Mutex<AppState>>();
     let state = state.lock().map_err(|e| e.to_string())?;
     Ok(overview_accounts(
         &state.claude_swap_usage.cache,
         active_source,
+        Utc::now(),
+        token_account_active,
     ))
 }
 
@@ -703,7 +789,12 @@ mod tests {
             ),
         ));
         assert!(!usage.cache.accounts.contains_key("claude-swap:2"));
-        let bridge = overview_accounts(&usage.cache, Some(ClaudeSwapAccountSource::ClaudeSwap));
+        let bridge = overview_accounts(
+            &usage.cache,
+            Some(ClaudeSwapAccountSource::ClaudeSwap),
+            test_now(),
+            false,
+        );
         assert_eq!(bridge.accounts.len(), 1);
         assert!(!bridge.usage.contains_key("claude-swap:2"));
     }
@@ -776,13 +867,116 @@ mod tests {
                 json!([ok_row(1, 40.0, "2026-09-12T00:30:00.000Z")]),
             ),
         );
-        let other = overview_accounts(&usage.cache, Some(ClaudeSwapAccountSource::Tcr));
+        let other = overview_accounts(
+            &usage.cache,
+            Some(ClaudeSwapAccountSource::Tcr),
+            test_now(),
+            false,
+        );
         assert!(other.accounts.is_empty() && other.usage.is_empty());
-        let disabled = overview_accounts(&usage.cache, None);
+        let disabled = overview_accounts(&usage.cache, None, test_now(), false);
         assert!(disabled.accounts.is_empty() && disabled.usage.is_empty());
-        let active = overview_accounts(&usage.cache, Some(ClaudeSwapAccountSource::ClaudeSwap));
+        let active = overview_accounts(
+            &usage.cache,
+            Some(ClaudeSwapAccountSource::ClaudeSwap),
+            test_now(),
+            false,
+        );
         assert_eq!(active.accounts[0].id, "claude-swap:1");
         assert!(active.usage.contains_key("claude-swap:1"));
+    }
+
+    fn at(text: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    fn test_now() -> DateTime<Utc> {
+        at("2026-09-12T00:45:00Z")
+    }
+
+    #[test]
+    fn overview_drops_windows_past_their_reset_and_keeps_the_entry() {
+        let mut usage = ClaudeSwapUsageState::default();
+        apply(
+            &mut usage,
+            &pool(
+                ClaudeSwapAccountSource::ClaudeSwap,
+                json!([ok_row(1, 40.0, "2026-09-12T00:30:00.000Z")]),
+            ),
+        );
+        let source = Some(ClaudeSwapAccountSource::ClaudeSwap);
+        let before = overview_accounts(&usage.cache, source, at("2026-09-12T00:59:59Z"), false);
+        let entry = &before.usage["claude-swap:1"];
+        assert!(entry.primary.is_some() && entry.secondary.is_some());
+
+        // The five-hour window resets at 01:00 and goes at that instant.
+        let reset = overview_accounts(&usage.cache, source, at("2026-09-12T01:00:00Z"), false);
+        let entry = &reset.usage["claude-swap:1"];
+        assert!(entry.primary.is_none());
+        assert_eq!(entry.updated_at, "2026-09-12T00:30:00+00:00");
+        // The seven-day window has no reset time, so it lasts 10,080 minutes
+        // past the 00:30 read.
+        assert!(entry.secondary.is_some());
+        assert_eq!(reset.accounts.len(), 1);
+
+        let just_before =
+            overview_accounts(&usage.cache, source, at("2026-09-19T00:29:59Z"), false);
+        assert!(just_before.usage["claude-swap:1"].secondary.is_some());
+        let aged = overview_accounts(&usage.cache, source, at("2026-09-19T00:30:00Z"), false);
+        let entry = &aged.usage["claude-swap:1"];
+        assert!(entry.primary.is_none() && entry.secondary.is_none());
+        assert_eq!(entry.updated_at, "2026-09-12T00:30:00+00:00");
+        assert_eq!(aged.accounts.len(), 1);
+    }
+
+    #[test]
+    fn current_login_row_needs_no_active_pool_account_or_token_account() {
+        let source = Some(ClaudeSwapAccountSource::ClaudeSwap);
+        let mut none_active = ClaudeSwapUsageState::default();
+        apply(
+            &mut none_active,
+            &pool(
+                ClaudeSwapAccountSource::ClaudeSwap,
+                json!([expired_row(1), expired_row(2)]),
+            ),
+        );
+        assert!(
+            overview_accounts(&none_active.cache, source, test_now(), false).show_current_login
+        );
+        assert!(
+            !overview_accounts(&none_active.cache, source, test_now(), true).show_current_login
+        );
+
+        let mut one_active = ClaudeSwapUsageState::default();
+        apply(
+            &mut one_active,
+            &pool(
+                ClaudeSwapAccountSource::ClaudeSwap,
+                json!([ok_row(1, 40.0, "2026-09-12T00:30:00.000Z"), expired_row(2)]),
+            ),
+        );
+        assert!(
+            !overview_accounts(&one_active.cache, source, test_now(), false).show_current_login
+        );
+
+        let mut tcr = ClaudeSwapUsageState::default();
+        apply(
+            &mut tcr,
+            &pool(ClaudeSwapAccountSource::Tcr, json!([expired_row(7)])),
+        );
+        let tcr_bridge = overview_accounts(
+            &tcr.cache,
+            Some(ClaudeSwapAccountSource::Tcr),
+            test_now(),
+            false,
+        );
+        assert!(!tcr_bridge.show_current_login);
+        assert_eq!(tcr_bridge.accounts.len(), 1);
+
+        let off = overview_accounts(&none_active.cache, None, test_now(), false);
+        assert!(!off.show_current_login);
     }
 
     #[test]
@@ -911,7 +1105,12 @@ mod tests {
         let mut usage = ClaudeSwapUsageState::default();
         let read = begin_background_read(&mut usage, Instant::now(), false).unwrap();
         assert!(apply_observation(&mut usage, read, &observation));
-        let bridge = overview_accounts(&usage.cache, Some(ClaudeSwapAccountSource::Tcr));
+        let bridge = overview_accounts(
+            &usage.cache,
+            Some(ClaudeSwapAccountSource::Tcr),
+            test_now(),
+            false,
+        );
         assert_eq!(bridge.accounts.len(), 2);
         assert_eq!(bridge.accounts[0].id, "tcr:1");
         assert!(bridge.usage.contains_key("tcr:1"));
@@ -939,5 +1138,33 @@ mod tests {
         apply(&mut usage, &PoolObservation::Inactive);
         let second = claude_swap_snapshot_after_change(&mut usage).revision;
         assert!(second > first);
+    }
+
+    #[test]
+    fn active_flag_is_saved_with_the_cache() {
+        let source = Some(ClaudeSwapAccountSource::ClaudeSwap);
+        let mut usage = ClaudeSwapUsageState::default();
+
+        let read = begin_read(&mut usage);
+        let active = pool(
+            ClaudeSwapAccountSource::ClaudeSwap,
+            json!([ok_row(1, 40.0, "2026-09-12T00:30:00.000Z")]),
+        );
+        assert!(apply_and_snapshot(&mut usage, read, &active).is_some());
+        assert!(!overview_accounts(&usage.cache, source, test_now(), false).show_current_login);
+
+        let read = begin_read(&mut usage);
+        let idle = pool(ClaudeSwapAccountSource::ClaudeSwap, json!([expired_row(1)]));
+        assert!(apply_and_snapshot(&mut usage, read, &idle).is_some());
+        assert!(overview_accounts(&usage.cache, source, test_now(), false).show_current_login);
+
+        let read = begin_read(&mut usage);
+        assert!(apply_and_snapshot(&mut usage, read, &idle).is_none());
+
+        let cache = usage.cache.clone();
+        assert_eq!(decode_cache(&encode_cache(&cache).unwrap()), Some(cache));
+
+        let legacy = decode_cache(r#"{"version":1,"source":"claude-swap","accounts":{}}"#).unwrap();
+        assert!(!overview_accounts(&legacy, source, test_now(), false).show_current_login);
     }
 }

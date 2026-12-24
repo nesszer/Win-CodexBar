@@ -137,6 +137,10 @@ type FloatBarCostSummary = {
   periodCost: number | null;
   /** Raw History window `periodCost` covers. */
   period: string;
+  /** Today's cost is a floor: the scan is partial or some requests today have no known price. */
+  todayCostIsLowerBound?: boolean;
+  /** The period cost is a floor: the scan is partial or some requests in the period have no known price. */
+  periodCostIsLowerBound?: boolean;
 };
 
 type FloatBarCostTarget = {
@@ -167,8 +171,10 @@ function CostPill({
   estimateLabel: string;
 }) {
   const { format } = useCurrency();
-  const today = summary.todayCost == null ? null : format(summary.todayCost, "USD");
-  const periodCost = summary.periodCost == null ? null : format(summary.periodCost, "USD");
+  const todayFloor = summary.todayCostIsLowerBound ? "≥" : "";
+  const periodFloor = summary.periodCostIsLowerBound ? "≥" : "";
+  const today = summary.todayCost == null ? null : `${todayFloor}${format(summary.todayCost, "USD")}`;
+  const periodCost = summary.periodCost == null ? null : `${periodFloor}${format(summary.periodCost, "USD")}`;
   const iconSize = Math.round(10 * scale);
   const brand = getProviderIcon(summary.providerId).brandColor;
   const title = [
@@ -723,6 +729,8 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
           todayCost: localUsage.todayCost,
           periodCost: localUsage.periodCost,
           period: localUsage.reportingPeriod,
+          todayCostIsLowerBound: localUsage.tokensAreLowerBound === true || (localUsage.todayUnpricedRequestCount ?? 0) > 0,
+          periodCostIsLowerBound: localUsage.tokensAreLowerBound === true || (localUsage.periodUnpricedRequestCount ?? 0) > 0,
         } satisfies FloatBarCostSummary;
       }),
     )
@@ -750,7 +758,7 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
     .map((provider) => localCosts[providerCostKey(provider)])
     .filter((summary): summary is FloatBarCostSummary => Boolean(summary));
   const visibleCostValuesKey = visibleCosts
-    .map((summary) => `${summary.key}:${summary.todayCost ?? ""}:${summary.period ?? ""}:${summary.periodCost ?? ""}`)
+    .map((summary) => `${summary.key}:${summary.todayCost ?? ""}:${summary.period ?? ""}:${summary.periodCost ?? ""}:${summary.todayCostIsLowerBound ? "lower" : ""}:${summary.periodCostIsLowerBound ? "lower" : ""}`)
     .join("|");
   // Keep the native floatbar window fitted when late data/fonts/icons change layout.
   const lastResizeRef = useRef<{ w: number; h: number } | null>(null);

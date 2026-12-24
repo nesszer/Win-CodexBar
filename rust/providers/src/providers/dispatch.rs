@@ -18,10 +18,12 @@ use crate::providers::FalProvider;
 use crate::providers::FloraProvider;
 use crate::providers::FutureAgiProvider;
 use crate::providers::GoogleDeveloperProvider;
+use crate::providers::HiggsfieldProvider;
 use crate::providers::IBMBobProvider;
 use crate::providers::LangdockProvider;
 use crate::providers::LinkupProvider;
 use crate::providers::LithosAIProvider;
+use crate::providers::MeshyProvider;
 use crate::providers::MunitoProvider;
 use crate::providers::MuseAIProvider;
 use crate::providers::OpenDesignProvider;
@@ -181,6 +183,8 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::Tripo => Box::new(TripoProvider::new()),
         ProviderId::OpenDesign => Box::new(OpenDesignProvider::new()),
         ProviderId::GoogleDeveloper => Box::new(GoogleDeveloperProvider::new()),
+        ProviderId::Meshy => Box::new(MeshyProvider::new()),
+        ProviderId::Higgsfield => Box::new(HiggsfieldProvider::new()),
     }
 }
 
@@ -310,7 +314,9 @@ pub fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn CostCliExte
         | ProviderId::TrustedRouter
         | ProviderId::Tripo
         | ProviderId::OpenDesign
-        | ProviderId::GoogleDeveloper => None,
+        | ProviderId::GoogleDeveloper
+        | ProviderId::Meshy
+        | ProviderId::Higgsfield => None,
     }
 }
 
@@ -399,6 +405,16 @@ mod tests {
                 },
             }
         );
+        assert_eq!(
+            limit_reset_policy(ProviderId::Antigravity),
+            ProviderLimitResetPolicy {
+                supported: true,
+                weekly: WeeklyResetRule::ElapsedFutureBoundary,
+                missing_identity: MissingIdentityRule::Track {
+                    requires_low_confirmation: false,
+                },
+            }
+        );
         let unsupported = [
             ProviderId::TinyApi,
             ProviderId::Xapi,
@@ -416,7 +432,10 @@ mod tests {
             if !unsupported.contains(&id)
                 && !matches!(
                     id,
-                    ProviderId::Claude | ProviderId::Codex | ProviderId::Grok
+                    ProviderId::Claude
+                        | ProviderId::Codex
+                        | ProviderId::Grok
+                        | ProviderId::Antigravity
                 )
             {
                 assert_eq!(

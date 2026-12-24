@@ -966,28 +966,34 @@ impl Provider for AntigravityProvider {
                 .map_err(RemoteError::into_provider_error);
         }
 
-        tracing::debug!("Fetching Antigravity usage via local probe");
+        let result: Result<ProviderFetchResult, ProviderError> = async {
+            tracing::debug!("Fetching Antigravity usage via local probe");
 
-        let local_result = self.fetch_user_status().await;
-        if ctx.source_mode != SourceMode::Auto {
-            return self
-                .resolve_runtime_fallback(local_result, || self.try_print_usage_fallback())
+            let local_result = self.fetch_user_status().await;
+            if ctx.source_mode != SourceMode::Auto {
+                return self
+                    .resolve_runtime_fallback(local_result, || self.try_print_usage_fallback())
+                    .await;
+            }
+            let live = self
+                .resolve_live_runtime(local_result, || self.try_print_usage_fallback())
                 .await;
+            let remote = if live.is_err() {
+                RemoteFetcher::from_environment()
+                    .inspect_err(|error| {
+                        tracing::debug!(%error, "Antigravity OAuth client unavailable");
+                    })
+                    .ok()
+            } else {
+                None
+            };
+            Self::resolve_with_remote_fallback(live, remote.as_ref(), Self::offline_usage_result())
+                .await
         }
-        let live = self
-            .resolve_live_runtime(local_result, || self.try_print_usage_fallback())
-            .await;
-        let remote = if live.is_err() {
-            RemoteFetcher::from_environment()
-                .inspect_err(|error| {
-                    tracing::debug!(%error, "Antigravity OAuth client unavailable");
-                })
-                .ok()
-        } else {
-            None
-        };
-        Self::resolve_with_remote_fallback(live, remote.as_ref(), Self::offline_usage_result())
-            .await
+        .await;
+        // Outer boundary: a signed-out agy becomes the sign-in message that tells
+        // the user to run `agy login`.
+        map_cli_signed_out(ctx.source_mode, result)
     }
 
     fn available_sources(&self) -> Vec<SourceMode> {
@@ -1525,3 +1531,96 @@ mod native_process_tests {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+/// Sign-in message for a signed-out agy CLI. It rides on `ProviderError::OAuth`
+/// so the sign-in state shows instead of a generic auth failure.
+const CLI_SIGNED_OUT_MESSAGE: &str =
+    "Antigravity CLI is signed out. Run agy login in a terminal, then refresh.";
+const AGY_LOGIN_INSTALL_MESSAGE: &str =
+    "Install or update the Antigravity CLI to agy v1.5.22 or later.";
+const AGY_LOGIN_LAUNCH_MESSAGE: &str = "Run agy login in your terminal, then refresh CodexBar.";
+
+/// Map a non-OAuth `AuthRequired` to the CLI sign-in message. OAuth keeps its
+/// own auth error, and every other result passes through unchanged.
+fn map_cli_signed_out<T>(
+    source_mode: SourceMode,
+    result: Result<T, ProviderError>,
+) -> Result<T, ProviderError> {
+    match result {
+        Err(ProviderError::AuthRequired) if source_mode != SourceMode::OAuth => {
+            Err(ProviderError::OAuth(CLI_SIGNED_OUT_MESSAGE.to_string()))
+        }
+        other => other,
+    }
+}
+
+/// Accept only an absolute path with no control characters before it reaches
+/// the console launcher.
+fn checked_login_binary(path: std::path::PathBuf) -> Result<std::path::PathBuf, String> {
+    let has_control = path.to_string_lossy().chars().any(char::is_control);
+    if !path.is_absolute() || has_control {
+        return Err(AGY_LOGIN_INSTALL_MESSAGE.to_string());
+    }
+    Ok(path)
+}
+
+/// Start `agy login` in a visible console so the user can sign in.
+///
+/// Returning `Ok` only means the console started. It is not sign-in success:
+/// the user finishes the login in that console, and the next refresh reads the
+/// CLI's real state.
+pub fn launch_agy_login() -> Result<(), String> {
+    let binary = match cli_resolution::locate_agy_binary() {
+        Ok(Some(path)) => checked_login_binary(path)?,
+        Ok(None) | Err(_) => return Err(AGY_LOGIN_INSTALL_MESSAGE.to_string()),
+    };
+    let home = dirs::home_dir().ok_or_else(|| AGY_LOGIN_LAUNCH_MESSAGE.to_string())?;
+    crate::host::console_launch::spawn_visible_console(&binary, &["login".to_string()], &home)
+        .map_err(|_| AGY_LOGIN_LAUNCH_MESSAGE.to_string())
+}
+
+#[cfg(test)]
+mod login_launch_tests {
+    use super::*;
+
+    #[test]
+    fn auth_required_maps_to_the_cli_sign_in_message_outside_oauth() {
+        for source in [SourceMode::Auto, SourceMode::Cli] {
+            match map_cli_signed_out::<()>(source, Err(ProviderError::AuthRequired)) {
+                Err(ProviderError::OAuth(message)) => assert_eq!(message, CLI_SIGNED_OUT_MESSAGE),
+                _ => panic!("AuthRequired should map to the CLI sign-in message"),
+            }
+        }
+    }
+
+    #[test]
+    fn oauth_and_other_results_pass_through_unchanged() {
+        assert!(matches!(
+            map_cli_signed_out::<()>(SourceMode::OAuth, Err(ProviderError::AuthRequired)),
+            Err(ProviderError::AuthRequired)
+        ));
+        assert!(matches!(
+            map_cli_signed_out::<()>(
+                SourceMode::Cli,
+                Err(ProviderError::Parse("bad".to_string()))
+            ),
+            Err(ProviderError::Parse(_))
+        ));
+        assert!(matches!(
+            map_cli_signed_out::<u8>(SourceMode::Cli, Ok(7)),
+            Ok(7)
+        ));
+    }
+
+    #[test]
+    fn login_binary_must_be_absolute_without_control_characters() {
+        let absolute = std::env::temp_dir().join("agy");
+        assert_eq!(checked_login_binary(absolute.clone()), Ok(absolute));
+        for rejected in ["agy", "bin/agy", "/opt/agy\n", "/opt/agy\u{7}"] {
+            assert!(
+                checked_login_binary(std::path::PathBuf::from(rejected)).is_err(),
+                "{rejected:?} must be rejected"
+            );
+        }
+    }
+}

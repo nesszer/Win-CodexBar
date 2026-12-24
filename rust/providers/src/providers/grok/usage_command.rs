@@ -14,6 +14,7 @@ use tokio::process::{Child, Command};
 use super::billing::GrokBillingSnapshot;
 use super::credits_proxy::{BearerBilling, parse_timestamp};
 use super::grok_plan_display_name;
+use crate::core::ProviderError;
 
 const USAGE_ARGS: [&str; 2] = ["usage", "--json"];
 /// Upstream budget for `grok usage --json`.
@@ -24,16 +25,21 @@ const MAX_OUTPUT_BYTES: usize = 128 * 1024;
 const EXIT_GRACE: Duration = Duration::from_secs(1);
 /// A weekly period is explicit, so its window length is known without a reset.
 const WEEKLY_WINDOW_MINUTES: u32 = 7 * 24 * 60;
+/// Shown when the CLI answers `modelEndpoint`: it reports no quota for this sign-in.
+pub(super) const MODEL_ENDPOINT_HINT: &str = "Grok CLI returned modelEndpoint without quota. Use a SuperGrok OAuth token or Browser cookies.";
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Runs `grok usage --json` and returns the weekly-style usage it reports.
 ///
-/// `None` when the command cannot start, fails, times out or does not carry
+/// `Err` only for the `modelEndpoint` answer, carrying [`MODEL_ENDPOINT_HINT`].
+/// `Ok(None)` when the command cannot start, fails, times out or does not carry
 /// a usable answer. The caller then keeps its original billing error.
-pub(super) async fn fetch(program: &Path) -> Option<BearerBilling> {
-    let stdout = run(program).await?;
+pub(super) async fn fetch(program: &Path) -> Result<Option<BearerBilling>, ProviderError> {
+    let Some(stdout) = run(program).await else {
+        return Ok(None);
+    };
     parse_usage(&stdout)
 }
 
@@ -70,10 +76,21 @@ async fn read_output(child: &mut Child) -> Option<Vec<u8>> {
     status.success().then_some(buffer)
 }
 
+/// Reads the CLI's answer. A `modelEndpoint` status is the one unusable answer
+/// that carries a message. Every other unusable reply yields `Ok(None)`.
+fn parse_usage(stdout: &[u8]) -> Result<Option<BearerBilling>, ProviderError> {
+    let Ok(json) = serde_json::from_slice::<Value>(stdout) else {
+        return Ok(None);
+    };
+    if json.get("status").and_then(Value::as_str) == Some("modelEndpoint") {
+        return Err(ProviderError::Other(MODEL_ENDPOINT_HINT.to_string()));
+    }
+    Ok(usable_answer(&json))
+}
+
 /// Accepts only `status` "ok", a `null` `partialFailure` and a finite
 /// `usedPercent` from 0 to 100 that is a number, not a boolean.
-fn parse_usage(stdout: &[u8]) -> Option<BearerBilling> {
-    let json: Value = serde_json::from_slice(stdout).ok()?;
+fn usable_answer(json: &Value) -> Option<BearerBilling> {
     if json.get("status").and_then(Value::as_str) != Some("ok") {
         return None;
     }
@@ -110,7 +127,9 @@ mod tests {
     #[test]
     fn weekly_answer_maps_percent_window_reset_and_plan() {
         let bytes = br#"{"status":"ok","period":"weekly","usedPercent":42.5,"resetsAt":"2026-12-21T00:00:00Z","partialFailure":null,"plan":"supergrok_heavy"}"#;
-        let bearer = parse_usage(bytes).expect("a weekly answer is usable");
+        let bearer = parse_usage(bytes)
+            .expect("a weekly answer is usable")
+            .expect("usable");
         assert_eq!(bearer.billing.used_percent, Some(42.5));
         assert!(bearer.billing.used_percent_is_wire_published);
         assert_eq!(bearer.billing.window_minutes, Some(10_080));
@@ -125,7 +144,9 @@ mod tests {
     #[test]
     fn other_periods_keep_the_reset_but_invent_no_window() {
         let bytes = br#"{"status":"ok","period":"monthly","usedPercent":10,"resetsAt":"2026-12-21T00:00:00Z","partialFailure":null}"#;
-        let bearer = parse_usage(bytes).expect("a monthly answer is usable");
+        let bearer = parse_usage(bytes)
+            .expect("a monthly answer is usable")
+            .expect("usable");
         assert_eq!(bearer.billing.window_minutes, None);
         assert!(bearer.billing.resets_at.is_some());
     }
@@ -144,7 +165,10 @@ mod tests {
             r#"{"status":"ok","period":"weekly","partialFailure":null}"#,
         ];
         for raw in rejected {
-            assert!(parse_usage(raw.as_bytes()).is_none(), "accepted: {raw}");
+            assert!(
+                matches!(parse_usage(raw.as_bytes()), Ok(None)),
+                "accepted: {raw}"
+            );
         }
     }
 
@@ -156,6 +180,16 @@ mod tests {
         assert!(credentials.is_team_principal());
         credentials.principal_type = Some("User".to_string());
         assert!(!credentials.is_team_principal());
+    }
+
+    #[test]
+    fn model_endpoint_answer_carries_the_hint() {
+        let bytes = br#"{"status":"modelEndpoint"}"#;
+        let error = parse_usage(bytes).expect_err("a modelEndpoint answer is a hint");
+        assert!(
+            matches!(&error, ProviderError::Other(message) if message == MODEL_ENDPOINT_HINT),
+            "{error}"
+        );
     }
 
     #[cfg(unix)]
@@ -176,7 +210,10 @@ mod tests {
             dir.path(),
             r#"printf '%s\n' '{"status":"ok","period":"weekly","usedPercent":7,"partialFailure":null}'"#,
         );
-        let bearer = fetch(&program).await.expect("usage answer");
+        let bearer = fetch(&program)
+            .await
+            .expect("usage answer")
+            .expect("usable");
         assert_eq!(bearer.billing.used_percent, Some(7.0));
     }
 
@@ -188,6 +225,6 @@ mod tests {
             dir.path(),
             r#"printf '%s\n' '{"status":"ok","period":"weekly","usedPercent":7,"partialFailure":null}'; exit 3"#,
         );
-        assert!(fetch(&program).await.is_none());
+        assert!(matches!(fetch(&program).await, Ok(None)));
     }
 }

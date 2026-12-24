@@ -25,6 +25,7 @@ fn trend_row(provider_id: &str, currency: &str, daily: &[(&str, f64)]) -> UsageS
         thirty_day_tokens_lower_bound: false,
         period_cost: None,
         period_tokens: None,
+        period_tokens_lower_bound: false,
         currency: currency.to_string(),
         source: "fixture".to_string(),
         included_in_overview: provider_id != "pi",

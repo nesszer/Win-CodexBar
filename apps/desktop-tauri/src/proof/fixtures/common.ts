@@ -206,6 +206,7 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     showAllTokenAccountsInMenu: false,
     enableAnimations: false,
     resetTimeRelative: true,
+    resetTimeShowBoth: false,
     showResetWhenExhausted: false,
     menuBarDisplayMode: "detailed",
     overviewLayout: "detailed",

@@ -1200,6 +1200,7 @@ describe("MenuCard", () => {
       },
       tokensHistory: [{ date: "2026-05-24", tokens: 14_200 }],
       tokensIncomplete: false,
+      costIncomplete: false,
     });
 
     const { container } = renderCard(snapshot);

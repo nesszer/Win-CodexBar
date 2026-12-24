@@ -114,13 +114,29 @@ export default function MenuTab({ settings, set, saving }: TabProps) {
         <Field label={t("ResetTimesLabel")}>
           <Select
             variant="menu"
-            value={settings.resetTimeRelative ? "countdown" : "clock"}
+            value={
+              settings.resetTimeShowBoth
+                ? "both"
+                : settings.resetTimeRelative
+                  ? "countdown"
+                  : "clock"
+            }
             disabled={saving}
             options={[
               { value: "countdown", label: t("ResetTimesCountdown") },
               { value: "clock", label: t("ResetTimesClockTime") },
+              {
+                value: "both",
+                label: `${t("ResetTimesCountdown")} + ${t("ResetTimesClockTime")}`,
+              },
             ]}
-            onChange={(v) => set({ resetTimeRelative: v === "countdown" })}
+            onChange={(v) =>
+              set(
+                v === "both"
+                  ? { resetTimeShowBoth: true }
+                  : { resetTimeRelative: v === "countdown", resetTimeShowBoth: false },
+              )
+            }
           />
         </Field>
       </SettingsGroup>

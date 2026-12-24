@@ -1,5 +1,6 @@
 //! `codexbar hooks` — list / enable / disable / test / watch external hook rules.
 
+use super::fetch_context::effective_web_timeout;
 use super::print_json;
 use super::usage::ProviderSelection;
 use clap::{Args, Subcommand};
@@ -189,7 +190,7 @@ async fn run_watch(args: HooksWatchArgs) -> anyhow::Result<()> {
                 *provider,
                 &settings,
                 source_mode,
-                args.web_timeout,
+                effective_web_timeout(args.web_timeout),
                 args.verbose,
             )
             .await;

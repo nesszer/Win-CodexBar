@@ -29,6 +29,7 @@ use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
     UsageSnapshot,
 };
+use crate::providers::is_login_redirect;
 use billing::{MiniMaxBillingSummary, attach_billing_summary, parse_billing_summary};
 
 const JSON_ACCEPT: &str = "application/json, text/plain, */*";
@@ -36,6 +37,14 @@ const HTML_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9
 
 /// The current China console's `base_resp` code for a session it does not know.
 const INVALID_API_KEY_STATUS: i64 = 1016;
+
+/// Hosts a MiniMax sign-in redirect lands on. A cookie request redirected
+/// to one of them has an expired session (upstream #5696).
+const LOGIN_HOSTS: [&str; 3] = [
+    "account.minimax.io",
+    "account.minimax.cn",
+    "account.minimaxi.com",
+];
 
 fn http_client() -> Result<reqwest::Client, ProviderError> {
     crate::core::credentialed_http_client_builder()
@@ -157,14 +166,17 @@ impl MiniMaxProvider {
         }
     }
 
-    /// Read MiniMax API key
-    async fn read_api_key(&self) -> Result<(String, String), ProviderError> {
+    /// Read MiniMax API key. A saved key (`ctx.api_key`) wins over
+    /// `MINIMAX_API_KEY`; the group id still comes from the environment.
+    async fn read_api_key(
+        &self,
+        saved_key: Option<&str>,
+    ) -> Result<(String, String), ProviderError> {
         // Check environment variables first
-        if let (Ok(group_id), Ok(api_key)) = (
-            std::env::var("MINIMAX_GROUP_ID"),
-            std::env::var("MINIMAX_API_KEY"),
-        ) {
-            return Ok((group_id, api_key));
+        let group_id = std::env::var("MINIMAX_GROUP_ID").ok();
+        let env_key = std::env::var("MINIMAX_API_KEY").ok();
+        if let Some(pair) = group_id.zip(legacy_api_key(saved_key, env_key)) {
+            return Ok(pair);
         }
 
         // Check config file
@@ -224,7 +236,7 @@ impl MiniMaxProvider {
             }
         }
 
-        let (group_id, api_key) = self.read_api_key().await?;
+        let (group_id, api_key) = self.read_api_key(ctx.api_key.as_deref()).await?;
         match self.fetch_from_region(&group_id, &api_key, region).await {
             Ok(result) => Ok(result),
             Err(ProviderError::AuthRequired) if region == MiniMaxRegion::Global => {
@@ -490,6 +502,9 @@ impl MiniMaxProvider {
         let response = console_get(&client, url, cookie_header, endpoints, JSON_ACCEPT, true)
             .send()
             .await?;
+        if !cookie_header.trim().is_empty() && is_login_redirect(&response, &LOGIN_HOSTS) {
+            return Err(ProviderError::AuthRequired);
+        }
         check_status(response.status(), "remains", true)?;
 
         let content_type = response
@@ -635,6 +650,25 @@ impl MiniMaxProvider {
         ctx: &FetchContext,
         region: MiniMaxRegion,
     ) -> Result<ProviderFetchResult, ProviderError> {
+        let env_ctx: FetchContext;
+        let ctx = match env_session_cookie(
+            ctx,
+            |name| std::env::var(name).ok(),
+            || {
+                crate::settings::Settings::load()
+                    .cookie_source(ProviderId::MiniMax)
+                    .to_string()
+            },
+        ) {
+            Some(header) => {
+                env_ctx = FetchContext {
+                    manual_cookie_header: Some(header),
+                    ..ctx.clone()
+                };
+                &env_ctx
+            }
+            None => ctx,
+        };
         self.fetch_with_web_session(
             ctx,
             SystemCookieStore,
@@ -718,6 +752,13 @@ impl Provider for MiniMaxProvider {
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         tracing::debug!("Fetching MiniMax usage");
         let region = MiniMaxRegion::from_settings_value(ctx.api_region.as_deref());
+        // A selected cookie account reads its own web session, even when a
+        // Coding Plan key is also set (standard `sk-api-` keys cannot read quota).
+        if ctx.token_account_kind.is_some()
+            && matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web)
+        {
+            return self.fetch_with_system_web_session(ctx, region).await;
+        }
 
         match ctx.source_mode {
             SourceMode::Auto => {
@@ -754,6 +795,61 @@ impl Provider for MiniMaxProvider {
     fn owns_browser_cookie_resolution(&self) -> bool {
         true
     }
+}
+
+/// The key for the legacy billing path: a saved key wins over `MINIMAX_API_KEY`.
+fn legacy_api_key(saved: Option<&str>, env_key: Option<String>) -> Option<String> {
+    saved
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned)
+        .or(env_key)
+}
+
+/// The cookie in `MINIMAX_COOKIE` or `MINIMAX_COOKIE_HEADER`, read through
+/// `lookup`: the first name with a usable value wins. Surrounding quotes and
+/// a `Cookie:` label are stripped; an empty or rejected value moves on.
+fn env_cookie(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ["MINIMAX_COOKIE", "MINIMAX_COOKIE_HEADER"]
+        .into_iter()
+        .filter_map(lookup)
+        .find_map(|raw| {
+            let value = strip_matching_quotes(raw.trim());
+            crate::providers::normalize_cookie_header(value)
+        })
+}
+
+/// Removes one matching pair of surrounding single or double quotes.
+fn strip_matching_quotes(value: &str) -> &str {
+    for quote in ['"', '\''] {
+        if let Some(inner) = value
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+        {
+            return inner;
+        }
+    }
+    value
+}
+
+/// The environment cookie that Auto uses as the session. It applies only
+/// when the cookie source is exactly `auto` and the context carries no
+/// other cookie choice: a stored or pasted header, a missing manual cookie,
+/// or a token account. `cookie_source` is read only once a value is found.
+fn env_session_cookie(
+    ctx: &FetchContext,
+    lookup: impl Fn(&str) -> Option<String>,
+    cookie_source: impl FnOnce() -> String,
+) -> Option<String> {
+    if stored_cookie(ctx).is_some()
+        || ctx.manual_cookie_missing
+        || ctx.token_account_kind.is_some()
+        || ctx.token_account_isolated
+    {
+        return None;
+    }
+    let cookie = env_cookie(lookup)?;
+    (cookie_source() == "auto").then_some(cookie)
 }
 
 /// The pasted or stored cookie header, when there is one.

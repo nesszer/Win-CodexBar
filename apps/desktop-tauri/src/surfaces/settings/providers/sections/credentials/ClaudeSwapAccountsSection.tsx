@@ -134,6 +134,9 @@ function historicalLabel(
     dateStyle: "short",
     timeStyle: "short",
   }).format(new Date(history.fetchedAt));
+  if (windows.length === 0) {
+    return `${t("ClaudeSwapHistoricalUsage")} (${t("ClaudeSwapHistoricalCapturedAt")} ${captured})`;
+  }
   return `${t("ClaudeSwapHistoricalUsage")}: ${windows.join(" · ")} (${t("ClaudeSwapHistoricalCapturedAt")} ${captured})`;
 }
 

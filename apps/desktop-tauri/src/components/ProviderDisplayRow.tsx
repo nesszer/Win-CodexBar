@@ -1,7 +1,9 @@
 import { useLocale } from "../hooks/useLocale";
+import type { LocaleKey } from "../i18n/keys";
 import { localizeProviderText } from "../lib/providerText";
 import { localizeProviderLabel } from "../lib/windowLabels";
 import type { ProviderDisplayDetailSnapshot } from "../types/bridge";
+import { BarChart } from "./charts/BarChart";
 
 const MAX_ROWS_PER_SECTION = 24;
 
@@ -30,6 +32,38 @@ export function groupProviderDisplayDetails(
     }
   }
   return groups;
+}
+
+/** Request-unit formatter for provider detail charts (upstream #5667). */
+export function formatRequestCount(value: number, t: (key: LocaleKey) => string): string {
+  return value === 1
+    ? t("ProviderTextOneRequest")
+    : t("ProviderTextRequests").replace("{}", String(value));
+}
+
+/**
+ * Optional bar chart carried by a display detail row (for example Ollama's
+ * daily requests, upstream #5667). Renders nothing without chart points.
+ */
+export function ProviderDetailChart({
+  detail,
+  ariaLabel,
+}: {
+  detail: ProviderDisplayDetailSnapshot;
+  ariaLabel: string;
+}) {
+  const { t } = useLocale();
+  const points = detail.chart?.points ?? [];
+  if (points.length === 0) return null;
+  return (
+    <div className="provider-detail-chart">
+      <BarChart
+        data={points.map((point) => ({ label: point.label, value: point.value }))}
+        ariaLabel={ariaLabel}
+        valueFormatter={(value) => formatRequestCount(value, t)}
+      />
+    </div>
+  );
 }
 
 /**
@@ -87,6 +121,7 @@ export function ProviderDisplayRow({
             <div className={fillClassName} style={{ width: `${progressPercent}%` }} />
           </div>
         )}
+        <ProviderDetailChart detail={detail} ariaLabel={title} />
       </dd>
     </div>
   );

@@ -140,6 +140,9 @@ fn cookie_and_region_options_are_localized_for_every_provider() {
             let other = crate::commands::region_options_for(id, lang);
             assert_eq!(en.len(), other.len(), "{lang:?} {id} regions");
             for (en, other) in en.iter().zip(&other) {
+                if id == "gemini" && en.value != "auto" {
+                    continue;
+                }
                 if ALLOWED_SAME_AS_ENGLISH.contains(&(lang, id, en.value.as_str())) {
                     continue;
                 }

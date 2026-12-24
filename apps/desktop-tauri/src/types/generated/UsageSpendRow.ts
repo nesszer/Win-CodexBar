@@ -14,7 +14,7 @@ periodCost: number | null,
 /**
  * Tokens over the selected reporting period.
  */
-periodTokens: number | null, currency: string, source: string, 
+periodTokens: number | null, periodTokensLowerBound?: boolean, currency: string, source: string, 
 /**
  * Included in the shared Overview spend denominator.
  */

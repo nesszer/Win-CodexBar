@@ -133,30 +133,24 @@ impl AlibabaTokenPlanRegion {
         }
     }
 
-    pub fn cookie_domains(self) -> &'static [&'static str] {
+    /// Host of the quota API; the host of `quota_base_url`.
+    pub fn api_host(self) -> &'static str {
         match self {
-            Self::Cn | Self::CnPersonal => CN_COOKIE_DOMAINS,
-            Self::Intl | Self::IntlPersonal => INTL_COOKIE_DOMAINS,
+            Self::Cn => "bailian.console.aliyun.com",
+            Self::Intl => "modelstudio.console.alibabacloud.com",
+            Self::CnPersonal => "bailian-cs.console.aliyun.com",
+            Self::IntlPersonal => "bailian-singapore-cs.alibabacloud.com",
+        }
+    }
+
+    /// Host of the dashboard page; the host of `dashboard_url`.
+    pub fn dashboard_host(self) -> &'static str {
+        match self {
+            Self::Cn | Self::CnPersonal => "bailian.console.aliyun.com",
+            Self::Intl | Self::IntlPersonal => "modelstudio.console.alibabacloud.com",
         }
     }
 }
-
-/// Existing cn superset (byte-stable for default region).
-const CN_COOKIE_DOMAINS: &[&str] = &[
-    "bailian-cs.console.aliyun.com",
-    "bailian.console.aliyun.com",
-    "aliyun.com",
-];
-
-/// Bailian + Model Studio hosts for intl regions.
-const INTL_COOKIE_DOMAINS: &[&str] = &[
-    "bailian-cs.console.aliyun.com",
-    "bailian.console.aliyun.com",
-    "aliyun.com",
-    "modelstudio.console.alibabacloud.com",
-    "bailian-singapore-cs.alibabacloud.com",
-    "alibabacloud.com",
-];
 
 #[cfg(test)]
 mod tests {
@@ -227,6 +221,20 @@ mod tests {
                 assert_eq!(region.personal_api_action(), action, "{region:?}");
                 assert_eq!(region.personal_console_site(), site, "{region:?}");
             }
+        }
+    }
+
+    #[test]
+    fn region_api_and_dashboard_hosts_match_urls() {
+        for region in AlibabaTokenPlanRegion::ALL {
+            let quota = reqwest::Url::parse(region.quota_base_url()).expect("quota url");
+            assert_eq!(quota.host_str(), Some(region.api_host()), "{region:?}");
+            let dashboard = reqwest::Url::parse(region.dashboard_url()).expect("dashboard url");
+            assert_eq!(
+                dashboard.host_str(),
+                Some(region.dashboard_host()),
+                "{region:?}"
+            );
         }
     }
 }

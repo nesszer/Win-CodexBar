@@ -17,6 +17,7 @@ const OPTIONS = {
   hidePersonalInfo: false,
   accountWord: "Account",
   unavailableText: "No usage data",
+  currentWord: "Current",
 };
 
 function account(id: string, emailHint: string): CodexAccount {
@@ -297,6 +298,7 @@ function swapState(
         updatedAt: "2026-05-23T20:00:00Z",
       },
     },
+    showCurrentLogin: false,
     ...overrides,
   };
 }
@@ -417,6 +419,64 @@ describe("expandOverviewAccountRows for claude-swap and tcr pools", () => {
     ]);
     const keys = entries.map((e) => e.key);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe("expandOverviewAccountRows for the Claude current-login row", () => {
+  it("puts a live Claude row named with the current word first, before the pool accounts", () => {
+    const entries = expandOverviewAccountRows(
+      [activeClaude],
+      null,
+      OPTIONS,
+      null,
+      swapState({ showCurrentLogin: true }),
+    );
+    expect(entries.map((e) => e.key)).toEqual([
+      "claude",
+      "claude/account/claude-swap:1",
+      "claude/account/claude-swap:2",
+      "claude/account/claude-swap:3",
+    ]);
+    const [current] = entries;
+    expect(current.accountId).toBeNull();
+    expect(current.provider).toEqual({ ...activeClaude, displayName: "Claude · Current" });
+    expect(current.provider.accountEmail).toBe("active@example.com");
+  });
+
+  it("omits the current-login row when showCurrentLogin is false", () => {
+    const entries = expandOverviewAccountRows([activeClaude], null, OPTIONS, null, swapState());
+    expect(entries.map((e) => e.key)).not.toContain("claude");
+    expect(entries).toHaveLength(3);
+  });
+
+  it("adds the current-login row next to a single pool account", () => {
+    const single = swapState({
+      accounts: [{ id: "claude-swap:1", slot: 1, label: "work@example.com" }],
+      showCurrentLogin: true,
+    });
+    const entries = expandOverviewAccountRows([activeClaude], null, OPTIONS, null, single);
+    expect(entries.map((e) => e.key)).toEqual(["claude", "claude/account/claude-swap:1"]);
+    expect(entries[0].provider.displayName).toBe("Claude · Current");
+    expect(entries[1].accountId).toBe("claude-swap:1");
+  });
+
+  it("keeps the plain Claude name on the current-login row when no current word is passed", () => {
+    const single = swapState({
+      accounts: [{ id: "claude-swap:1", slot: 1, label: "work@example.com" }],
+      showCurrentLogin: true,
+    });
+    const { currentWord: _unused, ...withoutWord } = OPTIONS;
+    const entries = expandOverviewAccountRows([activeClaude], null, withoutWord, null, single);
+    expect(entries[0].provider.displayName).toBe(activeClaude.displayName);
+    expect(entries[0].accountId).toBeNull();
+  });
+
+  it("keeps the plain Claude card when there is no pool account and no current login", () => {
+    const none = swapState({ accounts: [], showCurrentLogin: false });
+    const entries = expandOverviewAccountRows([activeClaude], null, OPTIONS, null, none);
+    expect(entries).toEqual([
+      { key: "claude", provider: activeClaude, accountId: null, accountSession: null },
+    ]);
   });
 });
 

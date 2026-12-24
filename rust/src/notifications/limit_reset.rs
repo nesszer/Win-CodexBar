@@ -110,7 +110,7 @@ pub(super) struct DetectorState {
     pub(super) notification_receipt: Option<NotificationReceipt>,
     #[serde(default)]
     pub(super) last_notified_reset_boundary: Option<DateTime<Utc>>,
-    /// Set once a guarded (`ElapsedBoundary`) weekly reset posts. Until then an
+    /// Set once a guarded (`ElapsedBoundary` or `ElapsedFutureBoundary`) weekly reset posts. Until then an
     /// earlier boundary may rebaseline an unconfirmed seed; afterwards the
     /// stored boundary is trusted and stale samples cannot rewind it.
     #[serde(default)]
@@ -196,6 +196,25 @@ fn elapsed_boundary_allows_post(
         .is_some_and(|announced| equivalent_boundaries(announced, current_boundary))
 }
 
+/// Future-boundary variant of [`elapsed_boundary_allows_post`] (upstream
+/// antigravity rule): with no boundary on either side the crossing is allowed;
+/// otherwise the new boundary must lie after the observation and pass the
+/// guarded checks.
+fn future_boundary_allows_post(
+    state: Option<&DetectorState>,
+    observation: &LimitResetObservation,
+) -> bool {
+    if state.and_then(|state| state.reset_boundary).is_none()
+        && observation.reset_boundary.is_none()
+    {
+        return true;
+    }
+    observation
+        .reset_boundary
+        .is_some_and(|current| current > observation.observed_at)
+        && elapsed_boundary_allows_post(state, observation)
+}
+
 /// Reset detector transition. Ports the upstream detector without the
 /// advanced-boundary weekly delayed-candidate path and plan tracking (deferred
 /// on Windows). Weekly lanes follow the provider's [`WeeklyResetRule`].
@@ -222,6 +241,12 @@ pub(super) fn detector_transition(input: TransitionInput<'_>) -> Transition {
         _ => None,
     };
     let elapsed_boundary_rule = matches!(weekly_rule, WeeklyResetRule::ElapsedBoundary);
+    let future_boundary_rule = matches!(weekly_rule, WeeklyResetRule::ElapsedFutureBoundary);
+    // Both guarded rules mark a posted boundary as confirmed. Only
+    // `ElapsedBoundary` keeps the stored boundary on every non-posting sample
+    // and may rebaseline an unconfirmed seed; `ElapsedFutureBoundary` keeps it
+    // only while the rule refuses the post.
+    let guarded_boundary_rule = elapsed_boundary_rule || future_boundary_rule;
     let recovery_pending = recovery_observation_count.is_some()
         && previous.is_some_and(|state| state.recovery_above_threshold_count.is_some());
     let previous_boundary = previous.and_then(|state| state.reset_boundary);
@@ -235,6 +260,8 @@ pub(super) fn detector_transition(input: TransitionInput<'_>) -> Transition {
         )
     } else if elapsed_boundary_rule {
         elapsed_boundary_allows_post(previous, &observation)
+    } else if future_boundary_rule {
+        future_boundary_allows_post(previous, &observation)
     } else {
         true
     };
@@ -323,7 +350,7 @@ pub(super) fn detector_transition(input: TransitionInput<'_>) -> Transition {
             last_notified_reset_boundary: previous
                 .and_then(|state| state.last_notified_reset_boundary),
             boundary_confirmed: previous.is_some_and(|state| state.boundary_confirmed)
-                || (elapsed_boundary_rule && should_post),
+                || (guarded_boundary_rule && should_post),
         },
         should_post,
     }

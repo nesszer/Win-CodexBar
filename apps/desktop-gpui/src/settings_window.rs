@@ -537,6 +537,29 @@ pub fn refresh_interval(s: &Settings) -> Option<Duration> {
     })
 }
 
+/// True for Ctrl+F with no other modifier, the Settings search shortcut.
+fn focus_search_keystroke(k: &gpui::Keystroke) -> bool {
+    k.key.eq_ignore_ascii_case("f")
+        && k.modifiers.control
+        && !k.modifiers.platform
+        && !k.modifiers.alt
+        && !k.modifiers.shift
+}
+
+/// True when Ctrl+F should move focus to the sidebar search box.
+fn focus_search_shortcut(k: &gpui::Keystroke, text_field_focused: bool) -> bool {
+    !text_field_focused && focus_search_keystroke(k)
+}
+
+/// True when the focused element's key context names a shared text input.
+fn context_is_text_field(stack: &[gpui::KeyContext]) -> bool {
+    stack.iter().any(|context| {
+        context
+            .primary()
+            .is_some_and(|entry| entry.key.as_ref() == "TextInput")
+    })
+}
+
 impl SettingsView {
     pub(crate) fn new(pane: Pane, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::launch_mark("settings view new");
@@ -613,6 +636,15 @@ impl SettingsView {
 
     fn t(&self, key: K) -> SharedString {
         get_text(self.lang(), key).into()
+    }
+
+    /// True while focus is in a text field, where Ctrl+F belongs to the editor.
+    fn text_field_focused(&self, window: &Window) -> bool {
+        self.search_focus.is_focused(window)
+            || self.spend_search_focus.is_focused(window)
+            || self.menu.custom_focus.is_focused(window)
+            || self.menu.ssh_focus.is_focused(window)
+            || context_is_text_field(&window.context_stack())
     }
 
     /// Load, change, save, then let the tray, flyout, float bar, stay awake
@@ -2412,9 +2444,13 @@ impl Render for SettingsView {
             .text_size(px(13.0))
             .flex()
             .flex_col()
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
-                if k.modifiers.alt && k.key == "left" {
+                if focus_search_shortcut(k, this.text_field_focused(window)) {
+                    cx.stop_propagation();
+                    window.focus(&this.search_focus, cx);
+                    cx.notify();
+                } else if k.modifiers.alt && k.key == "left" {
                     this.go_back(cx);
                 } else if k.modifiers.alt && k.key == "right" {
                     this.go_forward(cx);
@@ -2579,5 +2615,70 @@ mod tests {
         let on = before.optional_details_enabled(ProviderId::Claude);
         details.set_optional_details_enabled(ProviderId::Claude, !on);
         assert!(save_follow_ups(&before, &details).refresh_providers);
+    }
+
+    fn keystroke(key: &str, modifiers: gpui::Modifiers) -> gpui::Keystroke {
+        gpui::Keystroke {
+            key: key.to_string(),
+            key_char: None,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn ctrl_f_focuses_settings_search_outside_text_fields() {
+        let ctrl = gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        assert!(focus_search_shortcut(&keystroke("f", ctrl), false));
+        assert!(!focus_search_shortcut(&keystroke("f", ctrl), true));
+        assert!(!focus_search_shortcut(&keystroke("g", ctrl), false));
+        let shifted = gpui::Modifiers {
+            control: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert!(!focus_search_shortcut(&keystroke("f", shifted), false));
+        let alt = gpui::Modifiers {
+            control: true,
+            alt: true,
+            ..Default::default()
+        };
+        assert!(!focus_search_shortcut(&keystroke("f", alt), false));
+        let platform = gpui::Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        assert!(!focus_search_shortcut(&keystroke("f", platform), false));
+        assert!(!focus_search_shortcut(
+            &keystroke("f", gpui::Modifiers::default()),
+            false
+        ));
+        assert!(context_is_text_field(&[gpui::KeyContext::parse(
+            "TextInput"
+        )
+        .expect("TextInput parses")]));
+        assert!(!context_is_text_field(&[gpui::KeyContext::parse(
+            "settings-root"
+        )
+        .expect("context parses")]));
+    }
+
+    #[test]
+    fn ctrl_f_focuses_the_sidebar_search() {
+        let _guard = crate::view_tests::save_lock();
+        let mut cx = crate::view_tests::test_cx();
+        cx.update(|app| crate::install_store(Vec::new(), None, None, app));
+        let window = cx.add_window(|window, cx| SettingsView::new(Pane::General, window, cx));
+        cx.run_until_parked();
+        let search_focus = window
+            .update(&mut cx, |view, _, _| view.search_focus.clone())
+            .expect("the settings window is open");
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), &cx);
+        vcx.simulate_keystrokes("ctrl-f");
+        vcx.run_until_parked();
+        let focused = vcx.update(|window, cx| window.focused(cx));
+        assert_eq!(focused, Some(search_focus));
     }
 }

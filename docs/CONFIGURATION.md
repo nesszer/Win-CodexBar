@@ -276,6 +276,8 @@ The float bar section is on this pane too. Every control except the first is dis
 
 The proxy password is stored in `settings.json`, which is DPAPI-wrapped. Advanced also has a button that copies diagnostics.
 
+**Network proxy** supports `http`, `https` and `socks5` URLs; a bare `host:port` means `http://`. Optional username and password fields provide proxy authentication. Local destinations (`localhost`, `127.0.0.0/8`, `::1`, `169.254.0.0/16`, `fe80::/10` and `.local`) connect directly. An unusable or unreachable proxy fails requests with no direct fallback. With the setting off, `http_proxy`, `https_proxy`, `all_proxy` and `no_proxy` (lowercase first, then uppercase) are honored, otherwise the Windows system proxy is used. Error reports use an HTTP(S) proxy and are not sent when the setting is SOCKS5.
+
 **HTTP server** runs the same server as `codexbar serve` inside the desktop app. It is off by default. Its settings live in `http_server.json`, not in `settings.json`, so they stay on this PC and are not part of portable preferences.
 
 - Fields: bind address (default `127.0.0.1`; `localhost` means `127.0.0.1`), port (8080), bearer token, cache interval (60 s), request timeout (30 s, 0 disables), dashboard identity (redacted or full), and, off loopback, an "accept unencrypted HTTP" switch.

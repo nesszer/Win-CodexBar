@@ -63,9 +63,68 @@ fn is_arkcli_auth_error(message: &str) -> bool {
         "login required",
         "please login",
         "please log in",
+        "arkcli auth login",
+        "credentialinvalid",
+        "requires volcengine ark sso sts",
     ]
     .iter()
     .any(|s| n.contains(s))
+}
+
+/// Extracts the full error message from arkcli stderr. JSON stderr uses
+/// `error.message` or `message` when non-empty; anything else falls back to
+/// the trimmed raw stderr. The result is never shortened before the auth check.
+fn arkcli_error_message(stderr: &str) -> String {
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(stderr.trim()) {
+        if let Some(message) = json
+            .get("error")
+            .and_then(|error| error.get("message"))
+            .and_then(serde_json::Value::as_str)
+        {
+            let trimmed = message.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        if let Some(message) = json.get("message").and_then(serde_json::Value::as_str) {
+            let trimmed = message.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    stderr.trim().to_string()
+}
+
+/// Collapses newlines and trims, truncating to 200 chars on a char boundary.
+fn compact_arkcli_text(text: &str) -> String {
+    let collapsed = text.lines().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim();
+    if trimmed.chars().count() <= 200 {
+        return trimmed.to_string();
+    }
+    let mut truncated = trimmed.chars().take(200).collect::<String>();
+    truncated.push_str("...");
+    truncated
+}
+
+/// Maps a failed arkcli invocation (exit code plus raw stderr) to the
+/// provider error. Authentication failures keep `AuthRequired`; everything
+/// else carries the exit code and the compacted message.
+fn arkcli_failure_error(stderr: &str, code: i32) -> ProviderError {
+    let full_message = arkcli_error_message(stderr);
+    if is_arkcli_auth_error(&full_message) {
+        return ProviderError::AuthRequired;
+    }
+    let message = compact_arkcli_text(&full_message);
+    ProviderError::Other(format!(
+        "arkcli usage failed ({code}): {}",
+        if message.is_empty() {
+            "unknown error"
+        } else {
+            &message
+        }
+    ))
 }
 
 fn run_arkcli_usage_plan() -> Result<Vec<u8>, ProviderError> {
@@ -78,6 +137,7 @@ fn run_arkcli_usage_plan() -> Result<Vec<u8>, ProviderError> {
     let mut command = Command::new(&bin);
     command
         .args(["usage", "plan", "--format", "json"])
+        .env("ARKCLI_NO_UPDATE_NOTIFIER", "1")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     // Runs during background refreshes: keep the CLI's console window hidden
@@ -118,19 +178,8 @@ fn run_arkcli_usage_plan() -> Result<Vec<u8>, ProviderError> {
         .map_err(|e| ProviderError::Other(format!("arkcli wait failed: {e}")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let message = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
-        if is_arkcli_auth_error(&message) {
-            return Err(ProviderError::AuthRequired);
-        }
         let code = output.status.code().unwrap_or(-1);
-        return Err(ProviderError::Other(format!(
-            "arkcli usage failed ({code}): {}",
-            if message.is_empty() {
-                "unknown error"
-            } else {
-                &message
-            }
-        )));
+        return Err(arkcli_failure_error(&stderr, code));
     }
     if output.stdout.len() > 256 * 1024 {
         return Err(ProviderError::Other(
@@ -236,4 +285,55 @@ pub(super) fn datetime_from_epoch(timestamp: f64) -> Option<DateTime<Utc>> {
     )]
     let whole_seconds = timestamp as i64;
     Utc.timestamp_opt(whole_seconds, 0).single()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arkcli_login_text_is_auth_required() {
+        let err = arkcli_failure_error("not logged in; run arkcli auth login", 1);
+        assert!(matches!(err, ProviderError::AuthRequired));
+    }
+
+    #[test]
+    fn arkcli_json_sso_error_is_auth_required() {
+        let stderr = r#"{"ok":false,"error":{"type":"error","message":"auto-discover subscriptions: trade.list_subscribe: ark: ListSubscribeTrade: ark: ListSubscribeTrade requires Volcengine Ark SSO STS, please run 'arkcli auth login volc-sso': broker ExchangeSTS failed with code \"CredentialInvalid\" (HTTP 401)"}}"#;
+        let err = arkcli_failure_error(stderr, 1);
+        assert!(matches!(err, ProviderError::AuthRequired));
+    }
+
+    #[test]
+    fn arkcli_json_error_uses_backend_message() {
+        let stderr =
+            r#"{"ok":false,"error":{"type":"error","message":"temporary upstream failure"}}"#;
+        let err = arkcli_failure_error(stderr, 1);
+        match err {
+            ProviderError::Other(message) => {
+                assert_eq!(
+                    message,
+                    "arkcli usage failed (1): temporary upstream failure"
+                );
+            }
+            other => panic!("expected Other, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn arkcli_error_message_truncates_on_char_boundary() {
+        let long = format!("{}é", "x".repeat(250));
+        let compact = compact_arkcli_text(&long);
+        assert_eq!(compact.chars().count(), 203);
+        assert!(compact.ends_with("..."));
+    }
+
+    #[test]
+    fn arkcli_json_message_field_is_used_when_error_message_absent() {
+        assert_eq!(
+            arkcli_error_message(r#"{"message":"  fallback message  "}"#),
+            "fallback message"
+        );
+        assert_eq!(arkcli_error_message("  plain stderr  "), "plain stderr");
+    }
 }

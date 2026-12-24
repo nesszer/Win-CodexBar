@@ -36,20 +36,36 @@ pub fn parse_response(json: &serde_json::Value) -> Result<UsageSnapshot, Provide
             ProviderError::Parse("codingPlanInstanceInfos not found in response".into())
         })?;
 
-    let instance = instances
-        .iter()
-        .find(|i| i.get("status").and_then(|s| s.as_str()) == Some("VALID"))
-        .or_else(|| instances.first())
+    let instance = selected_instance(instances, Utc::now())
         .ok_or_else(|| ProviderError::Parse("no Coding Plan instance in response".into()))?;
 
     let quota = instance
         .get("codingPlanQuotaInfo")
         .ok_or_else(|| ProviderError::Parse("codingPlanQuotaInfo missing".into()))?;
 
-    let plan_name = instance
-        .get("instanceName")
-        .and_then(|v| v.as_str())
-        .unwrap_or("Coding Plan");
+    // The name comes from the selected instance first, then from the enclosing
+    // data object. An expired sibling instance never supplies it.
+    let plan_name = first_non_blank_string(
+        instance,
+        &[
+            "planName",
+            "plan_name",
+            "instanceName",
+            "instance_name",
+            "packageName",
+            "package_name",
+        ],
+    )
+    .or_else(|| {
+        json.pointer("/data/DataV2/data/data")
+            .and_then(|enclosing| {
+                first_non_blank_string(
+                    enclosing,
+                    &["planName", "plan_name", "packageName", "package_name"],
+                )
+            })
+    })
+    .unwrap_or_else(|| "Coding Plan".to_string());
 
     let ms_to_dt = |key: &str| -> Option<DateTime<Utc>> {
         quota
@@ -114,6 +130,133 @@ pub fn parse_response(json: &serde_json::Value) -> Result<UsageSnapshot, Provide
         .with_secondary(weekly)
         .with_tertiary(monthly)
         .with_login_method(plan_name))
+}
+
+fn first_non_blank_string(object: &serde_json::Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| {
+        object
+            .get(*key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    })
+}
+
+/// Ports upstream `selectedInstance`: the first instance with the highest
+/// active signal score. A later instance replaces the choice only when its
+/// score is strictly greater, so an expired sibling never wins over a
+/// non-expired one, and ties keep the earlier instance.
+fn selected_instance(
+    instances: &[serde_json::Value],
+    now: DateTime<Utc>,
+) -> Option<&serde_json::Value> {
+    let mut best = instances.first()?;
+    let mut best_score = 0;
+    for instance in instances {
+        let score = active_signal_score(instance, now);
+        if score > best_score {
+            best = instance;
+            best_score = score;
+        }
+    }
+    Some(best)
+}
+
+/// Ports upstream `activeSignalScore`: ranks one instance for selection.
+/// 3 = active, 1 = not yet past its end time, 0 = unknown, -1 = expired or inactive.
+fn active_signal_score(instance: &serde_json::Value, now: DateTime<Utc>) -> i32 {
+    if let Some(status) = first_non_blank_string(instance, &["status", "instanceStatus"]) {
+        match status.to_uppercase().as_str() {
+            "VALID" | "ACTIVE" => return 3,
+            "EXPIRED" | "INVALID" | "INACTIVE" | "DISABLED" | "TERMINATED" | "STOPPED" => {
+                return -1;
+            }
+            _ => {}
+        }
+    }
+    if let Some(is_active) = first_bool(instance, &["isActive", "active"]) {
+        return if is_active { 3 } else { -1 };
+    }
+    let expiry = ["endTime", "periodEndTime", "expireTime", "expirationTime"]
+        .iter()
+        .find_map(|key| instance.get(*key).and_then(parse_instance_date));
+    match expiry {
+        Some(end) if end > now => 1,
+        _ => 0,
+    }
+}
+
+/// First key whose value parses as a bool (upstream `OneConsoleJSON.firstValue` with `parseBool`).
+fn first_bool(object: &serde_json::Value, keys: &[&str]) -> Option<bool> {
+    keys.iter().find_map(|key| parse_bool(object.get(*key)?))
+}
+
+/// Ports upstream `parseBool`: JSON bools, numbers (nonzero is true), and
+/// true/false words. Anything else is missing.
+fn parse_bool(value: &serde_json::Value) -> Option<bool> {
+    if let Some(flag) = value.as_bool() {
+        return Some(flag);
+    }
+    if let Some(number) = value.as_f64() {
+        return Some(number != 0.0);
+    }
+    match value.as_str()?.trim().to_lowercase().as_str() {
+        "true" | "1" | "yes" | "active" | "valid" => Some(true),
+        "false" | "0" | "no" | "inactive" | "invalid" | "expired" => Some(false),
+        _ => None,
+    }
+}
+
+/// Ports upstream `OneConsoleJSON.number`: JSON numbers and numeric strings.
+/// Non-finite values are treated as missing.
+fn instance_number(value: &serde_json::Value) -> Option<f64> {
+    let number = match value {
+        serde_json::Value::Number(n) => n.as_f64()?,
+        serde_json::Value::String(s) => s.trim().parse::<f64>().ok()?,
+        _ => return None,
+    };
+    number.is_finite().then_some(number)
+}
+
+/// Ports upstream `OneConsoleJSON.date`: positive epoch seconds or milliseconds
+/// (milliseconds when >= 1e12), an ISO 8601 string, or a local
+/// `yyyy-MM-dd`, `yyyy-MM-dd HH:mm` or `yyyy-MM-dd HH:mm:ss` string.
+fn parse_instance_date(value: &serde_json::Value) -> Option<DateTime<Utc>> {
+    if let Some(number) = instance_number(value).filter(|n| *n > 0.0) {
+        let millis = if number >= 1_000_000_000_000.0 {
+            number
+        } else {
+            number * 1000.0
+        };
+        return epoch_millis_to_utc(millis);
+    }
+    let text = value.as_str()?.trim();
+    if let Ok(parsed) = DateTime::parse_from_rfc3339(text) {
+        return Some(parsed.with_timezone(&Utc));
+    }
+    let naive = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M"))
+        .or_else(|_| {
+            chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+                .map(|d| d.and_hms_opt(0, 0, 0).unwrap_or_default())
+        })
+        .ok()?;
+    chrono::Local
+        .from_local_datetime(&naive)
+        .earliest()
+        .map(|local| local.with_timezone(&Utc))
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "millis are range-checked to below 1e15 before the cast to i64"
+)]
+fn epoch_millis_to_utc(millis: f64) -> Option<DateTime<Utc>> {
+    if !(millis > 0.0 && millis < 1e15) {
+        return None;
+    }
+    DateTime::from_timestamp_millis(millis.round() as i64)
 }
 
 fn fmt_tokens(n: i64) -> String {
@@ -216,6 +359,262 @@ mod tests {
         let usage = parse_response(&json).unwrap();
         assert_eq!(usage.login_method.as_deref(), Some("Coding Plan Pro"));
         assert!(usage.primary.used_percent < 1.0);
+    }
+
+    fn plan_name_for(json: &serde_json::Value) -> Option<String> {
+        let usage = parse_response(json).unwrap();
+        usage.login_method
+    }
+
+    #[test]
+    fn active_instance_name_wins_over_expired_sibling() {
+        let json = serde_json::json!({
+            "code": "200",
+            "data": { "DataV2": { "data": { "data": {
+                "codingPlanInstanceInfos": [
+                    {
+                        "instanceName": "Coding Plan Lite",
+                        "status": "EXPIRED",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 100, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 100, "perWeekTotalQuota": 100,
+                            "perBillMonthUsedQuota": 100, "perBillMonthTotalQuota": 100
+                        }
+                    },
+                    {
+                        "instanceName": "Coding Plan Pro",
+                        "status": "VALID",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 0, "per5HourTotalQuota": 6000,
+                            "perWeekUsedQuota": 10, "perWeekTotalQuota": 45000,
+                            "perBillMonthUsedQuota": 25, "perBillMonthTotalQuota": 90000
+                        }
+                    }
+                ]
+            }}}}
+        });
+        assert_eq!(plan_name_for(&json).as_deref(), Some("Coding Plan Pro"));
+    }
+
+    #[test]
+    fn active_status_instance_wins_over_expired_sibling() {
+        let json = serde_json::json!({
+            "code": "200",
+            "data": { "DataV2": { "data": { "data": {
+                "codingPlanInstanceInfos": [
+                    {
+                        "planName": "Coding Plan Lite",
+                        "status": "EXPIRED",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 90, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 100, "perWeekTotalQuota": 100,
+                            "perBillMonthUsedQuota": 100, "perBillMonthTotalQuota": 100
+                        }
+                    },
+                    {
+                        "planName": "Coding Plan Pro",
+                        "status": "ACTIVE",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 10, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 10, "perWeekTotalQuota": 45000,
+                            "perBillMonthUsedQuota": 25, "perBillMonthTotalQuota": 90000
+                        }
+                    }
+                ]
+            }}}}
+        });
+        let usage = parse_response(&json).unwrap();
+        assert_eq!(usage.login_method.as_deref(), Some("Coding Plan Pro"));
+        assert!((usage.primary.used_percent - 10.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn is_active_flag_instance_wins_over_expired_sibling() {
+        let json = serde_json::json!({
+            "code": "200",
+            "data": { "DataV2": { "data": { "data": {
+                "codingPlanInstanceInfos": [
+                    {
+                        "planName": "Coding Plan Lite",
+                        "status": "EXPIRED",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 90, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 100, "perWeekTotalQuota": 100,
+                            "perBillMonthUsedQuota": 100, "perBillMonthTotalQuota": 100
+                        }
+                    },
+                    {
+                        "planName": "Coding Plan Pro",
+                        "isActive": true,
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 10, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 10, "perWeekTotalQuota": 45000,
+                            "perBillMonthUsedQuota": 25, "perBillMonthTotalQuota": 90000
+                        }
+                    }
+                ]
+            }}}}
+        });
+        let usage = parse_response(&json).unwrap();
+        assert_eq!(usage.login_method.as_deref(), Some("Coding Plan Pro"));
+        assert!((usage.primary.used_percent - 10.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn future_end_time_instance_wins_over_expired_sibling() {
+        let json = serde_json::json!({
+            "code": "200",
+            "data": { "DataV2": { "data": { "data": {
+                "codingPlanInstanceInfos": [
+                    {
+                        "planName": "Coding Plan Lite",
+                        "status": "EXPIRED",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 90, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 100, "perWeekTotalQuota": 100,
+                            "perBillMonthUsedQuota": 100, "perBillMonthTotalQuota": 100
+                        }
+                    },
+                    {
+                        "planName": "Coding Plan Pro",
+                        "endTime": "2999-04-01 17:00",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 10, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 10, "perWeekTotalQuota": 45000,
+                            "perBillMonthUsedQuota": 25, "perBillMonthTotalQuota": 90000
+                        }
+                    }
+                ]
+            }}}}
+        });
+        let usage = parse_response(&json).unwrap();
+        assert_eq!(usage.login_method.as_deref(), Some("Coding Plan Pro"));
+        assert!((usage.primary.used_percent - 10.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn first_instance_kept_when_all_instances_expired() {
+        let json = serde_json::json!({
+            "code": "200",
+            "data": { "DataV2": { "data": { "data": {
+                "codingPlanInstanceInfos": [
+                    {
+                        "planName": "Coding Plan Lite",
+                        "status": "EXPIRED",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 90, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 100, "perWeekTotalQuota": 100,
+                            "perBillMonthUsedQuota": 100, "perBillMonthTotalQuota": 100
+                        }
+                    },
+                    {
+                        "planName": "Coding Plan Pro",
+                        "status": "EXPIRED",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 10, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 10, "perWeekTotalQuota": 45000,
+                            "perBillMonthUsedQuota": 25, "perBillMonthTotalQuota": 90000
+                        }
+                    }
+                ]
+            }}}}
+        });
+        let usage = parse_response(&json).unwrap();
+        assert_eq!(usage.login_method.as_deref(), Some("Coding Plan Lite"));
+        assert!((usage.primary.used_percent - 90.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn active_instance_plan_name_used_when_no_instance_name() {
+        let json = serde_json::json!({
+            "code": "200",
+            "data": { "DataV2": { "data": { "data": {
+                "codingPlanInstanceInfos": [
+                    {
+                        "instanceName": "Coding Plan Lite",
+                        "status": "EXPIRED",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 100, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 100, "perWeekTotalQuota": 100,
+                            "perBillMonthUsedQuota": 100, "perBillMonthTotalQuota": 100
+                        }
+                    },
+                    {
+                        "planName": "Coding Plan Pro",
+                        "status": "VALID",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 0, "per5HourTotalQuota": 6000,
+                            "perWeekUsedQuota": 10, "perWeekTotalQuota": 45000,
+                            "perBillMonthUsedQuota": 25, "perBillMonthTotalQuota": 90000
+                        }
+                    }
+                ]
+            }}}}
+        });
+        assert_eq!(plan_name_for(&json).as_deref(), Some("Coding Plan Pro"));
+    }
+
+    #[test]
+    fn unnamed_active_instance_uses_enclosing_plan_name_not_expired_sibling() {
+        let json = serde_json::json!({
+            "code": "200",
+            "data": { "DataV2": { "data": { "data": {
+                "planName": "Model Studio Coding Plan",
+                "codingPlanInstanceInfos": [
+                    {
+                        "instanceName": "Coding Plan Lite",
+                        "status": "EXPIRED",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 100, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 100, "perWeekTotalQuota": 100,
+                            "perBillMonthUsedQuota": 100, "perBillMonthTotalQuota": 100
+                        }
+                    },
+                    {
+                        "status": "VALID",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 0, "per5HourTotalQuota": 6000,
+                            "perWeekUsedQuota": 10, "perWeekTotalQuota": 45000,
+                            "perBillMonthUsedQuota": 25, "perBillMonthTotalQuota": 90000
+                        }
+                    }
+                ]
+            }}}}
+        });
+        assert_eq!(
+            plan_name_for(&json).as_deref(),
+            Some("Model Studio Coding Plan")
+        );
+    }
+
+    #[test]
+    fn unnamed_active_instance_with_blank_enclosing_name_falls_back_to_default() {
+        let json = serde_json::json!({
+            "code": "200",
+            "data": { "DataV2": { "data": { "data": {
+                "planName": "",
+                "codingPlanInstanceInfos": [
+                    {
+                        "instanceName": "Coding Plan Lite",
+                        "status": "EXPIRED",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 100, "per5HourTotalQuota": 100,
+                            "perWeekUsedQuota": 100, "perWeekTotalQuota": 100,
+                            "perBillMonthUsedQuota": 100, "perBillMonthTotalQuota": 100
+                        }
+                    },
+                    {
+                        "status": "VALID",
+                        "codingPlanQuotaInfo": {
+                            "per5HourUsedQuota": 0, "per5HourTotalQuota": 6000,
+                            "perWeekUsedQuota": 10, "perWeekTotalQuota": 45000,
+                            "perBillMonthUsedQuota": 25, "perBillMonthTotalQuota": 90000
+                        }
+                    }
+                ]
+            }}}}
+        });
+        assert_eq!(plan_name_for(&json).as_deref(), Some("Coding Plan"));
     }
 
     #[test]

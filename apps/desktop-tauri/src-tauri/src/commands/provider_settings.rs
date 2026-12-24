@@ -462,6 +462,7 @@ fn region_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
         "zai" => ProviderId::Zai,
         "minimax" => ProviderId::MiniMax,
         "kimi" => ProviderId::Kimi,
+        "gemini" => ProviderId::Gemini,
         _ => return declared_region_provider(provider_id),
     })
 }
@@ -478,6 +479,14 @@ pub(crate) fn provider_region_lookup(settings: &Settings, provider_id: &str) -> 
             codexbar::providers::KimiRegion::from_settings(Some(settings.api_region(id)))
                 .settings_value()
                 .to_string()
+        } else if id == codexbar::core::ProviderId::Gemini {
+            // Gemini's saved account slot; "auto" when none is saved.
+            let saved = settings.api_region(id);
+            if saved.is_empty() {
+                "auto".to_string()
+            } else {
+                saved.to_string()
+            }
         } else {
             // An unsaved declared region shows the region the provider fetches with
             // (MiMo: MIMO_TOKEN_PLAN_REGION when valid, else cn).
@@ -1215,6 +1224,13 @@ pub fn region_options_for(provider_id: &str, lang: Language) -> Vec<RegionOption
                 };
                 option(region.as_str(), key)
             })
+            .collect(),
+        // Gemini account slot: automatic, or a fixed /u/N index (the index is not a locale key).
+        "gemini" => std::iter::once(option("auto", K::Automatic))
+            .chain((0..=9).map(|n| RegionOption {
+                value: n.to_string(),
+                label: format!("/u/{n}"),
+            }))
             .collect(),
         // Providers that declare their regions themselves (MiMo).
         _ => declared_region_provider(provider_id)

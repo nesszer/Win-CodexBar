@@ -183,19 +183,38 @@ fn import_browser_cookies(
         .find(|b| b.browser_type.key() == key)
         .ok_or_else(|| format_locale(lang, K::CookieImportBrowserMissing, &[key]))?;
     let browser_name = browser.browser_type.display_name();
-    let mut cookies = CookieExtractor::extract_for_domain(&browser, target.domain)
-        .map_err(|e| e.user_message_for_browser(browser.browser_type))?;
-    if let Some(scope) = target.scope {
-        scope.retain(&mut cookies);
-    }
-    if cookies.is_empty() {
-        return Err(format_locale(
-            lang,
-            K::CookieImportNoCookies,
-            &[target.domain, browser_name],
-        ));
-    }
-    let header = CookieExtractor::build_cookie_header(&cookies);
+    let header = match instantiate_provider(id).profile_cookie_header() {
+        Some(build) => codexbar::browser::session_scan::profile_session_header(
+            codexbar::browser::session_scan::SystemCookieStore,
+            &browser,
+            target.domain,
+            target.scope,
+            build,
+        )
+        .map_err(|e| e.user_message_for_browser(browser.browser_type))?
+        .ok_or_else(|| {
+            format_locale(
+                lang,
+                K::CookieImportNoCookies,
+                &[target.domain, browser_name],
+            )
+        })?,
+        None => {
+            let mut cookies = CookieExtractor::extract_for_domain(&browser, target.domain)
+                .map_err(|e| e.user_message_for_browser(browser.browser_type))?;
+            if let Some(scope) = target.scope {
+                scope.retain(&mut cookies);
+            }
+            if cookies.is_empty() {
+                return Err(format_locale(
+                    lang,
+                    K::CookieImportNoCookies,
+                    &[target.domain, browser_name],
+                ));
+            }
+            CookieExtractor::build_cookie_header(&cookies)
+        }
+    };
     if let Some(reason) = cookie_header_error(&header) {
         return Err(get_text(lang, reason));
     }

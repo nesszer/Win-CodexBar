@@ -11,6 +11,7 @@ use crate::core::{
 
 use super::CLOUDFLARE_CHALLENGE_MESSAGE;
 use super::cloud_credits;
+use super::duet;
 use super::reset_credits::{self, RESET_OPT_IN_QUERY};
 use super::spend_window;
 use super::subscription_details;
@@ -227,6 +228,9 @@ struct UsageResponse {
     /// Raw promotional cloud-credits block; decoded leniently by
     /// `cloud_credits`. Display-only, never read by the quota windows.
     iguana_necktie: Option<serde_json::Value>,
+    /// Raw weekly Duet-credit block; decoded leniently by `duet`.
+    /// Display-only, never read by the quota windows.
+    maple_sundial: Option<serde_json::Value>,
     /// Raw weekly product-share block; decoded leniently by `weekly_breakdown`.
     /// Display-only, never read by the quota windows.
     seven_day_breakdown: Option<serde_json::Value>,
@@ -250,6 +254,13 @@ impl UsageResponse {
             || super::scoped_weekly::weekly_all_window(&self.limits).is_some()
             || !super::scoped_weekly::scoped_weekly_windows(&self.limits).is_empty()
     }
+
+    /// Whether the response carries web data worth keeping for organization
+    /// selection: a quota window, or an unexpired valid Duet credit
+    /// (upstream #5470).
+    fn has_usable_web_data(&self, now: DateTime<Utc>) -> bool {
+        self.has_windows() || duet_credit_row(self, now).is_some()
+    }
 }
 
 /// Display row for the promotional cloud-credits block, when present and valid.
@@ -258,6 +269,14 @@ fn cloud_credits_row(usage: &UsageResponse, now: DateTime<Utc>) -> Option<Provid
         .iguana_necktie
         .as_ref()
         .and_then(|block| cloud_credits::detail_from_block(block, now))
+}
+
+/// Display row for the weekly Duet credit block, when present, valid, and unexpired.
+fn duet_credit_row(usage: &UsageResponse, now: DateTime<Utc>) -> Option<ProviderDisplayDetail> {
+    usage
+        .maple_sundial
+        .as_ref()
+        .and_then(|block| duet::detail_from_block(block, now))
 }
 
 /// Product-share rows for the web snapshot. Shares show only beside the weekly
@@ -344,6 +363,7 @@ impl<'de> Deserialize<'de> for UsageResponse {
                 .map_err(serde::de::Error::custom)?,
             cedar_ember: map.remove("cedar_ember"),
             iguana_necktie: map.remove("iguana_necktie"),
+            maple_sundial: map.remove("maple_sundial"),
             seven_day_breakdown: map.remove("seven_day_breakdown"),
         })
     }
@@ -443,10 +463,21 @@ impl ClaudeWebApiFetcher {
 
     /// Fetch usage using browser cookies or env-var session key
     pub async fn fetch_with_cookies(&self) -> Result<ProviderFetchResult, ProviderError> {
+        self.fetch_with_cookies_with_credits(true).await
+    }
+
+    /// Fetch usage using browser cookies or env-var session key, optionally
+    /// including optional credit rows such as the weekly Duet credit.
+    pub async fn fetch_with_cookies_with_credits(
+        &self,
+        include_credits: bool,
+    ) -> Result<ProviderFetchResult, ProviderError> {
         if let Some(session_key) = Self::resolve_session_key_from_env() {
             tracing::debug!("Using Claude session key from environment variable");
             let cookie_header = format!("sessionKey={session_key}");
-            return self.fetch_with_cookie_header(&cookie_header).await;
+            return self
+                .fetch_with_cookie_header_with_credits(&cookie_header, include_credits)
+                .await;
         }
 
         let domains = [
@@ -460,7 +491,7 @@ impl ClaudeWebApiFetcher {
         let mut sessions = crate::providers::unscoped_browser_cookie_sessions(&domains);
         let cached = CookieHeaderCache::load(crate::core::ProviderId::Claude)
             .map(|entry| entry.cookie_header);
-        self.fetch_live_session_first(
+        self.fetch_live_session_first_with_credits(
             &mut sessions,
             cached,
             |cookie_header| {
@@ -472,6 +503,7 @@ impl ClaudeWebApiFetcher {
             },
             || CookieHeaderCache::clear(crate::core::ProviderId::Claude),
             |sessions| sessions.exhaustion_error(),
+            include_credits,
         )
         .await
     }
@@ -490,6 +522,26 @@ impl ClaudeWebApiFetcher {
         clear: impl FnOnce(),
         no_session_error: impl FnOnce(&I) -> ProviderError,
     ) -> Result<ProviderFetchResult, ProviderError> {
+        self.fetch_live_session_first_with_credits(
+            sessions,
+            cached,
+            store,
+            clear,
+            no_session_error,
+            true,
+        )
+        .await
+    }
+
+    async fn fetch_live_session_first_with_credits<I: Iterator<Item = String>>(
+        &self,
+        sessions: &mut I,
+        cached: Option<String>,
+        store: impl FnOnce(&str),
+        clear: impl FnOnce(),
+        no_session_error: impl FnOnce(&I) -> ProviderError,
+        include_credits: bool,
+    ) -> Result<ProviderFetchResult, ProviderError> {
         // A signed-out browser session moves on to the next browser's session.
         let mut rejected = None;
         for cookie_header in sessions.by_ref() {
@@ -499,7 +551,10 @@ impl ClaudeWebApiFetcher {
             if cookie_value(&cookie_header, "sessionKey").is_none() {
                 continue;
             }
-            match self.fetch_with_cookie_header(&cookie_header).await {
+            match self
+                .fetch_with_cookie_header_with_credits(&cookie_header, include_credits)
+                .await
+            {
                 Ok(result) => {
                     store(&cookie_header);
                     return Ok(result);
@@ -517,7 +572,10 @@ impl ClaudeWebApiFetcher {
         // A challenge is a network-path failure, not evidence that the saved
         // session is invalid: keep it and only drop it for an ordinary auth
         // response.
-        match self.fetch_with_cookie_header(&cached).await {
+        match self
+            .fetch_with_cookie_header_with_credits(&cached, include_credits)
+            .await
+        {
             Err(error) if is_cookie_authentication_failure(&error) => {
                 clear();
                 Err(error)
@@ -531,9 +589,21 @@ impl ClaudeWebApiFetcher {
         &self,
         cookie_header: &str,
     ) -> Result<ProviderFetchResult, ProviderError> {
+        self.fetch_with_cookie_header_with_credits(cookie_header, true)
+            .await
+    }
+
+    /// Fetch usage with a provided cookie header, optionally including
+    /// optional credit rows such as the weekly Duet credit.
+    pub async fn fetch_with_cookie_header_with_credits(
+        &self,
+        cookie_header: &str,
+        include_credits: bool,
+    ) -> Result<ProviderFetchResult, ProviderError> {
         tracing::debug!("Fetching Claude usage via web API");
 
         let headers = Self::build_headers(cookie_header);
+        let now = Utc::now();
 
         // Step 1: Get organization ID
         let org_id = self.get_organization_id(cookie_header, &headers).await?;
@@ -550,7 +620,8 @@ impl ClaudeWebApiFetcher {
         let mut usage = self.get_usage(&org_id, &headers).await?;
         let mut first_extra_usage = None;
         let mut billing_limited = false;
-        if !usage.has_windows() && cookie_value(cookie_header, "lastActiveOrg").is_none() {
+        if !usage.has_usable_web_data(now) && cookie_value(cookie_header, "lastActiveOrg").is_none()
+        {
             let first_org = org_id.clone();
             let (extra, limited) = self.extra_usage_for(&org_id, &headers, &usage).await;
             billing_limited = limited;
@@ -568,7 +639,7 @@ impl ClaudeWebApiFetcher {
                         break;
                     }
                     match tokio::time::timeout(remaining, self.get_usage(&other, &headers)).await {
-                        Ok(Ok(other_usage)) if other_usage.has_windows() => {
+                        Ok(Ok(other_usage)) if other_usage.has_usable_web_data(now) => {
                             org_id = other;
                             usage = other_usage;
                             break;
@@ -610,8 +681,11 @@ impl ClaudeWebApiFetcher {
 
         let breakdown_rows = weekly_breakdown_rows(&usage, &snapshot);
         let mut result = ProviderFetchResult::new(snapshot, "web")
-            .with_display_detail(cloud_credits_row(&usage, Utc::now()))
+            .with_display_detail(cloud_credits_row(&usage, now))
             .with_display_details(breakdown_rows);
+        if include_credits {
+            result = result.with_display_detail(duet_credit_row(&usage, now));
+        }
 
         // Display-only limit-reset inventory (never persisted).
         if let Some(item) = usage
@@ -1231,3 +1305,166 @@ mod live_session_tests;
 #[cfg(test)]
 #[path = "web_api_properties.rs"]
 mod properties;
+
+#[cfg(test)]
+mod duet_tests {
+    use super::*;
+    use crate::providers::test_support::mock_response_expect;
+    use chrono::TimeZone;
+
+    const DUET_PAYLOAD: &str = r#"{
+        "five_hour": {"utilization": 12},
+        "seven_day": {"utilization": 34},
+        "iguana_necktie": {"limit_dollars": 100, "remaining_dollars": 75},
+        "maple_sundial": {
+            "started": true,
+            "listed_only": true,
+            "limit_dollars": 500,
+            "remaining_dollars": 375.25,
+            "resets_at": "2099-12-12T14:00:00+00:00",
+            "ends_at": "2100-01-09T07:59:59+00:00"
+        }
+    }"#;
+
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn web_fixture_publishes_duet_beside_cloud_credits_and_keeps_windows() {
+        let usage: UsageResponse = serde_json::from_str(DUET_PAYLOAD).unwrap();
+        assert!(usage.has_windows());
+
+        let fetcher = ClaudeWebApiFetcher::new();
+        let (primary, secondary, _) = fetcher.build_rate_windows(&usage);
+        assert_eq!(primary.used_percent, 12.0);
+        assert_eq!(secondary.expect("weekly window").used_percent, 34.0);
+
+        let cloud = cloud_credits_row(&usage, now()).expect("cloud credits row");
+        assert_eq!(cloud.title(), "Cloud credits");
+        assert_eq!(cloud.value(), "$75.00 of $100.00 remaining");
+        let progress = cloud.progress().expect("cloud progress");
+        assert_eq!(progress.used(), 25.0);
+        assert_eq!(progress.total(), 100.0);
+
+        let duet = duet_credit_row(&usage, now()).expect("duet row");
+        assert_eq!(duet.id(), "claude-duet-credit");
+        assert_eq!(duet.title(), "Claude Duet credit");
+        assert_eq!(duet.value(), "$375.25 of $500.00 remaining");
+        assert_eq!(duet.secondary_value(), Some("Resets 2099-12-12"));
+        let progress = duet.progress().expect("duet progress");
+        assert_eq!(progress.used(), 124.75);
+        assert_eq!(progress.total(), 500.0);
+    }
+
+    #[test]
+    fn invalid_duet_blocks_do_not_break_normal_usage() {
+        let blocks = [
+            "null",
+            "{}",
+            "[]",
+            r#"{"started":false,"limit_dollars":500,"remaining_dollars":500,"resets_at":"2099-12-12T14:00:00Z","ends_at":"2100-01-09T07:59:59Z"}"#,
+            r#"{"started":true,"limit_dollars":500,"remaining_dollars":501,"resets_at":"2099-12-12T14:00:00Z","ends_at":"2100-01-09T07:59:59Z"}"#,
+            r#"{"started":true,"limit_dollars":0,"remaining_dollars":0,"resets_at":"2099-12-12T14:00:00Z","ends_at":"2100-01-09T07:59:59Z"}"#,
+            r#"{"started":true,"limit_dollars":500,"remaining_dollars":100,"resets_at":"not-a-date","ends_at":"2100-01-09T07:59:59Z"}"#,
+        ];
+        let fetcher = ClaudeWebApiFetcher::new();
+        for block in blocks {
+            let payload =
+                format!(r#"{{"five_hour":{{"utilization":12}},"maple_sundial":{block}}}"#);
+            let usage: UsageResponse = serde_json::from_str(&payload).unwrap();
+            assert!(duet_credit_row(&usage, now()).is_none(), "accepted {block}");
+            let (primary, _, _) = fetcher.build_rate_windows(&usage);
+            assert_eq!(primary.used_percent, 12.0, "{block}");
+        }
+    }
+
+    #[test]
+    fn zero_remaining_duet_shows_expires_and_disappears_at_promotion_end() {
+        let payload = r#"{"maple_sundial":{"started":true,"limit_dollars":500,"remaining_dollars":0,"resets_at":"2100-01-12T14:00:00Z","ends_at":"2100-01-09T07:59:59Z"}}"#;
+        let usage: UsageResponse = serde_json::from_str(payload).unwrap();
+        let before_end = Utc.with_ymd_and_hms(2100, 1, 9, 7, 59, 58).unwrap();
+        let row = duet_credit_row(&usage, before_end).expect("zero credit row");
+        assert_eq!(row.value(), "$0.00 of $500.00 remaining");
+        assert_eq!(row.secondary_value(), Some("Expires 2100-01-09"));
+        assert_eq!(row.progress().expect("progress").used(), 500.0);
+        let ends_at = Utc.with_ymd_and_hms(2100, 1, 9, 7, 59, 59).unwrap();
+        assert!(duet_credit_row(&usage, ends_at).is_none());
+    }
+
+    async fn fetch_org_selection(active: bool, include_credits: bool) -> ProviderFetchResult {
+        let reset = if active {
+            "2099-12-12T14:00:00Z"
+        } else {
+            "2000-12-12T14:00:00Z"
+        };
+        let personal_payload = format!(
+            r#"{{"maple_sundial":{{"started":true,"limit_dollars":500,"remaining_dollars":375.25,"resets_at":"{reset}","ends_at":"2100-01-09T07:59:59Z"}}}}"#
+        );
+        let mut server = mockito::Server::new_async().await;
+        let list = mock_response_expect(
+            &mut server,
+            "GET",
+            "/organizations",
+            200,
+            r#"[{"uuid": "personal"}, {"uuid": "team"}]"#,
+            if active { 1 } else { 2 },
+        )
+        .await;
+        let personal = mock_response_expect(
+            &mut server,
+            "GET",
+            "/organizations/personal/usage",
+            200,
+            personal_payload.as_str(),
+            1,
+        )
+        .await;
+        let team = mock_response_expect(
+            &mut server,
+            "GET",
+            "/organizations/team/usage",
+            200,
+            r#"{"five_hour":{"utilization":28}}"#,
+            if active { 0 } else { 1 },
+        )
+        .await;
+        let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+        let result = fetcher
+            .fetch_with_cookie_header_with_credits(
+                "sessionKey=sk-ant-fixture-token",
+                include_credits,
+            )
+            .await
+            .unwrap();
+        list.assert_async().await;
+        personal.assert_async().await;
+        team.assert_async().await;
+        result
+    }
+
+    #[tokio::test]
+    async fn active_duet_keeps_its_organization_and_is_hidden_when_optional_credits_off() {
+        let shown = fetch_org_selection(true, true).await;
+        assert_eq!(
+            shown
+                .display_details()
+                .iter()
+                .map(|row| row.title())
+                .collect::<Vec<_>>(),
+            vec!["Claude Duet credit"]
+        );
+        assert!(shown.usage.primary.is_informational);
+
+        let hidden = fetch_org_selection(true, false).await;
+        assert!(hidden.display_details().is_empty());
+        assert!(hidden.usage.primary.is_informational);
+    }
+
+    #[tokio::test]
+    async fn expired_duet_does_not_keep_an_empty_organization() {
+        let result = fetch_org_selection(false, true).await;
+        assert!(result.display_details().is_empty());
+        assert_eq!(result.usage.primary.used_percent, 28.0);
+    }
+}

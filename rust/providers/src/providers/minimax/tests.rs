@@ -392,3 +392,175 @@ fn filters_failed_billing_records() {
     assert_eq!(summary.top_methods[1].name, "chat");
     assert_eq!(summary.top_methods[1].tokens, 1000);
 }
+
+#[tokio::test]
+async fn a_selected_cookie_account_never_falls_back_to_keys_or_browsers() {
+    for mode in [SourceMode::Auto, SourceMode::Web] {
+        let ctx = FetchContext {
+            source_mode: mode,
+            token_account_kind: Some(crate::core::TokenAccountKind::Cookie),
+            api_key: Some("sk-cp-fixture".to_string()),
+            ..FetchContext::default()
+        };
+        let result = MiniMaxProvider::new().fetch_usage(&ctx).await;
+        assert!(
+            matches!(result, Err(ProviderError::NoCookies)),
+            "{mode:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_selected_cookie_account_drops_the_saved_key_and_uses_web() {
+    let settings = crate::settings::Settings::default();
+    let mut api_keys = crate::settings::ApiKeys::default();
+    api_keys.set("minimax", "sk-cp-saved", None);
+    let account = crate::core::TokenAccount::new("work", "HERTZ-SESSION=work-cookie");
+    let ctx = crate::providers::build_fetch_context(
+        ProviderId::MiniMax,
+        &settings,
+        &crate::settings::ManualCookies::default(),
+        &api_keys,
+        Some(&account),
+    );
+    assert_eq!(ctx.source_mode, SourceMode::Web);
+    assert_eq!(ctx.api_key, None);
+    assert!(
+        ctx.manual_cookie_header
+            .as_deref()
+            .is_some_and(|header| header.contains("work-cookie")),
+        "{:?}",
+        ctx.manual_cookie_header
+    );
+}
+
+#[test]
+fn a_saved_key_beats_the_environment_key_on_the_legacy_path() {
+    assert_eq!(
+        legacy_api_key(Some(" sk-saved "), Some("sk-env".into())).as_deref(),
+        Some("sk-saved")
+    );
+    assert_eq!(
+        legacy_api_key(Some("  "), Some("sk-env".into())).as_deref(),
+        Some("sk-env")
+    );
+    assert_eq!(legacy_api_key(None, None), None);
+}
+
+fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+    move |name: &str| {
+        pairs
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| (*value).to_string())
+    }
+}
+
+#[test]
+fn env_cookie_reads_either_name_and_strips_the_cookie_label() {
+    let synthetic = Some("HERTZ-SESSION=synthetic; GroupID=12345".to_string());
+    assert_eq!(
+        env_cookie(env_of(&[(
+            "MINIMAX_COOKIE",
+            "Cookie: HERTZ-SESSION=synthetic; GroupID=12345"
+        )])),
+        synthetic
+    );
+    assert_eq!(
+        env_cookie(env_of(&[(
+            "MINIMAX_COOKIE_HEADER",
+            "Cookie: HERTZ-SESSION=synthetic; GroupID=12345"
+        )])),
+        synthetic
+    );
+}
+
+#[test]
+fn env_cookie_unquotes_one_matching_pair() {
+    assert_eq!(
+        env_cookie(env_of(&[("MINIMAX_COOKIE", "\"HERTZ-SESSION=synthetic\"")])).as_deref(),
+        Some("HERTZ-SESSION=synthetic")
+    );
+    assert_eq!(
+        env_cookie(env_of(&[(
+            "MINIMAX_COOKIE_HEADER",
+            "'HERTZ-SESSION=synthetic'"
+        )]))
+        .as_deref(),
+        Some("HERTZ-SESSION=synthetic")
+    );
+}
+
+#[test]
+fn env_cookie_prefers_the_cookie_name_and_skips_empty_values() {
+    assert_eq!(
+        env_cookie(env_of(&[
+            ("MINIMAX_COOKIE", "HERTZ-SESSION=first"),
+            ("MINIMAX_COOKIE_HEADER", "HERTZ-SESSION=second"),
+        ]))
+        .as_deref(),
+        Some("HERTZ-SESSION=first")
+    );
+    assert_eq!(
+        env_cookie(env_of(&[
+            ("MINIMAX_COOKIE", "   "),
+            ("MINIMAX_COOKIE_HEADER", "Cookie:  "),
+        ])),
+        None
+    );
+    assert_eq!(
+        env_cookie(env_of(&[
+            ("MINIMAX_COOKIE", "  "),
+            ("MINIMAX_COOKIE_HEADER", "HERTZ-SESSION=second"),
+        ]))
+        .as_deref(),
+        Some("HERTZ-SESSION=second")
+    );
+}
+
+#[test]
+fn env_session_cookie_applies_only_to_the_auto_source() {
+    let ctx = FetchContext::default();
+    let env = [("MINIMAX_COOKIE", "HERTZ-SESSION=synthetic")];
+    let got = |source: &'static str| env_session_cookie(&ctx, env_of(&env), || source.to_string());
+    assert_eq!(got("auto").as_deref(), Some("HERTZ-SESSION=synthetic"));
+    assert_eq!(got("manual"), None);
+    assert_eq!(got("off"), None);
+}
+
+#[test]
+fn env_session_cookie_yields_to_any_other_cookie_choice() {
+    let env = [("MINIMAX_COOKIE", "HERTZ-SESSION=synthetic")];
+    let stored = FetchContext {
+        manual_cookie_header: Some("HERTZ-SESSION=stored".to_string()),
+        ..FetchContext::default()
+    };
+    let missing = FetchContext {
+        manual_cookie_missing: true,
+        ..FetchContext::default()
+    };
+    let account = FetchContext {
+        token_account_kind: Some(crate::core::TokenAccountKind::Cookie),
+        ..FetchContext::default()
+    };
+    let isolated = FetchContext {
+        token_account_isolated: true,
+        ..FetchContext::default()
+    };
+    for ctx in [stored, missing, account, isolated] {
+        assert_eq!(
+            env_session_cookie(&ctx, env_of(&env), || "auto".to_string()),
+            None,
+            "{ctx:?}"
+        );
+    }
+}
+
+#[test]
+fn env_session_cookie_does_not_read_the_source_without_an_env_cookie() {
+    let ctx = FetchContext::default();
+    let got = env_session_cookie(&ctx, env_of(&[]), || {
+        panic!("the cookie source was read with no environment cookie")
+    });
+    assert_eq!(got, None);
+}

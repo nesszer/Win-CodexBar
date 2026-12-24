@@ -118,6 +118,7 @@ pub(super) fn build_usage_spend_summary(
         settings.hide_personal_info,
         codex_30_summary.clone(),
     );
+    let codex_period_lower_bound = !codex_period_summary.history_coverage_established;
     let codex_period_contract = build_contract_from_period_summary(
         "codex",
         period,
@@ -199,21 +200,28 @@ pub(super) fn build_usage_spend_summary(
             .unwrap_or_else(|| provider_id.clone());
 
         let mut local_cost_estimates = None;
-        let mut token_lower_bounds = (false, false);
+        let mut token_lower_bounds = (false, false, false);
         let mut spend = match provider_id.as_str() {
-            "codex" => contract_spend_values(
-                &codex_7_contract,
-                &codex_30_contract,
-                &codex_period_contract,
-                &provider_id,
-                if include_opencodex && !codex_30_contract.imports.is_empty() {
-                    "local logs + OpenCodex".to_string()
-                } else {
-                    "local logs".to_string()
-                },
-                codex_stale,
-                codex_stale_updated_at.clone(),
-            ),
+            "codex" => {
+                token_lower_bounds = (
+                    !codex_7_summary.history_coverage_established,
+                    !codex_30_summary.history_coverage_established,
+                    codex_period_lower_bound,
+                );
+                contract_spend_values(
+                    &codex_7_contract,
+                    &codex_30_contract,
+                    &codex_period_contract,
+                    &provider_id,
+                    if include_opencodex && !codex_30_contract.imports.is_empty() {
+                        "local logs + OpenCodex".to_string()
+                    } else {
+                        "local logs".to_string()
+                    },
+                    codex_stale,
+                    codex_stale_updated_at.clone(),
+                )
+            }
             "claude" => claude_spend_values(
                 &claude_7_summary,
                 &claude_30_summary,
@@ -287,16 +295,41 @@ pub(super) fn build_usage_spend_summary(
                 }
             }
             "grok" => {
-                let seven = codexbar::providers::grok::local_sessions::summarize(7);
-                let thirty = codexbar::providers::grok::local_sessions::summarize(30);
+                let seven = codexbar::providers::grok::local_sessions::summarize(7).history();
+                let thirty = codexbar::providers::grok::local_sessions::summarize(30).history();
                 let selected =
-                    codexbar::providers::grok::local_sessions::summarize(period_scan_days);
-                let mut spend = cached_spend(cached_snapshot, period, now);
-                spend.seven_day_tokens = (seven.session_count > 0).then_some(seven.total_tokens);
-                spend.thirty_day_tokens = (thirty.session_count > 0).then_some(thirty.total_tokens);
-                spend.period_tokens = (selected.session_count > 0).then_some(selected.total_tokens);
-                if thirty.session_count > 0 {
-                    spend.source = "local Grok sessions".to_string();
+                    codexbar::providers::grok::local_sessions::summarize(period_scan_days)
+                        .history();
+                let (spend, state) = local_history_spend_values(
+                    cached_spend(cached_snapshot, period, now),
+                    &seven,
+                    &thirty,
+                    &selected,
+                    "local Grok sessions",
+                );
+                if let Some(state) = state {
+                    token_lower_bounds = state.lower_bounds;
+                    local_cost_estimates = Some(state.estimates);
+                }
+                spend
+            }
+            "muse" => {
+                let seven: codexbar::spend_contract::LocalTokenHistorySummary =
+                    codexbar::providers::muse::local_usage::scan(7, None).into();
+                let thirty: codexbar::spend_contract::LocalTokenHistorySummary =
+                    codexbar::providers::muse::local_usage::scan(30, None).into();
+                let selected: codexbar::spend_contract::LocalTokenHistorySummary =
+                    codexbar::providers::muse::local_usage::scan(period_scan_days, None).into();
+                let (spend, state) = local_history_spend_values(
+                    cached_spend(cached_snapshot, period, now),
+                    &seven,
+                    &thirty,
+                    &selected,
+                    "local Muse logs",
+                );
+                if let Some(state) = state {
+                    token_lower_bounds = state.lower_bounds;
+                    local_cost_estimates = Some(state.estimates);
                 }
                 spend
             }
@@ -327,7 +360,7 @@ pub(super) fn build_usage_spend_summary(
                     }
                 }
                 let spend = antigravity_spend_values(spend, &seven, &thirty);
-                token_lower_bounds = (seven.lower_bound, thirty.lower_bound);
+                token_lower_bounds = (seven.lower_bound, thirty.lower_bound, false);
                 local_cost_estimates = Some((seven.cost_estimate, thirty.cost_estimate));
                 spend
             }
@@ -369,6 +402,7 @@ pub(super) fn build_usage_spend_summary(
             thirty_day_tokens_lower_bound: token_lower_bounds.1,
             period_cost: spend.period_cost,
             period_tokens: spend.period_tokens,
+            period_tokens_lower_bound: token_lower_bounds.2,
             currency,
             source: spend.source,
             included_in_overview: include_in_shared_overview(
@@ -605,10 +639,43 @@ fn last_included_reporting_day(contract: &SpendContract) -> String {
         .to_string()
 }
 
-pub(super) fn antigravity_spend_values(
+struct LocalHistorySpendState {
+    lower_bounds: (bool, bool, bool),
+    estimates: (
+        codexbar::spend_contract::LocalCostEstimate,
+        codexbar::spend_contract::LocalCostEstimate,
+    ),
+}
+
+fn local_history_spend_values(
+    cached: SpendValues,
+    seven: &codexbar::spend_contract::LocalTokenHistorySummary,
+    thirty: &codexbar::spend_contract::LocalTokenHistorySummary,
+    selected: &codexbar::spend_contract::LocalTokenHistorySummary,
+    source_name: &str,
+) -> (SpendValues, Option<LocalHistorySpendState>) {
+    use codexbar::spend_contract::LocalHistoryCoverage;
+
+    if thirty.coverage == LocalHistoryCoverage::Unavailable {
+        return (cached, None);
+    }
+    let mut spend = local_estimate_spend_values(cached, seven, thirty, source_name);
+    spend.period_tokens = selected.published_tokens();
+    spend.period_cost = selected.total_usd();
+    (
+        spend,
+        Some(LocalHistorySpendState {
+            lower_bounds: (seven.lower_bound, thirty.lower_bound, selected.lower_bound),
+            estimates: (seven.cost_estimate.clone(), thirty.cost_estimate.clone()),
+        }),
+    )
+}
+
+pub(super) fn local_estimate_spend_values(
     mut spend: SpendValues,
     seven: &codexbar::spend_contract::LocalTokenHistorySummary,
     thirty: &codexbar::spend_contract::LocalTokenHistorySummary,
+    source_name: &str,
 ) -> SpendValues {
     use codexbar::spend_contract::LocalHistoryCoverage;
 
@@ -618,13 +685,21 @@ pub(super) fn antigravity_spend_values(
     spend.seven_day_tokens = seven.published_tokens();
     spend.thirty_day_tokens = thirty.published_tokens();
     if spend.thirty_day.is_some() {
-        spend.source = "local Antigravity history · API list-price estimate".to_string();
+        spend.source = format!("{source_name} · API list-price estimate");
     } else if thirty.cost_estimate.known_subtotal_usd.is_some() {
-        spend.source = "local Antigravity history · known API list-price subtotal".to_string();
+        spend.source = format!("{source_name} · known API list-price subtotal");
     } else if thirty.coverage == LocalHistoryCoverage::Complete {
-        spend.source = "local Antigravity history · unpriced".to_string();
+        spend.source = format!("{source_name} · unpriced");
     }
     spend
+}
+
+pub(super) fn antigravity_spend_values(
+    spend: SpendValues,
+    seven: &codexbar::spend_contract::LocalTokenHistorySummary,
+    thirty: &codexbar::spend_contract::LocalTokenHistorySummary,
+) -> SpendValues {
+    local_estimate_spend_values(spend, seven, thirty, "local Antigravity history")
 }
 
 /// Provider-reported daily costs bucket by UTC day, so the selected period is
@@ -1276,5 +1351,84 @@ mod model_source_tests {
             &std::collections::HashSet::new(),
             std::slice::from_ref(&other)
         ));
+    }
+
+    fn cached_spend_values() -> SpendValues {
+        SpendValues {
+            seven_day: None,
+            thirty_day: None,
+            seven_day_tokens: None,
+            thirty_day_tokens: None,
+            period_cost: None,
+            period_tokens: None,
+            source: "unavailable".to_string(),
+            refreshing: false,
+            stale_updated_at: None,
+            model_source: None,
+        }
+    }
+
+    fn partial_history(
+        total_tokens: u64,
+        known_subtotal_usd: Option<f64>,
+    ) -> codexbar::spend_contract::LocalTokenHistorySummary {
+        use codexbar::spend_contract::{LocalCostEstimate, LocalHistoryCoverage};
+
+        codexbar::spend_contract::LocalTokenHistorySummary {
+            total_tokens,
+            session_count: 1,
+            coverage: LocalHistoryCoverage::Partial,
+            cost_estimate: LocalCostEstimate {
+                known_subtotal_usd,
+                ..LocalCostEstimate::default()
+            },
+            lower_bound: true,
+        }
+    }
+
+    #[test]
+    fn partial_local_history_keeps_the_estimate_and_marks_lower_bounds() {
+        use codexbar::spend_contract::LocalHistoryCoverage;
+
+        let seven = partial_history(100, Some(0.10));
+        let thirty = partial_history(300, Some(0.25));
+        let selected = partial_history(50, Some(0.04));
+        let (spend, state) = local_history_spend_values(
+            cached_spend_values(),
+            &seven,
+            &thirty,
+            &selected,
+            "local Muse logs",
+        );
+        let state = state.expect("partial history still publishes an estimate");
+        assert_eq!(spend.seven_day, None);
+        assert_eq!(spend.thirty_day, None);
+        assert_eq!(spend.period_cost, None);
+        assert_eq!(spend.seven_day_tokens, Some(100));
+        assert_eq!(spend.thirty_day_tokens, Some(300));
+        assert_eq!(spend.period_tokens, Some(50));
+        assert_eq!(
+            spend.source,
+            "local Muse logs · known API list-price subtotal"
+        );
+        assert_eq!(state.lower_bounds, (true, true, true));
+        assert_eq!(state.estimates.0, seven.cost_estimate);
+        assert_eq!(state.estimates.1, thirty.cost_estimate);
+
+        let unavailable = codexbar::spend_contract::LocalTokenHistorySummary {
+            coverage: LocalHistoryCoverage::Unavailable,
+            ..codexbar::spend_contract::LocalTokenHistorySummary::default()
+        };
+        let (spend, state) = local_history_spend_values(
+            cached_spend_values(),
+            &unavailable,
+            &unavailable,
+            &unavailable,
+            "local Grok sessions",
+        );
+        assert!(state.is_none());
+        assert_eq!(spend.seven_day, None);
+        assert_eq!(spend.thirty_day, None);
+        assert_eq!(spend.source, "unavailable");
     }
 }

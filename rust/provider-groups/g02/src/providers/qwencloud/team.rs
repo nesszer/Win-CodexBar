@@ -97,7 +97,9 @@ pub(super) fn parse_response(
 ) -> Result<Map<String, Value>, ProviderError> {
     match status {
         200 => {}
-        401 | 403 => return Err(ProviderError::Other(SESSION_EXPIRED.into())),
+        301 | 302 | 303 | 307 | 308 | 401 | 403 => {
+            return Err(ProviderError::Other(SESSION_EXPIRED.into()));
+        }
         429 => return Err(ProviderError::Other(RATE_LIMITED.into())),
         other => {
             return Err(ProviderError::Other(format!(

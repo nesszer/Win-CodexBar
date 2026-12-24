@@ -13,6 +13,7 @@ mod cloud_credits;
 pub use codexbar_base::claude_cost_account as cost_account;
 pub mod cost_cli;
 mod desktop_cookies;
+mod duet;
 mod oauth;
 pub use codexbar_base::claude_quota_history as quota_history;
 mod reset_credits;
@@ -495,7 +496,10 @@ impl ClaudeProvider {
             .as_deref()
             .filter(|header| !header.trim().is_empty())
         {
-            return self.web_fetcher.fetch_with_cookie_header(header).await;
+            return self
+                .web_fetcher
+                .fetch_with_cookie_header_with_credits(header, ctx.include_credits)
+                .await;
         }
         if ctx.source_mode == SourceMode::OAuth
             && let Some(token) = ctx
@@ -608,7 +612,7 @@ impl ClaudeProvider {
             let cookie_header = desktop_cookies::session_cookie_header()?;
             return self
                 .web_fetcher
-                .fetch_with_cookie_header(&cookie_header)
+                .fetch_with_cookie_header_with_credits(&cookie_header, ctx.include_credits)
                 .await;
         }
 
@@ -616,12 +620,14 @@ impl ClaudeProvider {
             tracing::debug!("Using manual cookie header");
             return self
                 .web_fetcher
-                .fetch_with_cookie_header(cookie_header)
+                .fetch_with_cookie_header_with_credits(cookie_header, ctx.include_credits)
                 .await;
         }
 
         // Otherwise, try to extract cookies from browser
-        self.web_fetcher.fetch_with_cookies().await
+        self.web_fetcher
+            .fetch_with_cookies_with_credits(ctx.include_credits)
+            .await
     }
 
     async fn fetch_via_cli(

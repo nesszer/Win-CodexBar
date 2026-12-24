@@ -6,26 +6,101 @@
 //! retaining a password.
 
 use async_trait::async_trait;
+use base64::Engine as _;
 use chrono::{DateTime, TimeZone, Utc};
 use reqwest::Client;
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::core::{
-    FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
-    UsageSnapshot,
+    ApiRegionOption, FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId,
+    RateWindow, SourceMode, UsageSnapshot,
 };
+use crate::locale::LocaleKey;
 
-const STEPFUN_RATE_LIMIT_URL: &str =
-    "https://platform.stepfun.com/api/step.openapi.devcenter.Dashboard/QueryStepPlanRateLimit";
-const STEPFUN_PLAN_STATUS_URL: &str =
-    "https://platform.stepfun.com/api/step.openapi.devcenter.Dashboard/GetStepPlanStatus";
-const STEPFUN_REFRESH_TOKEN_URL: &str =
-    "https://platform.stepfun.com/passport/proto.api.passport.v1.PassportService/RefreshToken";
-const STEPFUN_CREDENTIAL_TARGET: &str = "codexbar-stepfun";
-const STEPFUN_WEB_ID: &str = "734152690100432";
-const STEPFUN_APP_ID: &str = "111003695";
+const STEPFUN_RATE_LIMIT_PATH: &str =
+    "/api/step.openapi.devcenter.Dashboard/QueryStepPlanRateLimit";
+const STEPFUN_PLAN_STATUS_PATH: &str = "/api/step.openapi.devcenter.Dashboard/GetStepPlanStatus";
+const STEPFUN_REFRESH_TOKEN_PATH: &str =
+    "/passport/proto.api.passport.v1.PassportService/RefreshToken";
+const STEPFUN_WEB_ID: &str = "c8a1002d2c457e758785a9979832217c7c0b884c";
+const REGION_MISMATCH: &str = "The Oasis-Token does not match the selected StepFun region.";
 const CREDIT_LABEL: &str = "Credit";
 const NO_CREDIT_BALANCE: &str = "No credit balance reported";
+
+/// StepFun's two console gateways. Login, refresh and quota requests never
+/// cross between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Region {
+    China,
+    International,
+}
+
+impl Region {
+    /// Stored region setting. Only `intl` (case-insensitive) selects the
+    /// international gateway; anything else or unset uses China mainland.
+    fn from_setting(raw: Option<&str>) -> Self {
+        match raw
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("intl") => Self::International,
+            _ => Self::China,
+        }
+    }
+
+    fn setting_value(self) -> &'static str {
+        match self {
+            Self::China => "cn",
+            Self::International => "intl",
+        }
+    }
+
+    fn host(self) -> &'static str {
+        match self {
+            Self::China => "platform.stepfun.com",
+            Self::International => "platform.stepfun.ai",
+        }
+    }
+
+    fn app_id(self) -> &'static str {
+        match self {
+            Self::China => "10300",
+            Self::International => "20700",
+        }
+    }
+
+    fn credential_target(self) -> &'static str {
+        match self {
+            Self::China => "codexbar-stepfun",
+            Self::International => "codexbar-stepfun-intl",
+        }
+    }
+
+    fn dashboard_url(self) -> &'static str {
+        match self {
+            Self::China => "https://platform.stepfun.com/plan-usage",
+            Self::International => "https://platform.stepfun.ai/plan-usage",
+        }
+    }
+}
+
+/// Settings region picker: China mainland first, the default.
+const REGIONS: &[ApiRegionOption] = &[
+    ApiRegionOption {
+        value: "cn",
+        label_key: LocaleKey::RegionStepFunChina,
+    },
+    ApiRegionOption {
+        value: "intl",
+        label_key: LocaleKey::RegionStepFunInternational,
+    },
+];
+
+/// Console link for the stored region; unset or unknown values use China mainland.
+pub fn dashboard_url_for_region(value: Option<&str>) -> &'static str {
+    Region::from_setting(value).dashboard_url()
+}
 
 #[derive(Debug, Default, Deserialize)]
 struct StepFunRateLimitResponse {
@@ -39,6 +114,9 @@ struct StepFunRateLimitResponse {
     weekly_usage_reset_time: Option<FlexibleTimestamp>,
     plan_family: Option<FlexibleNumber>,
     plan_credit_rate_limit: Option<StepFunPlanCreditRateLimit>,
+    // International credit plans can report the subscription balance directly.
+    subscription_credit_left_rate: Option<FlexibleNumber>,
+    subscription_credit_reset_time: Option<FlexibleTimestamp>,
 }
 
 impl StepFunRateLimitResponse {
@@ -60,6 +138,9 @@ impl StepFunRateLimitResponse {
         .any(|reset| reset.as_ref().is_some_and(|ts| ts.0 > 0));
         if has_live_window {
             return false;
+        }
+        if self.subscription_credit_left_rate.is_some() {
+            return true;
         }
         if self
             .plan_credit_rate_limit
@@ -121,14 +202,6 @@ impl StepFunPlanCreditRateLimit {
             .or(self.topup_credit_left_rate.as_ref())
             .map(|rate| rate.0)
     }
-
-    /// A real monthly reset; a missing or zero timestamp stays unknown.
-    fn reset_at(&self) -> Option<DateTime<Utc>> {
-        self.subscription_credit_reset_time
-            .as_ref()
-            .filter(|ts| ts.0 > 0)
-            .and_then(|ts| Utc.timestamp_opt(ts.0, 0).single())
-    }
 }
 
 impl StepFunCreditBucket {
@@ -175,6 +248,8 @@ struct StepFunTokenPair {
 
 pub struct StepFunProvider {
     client: Client,
+    /// Test-only override of the gateway origin. Production leaves it unset.
+    base_url: Option<String>,
 }
 
 impl StepFunProvider {
@@ -184,27 +259,50 @@ impl StepFunProvider {
                 .timeout(std::time::Duration::from_secs(15))
                 .build()
                 .unwrap_or_else(|_| Client::new()),
+            base_url: None,
         }
     }
 
-    fn token(api_key: Option<&str>) -> Result<String, ProviderError> {
+    #[cfg(test)]
+    fn with_base_url(base_url: &str) -> Self {
+        Self {
+            base_url: Some(base_url.trim_end_matches('/').to_owned()),
+            ..Self::new()
+        }
+    }
+
+    fn platform_url(&self, region: Region) -> String {
+        self.base_url
+            .clone()
+            .unwrap_or_else(|| format!("https://{}", region.host()))
+    }
+
+    fn url(&self, region: Region, path: &str) -> String {
+        format!("{}{path}", self.platform_url(region))
+    }
+
+    fn token(api_key: Option<&str>, region: Region) -> Result<String, ProviderError> {
         resolve_token(
             api_key,
-            STEPFUN_CREDENTIAL_TARGET,
+            region.credential_target(),
             &["STEPFUN_OASIS_TOKEN", "STEPFUN_TOKEN"],
         )
     }
 
-    async fn fetch_token(&self, token: &str) -> Result<UsageSnapshot, ProviderError> {
-        match self.fetch_token_once(token).await {
+    async fn fetch_token(
+        &self,
+        token: &str,
+        region: Region,
+    ) -> Result<UsageSnapshot, ProviderError> {
+        match self.fetch_token_once(token, region).await {
             Ok(snapshot) => Ok(snapshot),
             Err(error)
                 if is_authentication_failure(&error)
                     && token_parts(token).refresh_token.is_some() =>
             {
-                let refreshed = self.refresh_token(token).await?;
-                self.persist_refreshed_token(&refreshed);
-                self.fetch_token_once(&refreshed)
+                let refreshed = self.refresh_token(token, region).await?;
+                self.persist_refreshed_token(&refreshed, region);
+                self.fetch_token_once(&refreshed, region)
                     .await
                     .map_err(|retry_error| {
                         if is_authentication_failure(&retry_error) {
@@ -218,13 +316,19 @@ impl StepFunProvider {
         }
     }
 
-    async fn fetch_token_once(&self, token: &str) -> Result<UsageSnapshot, ProviderError> {
+    async fn fetch_token_once(
+        &self,
+        token: &str,
+        region: Region,
+    ) -> Result<UsageSnapshot, ProviderError> {
         let normalized = normalize_token(token);
+        let rate_limit_url = self.url(region, STEPFUN_RATE_LIMIT_PATH);
         let rate_limit = self
-            .post_json::<StepFunRateLimitResponse>(STEPFUN_RATE_LIMIT_URL, &normalized)
+            .post_json::<StepFunRateLimitResponse>(&rate_limit_url, &normalized, region)
             .await?;
+        let plan_status_url = self.url(region, STEPFUN_PLAN_STATUS_PATH);
         let plan_name = self
-            .post_json::<StepFunPlanStatusResponse>(STEPFUN_PLAN_STATUS_URL, &normalized)
+            .post_json::<StepFunPlanStatusResponse>(&plan_status_url, &normalized, region)
             .await
             .ok()
             .and_then(|response| {
@@ -236,27 +340,33 @@ impl StepFunProvider {
         snapshot_from_response(&rate_limit, plan_name)
     }
 
-    async fn refresh_token(&self, token: &str) -> Result<String, ProviderError> {
+    async fn refresh_token(&self, token: &str, region: Region) -> Result<String, ProviderError> {
         let normalized = normalize_token(token);
+        let refresh_url = self.url(region, STEPFUN_REFRESH_TOKEN_PATH);
         let response = self
-            .post_json::<StepFunRefreshTokenResponse>(STEPFUN_REFRESH_TOKEN_URL, &normalized)
+            .post_json::<StepFunRefreshTokenResponse>(&refresh_url, &normalized, region)
             .await?;
         let access = response
             .access_token
             .map(|token| token.raw)
             .filter(|token| !token.trim().is_empty())
             .ok_or_else(|| ProviderError::AuthRequired)?;
-        Ok(combined_token(
+        let combined = combined_token(
             &access,
             response
                 .refresh_token
                 .as_ref()
                 .map(|token| token.raw.as_str()),
-        ))
+        );
+        web_id_for_token(&combined, region)?;
+        Ok(combined)
     }
 
-    fn persist_refreshed_token(&self, token: &str) {
-        if let Ok(entry) = keyring::Entry::new(STEPFUN_CREDENTIAL_TARGET, "api_key")
+    fn persist_refreshed_token(&self, token: &str, region: Region) {
+        if self.base_url.is_some() {
+            return;
+        }
+        if let Ok(entry) = keyring::Entry::new(region.credential_target(), "api_key")
             && let Err(error) = entry.set_password(token)
         {
             tracing::debug!("Could not persist refreshed StepFun token: {error}");
@@ -267,17 +377,19 @@ impl StepFunProvider {
         &self,
         url: &str,
         token: &str,
+        region: Region,
     ) -> Result<T, ProviderError> {
+        let web_id = web_id_for_token(token, region)?;
         let response = self
             .client
             .post(url)
             .header("content-type", "application/json")
-            .header("oasis-appid", STEPFUN_APP_ID)
+            .header("oasis-appid", region.app_id())
             .header("oasis-platform", "web")
-            .header("oasis-webid", STEPFUN_WEB_ID)
+            .header("oasis-webid", web_id.as_str())
             .header(
                 "Cookie",
-                format!("Oasis-Token={token}; Oasis-Webid={STEPFUN_WEB_ID}"),
+                format!("Oasis-Token={token}; Oasis-Webid={web_id}"),
             )
             .body("{}")
             .send()
@@ -299,6 +411,62 @@ impl StepFunProvider {
             .await
             .map_err(|e| ProviderError::Parse(format!("Failed to parse StepFun response: {e}")))
     }
+}
+
+/// Validate the token against the selected region and pick the Oasis-Webid.
+///
+/// The refresh half of an `access...refresh` pair carries the `device_id`
+/// claim, so it is checked first. A mismatched `app_id` rejects the token
+/// before any request leaves the device; claims never select a host.
+fn web_id_for_token(token: &str, region: Region) -> Result<String, ProviderError> {
+    let mut device_id: Option<String> = None;
+    for half in token.rsplit("...") {
+        let Some(claims) = jwt_claims(half) else {
+            continue;
+        };
+        if let Some(app_id) = claims.get("app_id")
+            && !claim_matches_app_id(app_id, region.app_id())
+        {
+            return Err(ProviderError::Other(REGION_MISMATCH.into()));
+        }
+        if device_id.is_none() {
+            device_id = claims
+                .get("device_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+        }
+    }
+    Ok(device_id.unwrap_or_else(|| STEPFUN_WEB_ID.to_owned()))
+}
+
+fn claim_matches_app_id(value: &Value, app_id: &str) -> bool {
+    match value {
+        Value::Number(number) => {
+            number
+                .as_i64()
+                .is_some_and(|value| value.to_string() == app_id)
+                || number.as_f64().is_some_and(|value| {
+                    app_id
+                        .parse::<f64>()
+                        .is_ok_and(|expected| value == expected)
+                })
+        }
+        Value::String(text) => text == app_id,
+        _ => false,
+    }
+}
+
+fn jwt_claims(jwt: &str) -> Option<serde_json::Map<String, Value>> {
+    let payload = jwt.split('.').nth(1)?;
+    let data = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    serde_json::from_slice::<Value>(&data)
+        .ok()?
+        .as_object()
+        .cloned()
 }
 
 fn snapshot_from_response(
@@ -367,9 +535,21 @@ fn snapshot_from_response(
 /// reset timestamp, and never invent a reset date.
 fn credit_snapshot(response: &StepFunRateLimitResponse) -> UsageSnapshot {
     let credit = response.plan_credit_rate_limit.as_ref();
-    let primary = match credit.and_then(StepFunPlanCreditRateLimit::left_rate) {
+    let left_rate = credit
+        .and_then(StepFunPlanCreditRateLimit::left_rate)
+        .or_else(|| {
+            response
+                .subscription_credit_left_rate
+                .as_ref()
+                .map(|rate| rate.0)
+        });
+    let primary = match left_rate {
         Some(left_rate) => {
-            let reset = credit.and_then(StepFunPlanCreditRateLimit::reset_at);
+            let reset = credit
+                .and_then(|credit| credit.subscription_credit_reset_time.as_ref())
+                .or(response.subscription_credit_reset_time.as_ref())
+                .filter(|ts| ts.0 > 0)
+                .and_then(|ts| Utc.timestamp_opt(ts.0, 0).single());
             RateWindow::with_details(
                 (1.0 - left_rate).clamp(0.0, 1.0) * 100.0,
                 RateWindow::monthly_window_minutes(reset),
@@ -504,11 +684,12 @@ impl Provider for StepFunProvider {
     }
 
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
+        let region = Region::from_setting(ctx.api_region.as_deref());
         match ctx.source_mode {
             SourceMode::Auto | SourceMode::OAuth => {
-                let token = Self::token(ctx.api_key.as_deref())?;
+                let token = Self::token(ctx.api_key.as_deref(), region)?;
                 Ok(ProviderFetchResult::new(
-                    self.fetch_token(&token).await?,
+                    self.fetch_token(&token, region).await?,
                     "api",
                 ))
             }
@@ -516,6 +697,18 @@ impl Provider for StepFunProvider {
                 Err(ProviderError::UnsupportedSource(ctx.source_mode))
             }
         }
+    }
+
+    fn api_region_options(&self) -> &'static [ApiRegionOption] {
+        REGIONS
+    }
+
+    fn default_api_region(&self) -> Option<&'static str> {
+        Some(Region::China.setting_value())
+    }
+
+    fn dashboard_url_for_region(&self, region: &str) -> Option<String> {
+        Some(dashboard_url_for_region(Some(region)).to_string())
     }
 
     fn available_sources(&self) -> Vec<SourceMode> {
@@ -555,6 +748,25 @@ fn resolve_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mockito::{Matcher, Server};
+
+    fn jwt(device_id: &str, app_id: Option<i64>) -> String {
+        let claims = match app_id {
+            Some(app_id) => format!(r#"{{"device_id":"{device_id}","app_id":{app_id}}}"#),
+            None => format!(r#"{{"device_id":"{device_id}"}}"#),
+        };
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims);
+        format!("header.{payload}.signature")
+    }
+
+    fn context(token: &str, region: Option<&str>) -> FetchContext {
+        FetchContext {
+            source_mode: SourceMode::Auto,
+            api_key: Some(token.to_string()),
+            api_region: region.map(str::to_string),
+            ..FetchContext::default()
+        }
+    }
 
     #[test]
     fn stepfun_snapshot_converts_left_rates_to_used_percent() {
@@ -709,5 +921,236 @@ mod tests {
         assert!(is_authentication_message("token expired"));
         assert!(is_authentication_message("HTTP 401"));
         assert!(!is_authentication_message("rate limit"));
+    }
+
+    #[test]
+    fn regions_expose_gateway_hosts_app_ids_and_dashboards() {
+        assert_eq!(Region::from_setting(Some("intl")), Region::International);
+        assert_eq!(Region::from_setting(Some(" INTL ")), Region::International);
+        assert_eq!(Region::from_setting(Some("cn")), Region::China);
+        assert_eq!(Region::from_setting(Some("other")), Region::China);
+        assert_eq!(Region::from_setting(None), Region::China);
+        assert_eq!(Region::China.host(), "platform.stepfun.com");
+        assert_eq!(Region::International.host(), "platform.stepfun.ai");
+        assert_eq!(Region::China.app_id(), "10300");
+        assert_eq!(Region::International.app_id(), "20700");
+        assert_eq!(Region::China.setting_value(), "cn");
+        assert_eq!(Region::International.setting_value(), "intl");
+        assert_eq!(Region::China.credential_target(), "codexbar-stepfun");
+        assert_eq!(
+            Region::International.credential_target(),
+            "codexbar-stepfun-intl"
+        );
+        assert_eq!(
+            Region::China.dashboard_url(),
+            "https://platform.stepfun.com/plan-usage"
+        );
+        assert_eq!(
+            Region::International.dashboard_url(),
+            "https://platform.stepfun.ai/plan-usage"
+        );
+        assert_eq!(
+            dashboard_url_for_region(None),
+            "https://platform.stepfun.com/plan-usage"
+        );
+        assert_eq!(
+            dashboard_url_for_region(Some("intl")),
+            "https://platform.stepfun.ai/plan-usage"
+        );
+
+        let provider = StepFunProvider::new();
+        assert_eq!(
+            provider.url(Region::China, STEPFUN_RATE_LIMIT_PATH),
+            "https://platform.stepfun.com/api/step.openapi.devcenter.Dashboard/QueryStepPlanRateLimit"
+        );
+        assert_eq!(
+            provider.url(Region::International, STEPFUN_PLAN_STATUS_PATH),
+            "https://platform.stepfun.ai/api/step.openapi.devcenter.Dashboard/GetStepPlanStatus"
+        );
+        assert_eq!(
+            provider.url(Region::International, STEPFUN_REFRESH_TOKEN_PATH),
+            "https://platform.stepfun.ai/passport/proto.api.passport.v1.PassportService/RefreshToken"
+        );
+        assert_eq!(provider.default_api_region(), Some("cn"));
+        assert_eq!(
+            provider
+                .api_region_options()
+                .iter()
+                .map(|option| option.value)
+                .collect::<Vec<_>>(),
+            vec!["cn", "intl"]
+        );
+        assert_eq!(
+            provider
+                .api_region_options()
+                .iter()
+                .map(|option| option.label_key)
+                .collect::<Vec<_>>(),
+            vec![
+                LocaleKey::RegionStepFunChina,
+                LocaleKey::RegionStepFunInternational
+            ]
+        );
+        assert_eq!(
+            provider.dashboard_url_for_region("").as_deref(),
+            Some("https://platform.stepfun.com/plan-usage")
+        );
+        assert_eq!(
+            provider.dashboard_url_for_region("cn").as_deref(),
+            Some("https://platform.stepfun.com/plan-usage")
+        );
+        assert_eq!(
+            provider.dashboard_url_for_region("intl").as_deref(),
+            Some("https://platform.stepfun.ai/plan-usage")
+        );
+    }
+
+    #[test]
+    fn token_claims_pick_the_web_id_and_reject_the_other_region() {
+        let intl = jwt("fixture-device", Some(20700));
+        assert_eq!(
+            web_id_for_token(&intl, Region::International).unwrap(),
+            "fixture-device"
+        );
+        match web_id_for_token(&intl, Region::China).unwrap_err() {
+            ProviderError::Other(message) => assert_eq!(message, REGION_MISMATCH),
+            other => panic!("unexpected error: {other:?}"),
+        }
+
+        // The refresh half wins; a string app_id matches too; padding is tolerated.
+        let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(r#"{"device_id":"refresh-device","app_id":"10300"}"#);
+        let padded = format!("{claims}==");
+        let access = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(r#"{"device_id":"access-device"}"#);
+        let pair = format!("header.{access}.signature...header.{padded}.signature");
+        assert_eq!(
+            web_id_for_token(&pair, Region::China).unwrap(),
+            "refresh-device"
+        );
+
+        let no_device = jwt("", Some(10300));
+        assert_eq!(
+            web_id_for_token(&no_device, Region::China).unwrap(),
+            STEPFUN_WEB_ID
+        );
+        assert_eq!(STEPFUN_WEB_ID, "c8a1002d2c457e758785a9979832217c7c0b884c");
+    }
+
+    #[test]
+    fn stepfun_top_level_credit_fields_drive_credit_plan() {
+        let snapshot = snapshot_from_json(
+            r#"{"status":1,"plan_family":2,"subscription_credit_left_rate":0.25,
+                "subscription_credit_reset_time":"1777528800"}"#,
+        )
+        .unwrap();
+        assert_eq!(snapshot.primary_label.as_deref(), Some("Credit"));
+        assert_eq!(snapshot.primary.used_percent, 75.0);
+        assert_eq!(
+            snapshot.primary.resets_at.map(|t| t.timestamp()),
+            Some(1_777_528_800)
+        );
+
+        let snapshot = snapshot_from_json(
+            r#"{"status":1,"subscription_credit_left_rate":0.25,
+                "subscription_credit_reset_time":"1777528800",
+                "plan_credit_rate_limit":{"subscription_credit_left_rate":0.75,
+                "subscription_credit_reset_time":"1777852800"}}"#,
+        )
+        .unwrap();
+        assert_eq!(snapshot.primary.used_percent, 25.0);
+        assert_eq!(
+            snapshot.primary.resets_at.map(|t| t.timestamp()),
+            Some(1_777_852_800)
+        );
+    }
+
+    #[tokio::test]
+    async fn international_token_refreshes_and_reads_usage_on_the_international_gateway() {
+        let mut server = Server::new_async().await;
+        let token_jwt = jwt("fixture-device", Some(20700));
+        let first = server
+            .mock("POST", STEPFUN_RATE_LIMIT_PATH)
+            .match_header("oasis-appid", "20700")
+            .match_header("oasis-webid", "fixture-device")
+            .with_status(401)
+            .with_body("{}")
+            .expect(1)
+            .create_async()
+            .await;
+        let retry = server
+            .mock("POST", STEPFUN_RATE_LIMIT_PATH)
+            .match_header("oasis-appid", "20700")
+            .match_header("oasis-webid", "fixture-device")
+            .match_header(
+                "cookie",
+                Matcher::Regex("Oasis-Webid=fixture-device".into()),
+            )
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"status":1,"plan_family":2,"subscription_credit_left_rate":0.25}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let refresh = server
+            .mock("POST", STEPFUN_REFRESH_TOKEN_PATH)
+            .match_header("oasis-appid", "20700")
+            .match_header("oasis-webid", "fixture-device")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(format!(
+                r#"{{"accessToken":{{"raw":"new"}},"refreshToken":{{"raw":"{token_jwt}"}}}}"#
+            ))
+            .expect(1)
+            .create_async()
+            .await;
+        let plan_status = server
+            .mock("POST", STEPFUN_PLAN_STATUS_PATH)
+            .match_header("oasis-appid", "20700")
+            .match_header("oasis-webid", "fixture-device")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"status":1,"subscription":{"name":"Plus"}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+
+        let provider = StepFunProvider::with_base_url(&server.url());
+        let result = provider
+            .fetch_usage(&context(&format!("old...{token_jwt}"), Some("intl")))
+            .await
+            .unwrap();
+
+        first.assert_async().await;
+        retry.assert_async().await;
+        refresh.assert_async().await;
+        plan_status.assert_async().await;
+        assert_eq!(result.usage.primary.used_percent, 75.0);
+        assert_eq!(result.usage.primary_label.as_deref(), Some("Credit"));
+        assert_eq!(result.usage.login_method.as_deref(), Some("Plus"));
+        assert_eq!(result.source_label, "api");
+    }
+
+    #[tokio::test]
+    async fn token_for_the_other_region_fails_without_any_request() {
+        let mut server = Server::new_async().await;
+        let never = server
+            .mock("POST", Matcher::Any)
+            .expect(0)
+            .create_async()
+            .await;
+        let provider = StepFunProvider::with_base_url(&server.url());
+        let token = format!("access...{}", jwt("fixture-device", Some(20700)));
+        for region in [None, Some("cn")] {
+            let error = provider
+                .fetch_usage(&context(&token, region))
+                .await
+                .unwrap_err();
+            match error {
+                ProviderError::Other(message) => assert_eq!(message, REGION_MISMATCH),
+                other => panic!("unexpected error: {other:?}"),
+            }
+        }
+        never.assert_async().await;
     }
 }
