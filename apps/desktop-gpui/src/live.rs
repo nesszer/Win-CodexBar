@@ -45,6 +45,8 @@ const SESSION_FALLBACK_MINUTES: u32 = 300;
 const WEEKLY_FALLBACK_MINUTES: u32 = 10_080;
 /// Same bound as the Tauri refresh engine (MAX_CONCURRENT_PROVIDER_FETCHES).
 const MAX_CONCURRENT: usize = 8;
+/// Codex account lanes fetched at once.
+const MAX_CONCURRENT_CODEX_LANES: usize = 4;
 /// Same bound as the Tauri refresh engine (DEFAULT_FETCH_TIMEOUT_SECONDS) for each Codex lane.
 const CODEX_LANE_TIMEOUT_SECONDS: u64 = 60;
 
@@ -563,7 +565,7 @@ fn fetch_codex_lanes(
     rt: &tokio::runtime::Runtime,
 ) -> Option<Vec<(String, model::LaneState<AccountUsageSnapshot>)>> {
     let accounts = load_codex_accounts().ok()?;
-    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT));
+    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CODEX_LANES));
     let outcomes = rt.block_on(async {
         let mut tasks = Vec::with_capacity(accounts.len());
         for account in accounts {
