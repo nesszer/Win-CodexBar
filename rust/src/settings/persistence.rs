@@ -1,12 +1,16 @@
 //! Loading, migrating and saving `settings.json`.
 
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Serializes every settings load -> change -> save in this process. Two that
 /// overlap would both load the same file, and the later save would drop the
 /// earlier change.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Settings saves this process has finished.
+static SAVES: AtomicU64 = AtomicU64::new(0);
 
 impl Settings {
     /// Hold this around a load -> change -> save that [`Self::update`] doesn't
@@ -15,6 +19,23 @@ impl Settings {
     /// Other processes (the CLI) don't see it.
     pub fn lock_writes() -> MutexGuard<'static, ()> {
         WRITE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many saves this process has finished. Read it before [`Self::load`],
+    /// for [`Self::reload_if_saved_since`].
+    pub fn save_count() -> u64 {
+        SAVES.load(Ordering::Acquire)
+    }
+
+    /// These settings, or a fresh load when a save finished after `save_count`.
+    /// Lets a caller load before it waits on a lock and still obey a save made
+    /// during that wait, such as turning on Hide Personal Info.
+    pub fn reload_if_saved_since(self, save_count: u64) -> Self {
+        if Self::save_count() == save_count {
+            self
+        } else {
+            Self::load()
+        }
     }
 
     /// Load, change and save under the write lock. Returns the saved settings.
@@ -322,6 +343,7 @@ impl Settings {
 
         let json = serde_json::to_string_pretty(self)?;
         crate::secure_file::write_string(path, &json)?;
+        SAVES.fetch_add(1, Ordering::Release);
 
         Ok(())
     }

@@ -802,7 +802,7 @@ mod tests {
 
     #[test]
     fn fetch_changing_commands_invalidate() {
-        let rows: [(&str, &str, &str); 20] = [
+        let rows: [(&str, &str, &str); 21] = [
             (
                 include_str!("provider_refresh.rs"),
                 "start_provider_refresh",
@@ -902,6 +902,11 @@ mod tests {
                 include_str!("providers.rs"),
                 "refresh_provider",
                 "refresh_result_is_current(",
+            ),
+            (
+                include_str!("providers.rs"),
+                "refresh_provider",
+                "reload_if_saved_since(save_count)",
             ),
         ];
         for (source, name, needle) in rows {

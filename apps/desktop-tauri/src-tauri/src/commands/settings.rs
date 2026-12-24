@@ -162,28 +162,6 @@ pub struct SettingsUpdate {
     pub spend_dashboard_hidden_source_ids: Option<Vec<String>>,
 }
 
-/// Whether a save changed a value that needs a forced refresh. Compares values,
-/// because the UI can send an unedited field (the Copilot seat field on blur).
-fn provider_data_settings_differ(before: &Settings, after: &Settings) -> bool {
-    use codexbar::core::ProviderId;
-    before.enabled_providers != after.enabled_providers
-        || before.claude_allow_reading_claude_code_credentials
-            != after.claude_allow_reading_claude_code_credentials
-        || before.codex_openai_web_extras() != after.codex_openai_web_extras()
-        || before.live_usage_enabled(ProviderId::OpenAIApi)
-            != after.live_usage_enabled(ProviderId::OpenAIApi)
-        || before.organization_id(ProviderId::OpenAIApi)
-            != after.organization_id(ProviderId::OpenAIApi)
-        || before.manual_user_agent(ProviderId::WorkBuddy)
-            != after.manual_user_agent(ProviderId::WorkBuddy)
-        || before.codex_external_oauth_sources_allowed != after.codex_external_oauth_sources_allowed
-        || before.api_region(ProviderId::AlibabaTokenPlan)
-            != after.api_region(ProviderId::AlibabaTokenPlan)
-        || before.seat_credit_entitlement(ProviderId::Copilot)
-            != after.seat_credit_entitlement(ProviderId::Copilot)
-        || before.weekly_progress_work_days != after.weekly_progress_work_days
-}
-
 impl SettingsUpdate {
     fn notifies_float_bar(&self) -> bool {
         self.enabled_providers.is_some()
@@ -937,7 +915,8 @@ pub async fn update_settings(
     drop(write_guard);
     drop(shortcut_guard);
     let inputs_changed = super::provider_refresh::clear_changed_inputs(&app, &before, &settings);
-    let force_provider_refresh = provider_data_settings_differ(&before, &settings);
+    let force_provider_refresh =
+        codexbar::providers::provider_data_settings_differ(&before, &settings);
     if settings.ui_language != previous_language {
         let _ = app.emit(events::LOCALE_CHANGED, language_label(settings.ui_language));
     }

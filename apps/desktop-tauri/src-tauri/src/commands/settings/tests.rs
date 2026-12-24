@@ -62,7 +62,7 @@ fn only_changed_data_settings_force_a_refresh() {
             let before = settings.clone();
             let patch: SettingsUpdate = serde_json::from_value(patch.clone()).expect("patch");
             patch.apply_to(&mut settings).expect("patch applies");
-            result = provider_data_settings_differ(&before, &settings);
+            result = codexbar::providers::provider_data_settings_differ(&before, &settings);
         }
         result
     };

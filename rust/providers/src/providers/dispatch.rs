@@ -354,6 +354,27 @@ pub fn providers_with_changed_inputs(before: &Settings, after: &Settings) -> Vec
         .collect()
 }
 
+/// Whether a save changed a value that needs a forced refresh. Compares values,
+/// because the UI can send an unedited field (the Copilot seat field on blur).
+pub fn provider_data_settings_differ(before: &Settings, after: &Settings) -> bool {
+    before.enabled_providers != after.enabled_providers
+        || before.claude_allow_reading_claude_code_credentials
+            != after.claude_allow_reading_claude_code_credentials
+        || before.codex_openai_web_extras() != after.codex_openai_web_extras()
+        || before.live_usage_enabled(ProviderId::OpenAIApi)
+            != after.live_usage_enabled(ProviderId::OpenAIApi)
+        || before.organization_id(ProviderId::OpenAIApi)
+            != after.organization_id(ProviderId::OpenAIApi)
+        || before.manual_user_agent(ProviderId::WorkBuddy)
+            != after.manual_user_agent(ProviderId::WorkBuddy)
+        || before.codex_external_oauth_sources_allowed != after.codex_external_oauth_sources_allowed
+        || before.api_region(ProviderId::AlibabaTokenPlan)
+            != after.api_region(ProviderId::AlibabaTokenPlan)
+        || before.seat_credit_entitlement(ProviderId::Copilot)
+            != after.seat_credit_entitlement(ProviderId::Copilot)
+        || before.weekly_progress_work_days != after.weekly_progress_work_days
+}
+
 /// Every registered `codexbar cost` extension, in [`ProviderId::all`] order.
 pub fn cost_cli_extensions() -> impl Iterator<Item = &'static dyn CostCliExtension> {
     ProviderId::all()

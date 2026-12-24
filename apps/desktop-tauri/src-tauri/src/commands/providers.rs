@@ -496,6 +496,7 @@ async fn refresh_provider(
 
     // Loaded after the fetch, so a toggle changed while the request was in flight
     // takes effect, and before the lock, so nothing waits on the settings file.
+    let save_count = Settings::save_count();
     let settings = Settings::load();
     let state = app.state::<Mutex<AppState>>();
     let mut account_usage_to_persist: Option<CacheSnapshot> = None;
@@ -515,6 +516,7 @@ async fn refresh_provider(
             );
             None
         } else {
+            let settings = settings.reload_if_saved_since(save_count);
             let snapshot = preserve_last_good_transient_failure_with_policy(
                 &mut guard,
                 id,
