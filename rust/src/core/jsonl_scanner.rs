@@ -159,6 +159,18 @@ impl CacheStamp {
     }
 }
 
+/// Turn-taking state for one-slot scans (`codex_candidate_limit == 1`) when
+/// both live and historical candidates are dirty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodexOneSlotTurn {
+    /// Previous one-slot pass served live work; give history the next turn.
+    PreferHistory,
+    /// Previous one-slot pass served history; give live work the next turn
+    /// (including after a non-progressing history pass that deferred live).
+    PreferLive,
+}
+
 /// Terminal reason for a bounded Codex catch-up pause.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -253,10 +265,11 @@ pub struct CostUsageCache {
     /// incomplete pass rather than a last-validated full-scan report.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub codex_previous_report_is_promoted: bool,
-    /// Alternation toggle for one-slot scans (`codex_candidate_limit == 1`) so
-    /// pending historical files progress alongside repeatedly changing live files.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub codex_one_slot_prefer_history: bool,
+    /// Alternation state for one-slot scans (`codex_candidate_limit == 1`) so
+    /// pending historical files progress alongside repeatedly changing live
+    /// files without letting a non-progressing history file pause live work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_one_slot_turn: Option<CodexOneSlotTurn>,
     /// Built-in Codex pricing fingerprint that `previous_report` was priced under.
     /// Missing or different on load drops the stored report; days are re-priced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -760,8 +773,8 @@ mod save_skip;
 #[path = "jsonl_scanner/tests/fixtures.rs"]
 pub(crate) mod test_fixtures;
 pub(crate) use codex::source_rows::{
-    read_source_rows, recover_rows, row_cache, row_cache_matches, row_cache_needs_recovery,
-    row_priced_model, rows_from_records,
+    pricing_mode_of_model, read_source_rows, recover_rows, row_cache, row_cache_matches,
+    row_cache_needs_recovery, row_priced_model, rows_from_records,
 };
 
 impl JsonlScanner {

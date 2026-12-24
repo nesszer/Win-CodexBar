@@ -459,19 +459,25 @@ pub(super) fn scan_codex_detailed_with_cache(
     // or streaming live file cannot starve pending history.
     let history_reserve = (candidate_limit / 4).max(1);
     let live_quota = candidate_limit.saturating_sub(history_reserve);
-    let one_slot_prefer_history = has_history && candidate_limit == 1 && {
-        let pending_set: HashSet<&str> = pending_paths_before_pass
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let live_has_pending = live_candidates
-            .iter()
-            .any(|candidate| pending_set.contains(candidate.path.to_string_lossy().as_ref()));
-        let history_has_pending = history_candidates
-            .iter()
-            .any(|candidate| pending_set.contains(candidate.path.to_string_lossy().as_ref()));
-        (history_has_pending && !live_has_pending) || cache.codex_one_slot_prefer_history
-    };
+    let one_slot_prefer_history = has_history
+        && candidate_limit == 1
+        && match cache.codex_one_slot_turn {
+            Some(crate::core::CodexOneSlotTurn::PreferHistory) => true,
+            Some(crate::core::CodexOneSlotTurn::PreferLive) => false,
+            None => {
+                let pending_set: HashSet<&str> = pending_paths_before_pass
+                    .iter()
+                    .map(String::as_str)
+                    .collect();
+                let live_has_pending = live_candidates.iter().any(|candidate| {
+                    pending_set.contains(candidate.path.to_string_lossy().as_ref())
+                });
+                let history_has_pending = history_candidates.iter().any(|candidate| {
+                    pending_set.contains(candidate.path.to_string_lossy().as_ref())
+                });
+                history_has_pending && !live_has_pending
+            }
+        };
     let displaced_live_paths: Vec<PathBuf> =
         if has_history && candidate_limit > 1 && live_candidates.len() > live_quota {
             live_candidates
@@ -682,12 +688,22 @@ pub(super) fn scan_codex_detailed_with_cache(
     cache.codex_pending_paths = pending_next;
     cache.codex_scan_incomplete =
         !discovery_complete || is_cancelled(cancel) || !cache.codex_pending_paths.is_empty();
+    // In a one-slot history-first pass, live candidates were deferred without
+    // being attempted. If the admitted history rollout made no progress while
+    // deferred live work remains queued, yield the next pass to live instead
+    // of pausing background synchronization with `NoProgress`.
+    let deferred_live_for_one_slot_history = one_slot_prefer_history
+        && cache
+            .codex_pending_paths
+            .iter()
+            .any(|path| live_paths.contains(Path::new(path)));
     let pending_disposition = CodexPendingScanDisposition::after_scan(
         &cache,
         discovery_complete,
         is_cancelled(cancel),
         !pruned_paths_pending.is_empty(),
         made_progress,
+        deferred_live_for_one_slot_history,
     );
     let priority_validation_pending =
         resolve_codex_priority_evidence(scanner, &mut cache, start_date, cancel);
@@ -715,8 +731,15 @@ pub(super) fn scan_codex_detailed_with_cache(
             cache.set_previous_report_for_range(report, &range, window_days, false);
         }
         if !is_cancelled(cancel) {
-            cache.codex_one_slot_prefer_history =
-                has_history && candidate_limit == 1 && !one_slot_prefer_history;
+            cache.codex_one_slot_turn = if has_history && candidate_limit == 1 {
+                Some(if one_slot_prefer_history {
+                    crate::core::CodexOneSlotTurn::PreferLive
+                } else {
+                    crate::core::CodexOneSlotTurn::PreferHistory
+                })
+            } else {
+                None
+            };
             cache.codex_scan_pause_reason = if !discovery_complete {
                 Some(CodexScanPauseReason::Error(
                     "Codex session source unavailable".to_string(),
@@ -733,7 +756,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         cache.codex_pending_scan_root_paths.clear();
         cache.codex_pending_scan_timezone = None;
         cache.clear_previous_report();
-        cache.codex_one_slot_prefer_history = false;
+        cache.codex_one_slot_turn = None;
         cache.codex_scan_pause_reason = None;
     }
     save_codex_cache(&mut cache, cache_root, home.as_ref());

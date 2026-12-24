@@ -618,7 +618,10 @@ fn one_slot_scan_alternates_to_history_while_live_file_stays_streaming_incomplet
     let (_, _, first_cache) = scanner.scan_codex_detailed_with_cache(None);
     assert!(first_cache.codex_pending_paths.contains(&history_key));
     assert!(first_cache.codex_pending_paths.contains(&live_key));
-    assert!(first_cache.codex_one_slot_prefer_history);
+    assert_eq!(
+        first_cache.codex_one_slot_turn,
+        Some(crate::core::CodexOneSlotTurn::PreferHistory)
+    );
 
     let (second, _, second_cache) = scanner.scan_codex_detailed_with_cache(None);
     assert_eq!(second.input_tokens, 300);
@@ -627,7 +630,243 @@ fn one_slot_scan_alternates_to_history_while_live_file_stays_streaming_incomplet
         "history must finish even while a streaming live file remains pending"
     );
     assert_eq!(second_cache.codex_pending_paths, vec![live_key]);
-    assert!(!second_cache.codex_one_slot_prefer_history);
+    assert_eq!(
+        second_cache.codex_one_slot_turn,
+        Some(crate::core::CodexOneSlotTurn::PreferLive)
+    );
+}
+
+#[test]
+fn one_slot_non_progressing_pruned_history_does_not_pause_live_background_updates() {
+    use std::io::Write as _;
+
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let ten_days_ago =
+        std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 24 * 60 * 60);
+    let age_history = |path: &Path| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(ten_days_ago)
+            .unwrap();
+    };
+    let history = write_codex_session_fixture(&sessions, "history.jsonl", 100);
+    age_history(&history);
+    let history_key = history.to_string_lossy().to_string();
+    let live = write_codex_session_fixture(&sessions, "live.jsonl", 200);
+    let live_key = live.to_string_lossy().to_string();
+
+    // Establish a clean complete baseline cache.
+    let (initial, _, initial_cache) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert_eq!(initial.input_tokens, 300);
+    assert!(!initial_cache.codex_scan_incomplete);
+
+    // Move outside debounce, shrink history (so background scan makes 0 progress
+    // on it via `trace_was_pruned`), and grow the live session.
+    let mut aged = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    aged.last_scan_unix_ms = 1;
+    JsonlScanner::save_cache(ProviderId::Codex, &mut aged, Some(&cache_root));
+    let _ = write_codex_session_fixture(&sessions, "history.jsonl", 1);
+    age_history(&history);
+
+    let append_live = |total_input: u64| {
+        let ts = Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+        let line = format!(
+            r#"{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-5","total_token_usage":{{"input_tokens":{total_input},"cached_input_tokens":0,"output_tokens":10}}}}}}}}
+"#
+        );
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&live)
+            .unwrap()
+            .write_all(line.as_bytes())
+            .unwrap();
+    };
+    append_live(350);
+
+    let bg_options = CostScanOptions {
+        codex_candidate_limit: 1,
+        ..CostScanOptions::default()
+    };
+    let background = CostScanner::new(7)
+        .with_options(bg_options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions]);
+
+    // Pass 1 (background): live takes the slot and progresses; history is deferred.
+    let (pass1, _, pass1_cache) = background.scan_codex_detailed_with_cache(None);
+    assert_eq!(pass1.input_tokens, 450);
+    assert_eq!(pass1_cache.codex_pending_paths, vec![history_key.clone()]);
+    assert!(pass1_cache.codex_scan_pause_reason.is_none());
+    assert_eq!(
+        pass1_cache.codex_one_slot_turn,
+        Some(crate::core::CodexOneSlotTurn::PreferHistory)
+    );
+
+    // Grow live again before Pass 2.
+    append_live(500);
+
+    // Pass 2 (background): history takes the slot, makes 0 progress (pruned),
+    // and live is deferred. Must NOT store `NoProgress` pause; must yield next
+    // turn back to live.
+    let (_, pass2_stats, pass2_cache) = background.scan_codex_detailed_with_cache(None);
+    assert_eq!(pass2_stats.files_seen, 1);
+    assert!(
+        pass2_cache.codex_scan_pause_reason.is_none(),
+        "non-progressing history file must not pause live background updates"
+    );
+    assert!(pass2_cache.codex_pending_paths.contains(&history_key));
+    assert!(pass2_cache.codex_pending_paths.contains(&live_key));
+    assert_eq!(
+        pass2_cache.codex_one_slot_turn,
+        Some(crate::core::CodexOneSlotTurn::PreferLive)
+    );
+
+    // Pass 3 (background): runs without explicit refresh and advances live to 500.
+    let (pass3, _, pass3_cache) = background.scan_codex_detailed_with_cache(None);
+    assert_eq!(pass3.input_tokens, 600);
+    assert!(!pass3_cache.codex_pending_paths.contains(&live_key));
+    assert_eq!(pass3_cache.codex_pending_paths, vec![history_key.clone()]);
+    assert!(pass3_cache.codex_scan_pause_reason.is_none());
+
+    // Pass 4 (background, no further live growth): only pruned history remains,
+    // so it now pauses cleanly with `NoProgress`.
+    let (_, _, pass4_cache) = background.scan_codex_detailed_with_cache(None);
+    assert_eq!(
+        pass4_cache.codex_scan_pause_reason,
+        Some(CodexScanPauseReason::NoProgress)
+    );
+    assert_eq!(pass4_cache.codex_pending_paths, vec![history_key]);
+}
+
+#[test]
+fn one_slot_non_progressing_unresolved_fork_history_does_not_pause_live_background_updates() {
+    use std::io::Write as _;
+
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let ten_days_ago =
+        std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 24 * 60 * 60);
+    let base = recent_codex_fixture_time();
+    let history_fork = write_codex_fork_session_fixture(
+        &sessions,
+        "history-fork.jsonl",
+        "child-id",
+        Some("missing-parent-id"),
+        base,
+        base,
+        &[100],
+    );
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&history_fork)
+        .unwrap()
+        .set_modified(ten_days_ago)
+        .unwrap();
+    let fork_key = history_fork.to_string_lossy().to_string();
+
+    let live = write_codex_session_fixture(&sessions, "live.jsonl", 200);
+    let live_key = live.to_string_lossy().to_string();
+
+    let bg_options = CostScanOptions {
+        codex_candidate_limit: 1,
+        ..CostScanOptions::default()
+    };
+    let background = CostScanner::new(7)
+        .with_options(bg_options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions]);
+
+    // Pass 1 (background): live progresses, history fork is deferred.
+    let (pass1, _, pass1_cache) = background.scan_codex_detailed_with_cache(None);
+    assert_eq!(pass1.input_tokens, 200);
+    assert_eq!(pass1_cache.codex_pending_paths, vec![fork_key.clone()]);
+    assert!(pass1_cache.codex_scan_pause_reason.is_none());
+
+    // Grow live before Pass 2.
+    let ts = Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let extra = format!(
+        r#"{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-5","total_token_usage":{{"input_tokens":350,"cached_input_tokens":0,"output_tokens":10}}}}}}}}
+"#
+    );
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&live)
+        .unwrap()
+        .write_all(extra.as_bytes())
+        .unwrap();
+
+    // Pass 2 (background): history fork runs, stays unresolved (0 progress),
+    // and defers live. Must not pause live updates.
+    let (_, _, pass2_cache) = background.scan_codex_detailed_with_cache(None);
+    assert!(pass2_cache.codex_scan_pause_reason.is_none());
+    assert!(pass2_cache.codex_pending_paths.contains(&fork_key));
+    assert!(pass2_cache.codex_pending_paths.contains(&live_key));
+
+    // Pass 3 (background): live progresses to 350 and only the unresolved fork stays queued.
+    let (pass3, _, pass3_cache) = background.scan_codex_detailed_with_cache(None);
+    assert_eq!(pass3.input_tokens, 350);
+    assert_eq!(pass3_cache.codex_pending_paths, vec![fork_key]);
+    assert!(pass3_cache.codex_scan_pause_reason.is_none());
+}
+
+#[test]
+fn one_slot_both_history_and_live_non_progressing_still_pauses() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let ten_days_ago =
+        std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 24 * 60 * 60);
+    let age_history = |path: &Path| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(ten_days_ago)
+            .unwrap();
+    };
+    let history = write_codex_session_fixture(&sessions, "history.jsonl", 100);
+    age_history(&history);
+    let _live = write_codex_session_fixture(&sessions, "live.jsonl", 200);
+
+    app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+
+    // Seed history-first turn, move outside debounce, and shrink BOTH files so
+    // neither can make progress in background.
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    cache.last_scan_unix_ms = 1;
+    cache.codex_one_slot_turn = Some(crate::core::CodexOneSlotTurn::PreferHistory);
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+    let _ = write_codex_session_fixture(&sessions, "history.jsonl", 1);
+    age_history(&history);
+    let _ = write_codex_session_fixture(&sessions, "live.jsonl", 1);
+
+    let bg_options = CostScanOptions {
+        codex_candidate_limit: 1,
+        ..CostScanOptions::default()
+    };
+    let background = CostScanner::new(7)
+        .with_options(bg_options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions]);
+
+    // Pass 1: history makes no progress -> yields next turn to live without pausing.
+    let (_, _, pass1_cache) = background.scan_codex_detailed_with_cache(None);
+    assert!(pass1_cache.codex_scan_pause_reason.is_none());
+    assert_eq!(
+        pass1_cache.codex_one_slot_turn,
+        Some(crate::core::CodexOneSlotTurn::PreferLive)
+    );
+
+    // Pass 2: live also makes no progress -> pauses with `NoProgress`.
+    let (_, _, pass2_cache) = background.scan_codex_detailed_with_cache(None);
+    assert_eq!(
+        pass2_cache.codex_scan_pause_reason,
+        Some(CodexScanPauseReason::NoProgress)
+    );
+
+    // Pass 3: stays paused without reparsing.
+    let (_, pass3_stats, _) = background.scan_codex_detailed_with_cache(None);
+    assert_eq!(pass3_stats.files_parsed, 0);
 }
 
 #[test]

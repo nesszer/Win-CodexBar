@@ -602,6 +602,330 @@ fn a_rewritten_active_file_with_same_token_sum_does_not_underprice_from_stale_so
 }
 
 #[test]
+fn a_rewritten_active_file_with_same_token_sum_keeps_long_split_under_priority_overlay() {
+    let (root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    let day = base.with_timezone(&Local).date_naive();
+    let dir = partition_dir(&sessions, day);
+    std::fs::create_dir_all(&dir).unwrap();
+    let stamp = |offset: i64| {
+        (base + Duration::seconds(offset))
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string()
+    };
+    let (t0, t1) = (stamp(0), stamp(1));
+    let path = dir.join("rollout-rewrite-same-sum-priority.jsonl");
+
+    // Configure a Priority trace database in the same Codex home covering `turn-priority`.
+    let db_path = root.path().join("logs_2.sqlite");
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "create table logs (id integer primary key autoincrement, ts integer not null, \
+         feedback_log_body text); create index idx_logs_ts on logs(ts);",
+    )
+    .unwrap();
+    let trace_body = "thread_id=thread turn.id=turn-priority websocket request: \
+         {\"type\":\"response.create\",\"model\":\"gpt-6-astra\",\"service_tier\":\"priority\"}";
+    conn.execute(
+        "insert into logs (ts, feedback_log_body) values (?1, ?2)",
+        rusqlite::params![base.timestamp(), trace_body],
+    )
+    .unwrap();
+    drop(conn);
+
+    let scanner = app_scanner(7, &cache_root, &sessions).with_codex_trace_database(&db_path);
+
+    // Scan 1: two 150K short requests in `turn-priority` (Priority Fast = 2x short = $6.001).
+    let two_short = format!(
+        r#"{{"timestamp":"{t0}","type":"session_meta","payload":{{"id":"0199a213-81c0-7800-8aa1-000000000910","timestamp":"{t0}","cwd":"/work"}}}}
+{{"timestamp":"{t0}","type":"event_msg","payload":{{"type":"task_started","turn_id":"turn-priority"}}}}
+{{"timestamp":"{t0}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-6-astra","last_token_usage":{{"input_tokens":150000,"cached_input_tokens":0,"output_tokens":5}},"total_token_usage":{{"input_tokens":150000,"cached_input_tokens":0,"output_tokens":5}}}}}}}}
+{{"timestamp":"{t1}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-6-astra","last_token_usage":{{"input_tokens":150000,"cached_input_tokens":0,"output_tokens":5}},"total_token_usage":{{"input_tokens":300000,"cached_input_tokens":0,"output_tokens":10}}}}}}}}
+"#
+    );
+    std::fs::write(&path, two_short).unwrap();
+    let (first, _, first_cache) = scanner.scan_codex_detailed_with_cache(None);
+    let key = path.to_string_lossy().to_string();
+    let day_key = CostUsageDayRange::day_key(day);
+    assert_eq!(first_cache.codex_source_rows[&key].rows.len(), 2);
+    assert_eq!(
+        first_cache
+            .codex_request_splits
+            .get(&day_key)
+            .and_then(|models| models.get("gpt-6-astra-priority"))
+            .copied(),
+        Some(crate::core::CodexRequestSplit {
+            short: [300_000, 0, 10],
+            long: [0, 0, 0],
+        })
+    );
+    let expected_short_priority = (3.0 + 10.0 * 5e-5) * 2.0;
+    assert!(
+        (first.total_cost_usd - expected_short_priority).abs() < 1e-9,
+        "scan 1 Priority short: expected {expected_short_priority}, got {}",
+        first.total_cost_usd
+    );
+
+    // Rewrite to a single 300K long-context request in `turn-priority` (same
+    // 300K sum!) plus an unfinished tail so `codex_source_rows` stays stale at
+    // [150K, 150K].
+    let one_long = format!(
+        r#"{{"timestamp":"{t0}","type":"session_meta","payload":{{"id":"0199a213-81c0-7800-8aa1-000000000911","timestamp":"{t0}","cwd":"/work"}}}}
+{{"timestamp":"{t0}","type":"event_msg","payload":{{"type":"task_started","turn_id":"turn-priority"}}}}
+{{"timestamp":"{t0}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-6-astra","last_token_usage":{{"input_tokens":300000,"cached_input_tokens":0,"output_tokens":10}},"total_token_usage":{{"input_tokens":300000,"cached_input_tokens":0,"output_tokens":10}}}}}}}}
+{UNFINISHED_LINE}"#
+    );
+    std::fs::write(&path, one_long).unwrap();
+    let (second, _, second_cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(
+        second_cache.codex_source_rows[&key].rows.len(),
+        2,
+        "precondition: stale source rows from before rewrite remain in cache"
+    );
+    assert_eq!(
+        second_cache
+            .codex_request_splits
+            .get(&day_key)
+            .and_then(|models| models.get("gpt-6-astra-priority"))
+            .copied(),
+        Some(crate::core::CodexRequestSplit {
+            short: [0, 0, 0],
+            long: [300_000, 0, 10],
+        }),
+        "rewritten Priority file must keep its fresh long split under gpt-6-astra-priority"
+    );
+    // One 300K long-context Priority Fast request: (300,000 * 2e-5 + 10 * 7.5e-5) * 2 = $12.0015.
+    let expected_long_priority = (6.0 + 10.0 * 7.5e-5) * 2.0;
+    let report = JsonlScanner::cached_cost_report_for_range(
+        &second_cache,
+        &CostUsageDayRange::new(day, day),
+    );
+    assert!(
+        (report.total_cost_usd - expected_long_priority).abs() < 1e-9,
+        "cached day report under Priority overlay: expected {expected_long_priority}, got {}",
+        report.total_cost_usd
+    );
+    let mut reloaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    crate::cost_scanner::hydrate_codex_request_splits(&mut reloaded);
+    let reloaded_report =
+        JsonlScanner::cached_cost_report_for_range(&reloaded, &CostUsageDayRange::new(day, day));
+    assert!(
+        (reloaded_report.total_cost_usd - expected_long_priority).abs() < 1e-9,
+        "reloaded hydrated report under Priority overlay: expected {expected_long_priority}, got {}",
+        reloaded_report.total_cost_usd
+    );
+    assert!(
+        (second.total_cost_usd - expected_long_priority).abs() < 1e-9,
+        "returned summary under Priority overlay: expected {expected_long_priority}, got {}",
+        second.total_cost_usd
+    );
+}
+
+#[test]
+fn a_rewritten_short_only_fast_model_rejects_stale_priority_overlay_for_long_request() {
+    use crate::core::{CodexPriorityTurnMetadata, CodexPriorityTurnsCursor, CodexRequestSplit};
+    use std::collections::BTreeMap;
+
+    let home = PathBuf::from("/codex-home");
+    let path = home
+        .join("sessions/sol-rewrite.jsonl")
+        .to_string_lossy()
+        .to_string();
+
+    // Fresh parse-time usage: one 300K long gpt-5.6-sol request (above 272K,
+    // which gpt-5.6-sol's Fast lane does NOT cover).
+    let mut usage = cached_usage_with_packed(DAY, "gpt-5.6-sol", vec![300_000, 0, 10]);
+    usage.codex_request_split.insert(
+        DAY.to_string(),
+        BTreeMap::from([(
+            "gpt-5.6-sol".to_string(),
+            CodexRequestSplit {
+                short: [0, 0, 0],
+                long: [300_000, 0, 10],
+            },
+        )]),
+    );
+
+    // Stale source rows from before rewrite: two 150K Priority requests.
+    let stale_row = |offset: i64| CodexSourceUsageRow {
+        day_key: DAY.to_string(),
+        timestamp: None,
+        model: "gpt-5.6-sol".to_string(),
+        input: 150_000,
+        cached: 0,
+        output: 5,
+        reasoning: None,
+        source_end_offset: offset,
+        pricing: CodexSourcePricingEvidence {
+            pricing_model: Some("gpt-5.6-sol".to_string()),
+            pricing_mode: Some("standard".to_string()),
+        },
+        turn_id: Some("turn-priority".to_string()),
+    };
+
+    let mut cache = CostUsageCache::default();
+    cache.files.insert(path.clone(), usage);
+    cache.codex_source_rows.insert(
+        path,
+        CodexSourceRowCache {
+            file_identity: "id-sol".to_string(),
+            size: 2,
+            mtime_unix_ms: 1,
+            prefix_hash: 0,
+            rows: vec![stale_row(1), stale_row(2)],
+            scan_since_key: None,
+            scan_until_key: None,
+        },
+    );
+    cache.codex_priority_turns_cursor = Some(CodexPriorityTurnsCursor {
+        database_path: home.join("logs_2.sqlite").to_string_lossy().to_string(),
+        request_sources: BTreeMap::from([(
+            "turn-priority".to_string(),
+            BTreeMap::from([(
+                1,
+                CodexPriorityTurnMetadata {
+                    turn_id: "turn-priority".to_string(),
+                    model: Some("gpt-5.6-sol".to_string()),
+                    ..CodexPriorityTurnMetadata::default()
+                },
+            )]),
+        )]),
+        ..CodexPriorityTurnsCursor::default()
+    });
+
+    rebuild_cache_days(&mut cache);
+    assert!(
+        cache.days[DAY].contains_key("gpt-5.6-sol")
+            && !cache.days[DAY].contains_key("gpt-5.6-sol-priority"),
+        "long gpt-5.6-sol request must reject stale short-only Fast overlay: {:?}",
+        cache.days[DAY]
+    );
+    assert_eq!(
+        cache.codex_request_splits[DAY]["gpt-5.6-sol"],
+        CodexRequestSplit {
+            short: [0, 0, 0],
+            long: [300_000, 0, 10],
+        }
+    );
+    // Standard long gpt-5.6-sol (post-2026-08-21): 300,000 * 8e-6 + 10 * 3e-5 = $2.4003.
+    let expected = 300_000.0 * 8e-6 + 10.0 * 3e-5;
+    let cost = day_cost(&cache);
+    assert!(
+        (cost - expected).abs() < 1e-9,
+        "expected standard long cost {expected}, got {cost}"
+    );
+}
+
+#[test]
+fn a_rewritten_mixed_turn_file_rejects_stale_priority_split_overlay() {
+    use crate::core::{CodexPriorityTurnMetadata, CodexPriorityTurnsCursor, CodexRequestSplit};
+    use std::collections::BTreeMap;
+
+    let home = PathBuf::from("/codex-home");
+    let path = home
+        .join("sessions/mixed-rewrite.jsonl")
+        .to_string_lossy()
+        .to_string();
+
+    // Fresh parse-time usage: one 300K long gpt-6-astra request.
+    let mut usage = cached_usage_with_packed(DAY, "gpt-6-astra", vec![300_000, 0, 10]);
+    usage.codex_request_split.insert(
+        DAY.to_string(),
+        BTreeMap::from([(
+            "gpt-6-astra".to_string(),
+            CodexRequestSplit {
+                short: [0, 0, 0],
+                long: [300_000, 0, 10],
+            },
+        )]),
+    );
+
+    // Stale source rows split the 300K across one Standard turn (150K) and one
+    // Priority turn (150K). Keeping that stale overlay would split 300K into
+    // two sub-272K buckets and underprice the rewritten long request.
+    let mut cache = CostUsageCache::default();
+    cache.files.insert(path.clone(), usage);
+    cache.codex_source_rows.insert(
+        path,
+        CodexSourceRowCache {
+            file_identity: "id-mixed".to_string(),
+            size: 2,
+            mtime_unix_ms: 1,
+            prefix_hash: 0,
+            rows: vec![
+                CodexSourceUsageRow {
+                    day_key: DAY.to_string(),
+                    timestamp: None,
+                    model: "gpt-6-astra".to_string(),
+                    input: 150_000,
+                    cached: 0,
+                    output: 5,
+                    reasoning: None,
+                    source_end_offset: 1,
+                    pricing: CodexSourcePricingEvidence {
+                        pricing_model: Some("gpt-6-astra".to_string()),
+                        pricing_mode: Some("standard".to_string()),
+                    },
+                    turn_id: Some("turn-standard".to_string()),
+                },
+                CodexSourceUsageRow {
+                    day_key: DAY.to_string(),
+                    timestamp: None,
+                    model: "gpt-6-astra".to_string(),
+                    input: 150_000,
+                    cached: 0,
+                    output: 5,
+                    reasoning: None,
+                    source_end_offset: 2,
+                    pricing: CodexSourcePricingEvidence {
+                        pricing_model: Some("gpt-6-astra".to_string()),
+                        pricing_mode: Some("standard".to_string()),
+                    },
+                    turn_id: Some("turn-priority".to_string()),
+                },
+            ],
+            scan_since_key: None,
+            scan_until_key: None,
+        },
+    );
+    cache.codex_priority_turns_cursor = Some(CodexPriorityTurnsCursor {
+        database_path: home.join("logs_2.sqlite").to_string_lossy().to_string(),
+        request_sources: BTreeMap::from([(
+            "turn-priority".to_string(),
+            BTreeMap::from([(
+                1,
+                CodexPriorityTurnMetadata {
+                    turn_id: "turn-priority".to_string(),
+                    model: Some("gpt-6-astra".to_string()),
+                    ..CodexPriorityTurnMetadata::default()
+                },
+            )]),
+        )]),
+        ..CodexPriorityTurnsCursor::default()
+    });
+
+    rebuild_cache_days(&mut cache);
+    assert_eq!(cache.days[DAY]["gpt-6-astra"], vec![300_000, 0, 10]);
+    assert!(
+        !cache.days[DAY].contains_key("gpt-6-astra-priority"),
+        "stale mixed-turn overlay must be rejected when request grouping disagrees"
+    );
+    assert_eq!(
+        cache.codex_request_splits[DAY]["gpt-6-astra"],
+        CodexRequestSplit {
+            short: [0, 0, 0],
+            long: [300_000, 0, 10],
+        }
+    );
+    let expected_long = 6.0 + 10.0 * 7.5e-5;
+    let cost = day_cost(&cache);
+    assert!(
+        (cost - expected_long).abs() < 1e-9,
+        "expected unfragmented long cost {expected_long}, got {cost}"
+    );
+}
+
+#[test]
 fn a_promoted_subtotal_reprices_downward_when_an_active_file_is_rewritten_to_lower_cost() {
     let (_root, sessions, cache_root) = codex_scan_dirs();
     let base = recent_codex_fixture_time();
