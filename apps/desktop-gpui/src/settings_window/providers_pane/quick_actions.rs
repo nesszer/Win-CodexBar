@@ -86,15 +86,15 @@ fn switch_kiro_login(cx: &mut Context<SettingsView>) {
             s.busy = false;
             s.error = error;
         });
-        this.update(cx, |_, cx| {
-            if ok {
+        if ok {
+            // On the app, so the sign-in counts when Settings has closed.
+            cx.update(|cx| {
                 crate::credentials_changed(cx, ProviderId::Kiro);
                 crate::tray::sync(cx);
                 crate::settings_changed(cx);
-            }
-            cx.notify();
-        })
-        .ok();
+            });
+        }
+        this.update(cx, |_, cx| cx.notify()).ok();
     })
     .detach();
 }

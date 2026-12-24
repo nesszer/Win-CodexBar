@@ -325,7 +325,9 @@ fn codex_action(act: CodexAct, cx: &mut Context<SettingsView>) {
                 (outcome, auth, invalidate)
             })
             .await;
-        this.update(cx, |_, cx| {
+        // On the app, so the change counts and the section stops being busy when
+        // Settings has closed.
+        cx.update(|cx| {
             if invalidate && signed_in {
                 crate::account_changed(cx, ProviderId::Codex);
             } else if invalidate {
@@ -353,9 +355,8 @@ fn codex_action(act: CodexAct, cx: &mut Context<SettingsView>) {
                 }
                 Err(message) => codex_state(|u| u.error = Some(message)),
             }
-            cx.notify();
-        })
-        .ok();
+        });
+        this.update(cx, |_, cx| cx.notify()).ok();
     })
     .detach();
 }

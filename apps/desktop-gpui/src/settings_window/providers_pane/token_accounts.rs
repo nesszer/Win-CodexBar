@@ -228,15 +228,15 @@ pub(crate) fn tok_github_login(cx: &mut Context<SettingsView>) {
             .await;
         let ok = result.is_ok();
         gh_finish(result.err());
-        this.update(cx, |_, cx| {
-            if ok {
-                crate::credentials_changed(cx, ProviderId::Copilot);
+        if ok {
+            // On the app, so the sign-in counts when Settings has closed.
+            cx.update(|cx| {
+                crate::account_changed(cx, ProviderId::Copilot);
                 crate::tray::sync(cx);
                 crate::settings_changed(cx);
-            }
-            cx.notify();
-        })
-        .ok();
+            });
+        }
+        this.update(cx, |_, cx| cx.notify()).ok();
     })
     .detach();
 }

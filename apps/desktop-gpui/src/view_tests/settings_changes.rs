@@ -495,6 +495,50 @@ fn a_credential_change_during_a_round_starts_one_refresh_when_it_ends() {
 }
 
 #[test]
+fn enabling_a_provider_during_a_round_makes_the_follow_up_user_initiated() {
+    use codexbar::core::{ProviderId, RefreshInteraction};
+    let _guard = super::save_lock();
+    let cx = super::test_cx();
+    let (other, turned_on) = (ProviderId::Codex, ProviderId::Zai);
+    let _restore = set_enabled(&[other, turned_on]);
+    cx.update(|app| {
+        crate::install_store(Vec::new(), None, None, app);
+        crate::refresh_all(app);
+        let epochs = crate::live::credential_epochs();
+        // Off, key changed, then on again while the round runs.
+        {
+            let _off = set_enabled(&[other]);
+            crate::credentials_changed(app, turned_on);
+        }
+        let _on = set_enabled(&[other, turned_on]);
+        crate::provider_enabled_during_round(app, turned_on);
+        crate::refresh_all(app);
+        // Another provider's background change is queued during the same round.
+        crate::credentials_changed(app, other);
+        let store = crate::store(app);
+        assert_eq!(store.read(app).refresh_starts.len(), 1);
+        crate::publish_round(Default::default(), &epochs, &[other, turned_on], app);
+        let s = store.read(app);
+        assert_eq!(
+            s.refresh_starts,
+            [
+                RefreshInteraction::UserInitiated,
+                RefreshInteraction::UserInitiated
+            ]
+        );
+        assert!(s.enabled_during_round.is_empty());
+    });
+}
+
+#[test]
+fn copilot_sign_in_starts_a_user_refresh() {
+    let source = include_str!("../settings_window/providers_pane/token_accounts.rs");
+    let source = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(source.contains("crate::account_changed(cx, ProviderId::Copilot);"));
+    assert!(!source.contains("crate::credentials_changed(cx, ProviderId::Copilot);"));
+}
+
+#[test]
 fn changing_a_fetch_setting_invalidates_only_that_provider() {
     let mut cx = super::test_cx();
     let _guard = super::save_lock();
@@ -570,4 +614,163 @@ fn settings_providers_order_change_saves() {
     let (viewed, _saved) =
         change_and_read_back(&mut cx, window, move |s| s.provider_order = reversed);
     assert_eq!(viewed.provider_order, order);
+}
+
+#[test]
+fn a_late_older_round_does_not_replace_the_newer_account_list() {
+    use crate::accounts;
+    let cx = super::test_cx();
+    cx.update(|app| {
+        crate::install_store(Vec::new(), None, None, app);
+        let store = crate::store(app);
+        let newer = accounts::from_seed(
+            r#"{"codex":[{"id":"new","label":"new@example.com","ordinal":1}]}"#,
+        )
+        .expect("newer sources");
+        let older = accounts::from_seed(
+            r#"{"codex":[{"id":"old","label":"old@example.com","ordinal":1}]}"#,
+        )
+        .expect("older sources");
+        store.update(app, |s, _| s.round = 2);
+        crate::store_account_sources(store.clone(), 2, Some(newer.clone()), app);
+        crate::store_account_sources(store.clone(), 1, Some(older), app);
+        assert_eq!(store.read(app).accounts, Some(newer));
+    });
+}
+
+#[test]
+fn a_credential_change_clears_that_providers_account_cards() {
+    use crate::accounts::{self, Words};
+    use crate::model;
+    use codexbar::core::ProviderId;
+    let _guard = super::save_lock();
+    let _restore = set_enabled(&[ProviderId::Codex, ProviderId::Claude]);
+    let providers =
+        model::load_providers_from(r#"[{"providerId":"codex"},{"providerId":"claude"}]"#);
+    let seed = accounts::from_seed(
+        r#"{
+            "codex":[
+                {"id":"c1","label":"one@example.com","ordinal":1},
+                {"id":"c2","label":"two@example.com","ordinal":2}
+            ],
+            "claudeTokens":[
+                {"id":"t1","label":"a@example.com","ordinal":1},
+                {"id":"t2","label":"b@example.com","ordinal":2}
+            ]
+        }"#,
+    )
+    .expect("synthetic account sources");
+    let words = Words {
+        account: "Account".into(),
+        unavailable: "No usage data".into(),
+        primary: "Primary".into(),
+        secondary: "Secondary".into(),
+    };
+    for (id, name) in [(ProviderId::Codex, "codex"), (ProviderId::Claude, "claude")] {
+        let cx = super::test_cx();
+        cx.update(|app| {
+            crate::install_store(providers.clone(), None, Some(seed.clone()), app);
+            crate::credentials_changed(app, id);
+            let s = crate::store(app).read(app);
+            let sources = s.accounts.as_ref().expect("account sources stay on");
+            let rows = accounts::expand(&s.providers, sources, false, &words);
+            let matching: Vec<_> = rows.iter().filter(|e| e.provider.id == name).collect();
+            assert_eq!(matching.len(), 1, "{name} should show one pending card");
+            assert!(!matching[0].account);
+            assert!(matching[0].provider.error.is_some());
+        });
+    }
+}
+
+/// The completion of a background credential write must not go through the Settings
+/// view: `this.update` does nothing once the view is gone.
+#[test]
+fn background_credential_writes_report_on_the_app() {
+    let sources = [
+        (
+            "api_key",
+            include_str!("../settings_window/providers_pane/api_key.rs"),
+        ),
+        (
+            "cookie",
+            include_str!("../settings_window/providers_pane/cookie.rs"),
+        ),
+        (
+            "credential_storage",
+            include_str!("../settings_window/providers_pane/credential_storage.rs"),
+        ),
+        (
+            "token_accounts",
+            include_str!("../settings_window/providers_pane/token_accounts.rs"),
+        ),
+        (
+            "quick_actions",
+            include_str!("../settings_window/providers_pane/quick_actions.rs"),
+        ),
+        (
+            "codex_accounts",
+            include_str!("../settings_window/providers_pane/codex_accounts.rs"),
+        ),
+        (
+            "claude_accounts",
+            include_str!("../settings_window/providers_pane/claude_accounts.rs"),
+        ),
+        (
+            "claude_swap_accounts",
+            include_str!("../settings_window/providers_pane/claude_swap_accounts.rs"),
+        ),
+        (
+            "grok_accounts",
+            include_str!("../settings_window/providers_pane/grok_accounts.rs"),
+        ),
+    ];
+    let reports = ["crate::credentials_changed(", "crate::account_changed("];
+    for (name, source) in sources {
+        let source = source.replace("\r\n", "\n");
+        let on_app = source.split("cx.update(|cx|").skip(1).any(|rest| {
+            let block = rest.split("this.update(").next().unwrap_or(rest);
+            reports.iter().any(|call| block.contains(call))
+        });
+        assert!(on_app, "{name} reports the change on the app");
+        for rest in source.split("this.update(cx,").skip(1) {
+            // The view's block ends at `.ok();`, or before the next block on the app.
+            let end = [".ok();", "cx.update(|cx|"]
+                .iter()
+                .filter_map(|mark| rest.find(mark))
+                .min()
+                .unwrap_or(rest.len());
+            assert!(
+                !reports.iter().any(|call| rest[..end].contains(call)),
+                "{name} reports the change through the view"
+            );
+        }
+    }
+}
+
+#[test]
+fn account_changes_are_reported_before_usage_loads() {
+    for (name, source, run, load) in [
+        (
+            "claude",
+            include_str!("../settings_window/providers_pane/claude_accounts.rs"),
+            "fn claude_run(",
+            "load_claude_rows_with_usage()",
+        ),
+        (
+            "grok",
+            include_str!("../settings_window/providers_pane/grok_accounts.rs"),
+            "fn grok_run(",
+            "fetch_grok_usage(rows)",
+        ),
+        (
+            "claude swap",
+            include_str!("../settings_window/providers_pane/claude_swap_accounts.rs"),
+            "fn swap_run(",
+            "load_swap_accounts(",
+        ),
+    ] {
+        let body = &source[source.find(run).expect("run function")..];
+        let report = body.find("crate::account_changed(").expect("report");
+        assert!(report < body.find(load).expect("load"), "{name}");
+    }
 }

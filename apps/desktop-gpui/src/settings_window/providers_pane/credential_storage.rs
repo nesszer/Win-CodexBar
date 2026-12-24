@@ -106,15 +106,18 @@ impl SettingsView {
         cx.spawn(async move |this, cx| {
             let (changed, result) = task.await;
             REVOKE_INFLIGHT.with(|f| f.borrow_mut().remove(cli_name));
-            this.update(cx, |view, cx| {
-                // Access tokens may have left settings.json, also when another store
-                // failed: reload and resync, as update() does.
-                view.settings = Settings::load();
+            // Access tokens may have left settings.json, also when another store
+            // failed: resync and reload, as update() does. The app hears about it
+            // even when Settings has closed.
+            cx.update(|cx| {
                 crate::tray::sync(cx);
                 crate::settings_changed(cx);
                 if changed {
                     crate::credentials_changed(cx, id);
                 }
+            });
+            this.update(cx, |view, cx| {
+                view.settings = Settings::load();
                 view.prov_error_set(&error_key, result.err());
                 cx.notify();
             })

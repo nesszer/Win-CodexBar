@@ -177,11 +177,10 @@ impl GrokAction {
                 let _ = grok_accounts::cleanup_abandoned_logins();
                 grok_accounts::begin_login();
                 let login = grok_accounts::login().map_err(|e| e.to_string())?;
-                *invalidate = true;
                 // Lock only after the browser login finishes, as Tauri does.
                 let _guard = grok_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 AccountManager::new()
-                    .and_then(|m| m.reauthenticate(&id, login))
+                    .and_then(|m| m.reauthenticate_with_wrote(&id, login, &mut *invalidate))
                     .map_err(|e| e.to_string())
             }
         }
@@ -228,16 +227,35 @@ fn grok_run(cx: &mut Context<SettingsView>, op: Option<GrokOp>) {
             Some(op) => op.action.run(&mut invalidate),
             None => Ok(()),
         };
-        let listed = load_grok_rows();
-        let usage = match &listed {
-            Ok(rows) => fetch_grok_usage(rows),
-            Err(_) => HashMap::new(),
-        };
-        (result, listed, usage, invalidate)
+        (result, invalidate)
     });
+    let bg = cx.background_executor().clone();
     cx.spawn(async move |this, cx| {
-        let (result, listed, usage, invalidate) = task.await;
+        let (result, invalidate) = task.await;
         let ok = result.is_ok();
+        // On the app and before the usage loads, so the change counts at once, also
+        // when Settings has closed.
+        cx.update(|cx| {
+            if invalidate {
+                crate::account_changed(cx, ProviderId::Grok);
+            } else if switched {
+                crate::refresh_all(cx);
+            }
+            if switched || (store_changed && ok) {
+                crate::tray::sync(cx);
+                crate::settings_changed(cx);
+            }
+        });
+        let (listed, usage) = bg
+            .spawn(async move {
+                let listed = load_grok_rows();
+                let usage = match &listed {
+                    Ok(rows) => fetch_grok_usage(rows),
+                    Err(_) => HashMap::new(),
+                };
+                (listed, usage)
+            })
+            .await;
         GROK_SECTION.with(|s| {
             let mut s = s.borrow_mut();
             s.busy = false;
@@ -252,19 +270,7 @@ fn grok_run(cx: &mut Context<SettingsView>, op: Option<GrokOp>) {
             }
             s.usage = usage;
         });
-        this.update(cx, |_, cx| {
-            if invalidate {
-                crate::account_changed(cx, ProviderId::Grok);
-            } else if switched {
-                crate::refresh_all(cx);
-            }
-            if switched || (store_changed && ok) {
-                crate::tray::sync(cx);
-                crate::settings_changed(cx);
-            }
-            cx.notify();
-        })
-        .ok();
+        this.update(cx, |_, cx| cx.notify()).ok();
     })
     .detach();
 }

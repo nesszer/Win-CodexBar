@@ -369,12 +369,24 @@ fn swap_run(cx: &mut Context<SettingsView>, ctx: SwapCtx, op: SwapOp, done: Stri
             Ok(_mutation) => run_swap_op(&ctx.path, ctx.source, op),
             Err(error) => Err(error),
         };
-        let listed = load_swap_accounts(&ctx.path, ctx.source, ctx.hide);
-        (outcome, listed)
+        (outcome, ctx)
     });
+    let bg = cx.background_executor().clone();
     cx.spawn(async move |this, cx| {
-        let (outcome, listed) = task.await;
+        let (outcome, ctx) = task.await;
         let applied = outcome.is_ok();
+        // On the app and before the list loads, so the change counts at once, also
+        // when Settings has closed.
+        cx.update(|cx| {
+            if applied {
+                crate::account_changed(cx, ProviderId::Claude);
+                crate::tray::sync(cx);
+                crate::settings_changed(cx);
+            }
+        });
+        let listed = bg
+            .spawn(async move { load_swap_accounts(&ctx.path, ctx.source, ctx.hide) })
+            .await;
         SWAP_SECTION.with(|s| {
             let mut s = s.borrow_mut();
             s.busy = false;
@@ -392,15 +404,7 @@ fn swap_run(cx: &mut Context<SettingsView>, ctx: SwapCtx, op: SwapOp, done: Stri
             }
         });
         apply_listed(&target, listed);
-        this.update(cx, |_, cx| {
-            if applied {
-                crate::account_changed(cx, ProviderId::Claude);
-                crate::tray::sync(cx);
-                crate::settings_changed(cx);
-            }
-            cx.notify();
-        })
-        .ok();
+        this.update(cx, |_, cx| cx.notify()).ok();
     })
     .detach();
 }

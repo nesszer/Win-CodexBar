@@ -54,13 +54,14 @@ fn api_key_write(
     cx.spawn(async move |this, cx| {
         let result = task.await;
         API_KEY_BUSY.with(|b| b.borrow_mut().remove(cli));
+        if matches!(result, Ok(true)) {
+            // On the app, so the change counts when Settings has closed.
+            cx.update(|cx| crate::credentials_changed(cx, id));
+        }
         this.update(cx, move |view, cx| {
             match result {
-                Ok(changed) => {
+                Ok(_) => {
                     view.prov_error_set(&fk, None);
-                    if changed {
-                        crate::credentials_changed(cx, id);
-                    }
                     on_ok(view, cx);
                 }
                 Err(e) => view.prov_error_set(&fk, Some(e)),

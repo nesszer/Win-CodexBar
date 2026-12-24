@@ -55,6 +55,20 @@ pub struct Sources {
     pub claude_swap: Vec<Account>,
 }
 
+impl Sources {
+    /// Drops the cached account rows for one provider whose credentials changed.
+    pub fn clear(&mut self, provider: ProviderId) {
+        match provider {
+            ProviderId::Codex => self.codex.clear(),
+            ProviderId::Claude => {
+                self.claude_tokens.clear();
+                self.claude_swap.clear();
+            }
+            _ => {}
+        }
+    }
+}
+
 /// A card in the stack: a provider card, or one account's row.
 #[derive(Clone, Debug)]
 pub struct Entry {

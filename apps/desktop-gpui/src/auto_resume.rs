@@ -81,9 +81,22 @@ struct AutoResumeState {
     captures_in_progress: HashMap<ProviderId, InFlightOp>,
     resumes_in_progress: HashMap<ProviderId, InFlightOp>,
     capture_generations: HashMap<ProviderId, u64>,
+    newest_observed_round: Option<u64>,
 }
 
 impl AutoResumeState {
+    /// Remembers the newest observed round; an older round is ignored.
+    fn accept_round(&mut self, round: u64) -> bool {
+        if self
+            .newest_observed_round
+            .is_some_and(|newest| round < newest)
+        {
+            return false;
+        }
+        self.newest_observed_round = Some(round);
+        true
+    }
+
     fn generation(&self, provider: ProviderId) -> u64 {
         self.capture_generations
             .get(&provider)
@@ -236,15 +249,29 @@ pub fn clear(provider: ProviderId) {
 }
 
 /// Runs after every live refresh, off the UI thread.
-pub fn observe_all(providers: &[Provider]) {
+pub fn observe_all(providers: &[Provider], round: u64) {
+    if !cache().accept_round(round) {
+        return;
+    }
     let settings = Settings::load();
     let store = TokenAccountStore::new();
     cache().clear_disabled(&settings.get_enabled_provider_ids());
     for provider in providers {
-        if let Some(id) = ProviderId::from_cli_name(&provider.id) {
+        // A newer round may have started observing since.
+        if !cache().accept_round(round) {
+            return;
+        }
+        if observes_snapshot(provider)
+            && let Some(id) = ProviderId::from_cli_name(&provider.id)
+        {
             observe(&settings, &store, id, provider);
         }
     }
+}
+
+/// A pending row was never fetched, so it must not clear an arm.
+fn observes_snapshot(provider: &Provider) -> bool {
+    !crate::live::is_pending(provider)
 }
 
 fn observe(settings: &Settings, store: &TokenAccountStore, id: ProviderId, snapshot: &Provider) {
@@ -1002,6 +1029,28 @@ mod tests {
         assert!(state.arms.is_empty());
         assert!(state.resumes_in_progress.is_empty());
         assert_eq!(state.capture_generations.get(&ProviderId::Codex), Some(&1));
+    }
+
+    #[test]
+    fn a_late_round_observation_keeps_the_newer_arm() {
+        let mut state = AutoResumeState::default();
+        state.arms.insert(ProviderId::Codex, arm(ProviderId::Codex));
+        assert!(state.accept_round(2));
+        assert!(!state.accept_round(1));
+        assert!(state.arms.contains_key(&ProviderId::Codex));
+    }
+
+    #[test]
+    fn a_pending_row_observation_keeps_the_arm() {
+        let pending = crate::live::pending_provider(ProviderId::Codex);
+        assert!(!observes_snapshot(&pending));
+        let mut state = AutoResumeState::default();
+        state.arms.insert(ProviderId::Codex, arm(ProviderId::Codex));
+        assert!(state.accept_round(1));
+        if observes_snapshot(&pending) {
+            state.clear_provider(ProviderId::Codex);
+        }
+        assert!(state.arms.contains_key(&ProviderId::Codex));
     }
 
     #[test]

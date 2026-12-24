@@ -242,10 +242,20 @@ fn to_provider(
     p
 }
 
+const PENDING_PREFIX: &str = "Account changed. Refreshing ";
+
+/// Whether `provider` is the pending card for a credential change, not a fetch result.
+pub fn is_pending(provider: &Provider) -> bool {
+    provider
+        .error
+        .as_deref()
+        .is_some_and(|error| error.starts_with(PENDING_PREFIX))
+}
+
 /// The pending card for an enabled provider whose credentials just changed,
 /// matching Tauri's invalidate_account_usage snapshot.
 pub fn pending_provider(id: ProviderId) -> Provider {
-    let message = format!("Account changed. Refreshing {} usage…", id.display_name());
+    let message = format!("{PENDING_PREFIX}{} usage…", id.display_name());
     let now = Utc::now();
     let mut provider = to_provider(id, Err((message, ProviderStateKind::Unknown)), None, now);
     provider.updated_at = Some(now.timestamp() as f64);

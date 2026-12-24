@@ -258,10 +258,11 @@ impl SettingsView {
                 s.busy = false;
                 s.imported = imported;
             });
+            if changed {
+                // On the app, so the change counts when Settings has closed.
+                cx.update(|cx| crate::credentials_changed(cx, id));
+            }
             this.update(cx, |this, cx| {
-                if changed {
-                    crate::credentials_changed(cx, id);
-                }
                 this.prov_error_set(&error_key, error);
                 cx.notify();
             })

@@ -219,10 +219,14 @@ pub struct Store {
     pub spend: Option<Spend>,
     /// Overview account rows; None while "Show all accounts" is off.
     pub accounts: Option<accounts::Sources>,
+    /// The current fetch round; account sources from an older round are dropped.
+    pub round: u64,
     pub refreshing: bool,
     /// The refresh to start when the running round ends, because a credential
     /// changed during it.
     pub rerun: Option<RefreshInteraction>,
+    /// Providers turned on while a round was running; their follow-up is a user refresh.
+    pub enabled_during_round: Vec<ProviderId>,
     /// When each provider was last refreshed, failed refreshes included.
     pub refreshed: HashMap<ProviderId, Instant>,
     /// Test-only count of refresh rounds actually started.
@@ -365,8 +369,10 @@ pub(crate) fn install_store(
         providers,
         spend,
         accounts,
+        round: 0,
         refreshing: false,
         rerun: None,
+        enabled_during_round: Vec::new(),
         refreshed: HashMap::new(),
         #[cfg(test)]
         refresh_starts: Vec::new(),
@@ -468,6 +474,7 @@ fn refresh_with(interaction: RefreshInteraction, cx: &mut App) {
     }
     store.update(cx, |s, _| {
         s.refreshing = true;
+        s.round = s.round.wrapping_add(1);
         #[cfg(test)]
         {
             s.refresh_starts.push(interaction);
@@ -480,6 +487,7 @@ fn refresh_with(interaction: RefreshInteraction, cx: &mut App) {
 }
 
 fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: &mut App) {
+    let round = store.read(cx).round;
     let epochs = live::credential_epochs();
     let epochs_for_fetch = epochs.clone();
     let task = cx.background_executor().spawn(async move {
@@ -496,20 +504,31 @@ fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: 
             rows
         });
         let sources_task = cx.background_executor().spawn(async move {
-            auto_resume::observe_all(&rows_for_bg);
+            auto_resume::observe_all(&rows_for_bg, round);
             let settings = codexbar::settings::Settings::load();
             accounts::load(&settings, &rows_for_bg)
         });
         let sources = sources_task.await;
-        cx.update(|cx| {
-            store.update(cx, |s, cx| {
-                s.accounts = sources;
-                cx.notify();
-            });
-        });
+        cx.update(|cx| store_account_sources(store, round, sources, cx));
     })
     .detach();
     status_poller::spawn_poll(cx, false);
+}
+
+/// Stores account sources from `round`, unless a newer round has started since.
+fn store_account_sources(
+    store: Entity<Store>,
+    round: u64,
+    sources: Option<accounts::Sources>,
+    cx: &mut App,
+) {
+    store.update(cx, |s, cx| {
+        if s.round != round {
+            return;
+        }
+        s.accounts = sources;
+        cx.notify();
+    });
 }
 
 /// Puts a finished round for `ids` in the store, then starts the refresh that
@@ -527,7 +546,7 @@ fn publish_round(
     let rows = kept.rows.clone();
     model::set_live_details(kept.details);
     model::set_stale_providers(kept.stale);
-    let requested = store.update(cx, |s, cx| {
+    let (requested, remembered) = store.update(cx, |s, cx| {
         s.providers = kept.rows;
         s.refreshing = false;
         let stamp = Instant::now();
@@ -537,20 +556,36 @@ fn publish_round(
             }
         }
         cx.notify();
-        s.rerun.take()
+        (s.rerun.take(), std::mem::take(&mut s.enabled_during_round))
     });
     tray::sync(cx);
     let turned_on = enabled.iter().any(|id| !ids.contains(id));
     let superseded = enabled.iter().any(|&id| live::superseded(id, epochs));
-    if turned_on || (requested.is_none() && superseded) {
+    let remembered_enabled = remembered
+        .iter()
+        .any(|&id| enabled.contains(&id) && (live::superseded(id, epochs) || !ids.contains(&id)));
+    let follow_up = if remembered_enabled || turned_on || (requested.is_none() && superseded) {
         // Turning a provider on is a user action, but its refresh found this round
         // running. A superseded provider without a queued refresh was off when its
         // credentials changed, and was turned on again since.
-        refresh_all(cx);
-    } else if let Some(interaction) = requested {
+        Some(RefreshInteraction::UserInitiated)
+    } else {
+        requested
+    };
+    if let Some(interaction) = follow_up {
         refresh_with(interaction, cx);
     }
     rows
+}
+
+/// Remembers a provider turned on while a round is running, so the follow-up is user-initiated.
+pub(crate) fn provider_enabled_during_round(cx: &mut App, id: ProviderId) {
+    let store = store(cx);
+    store.update(cx, |s, _| {
+        if s.refreshing && !s.enabled_during_round.contains(&id) {
+            s.enabled_during_round.push(id);
+        }
+    });
 }
 
 /// Clears one provider's refresh stamp, so the next menu open fetches it again.
@@ -604,6 +639,12 @@ pub fn credentials_changed_many(cx: &mut App, ids: &[ProviderId], interaction: R
             } else {
                 s.providers.retain(|p| p.id != id.cli_name());
             }
+            if let Some(sources) = s.accounts.as_mut() {
+                sources.clear(id);
+            }
+        }
+        if enabled_changed {
+            s.round = s.round.wrapping_add(1);
         }
         cx.notify();
     });
@@ -2372,7 +2413,8 @@ fn main() {
                     cx.background_executor()
                         .timer(auto_resume::REFRESH_INTERVAL)
                         .await;
-                    let epochs = cx.update(|_| live::credential_epochs());
+                    let (epochs, round) = cx
+                        .update(|cx| (live::credential_epochs(), crate::store(cx).read(cx).round));
                     cx.background_executor()
                         .spawn(async move {
                             if auto_resume::watcher_interval(&codexbar::settings::Settings::load())
@@ -2388,7 +2430,7 @@ fn main() {
                                             .is_none_or(|id| !live::superseded(id, &epochs))
                                     })
                                     .collect();
-                                auto_resume::observe_all(&rows);
+                                auto_resume::observe_all(&rows, round);
                             }
                         })
                         .await;
