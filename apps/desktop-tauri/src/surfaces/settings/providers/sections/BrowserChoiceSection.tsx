@@ -10,6 +10,8 @@ interface Props {
   providerId: string;
   cookieSource: string | null;
   usageSource: string | null;
+  /** Changes with every detail reload, for example after a cookie is saved. */
+  revision?: unknown;
   t: (key: LocaleKey) => string;
   onChanged: () => void;
 }
@@ -17,13 +19,14 @@ interface Props {
 /**
  * Per-provider browser picker for automatic cookie imports.
  *
- * Shown only when the cookie source is Automatic and the provider offers more
- * than one choice (or a saved browser is missing from this machine).
+ * The backend offers options only while a fetch would read a browser and there
+ * is something to choose (or a saved browser is missing from this machine).
  */
 export function BrowserChoiceSection({
   providerId,
   cookieSource,
   usageSource,
+  revision,
   t,
   onChanged,
 }: Props) {
@@ -37,6 +40,7 @@ export function BrowserChoiceSection({
         const next = await getProviderBrowserChoice(providerId);
         if (signal?.stale) return;
         setChoice(next);
+        setError(null);
       } catch (e) {
         if (signal?.stale) return;
         setError(String(e));
@@ -46,14 +50,17 @@ export function BrowserChoiceSection({
   );
 
   useEffect(() => {
-    const signal = { stale: false };
     setChoice(null);
     setError(null);
+  }, [providerId, cookieSource, usageSource]);
+
+  useEffect(() => {
+    const signal = { stale: false };
     void load(signal);
     return () => {
       signal.stale = true;
     };
-  }, [load, cookieSource, usageSource]);
+  }, [load, cookieSource, usageSource, revision]);
 
   const handleChange = async (value: string) => {
     if (busy || !choice || value === choice.selected) return;
@@ -71,13 +78,24 @@ export function BrowserChoiceSection({
     }
   };
 
-  if (
-    (cookieSource !== null && cookieSource !== "auto") ||
-    !choice ||
-    choice.options.length === 0
-  ) {
-    return null;
+  if (!choice && error) {
+    return (
+      <section className="provider-detail-section">
+        <h4>{t("ProviderCookieBrowser")}</h4>
+        <p className="provider-detail-error" role="alert">
+          {error}
+        </p>
+        <button
+          type="button"
+          className="credential-btn credential-btn--secondary"
+          onClick={() => void load()}
+        >
+          {t("BannerRetry")}
+        </button>
+      </section>
+    );
   }
+  if (!choice || choice.options.length === 0) return null;
 
   return (
     <section className="provider-detail-section">

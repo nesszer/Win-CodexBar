@@ -529,6 +529,7 @@ export function ProviderDetailPane({
               providerId={detail.id}
               cookieSource={detail.cookieSource}
               usageSource={detail.usageSource}
+              revision={detail}
               t={t}
               onChanged={reload}
             />

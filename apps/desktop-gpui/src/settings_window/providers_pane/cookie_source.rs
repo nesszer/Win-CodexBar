@@ -5,9 +5,7 @@ impl SettingsView {
     pub(crate) fn prov_cookie_source(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let values = id.cookie_source_values();
         if values.is_empty() {
-            if codexbar::providers::browser_choice_applies(id, &self.settings)
-                && let Some(browser) = self.prov_browser_choice(id, cx)
-            {
+            if let Some(browser) = self.prov_browser_choice(id, cx) {
                 return Self::group(None, vec![browser.into_any_element()], None);
             }
             return div().hidden();
@@ -70,10 +68,7 @@ impl SettingsView {
             help,
             column.into_any_element(),
         )];
-        if selected == "auto"
-            && codexbar::providers::browser_choice_applies(id, &self.settings)
-            && let Some(browser) = self.prov_browser_choice(id, cx)
-        {
+        if let Some(browser) = self.prov_browser_choice(id, cx) {
             fields.push(browser.into_any_element());
         }
 

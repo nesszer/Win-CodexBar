@@ -316,3 +316,12 @@ fn params_json_wraps_data_with_cornerstone_fields() {
         assert_eq!(params, expected.to_string());
     }
 }
+
+#[test]
+fn error_message_asking_to_log_in_is_signed_out() {
+    for message in ["Please log in", "NeedLogin"] {
+        let body = format!(r#"{{"success":false,"errorMessage":"{message}"}}"#);
+        let err = QwenCloudProvider::parse(body.as_bytes(), None, None).unwrap_err();
+        assert!(matches!(err, ProviderError::AuthRequired), "{message}");
+    }
+}

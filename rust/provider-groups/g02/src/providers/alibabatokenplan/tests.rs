@@ -329,3 +329,12 @@ fn login_html_detection_requires_html_and_login_marker() {
     .unwrap_err();
     assert!(matches!(err, ProviderError::AuthRequired));
 }
+
+#[test]
+fn error_message_asking_to_log_in_is_signed_out() {
+    for message in ["Please log in", "NeedLogin"] {
+        let body = format!(r#"{{"success":false,"errorMessage":"{message}"}}"#);
+        let err = AlibabaTokenPlanProvider::parse_usage_snapshot(body.as_bytes()).unwrap_err();
+        assert!(matches!(err, ProviderError::AuthRequired), "{message}");
+    }
+}

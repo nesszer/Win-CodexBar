@@ -141,7 +141,7 @@ where
     // A status that came only from the cache carries no balance. A lone
     // profile is checked even before it is chosen, so the picker never offers
     // an expired one.
-    if let Some(index) = selected_candidate(candidates, &valid, selection)
+    if let Some(index) = usable_candidate(candidates, &valid, selection, &outcomes)
         .or_else(|| (valid.len() == 1).then(|| valid[0]))
         && !has_balance(&outcomes, index)
     {
@@ -186,7 +186,7 @@ where
         return Resolution::SessionRequired;
     }
 
-    let Some(selected) = selected_candidate(candidates, &valid, selection) else {
+    let Some(selected) = usable_candidate(candidates, &valid, selection, &outcomes) else {
         let rejected = unresolved.is_some_and(|index| statuses[index] == Some(false));
         let failure = if rejected {
             None
@@ -291,6 +291,26 @@ fn selected_candidate(
                 .then_some(first)
         }
     }
+}
+
+/// `selected_candidate` among the valid sessions. Automatic selection over
+/// profiles that share one token takes the profile whose balance this round
+/// already read, so a second check cannot lose it.
+fn usable_candidate(
+    candidates: &[TokenInfo],
+    valid: &[usize],
+    selection: &ProfileSelection,
+    outcomes: &[Outcome],
+) -> Option<usize> {
+    let selected = selected_candidate(candidates, valid, selection)?;
+    if selection.profile_id.is_some() {
+        return Some(selected);
+    }
+    let live = valid
+        .iter()
+        .copied()
+        .find(|&index| has_balance(outcomes, index));
+    Some(live.unwrap_or(selected))
 }
 
 fn has_balance(outcomes: &[Outcome], index: usize) -> bool {

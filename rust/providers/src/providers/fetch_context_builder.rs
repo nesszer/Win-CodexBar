@@ -376,8 +376,15 @@ pub fn manual_cookie_fails_closed(
         && !(provider.web_is_opt_in() && source_mode != SourceMode::Web)
 }
 
-/// Whether the per-provider browser picker applies to `id` under `settings`.
-pub fn browser_choice_applies(id: ProviderId, settings: &Settings) -> bool {
+/// Whether the per-provider browser picker applies to `id` under `settings`:
+/// a fetch would read a browser. An empty Manual source can (see
+/// `build_fetch_context`); one with a saved cookie, which
+/// `manual_cookie_saved` reports, never does.
+pub fn browser_choice_applies(
+    id: ProviderId,
+    settings: &Settings,
+    manual_cookie_saved: impl FnOnce() -> bool,
+) -> bool {
     if !id.imports_browser_cookies() {
         return false;
     }
@@ -389,16 +396,21 @@ pub fn browser_choice_applies(id: ProviderId, settings: &Settings) -> bool {
     match settings.cookie_source(id) {
         "auto" | "browser" | "web" => true,
         "manual" => {
-            let raw_saved = settings
-                .provider_config(id)
-                .and_then(|config| config.cookie_source.as_deref());
-            raw_saved.is_none()
-                && provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::Fallback
+            provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::Fallback
+                && !provider.cookie_source_scopes_session_only()
                 && !provider.cookies_only_enrich_usage()
                 && !provider_uses_oauth_without_cookies(id, usage)
+                && !manual_cookie_saved()
         }
         _ => false,
     }
+}
+
+/// `browser_choice_applies`'s `manual_cookie_saved` for the saved cookies.
+pub fn manual_cookie_saved(id: ProviderId) -> bool {
+    ManualCookies::load()
+        .get(id.cli_name())
+        .is_some_and(|cookie| !cookie.trim().is_empty())
 }
 
 /// Whether a selected token account's saved session is inactive for `id` under
@@ -497,57 +509,80 @@ pub(crate) mod test_browser_cookie {
 mod tests {
     use super::*;
 
+    fn picker_applies(id: ProviderId, settings: &Settings) -> bool {
+        browser_choice_applies(id, settings, || false)
+    }
+
+    #[test]
+    fn empty_manual_source_offers_the_browser_it_falls_back_to() {
+        let _browser = test_browser_cookie::set("session=browser");
+        for id in [ProviderId::Perplexity, ProviderId::Alibaba] {
+            // Never chosen and explicitly saved Manual fetch the same way.
+            let mut saved = Settings::default();
+            saved.set_cookie_source(id, "manual");
+            for settings in [Settings::default(), saved] {
+                let ctx = build_fetch_context(
+                    id,
+                    &settings,
+                    &ManualCookies::default(),
+                    &ApiKeys::default(),
+                    None,
+                );
+                assert!(!ctx.manual_cookie_missing, "{id:?}");
+                assert_eq!(ctx.source_mode, SourceMode::Web, "{id:?}");
+                assert!(browser_choice_applies(id, &settings, || false), "{id:?}");
+                assert!(!browser_choice_applies(id, &settings, || true), "{id:?}");
+            }
+        }
+    }
+
     #[test]
     fn browser_choice_applies_for_automatic_and_opt_in_web_providers() {
         let settings = Settings::default();
-        assert!(browser_choice_applies(ProviderId::Perplexity, &settings));
+        assert!(picker_applies(ProviderId::Perplexity, &settings));
 
         let mut settings = Settings::default();
         settings.set_cookie_source(ProviderId::Perplexity, "auto");
-        assert!(browser_choice_applies(ProviderId::Perplexity, &settings));
+        assert!(picker_applies(ProviderId::Perplexity, &settings));
 
         let mut settings = Settings::default();
         settings.set_usage_source(ProviderId::Gemini, "web");
         settings.set_cookie_source(ProviderId::Gemini, "auto");
-        assert!(browser_choice_applies(ProviderId::Gemini, &settings));
+        assert!(picker_applies(ProviderId::Gemini, &settings));
 
         let mut settings = Settings::default();
         settings.set_usage_source(ProviderId::Zed, "web");
         settings.set_cookie_source(ProviderId::Zed, "auto");
-        assert!(browser_choice_applies(ProviderId::Zed, &settings));
+        assert!(picker_applies(ProviderId::Zed, &settings));
 
         let mut settings = Settings::default();
         settings.set_cookie_source(ProviderId::Manus, "auto");
-        assert!(browser_choice_applies(ProviderId::Manus, &settings));
+        assert!(picker_applies(ProviderId::Manus, &settings));
 
         let mut settings = Settings::default();
         settings.set_usage_source(ProviderId::Venice, "web");
-        assert!(browser_choice_applies(ProviderId::Venice, &settings));
+        assert!(picker_applies(ProviderId::Venice, &settings));
     }
 
     #[test]
     fn browser_choice_applies_rejects_manual_off_and_non_importing_providers() {
         let mut settings = Settings::default();
-        settings.set_cookie_source(ProviderId::Perplexity, "manual");
-        assert!(!browser_choice_applies(ProviderId::Perplexity, &settings));
-
-        let mut settings = Settings::default();
         settings.set_cookie_source(ProviderId::Perplexity, "off");
-        assert!(!browser_choice_applies(ProviderId::Perplexity, &settings));
+        assert!(!picker_applies(ProviderId::Perplexity, &settings));
 
         let mut settings = Settings::default();
         settings.set_usage_source(ProviderId::Gemini, "web");
-        assert!(!browser_choice_applies(ProviderId::Gemini, &settings));
+        assert!(!picker_applies(ProviderId::Gemini, &settings));
 
         let mut settings = Settings::default();
         settings.set_usage_source(ProviderId::Gemini, "auto");
         settings.set_cookie_source(ProviderId::Gemini, "auto");
-        assert!(!browser_choice_applies(ProviderId::Gemini, &settings));
+        assert!(!picker_applies(ProviderId::Gemini, &settings));
 
         let settings = Settings::default();
-        assert!(!browser_choice_applies(ProviderId::Manus, &settings));
-        assert!(!browser_choice_applies(ProviderId::Venice, &settings));
-        assert!(!browser_choice_applies(ProviderId::Claude, &settings));
+        assert!(!picker_applies(ProviderId::Manus, &settings));
+        assert!(!picker_applies(ProviderId::Venice, &settings));
+        assert!(!picker_applies(ProviderId::Claude, &settings));
 
         for id in [
             ProviderId::Codex,
@@ -559,7 +594,7 @@ mod tests {
         ] {
             let mut settings = Settings::default();
             settings.set_cookie_source(id, "auto");
-            assert!(!browser_choice_applies(id, &settings), "{id:?}");
+            assert!(!picker_applies(id, &settings), "{id:?}");
         }
     }
 }

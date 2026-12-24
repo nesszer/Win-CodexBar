@@ -1914,6 +1914,8 @@ ProviderLabelRemainingCredit = Залишок кредиту
 ProviderLabelMonthlyReset = Щомісячне скидання
 ProviderLabelFiveHourWindow = 5-годинне вікно
 ProviderLabelTokenPass5Hour = Token Pass 5 год
+ProviderLabelMonthlyUsage = Використання за місяць
+ProviderLabelTokenPassMonthly = Token Pass за місяць
 # Claude optional usage rows and plan dates
 UsageItemPlanRenewalExpiry = Поновлення / завершення тарифу
 UsageItemHiddenByCostSummary = Приховано, поки показ вартості встановлено на «Приховано».

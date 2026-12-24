@@ -276,6 +276,8 @@ export const PROVIDER_TEXT_LOCALE_KEYS = [
   "ProviderLabelMonthlyReset",
   "ProviderLabelFiveHourWindow",
   "ProviderLabelTokenPass5Hour",
+  "ProviderLabelMonthlyUsage",
+  "ProviderLabelTokenPassMonthly",
   "ProviderLabelPass",
   "ProviderLabelGateway",
   "ProviderLabelUnknown",

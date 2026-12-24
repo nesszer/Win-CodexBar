@@ -2378,6 +2378,8 @@ locale_keys! {
     ProviderLabelMonthlyReset,
     ProviderLabelFiveHourWindow,
     ProviderLabelTokenPass5Hour,
+    ProviderLabelMonthlyUsage,
+    ProviderLabelTokenPassMonthly,
     AntigravityProfileHomesLabel,
     AntigravityProfileHomesHelp,
     AntigravityProfileHomesAdd,

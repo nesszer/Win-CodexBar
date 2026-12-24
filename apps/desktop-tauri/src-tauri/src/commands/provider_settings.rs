@@ -1326,7 +1326,9 @@ pub async fn get_provider_browser_choice(provider_id: String) -> ProviderBrowser
     let Some(id) = browser_choice_provider(&provider_id) else {
         return empty();
     };
-    if !codexbar::providers::browser_choice_applies(id, &settings) {
+    if !codexbar::providers::browser_choice_applies(id, &settings, || {
+        codexbar::providers::manual_cookie_saved(id)
+    }) {
         return empty();
     }
     let selected = settings.browser_id(id).to_string();

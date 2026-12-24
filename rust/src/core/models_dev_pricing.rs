@@ -520,6 +520,7 @@ fn standardized_cache_path(path: &Path) -> PathBuf {
 }
 
 impl ModelsDevCache {
+    #[cfg(any(test, feature = "test-support"))]
     fn save(catalog: ModelsDevCatalog, fetched_at: SystemTime, cache_root: Option<&Path>) -> bool {
         Self::save_artifact(ModelsDevCacheArtifact::new(catalog, fetched_at), cache_root)
     }

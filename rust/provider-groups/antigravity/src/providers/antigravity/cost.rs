@@ -10,6 +10,9 @@ use crate::spend_contract::{CustomPricing, LocalCostEstimate};
 /// price. The alias stays provider-local so shared Claude pricing keeps unknown variants unpriced.
 const ROUTING_VARIANT_SUFFIXES: [&str; 3] = ["-tiered", "-low", "-thinking"];
 
+/// Effort levels Antigravity appends to Claude model names.
+const CLAUDE_EFFORT_SUFFIXES: [&str; 3] = ["-low", "-medium", "-high"];
+
 /// Gemini 3.1 Pro is catalogued only as `gemini-3.1-pro-preview`. Antigravity records it under
 /// product aliases and effort tiers that name no catalogued model (upstream 0.70.0 #4094;
 /// ccusage's Antigravity adapter maps the same IDs). Safety-routed Gemini 3.7 Flash turns record
@@ -230,22 +233,25 @@ fn pricing_base_model(model: &str) -> Option<&str> {
     if let Some(alias) = pricing_model_alias(model) {
         return Some(alias);
     }
-    let lowered = model.to_ascii_lowercase();
-    // Claude effort levels change how many tokens a request uses, not what each one costs.
-    let claude_suffixes = ["-medium", "-high"];
-    let suffix = ROUTING_VARIANT_SUFFIXES
-        .iter()
-        .copied()
-        .chain(
-            claude_suffixes
-                .into_iter()
-                .filter(|_| lowered.starts_with("claude-")),
-        )
-        .find(|suffix| lowered.ends_with(suffix))?;
-    let base = model
-        .get(..model.len() - suffix.len())
-        .filter(|base| !base.is_empty())?;
+    let base = strip_suffix_ignore_case(model, &ROUTING_VARIANT_SUFFIXES);
+    // Claude effort levels change how many tokens a request uses, not what each one costs. They
+    // can sit in front of a routing suffix (`claude-sonnet-5-5-medium-thinking`).
+    let is_claude = model.to_ascii_lowercase().starts_with("claude-");
+    let base = is_claude
+        .then(|| strip_suffix_ignore_case(base.unwrap_or(model), &CLAUDE_EFFORT_SUFFIXES))
+        .flatten()
+        .or(base)?;
     Some(pricing_model_alias(base).unwrap_or(base))
+}
+
+/// `model` without the first of `suffixes` it ends with, or `None` when none matches or nothing
+/// would be left.
+fn strip_suffix_ignore_case<'a>(model: &'a str, suffixes: &[&str]) -> Option<&'a str> {
+    let lowered = model.to_ascii_lowercase();
+    let suffix = suffixes.iter().find(|suffix| lowered.ends_with(*suffix))?;
+    model
+        .get(..model.len() - suffix.len())
+        .filter(|base| !base.is_empty())
 }
 
 fn pricing_model_alias(model: &str) -> Option<&'static str> {
@@ -596,7 +602,16 @@ mod pricing_alias_tests {
             "claude-sonnet-5-6",
             "claude-opus-5-6",
         ] {
-            for suffix in ["-low", "-medium", "-high"] {
+            for suffix in [
+                "-low",
+                "-medium",
+                "-high",
+                "-thinking",
+                "-low-thinking",
+                "-medium-thinking",
+                "-high-thinking",
+                "-high-tiered",
+            ] {
                 let model = format!("{base}{suffix}");
                 let resolved = pricing_base_model(&model)
                     .unwrap_or_else(|| panic!("{model} should have a base model"));
@@ -759,6 +774,7 @@ mod pricing_alias_tests {
             "claude-sonnet-5-5-low",
             "claude-sonnet-5-5-medium",
             "claude-sonnet-5-5-high",
+            "claude-sonnet-5-5-medium-thinking",
         ] {
             assert_close(
                 estimate_cost_usd_with(Some(model), 100, 50, 0, 37, &price),

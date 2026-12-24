@@ -396,6 +396,31 @@ async fn profiles_sharing_one_token_auto_select_and_refresh_cleanly() {
 }
 
 #[tokio::test]
+async fn shared_token_keeps_the_balance_already_read_this_round() {
+    let cache = fresh_cache();
+    let known = candidate("chrome:Default", "ok-shared");
+    cache.record(&known, true, Instant::now());
+    let candidates = [known, candidate("chrome:Profile 1", "ok-shared")];
+    let calls = Arc::new(AtomicUsize::new(0));
+    let once = |_token: String| {
+        let calls = Arc::clone(&calls);
+        async move {
+            match calls.fetch_add(1, Ordering::SeqCst) {
+                0 => Ok(balance("5")),
+                _ => Err(ProviderError::Timeout),
+            }
+        }
+    };
+
+    let resolution = resolve(&candidates, &ProfileSelection::default(), &cache, &once).await;
+    let Resolution::Balance { owner, .. } = resolution else {
+        panic!("expected balance, got {resolution:?}");
+    };
+    assert_eq!(owner, Some(owner_of("chrome:Profile 1", "ok-shared")));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn expired_lone_profile_leaves_the_picker_before_it_is_chosen() {
     let candidates = [candidate("profile-1", "ok-only")];
     let cache = fresh_cache();

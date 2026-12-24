@@ -41,16 +41,44 @@ describe("BrowserChoiceSection", () => {
     tauriMocks.setProviderBrowser.mockReset();
   });
 
-  it("stays hidden when the cookie source is manual or off", async () => {
+  it("shows the picker for a manual source whose backend falls back to a browser", async () => {
     tauriMocks.getProviderBrowserChoice.mockResolvedValue(CHOICE);
-    const manual = renderSection({ cookieSource: "manual" });
-    await act(async () => {});
-    expect(manual.container).toBeEmptyDOMElement();
-    manual.unmount();
+    renderSection({ providerId: "alibaba", cookieSource: "manual" });
+    expect(
+      await screen.findByRole("combobox", { name: "ProviderCookieBrowser" }),
+    ).toHaveValue("chrome");
+  });
 
-    const off = renderSection({ cookieSource: "off" });
-    await act(async () => {});
-    expect(off.container).toBeEmptyDOMElement();
+  it("shows a load error with a retry", async () => {
+    tauriMocks.getProviderBrowserChoice
+      .mockRejectedValueOnce("settings unreadable")
+      .mockResolvedValueOnce(CHOICE);
+    renderSection();
+    expect(await screen.findByRole("alert")).toHaveTextContent("settings unreadable");
+    fireEvent.click(screen.getByRole("button", { name: "BannerRetry" }));
+    expect(
+      await screen.findByRole("combobox", { name: "ProviderCookieBrowser" }),
+    ).toHaveValue("chrome");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("reloads when the provider detail reloads", async () => {
+    tauriMocks.getProviderBrowserChoice
+      .mockResolvedValueOnce(CHOICE)
+      .mockResolvedValueOnce({ selected: "", options: [] });
+    const { rerender, container, onChanged } = renderSection({ revision: 1 });
+    await screen.findByRole("combobox", { name: "ProviderCookieBrowser" });
+    rerender(
+      <BrowserChoiceSection
+        providerId="gemini"
+        cookieSource="auto"
+        usageSource="auto"
+        revision={2}
+        t={(key) => key}
+        onChanged={onChanged}
+      />,
+    );
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
 
   it("stays hidden when no browser options are offered", async () => {

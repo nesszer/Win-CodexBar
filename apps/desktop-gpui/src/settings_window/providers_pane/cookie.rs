@@ -14,7 +14,9 @@ use std::collections::HashMap;
 
 use codexbar::browser::cookies::{CookieExtractor, CookieRequestScope};
 use codexbar::browser::detection::{BrowserDetector, BrowserType, DetectedBrowser};
-use codexbar::providers::{instantiate_provider, provider_cookie_domain};
+use codexbar::providers::{
+    browser_choice_applies, instantiate_provider, manual_cookie_saved, provider_cookie_domain,
+};
 use codexbar::settings::{ManualCookies, Settings};
 
 /// Same limit as Tauri's commands::MAX_COOKIE_HEADER_LEN.
@@ -268,6 +270,9 @@ impl SettingsView {
         id: ProviderId,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        if !browser_choice_applies(id, &self.settings, || manual_cookie_saved(id)) {
+            return None;
+        }
         ensure_browsers_loaded(id, cx);
         let cli = id.cli_name();
         let browsers = COOKIE_BROWSERS.with(|m| m.borrow().get(cli).cloned().unwrap_or_default());

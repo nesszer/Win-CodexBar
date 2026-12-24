@@ -87,7 +87,8 @@ pub fn set_browser_id_with(
     true
 }
 
-/// Change a provider's browser choice and clear its cached cookie header.
+/// Change a provider's browser choice and clear its cached cookie header. The
+/// clear only tidies up: the cache itself ignores entries of another choice.
 pub fn set_browser_id(settings: &mut Settings, id: ProviderId, value: &str) -> bool {
     set_browser_id_with(settings, id, value, CookieHeaderCache::clear)
 }

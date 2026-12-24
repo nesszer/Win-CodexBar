@@ -7,6 +7,7 @@
 
 use crate::core::ProviderId;
 use crate::secure_file;
+use crate::settings::Settings;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -21,6 +22,11 @@ pub struct CookieHeaderEntry {
     pub stored_at: DateTime<Utc>,
     /// Source of the cookie (e.g., "Chrome", "Edge", "Manual")
     pub source_label: String,
+    /// The provider's browser choice when this entry was stored (`""` =
+    /// Automatic, also for entries written before the choice existed). Another
+    /// choice never reuses the entry.
+    #[serde(default)]
+    pub browser_id: String,
 }
 
 impl CookieHeaderEntry {
@@ -29,6 +35,7 @@ impl CookieHeaderEntry {
             cookie_header: cookie_header.into(),
             stored_at: Utc::now(),
             source_label: source_label.into(),
+            browser_id: String::new(),
         }
     }
 
@@ -43,9 +50,22 @@ impl CookieHeaderEntry {
 pub struct CookieHeaderCache;
 
 impl CookieHeaderCache {
-    /// Load cached cookie header for a provider
+    /// Load cached cookie header for a provider. An entry stored under another
+    /// browser choice is ignored: a fetch that was running when the choice
+    /// changed can still write one, and a CLI with its own settings file shares
+    /// this cache.
     pub fn load(provider: ProviderId) -> Option<CookieHeaderEntry> {
-        Self::load_from(&Self::cache_path(provider)?)
+        Self::load_for(&Self::cache_path(provider)?, &Self::browser_id(provider))
+    }
+
+    fn load_for(path: &Path, browser_id: &str) -> Option<CookieHeaderEntry> {
+        Self::load_from(path).filter(|entry| entry.browser_id == browser_id)
+    }
+
+    /// The browser choice of the running fetch, else the saved one.
+    fn browser_id(provider: ProviderId) -> String {
+        super::choice::current()
+            .unwrap_or_else(|| Settings::load().browser_id(provider).to_string())
     }
 
     fn load_from(path: &Path) -> Option<CookieHeaderEntry> {
@@ -70,7 +90,8 @@ impl CookieHeaderCache {
             return Ok(());
         }
 
-        let entry = CookieHeaderEntry::new(normalized, source_label);
+        let mut entry = CookieHeaderEntry::new(normalized, source_label);
+        entry.browser_id = Self::browser_id(provider);
         let path = Self::cache_path(provider).ok_or(CookieHeaderCacheError::PathNotAvailable)?;
         Self::store_to(&path, &entry)?;
 
@@ -231,6 +252,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_entry_is_reused_only_under_the_browser_choice_that_stored_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grok-cookie.json");
+        let mut entry = CookieHeaderEntry::new("sso=old-browser", "browser");
+        entry.browser_id = "chrome".to_string();
+        CookieHeaderCache::store_to(&path, &entry).unwrap();
+
+        assert!(CookieHeaderCache::load_for(&path, "chrome").is_some());
+        assert!(CookieHeaderCache::load_for(&path, "edge").is_none());
+        assert!(CookieHeaderCache::load_for(&path, "").is_none());
+
+        // Written before the browser choice existed: Automatic.
+        let legacy = r#"{"cookie_header":"a=1","stored_at":"2026-12-01T00:00:00Z","source_label":"browser"}"#;
+        fs::write(&path, legacy).unwrap();
+        assert!(CookieHeaderCache::load_for(&path, "").is_some());
+        assert!(CookieHeaderCache::load_for(&path, "chrome").is_none());
+    }
+
+    #[test]
+    fn a_running_fetch_keeps_the_choice_it_started_with() {
+        let id = super::super::choice::sync_scoped("chrome".to_string(), || {
+            CookieHeaderCache::browser_id(ProviderId::Grok)
+        });
+        assert_eq!(id, "chrome");
     }
 
     #[test]
