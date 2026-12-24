@@ -276,6 +276,17 @@ See [CHANGELOG.md](CHANGELOG.md) for the release history. The current release is
 - [AI Usage Limits](https://github.com/lenadweb/stream-deck-ai-limits): an Elgato Stream Deck plugin that reads the local `codexbar serve` dashboard and API to show provider, account, quota or payload metrics.
 - [AI Monitor](https://github.com/tobymarks/esp32-ai-monitor): an ESP32 desk display (Cheap Yellow Display) with a Windows companion app (beta). The app calls the installed CLI (`codexbar-cli usage -p <provider> --json`) and sends Claude, Codex, Copilot, Cursor, Gemini or Antigravity limits to the display over USB serial.
 
+## Sponsors
+
+[CodeRabbit](https://coderabbit.ai) is our code review sponsor. It gives this project higher review limits for its AI pull request reviews.
+
+<a href="https://coderabbit.ai">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://docs.coderabbit.ai/coderabbit-logo-dark.svg">
+    <img alt="CodeRabbit" src="https://docs.coderabbit.ai/coderabbit-logo-light.svg" height="34">
+  </picture>
+</a>
+
 ## Credits
 
 - Original macOS app: [steipete/CodexBar](https://github.com/steipete/CodexBar) by Peter Steinberger
