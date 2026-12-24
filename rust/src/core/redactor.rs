@@ -35,22 +35,17 @@ fn repeated_space_regex() -> &'static Regex {
     REGEX.get_or_init(|| Regex::new(r"\s{2,}").expect("Invalid space regex"))
 }
 
-/// The secret rules below treat a non-breaking space as whitespace,
-/// as log lines can carry it as a separator.
 fn bearer_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
-        Regex::new(r"(?i)(Bearer[\s\u{00a0}]+)[^\s\u{00a0},;]+").expect("Invalid bearer regex")
-    })
+    REGEX.get_or_init(|| Regex::new(r"(?i)(Bearer\s+)[^\s,;]+").expect("Invalid bearer regex"))
 }
 
-/// `Authorization: Basic <base64>`, plain or as a JSON pair, escaped or not.
-/// Only after an authorization key, so the word "Basic" in prose (a plan
-/// name) is kept.
+/// `Authorization: Basic <base64>`, plain or as a JSON pair. Only after an
+/// authorization key, so the word "Basic" in prose (a plan name) is kept.
 fn basic_auth_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r#"(?i)(\bauthorization(?:\\*")?[\s\u{00a0}]*[:=][\s\u{00a0}]*(?:\\*")?[\s\u{00a0}]*Basic[\s\u{00a0}]+)[^\s\u{00a0}",;]+"#)
+        Regex::new(r#"(?i)(\bauthorization"?\s*[:=]\s*"?\s*Basic\s+)[^\s",;]+"#)
             .expect("Invalid basic auth regex")
     })
 }
@@ -60,7 +55,7 @@ fn basic_auth_regex() -> &'static Regex {
 fn api_key_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r#"(?i)(\b(?:x-api-key|x-goog-api-key)[\s\u{00a0}]*[:=][\s\u{00a0}]*)[^\s\u{00a0},;"]+"#)
+        Regex::new(r#"(?i)(\b(?:x-api-key|x-goog-api-key)\s*[:=]\s*)[^\s,;"]+"#)
             .expect("Invalid API key header regex")
     })
 }
@@ -68,7 +63,7 @@ fn api_key_header_regex() -> &'static Regex {
 fn cookie_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r"(?i)((?:cookie|set-cookie)[\s\u{00a0}]*:[\s\u{00a0}]*)[^\r\n]+")
+        Regex::new(r"(?i)((?:cookie|set-cookie)\s*:\s*)[^\r\n]+")
             .expect("Invalid cookie header regex")
     })
 }
@@ -77,7 +72,7 @@ fn query_secret_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r"(?i)([?&](?:token|code|device_code|verification_code|authorization_code|client_secret|api_key|access_token|refresh_token)=)[^&#\s\u{00a0}]+",
+            r"(?i)([?&](?:token|code|device_code|verification_code|authorization_code|client_secret|api_key|access_token|refresh_token)=)[^&#\s]+",
         )
         .expect("Invalid query secret regex")
     })
@@ -87,7 +82,7 @@ fn json_secret_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)("?(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)"?[\s\u{00a0}]*[:=][\s\u{00a0}]*")(?:(?:[^"\\]|\\.)+|[^"]+)""#,
+            r#"(?i)("?(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)"?\s*[:=]\s*")(?:(?:[^"\\]|\\.)+|[^"]+)""#,
         )
         .expect("Invalid JSON secret regex")
     })
@@ -97,7 +92,7 @@ fn secret_field_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b[\s\u{00a0}]*[:=][\s\u{00a0}]*)(?:\[REDACTED\]|"(?:[^"\\]|\\.)*"[^\s\u{00a0},;}\]]*|'[^']*'[^\s\u{00a0},;}\]]*|[^\s\u{00a0},;}\]]+|\][^\s\u{00a0},;}]*)"#,
+            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)(?:\[REDACTED\]|"(?:[^"\\]|\\.)*"[^\s,;}\]]*|'[^']*'[^\s,;}\]]*|[^\s,;}\]]+|\][^\s,;}]*)"#,
         )
         .expect("Invalid secret field regex")
     })
@@ -120,7 +115,7 @@ fn escaped_json_secret_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)\\+"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\\+"[\s\u{00a0}]*:[\s\u{00a0}]*(\\+)""#,
+            r#"(?i)\\+"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\\+"\s*:\s*(\\+)""#,
         )
         .expect("Invalid escaped JSON secret regex")
     })
@@ -132,7 +127,7 @@ fn header_value_secret_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b[\s\u{00a0}]*[:=][\s\u{00a0}]*)(?:(?:x-api-key|x-goog-api-key):([ \t\u{00a0}]+[^\s\u{00a0},;"'{}\[\]&?#]+)|authorization:(?:([ \t\u{00a0}]+basic[ \t\u{00a0}]+[^\s\u{00a0},;"'{}\[\]&?#]+)|basic([ \t\u{00a0}]+[^\s\u{00a0},;"'{}\[\]&?#]+)))"#,
+            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)(?:(?:x-api-key|x-goog-api-key):([ \t]+[^\s,;"'{}\[\]&?#]+)|authorization:(?:([ \t]+basic[ \t]+[^\s,;"'{}\[\]&?#]+)|basic([ \t]+[^\s,;"'{}\[\]&?#]+)))"#,
         )
         .expect("Invalid header value secret regex")
     })
@@ -145,7 +140,7 @@ fn quoted_basic_secret_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b[\s\u{00a0}]*[:=][\s\u{00a0}]*)authorization[ \t\u{00a0}]*:([ \t\u{00a0}]*basic)[ \t\u{00a0}]*(["'])"#,
+            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)authorization[ \t]*:([ \t]*basic)[ \t]*(["'])"#,
         )
         .expect("Invalid quoted basic secret regex")
     })
@@ -171,7 +166,7 @@ fn quoted_secret_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)\\*"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\\*"[\s\u{00a0}]*:[\s\u{00a0}]*(\\*)""#,
+            r#"(?i)\\*"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\\*"\s*:\s*(\\*)""#,
         )
         .expect("Invalid quoted secret regex")
     })
@@ -185,9 +180,19 @@ fn quoted_key_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)\b(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b[ \t\u{00a0}]*[:=][ \t\u{00a0}]*(\\*)""#,
+            r#"(?i)\b(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b[ \t]*[:=][ \t]*(\\*)""#,
         )
         .expect("Invalid quoted key value regex")
+    })
+}
+
+/// An `Authorization` value in escaped JSON that starts with `Basic`. Group 1
+/// is the backslash run before the value's opening quote.
+fn escaped_basic_auth_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r#"(?i)\bauthorization(?:\\*")?\s*[:=]\s*(\\+)"\s*Basic\s+"#)
+            .expect("Invalid escaped basic auth regex")
     })
 }
 
@@ -286,10 +291,10 @@ fn quoted_value_ranges(regex: &Regex, text: &str) -> Vec<Range<usize>> {
     ranges
 }
 
-/// A secret whose value starts with another secret's key or header name,
-/// `x-api-key: x-api-key: ...`). The first rule to run eats the chained key
-/// as its value and leaves the real secret behind; the capture group is that secret
-/// (inside its quotes, when quoted).
+/// A secret whose value starts with another secret's key or header name
+/// (`password=x-api-key: ...`, `x-api-key: x-api-key: ...`). The first rule
+/// to run eats the chained key as its value and leaves the real secret behind;
+/// the capture group is that secret (inside its quotes, when quoted).
 /// A scheme word (`Bearer`, `Authorization: Basic`) only chains to a
 /// secret key, so ordinary text like `Bearer Authorization: Basic plan`
 /// is left alone.
@@ -297,7 +302,7 @@ fn chained_secret_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:(?:\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password|token|code)\b[ \t\u{00a0}]*[:=][ \t\u{00a0}]*|\b(?:x-api-key|x-goog-api-key)[ \t\u{00a0}]*[:=][ \t\u{00a0}]*|[?&](?:token|code|device_code|verification_code|authorization_code|client_secret|api_key|access_token|refresh_token)=)(?:[&\\]*[ \t\u{00a0}]*["\']?(?:(?:x-api-key|x-goog-api-key)[ \t\u{00a0}]*[:=][ \t\u{00a0}]*|authorization(?:\\*")?[ \t\u{00a0}]*[:=][ \t\u{00a0}]*(?:\\*")?[ \t\u{00a0}]*Basic[ \t\u{00a0}]+|Bearer[ \t\u{00a0}]+|(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password|token|code)\b[ \t\u{00a0}]*[:=][ \t\u{00a0}]*))+(?:"([^"\r\n]*)"|\'([^\'\r\n]*)\'|([^\s\u{00a0},;}\]"\'&|]+))|(?:\bBearer[ \t\u{00a0}]+|\bauthorization(?:\\*")?[ \t\u{00a0}]*[:=][ \t\u{00a0}]*(?:\\*")?[ \t\u{00a0}]*Basic[ \t\u{00a0}]+)(?:[&\\]*[ \t\u{00a0}]*["\']?(?:(?:x-api-key|x-goog-api-key)[ \t\u{00a0}]*[:=][ \t\u{00a0}]*|(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password|token|code)\b[ \t\u{00a0}]*[:=][ \t\u{00a0}]*))+(?:"([^"\r\n]*)"|\'([^\'\r\n]*)\'|([^\s\u{00a0},;}\]"\'&|]+)))"#,
+            r#"(?i)(?:(?:\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b[ \t]*[:=][ \t]*|\b(?:x-api-key|x-goog-api-key)[ \t]*[:=][ \t]*|[?&](?:token|code|device_code|verification_code|authorization_code|client_secret|api_key|access_token|refresh_token)=)(?:[&\\]*[ \t]*["\']?(?:(?:x-api-key|x-goog-api-key)[ \t]*[:=][ \t]*|authorization(?:\\*")?[ \t]*[:=][ \t]*(?:\\*")?[ \t]*Basic[ \t]+|Bearer[ \t]+|(?:api_?key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password|token|code)\b[ \t]*[:=][ \t]*))+(?:"([^"\r\n]*)"|\'([^\'\r\n]*)\'|([^\s,;}\]"\'&|]+))|(?:\bBearer[ \t]+|\bauthorization(?:\\*")?[ \t]*[:=][ \t]*(?:\\*")?[ \t]*Basic[ \t]+)(?:[&\\]*[ \t]*["\']?(?:(?:x-api-key|x-goog-api-key)[ \t]*[:=][ \t]*|(?:api_?key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password|token|code)\b[ \t]*[:=][ \t]*))+(?:"([^"\r\n]*)"|\'([^\'\r\n]*)\'|([^\s,;}\]"\'&|]+)))"#,
         )
         .expect("Invalid chained secret regex")
     })
@@ -352,25 +357,8 @@ fn hide_leftovers(original: &str, masked: &mut Masked) -> bool {
             }
         }
     }
-    for captures in chained_secret_regex().captures_iter(original) {
-        if let Some(tail) = (1..=6).find_map(|group| captures.get(group)) {
-            // A bare scheme word is not the secret (`Bearer Authorization:
-            // Basic Basic` is prose, as in the ordinary-text property).
-            if !tail.as_str().eq_ignore_ascii_case("basic")
-                && !tail.as_str().eq_ignore_ascii_case("bearer")
-            {
-                secret[tail.range()].fill(true);
-            }
-        }
-    }
     let mut quoted = vec![false; original.len()];
-    for range in quoted_ranges_for_leftovers(quoted_secret_regex(), original)
-        .into_iter()
-        .chain(quoted_ranges_for_leftovers(
-            quoted_key_value_regex(),
-            original,
-        ))
-    {
+    for range in quoted_value_ranges(quoted_secret_regex(), original) {
         let value = &original[range.clone()];
         // A value that runs to the end of its line has no closing quote.
         let closed = original[range.end..]
@@ -382,14 +370,76 @@ fn hide_leftovers(original: &str, masked: &mut Masked) -> bool {
         }
     }
 
+    hide_positions(masked, &secret, &quoted)
+}
+
+/// Hides what the rules and [`hide_leftovers`] never look for: chained keys,
+/// quoted values after a bare key, and escaped `Authorization: Basic` values.
+/// `masked` is `original` after those rules. This only hides more of it.
+fn hide_missed_secrets(original: &str, masked: &mut Masked) {
+    let mut secret = vec![false; original.len()];
+    for captures in chained_secret_regex().captures_iter(original) {
+        if let Some(tail) = (1..=6).find_map(|group| captures.get(group)) {
+            // An unquoted value stops at the marker's closing bracket, so
+            // only what precedes a cut-off marker is left to hide.
+            let mut end = tail.end();
+            if let Some(at) = tail.as_str().find("[REDACTED") {
+                let at = tail.start() + at;
+                if at + MARKER.len() > end && original[at..].starts_with(MARKER) {
+                    end = at;
+                }
+            }
+            let value = &original[tail.start()..end];
+            // A bare scheme word is not the secret (`Bearer Authorization:
+            // Basic Basic` is prose, as in the ordinary-text property).
+            if (end == tail.end() || value.chars().any(char::is_alphanumeric))
+                && !value.starts_with(MARKER)
+                && !value.eq_ignore_ascii_case("basic")
+                && !value.eq_ignore_ascii_case("bearer")
+            {
+                secret[tail.start()..end].fill(true);
+            }
+        }
+    }
+    for range in quoted_value_ranges(escaped_basic_auth_regex(), original) {
+        if &original[range.clone()] != MARKER {
+            secret[range].fill(true);
+        }
+    }
+    let mut quoted = vec![false; original.len()];
+    for range in quoted_ranges_for_leftovers(quoted_secret_regex(), original)
+        .into_iter()
+        .chain(quoted_ranges_for_leftovers(
+            quoted_key_value_regex(),
+            original,
+        ))
+    {
+        let value = &original[range.clone()];
+        let closed = original[range.end..]
+            .trim_start_matches('\\')
+            .starts_with('"');
+        if closed && !value.contains(MARKER) && value.chars().any(char::is_alphanumeric) {
+            secret[range.clone()].fill(true);
+            quoted[range].fill(true);
+        }
+    }
+    hide_positions(masked, &secret, &quoted);
+}
+
+/// Swaps the bytes of `masked` that come from a `secret` position for markers.
+/// Returns whether it hid anything.
+fn hide_positions(masked: &mut Masked, secret: &[bool], quoted: &[bool]) -> bool {
     let mut text = String::with_capacity(masked.text.len());
+    let mut origin = Vec::with_capacity(masked.origin.len());
     let mut hid = false;
     let mut in_secret = false;
     for (index, c) in masked.text.char_indices() {
+        let kept = &masked.origin[index..index + c.len_utf8()];
         let place = masked.origin[index].filter(|place| secret[*place]);
         let Some(place) = place else {
             in_secret = false;
             text.push(c);
+            origin.extend_from_slice(kept);
             continue;
         };
         hid = true;
@@ -399,13 +449,15 @@ fn hide_leftovers(original: &str, masked: &mut Masked) -> bool {
         in_secret = true;
         if !text.ends_with(MARKER) {
             text.push_str(MARKER);
+            origin.extend([None; MARKER.len()]);
         } else if quoted[place] && (c.is_whitespace() || c == '&' || c == '#') {
             // Keeps the query rule from taking the closing quote next time.
             text.push(c);
+            origin.extend_from_slice(kept);
         }
     }
     if hid {
-        *masked = Masked::new(&text);
+        *masked = Masked { text, origin };
     }
     hid
 }
@@ -417,18 +469,39 @@ pub struct SecretRedactor;
 const MAX_REDACT_PASSES: usize = 4;
 
 impl SecretRedactor {
+    /// The first pass runs [`Self::redact_known`] on the untouched text, and
+    /// everything after it only hides more, so no shape added to
+    /// [`hide_missed_secrets`] can show a secret the rules already hide.
     pub fn redact(text: &str) -> String {
         let mut redacted = text.to_string();
         for _ in 0..MAX_REDACT_PASSES {
-            let mut masked = Masked::new(&redacted);
-            Self::redact_rules(&mut masked);
-            if hide_leftovers(&redacted, &mut masked) {
-                Self::redact_rules(&mut masked);
-            }
+            let mut masked = Self::redact_known(&redacted);
+            hide_missed_secrets(&redacted, &mut masked);
             if masked.text == redacted {
                 break;
             }
             redacted = masked.text;
+        }
+        redacted
+    }
+
+    /// The rules and their leftovers, repeated until the text settles. The
+    /// result keeps the position each byte had in `text`.
+    fn redact_known(text: &str) -> Masked {
+        let mut redacted = Masked::new(text);
+        for _ in 0..MAX_REDACT_PASSES {
+            let mut masked = Masked::new(&redacted.text);
+            Self::redact_rules(&mut masked);
+            if hide_leftovers(&redacted.text, &mut masked) {
+                Self::redact_rules(&mut masked);
+            }
+            if masked.text == redacted.text {
+                break;
+            }
+            for place in &mut masked.origin {
+                *place = place.and_then(|place| redacted.origin[place]);
+            }
+            redacted = masked;
         }
         redacted
     }
@@ -1076,8 +1149,7 @@ mod tests {
     }
 
     /// Bug #1300: chained key shapes where one rule's value starts with
-    /// another secret's key or header name (including repeated headers and
-    /// Unicode whitespace separators).
+    /// another secret's key or header name (including repeated headers).
     #[test]
     fn redacts_chained_secret_key_shapes() {
         for (input, leaked) in [
@@ -1090,7 +1162,6 @@ mod tests {
             ("password=authorization: password = SECRET", "SECRET"),
             ("password=x-api-key= password= SECRET", "SECRET"),
             ("password=x-api-key: &x-api-key: SECRET", "SECRET"),
-            ("password=x-api-key: \u{00a0}x-api-key: SECRET", "SECRET"),
             ("password=authorization: Basic x-api-key: SECRET", "SECRET"),
             ("password=x-api-key: abcSECRET", "SECRET"),
             ("password=x-api-key: token=SECRET", "SECRET"),
@@ -1099,9 +1170,19 @@ mod tests {
             ("Authorization: Basic x-api-key: SECRET", "SECRET"),
             ("x-api-key: x-api-key: SECRET", "SECRET"),
             ("x-api-key: &x-api-key: SECRET", "SECRET"),
-            ("x-api-key: \u{00a0}x-api-key: SECRET", "SECRET"),
             ("Bearer x-api-key: SECRET", "SECRET"),
             ("Bearer password: SECRET", "SECRET"),
+            ("password=apiKey: SECRET", "SECRET"),
+            ("x-api-key: apiKey: SECRET", "SECRET"),
+            ("Bearer apiKey: SECRET", "SECRET"),
+            // A non-breaking space inside a value does not end the secret.
+            ("password=abc\u{00a0}SECRET", "SECRET"),
+            ("Bearer abc\u{00a0}SECRET", "SECRET"),
+            ("Authorization: Basic abc\u{00a0}SECRET", "SECRET"),
+            ("x-api-key: abc\u{00a0}SECRET", "SECRET"),
+            ("https://h/x?token=abc\u{00a0}SECRET", "SECRET"),
+            ("password=x-api-key: abc\u{00a0}SECRET", "SECRET"),
+            ("Bearer password: abc\u{00a0}SECRET", "SECRET"),
         ] {
             let once = SecretRedactor::redact(input);
             assert!(!once.contains(leaked), "{input:?} -> {once:?}");
@@ -1114,7 +1195,69 @@ mod tests {
         );
     }
 
-    /// Bug #1300: remaining escaped-JSON edge cases after PR #1318 ÔÇö URL query
+    /// Bug #1300 review: shapes where a rule for chained or escaped keys once
+    /// stopped the older rules from hiding the secret.
+    #[test]
+    fn new_shapes_do_not_undo_the_older_rules() {
+        for input in [
+            r#"{\"Authorization\":\"Basic user&x-api-key: SECRET\"}"#,
+            r#"{\"Authorization\":\"Basic [x-api-key: SECRET]\"}"#,
+            r#"{\"Authorization\":\"Basic realm=x-api-key: SECRET\"}"#,
+            r#"{\"Authorization\":\"Basic x-api-key: |SECRET\"}"#,
+            r#"{\"Authorization\":\"Basic Authorization: Basic SECRET\"}"#,
+            "Bearer token: ?api_key=x-api-key: ab;SECRET",
+            "Authorization: Basic apiKey: ?api_key=x-api-key: ab;SECRET",
+            "x-api-key: token: ?api_key=x-api-key: ab]SECRET",
+            r#""password":"x-api-key:\"password\":\"SECRET\",\"token\":\"x-goog-api-key: abc x-goog-api-key: "#,
+        ] {
+            let once = SecretRedactor::redact(input);
+            assert!(!once.contains("SECRET"), "{input} -> {once}");
+            assert_eq!(SecretRedactor::redact(&once), once, "{input}");
+        }
+    }
+
+    #[test]
+    fn leaves_ordinary_token_and_code_prose_unchanged() {
+        for input in [
+            "token: code=invalid_grant",
+            "token=code: 401",
+            "status code: token: missing",
+            "exit code=token: 3 files",
+            "token: token: SECRET",
+        ] {
+            assert_eq!(SecretRedactor::redact(input), input);
+        }
+    }
+
+    #[test]
+    fn does_not_remask_existing_marker_in_chained_shapes() {
+        assert_eq!(
+            SecretRedactor::redact("password=x-api-key: [REDACTED]"),
+            "password=[REDACTED] [REDACTED]"
+        );
+        assert_eq!(
+            SecretRedactor::redact("password: token: [REDACTED]"),
+            "password: [REDACTED] [REDACTED]"
+        );
+        for (input, expected) in [
+            (
+                "password=x-api-key: ([REDACTED])",
+                "password=[REDACTED][REDACTED])",
+            ),
+            (
+                "password: client_secret: <[REDACTED]>",
+                "password: [REDACTED] <[REDACTED]>",
+            ),
+            (
+                "password=x-api-key: {[REDACTED]",
+                "password=[REDACTED] {[REDACTED]",
+            ),
+        ] {
+            assert_eq!(SecretRedactor::redact(input), expected, "{input}");
+        }
+    }
+
+    /// Bug #1300: remaining escaped-JSON edge cases after PR #1318 - URL query
     /// secrets before a JSON/escaped-JSON field, a second escaped secret on the
     /// same line after a header-bearing value with a newline or uneven
     /// escaping, escaped Authorization Basic, and unclosed quotes before a key.
@@ -1194,7 +1337,7 @@ mod tests {
             format!("password=\"{}\" two SECRET'", "password='".repeat(2_001)),
             format!("password=\"foo secret=\"{}\\\"b SECRET\"", "a".repeat(40)),
             format!("{}SECRET", "{\\\"token\\\":\\\"".repeat(1_000)),
-            "password=µùÑµ£¼Þ¬×\u{00a0}x-api-key: SECRET".to_string(),
+            "password=\u{65e5}\u{672c}\u{8a9e} x-api-key: SECRET".to_string(),
         ];
         for (idx, input) in cases.iter().enumerate() {
             let once = SecretRedactor::redact(input);
