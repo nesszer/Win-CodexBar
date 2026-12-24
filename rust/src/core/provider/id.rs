@@ -209,26 +209,20 @@ impl ProviderId {
     /// A desktop app cookie store the user can pick as a cookie source for
     /// this provider only. Generic browser scans never include it.
     pub fn app_cookie_store(&self) -> Option<crate::browser::detection::BrowserType> {
-        match self {
-            ProviderId::Claude => Some(crate::browser::detection::BrowserType::ClaudeDesktop),
-            _ => None,
-        }
+        self.spec().app_cookie_store
     }
 
     /// Id of the longer pool that blocks this provider's shorter windows once
     /// exhausted (upstream 0.69.0 #4091). See [`crate::core::BlockedWindows`].
     pub fn blocking_quota_window_id(&self) -> Option<&'static str> {
-        match self {
-            ProviderId::Kimi => Some(crate::provider_config::defaults::KIMI_MONTHLY_WINDOW_ID),
-            _ => None,
-        }
+        self.spec().blocking_quota_window_id
     }
 
     /// Whether this provider reports a Tokens/min rate, which offers the
     /// Tokens/min menu bar metric (upstream 0.75.0 #4495). Shared by the
     /// provider trait and shell code that has no provider instance.
     pub fn reports_tokens_per_minute(self) -> bool {
-        matches!(self, ProviderId::OpenAIApi)
+        self.spec().reports_tokens_per_minute
     }
 
     /// Whether usage spend scans this provider's own local history for cost; import-only providers return false.
@@ -290,7 +284,7 @@ impl ProviderId {
     /// Modules and CLI resolution stay so existing configs and `--provider kimik2`
     /// still work. Settings UI hides them unless already enabled in settings.
     pub fn is_deprecated(&self) -> bool {
-        matches!(self, ProviderId::KimiK2 | ProviderId::CrossModel)
+        self.spec().deprecated
     }
 
     /// Lowercase CLI aliases that `from_cli_name` also resolves to this provider,
@@ -968,6 +962,37 @@ mod tests {
             if id != ProviderId::DeepSeek {
                 assert!(!id.is_balance_only(), "{id:?}");
             }
+        }
+    }
+
+    #[test]
+    fn only_kimi_declares_a_blocking_quota_window() {
+        for &id in ProviderId::all() {
+            let expected = (id == ProviderId::Kimi)
+                .then_some(crate::provider_config::defaults::KIMI_MONTHLY_WINDOW_ID);
+            assert_eq!(id.blocking_quota_window_id(), expected, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn only_openai_api_reports_tokens_per_minute() {
+        for &id in ProviderId::all() {
+            assert_eq!(
+                id.reports_tokens_per_minute(),
+                id == ProviderId::OpenAIApi,
+                "{id:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_kimik2_and_crossmodel_are_deprecated() {
+        for &id in ProviderId::all() {
+            assert_eq!(
+                id.is_deprecated(),
+                matches!(id, ProviderId::KimiK2 | ProviderId::CrossModel),
+                "{id:?}"
+            );
         }
     }
 }

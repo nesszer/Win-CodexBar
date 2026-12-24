@@ -18,9 +18,11 @@ mod fetch_context;
 mod notify;
 mod reset_backfill;
 
+pub(crate) use fetch_context::build_fetch_context;
 #[cfg(test)]
 pub(crate) use fetch_context::provider_cookie_domain;
-pub(crate) use fetch_context::{build_fetch_context, provider_fetch_timeout};
+#[cfg(test)]
+pub(crate) use fetch_context::provider_fetch_timeout;
 #[cfg(test)]
 pub(super) use notify::limit_reset_sample;
 pub(super) use notify::quota_notification_account_identity;
@@ -833,10 +835,12 @@ async fn fetch_provider_snapshot(
     let metadata = provider.metadata().clone();
     let started = std::time::Instant::now();
 
-    let outcome =
-        tokio::time::timeout(provider_fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
-            .await
-            .unwrap_or_else(|_| Err(codexbar::core::ProviderError::Timeout));
+    let outcome = tokio::time::timeout(
+        provider.effective_fetch_timeout(&ctx),
+        provider.fetch_usage(&ctx),
+    )
+    .await
+    .unwrap_or_else(|_| Err(codexbar::core::ProviderError::Timeout));
     let (mut snapshot, account_identity, retention, fresh_usage, reset_credits, upcoming_reset) =
         match outcome {
             Ok(result) => {
