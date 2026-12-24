@@ -384,8 +384,10 @@ pub fn grok_local_usage_summary(
         ),
         token_cost_updated_at_ms: current_unix_ms(),
         incomplete_request_count: None,
-        tokens_are_lower_bound: thirty_day.coverage != LocalHistoryCoverage::Complete
-            || period_report.coverage != LocalHistoryCoverage::Complete,
+        // A finished scan with no turns in the period reports `Unavailable`;
+        // nothing was left out, so only a partial scan makes a floor.
+        tokens_are_lower_bound: thirty_day.coverage == LocalHistoryCoverage::Partial
+            || period_report.coverage == LocalHistoryCoverage::Partial,
         today_unpriced_request_count: non_zero_u32(today.cost_estimate.coverage.unpriced),
         period_unpriced_request_count: non_zero_u32(period_report.cost_estimate.coverage.unpriced),
     })

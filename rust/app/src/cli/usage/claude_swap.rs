@@ -120,6 +120,7 @@ pub(super) fn claude_swap_json_payload(
         payload["status"] = status_json(status);
     }
     if last_known_row(account)
+        && !last_known_unavailable(account)
         && let Some(historical) = &account.historical_usage
     {
         payload["ageSeconds"] = serde_json::json!(last_known_age_seconds(
@@ -698,6 +699,12 @@ mod tests {
             .expect("last-good usage")
             .five_hour = None;
         assert!(last_known_unavailable(&account));
+        assert!(
+            claude_swap_json_payload(&account, None)
+                .get("ageSeconds")
+                .is_none(),
+            "a row with nothing to show has no age"
+        );
         let account = active_slot_for_usage(vec![account]).expect("capture time still answers");
         let text = render_claude_swap_text(&account, None, false);
         assert!(text.contains("  Last known usage (captured 2026-10-18T12:00:00+00:00)"));

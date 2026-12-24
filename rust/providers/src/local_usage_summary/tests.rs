@@ -371,6 +371,23 @@ fn grok_local_usage_summary_marks_a_partial_selected_period_as_a_lower_bound() {
 }
 
 #[test]
+fn grok_local_usage_summary_without_turns_in_the_period_is_not_a_lower_bound() {
+    let thirty_day = grok_summary(LocalHistoryCoverage::Complete, 500, Some(1.25), 0);
+    let empty = grok_summary(LocalHistoryCoverage::Unavailable, 0, None, 0);
+    let summary = grok_local_usage_summary(
+        &thirty_day,
+        &empty,
+        &empty,
+        CostReportingPeriod::Rolling(7),
+        Language::English,
+    )
+    .expect("30-day history is visible");
+    assert_eq!(summary.thirty_day_cost, Some(1.25));
+    assert_eq!(summary.period_tokens, None);
+    assert!(!summary.tokens_are_lower_bound);
+}
+
+#[test]
 fn grok_token_history_slots_fill_complete_days_and_keep_partial_days() {
     let day = chrono::Local::now().date_naive().to_string();
     let complete = GrokSummary {

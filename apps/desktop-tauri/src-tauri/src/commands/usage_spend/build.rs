@@ -674,7 +674,9 @@ fn local_history_spend_values(
             lower_bounds: (seven.lower_bound, thirty.lower_bound, selected.lower_bound),
             estimates: (seven.cost_estimate.clone(), thirty.cost_estimate.clone()),
             period_estimate: selected.cost_estimate.clone(),
-            period_cost_is_partial: period_cost.is_none(),
+            // `Unavailable` here is a finished scan with no usage in the period.
+            period_cost_is_partial: period_cost.is_none()
+                && selected.coverage != LocalHistoryCoverage::Unavailable,
         }),
     )
 }
@@ -1429,6 +1431,19 @@ mod model_source_tests {
             coverage: LocalHistoryCoverage::Unavailable,
             ..codexbar::spend_contract::LocalTokenHistorySummary::default()
         };
+        let (_, state) = local_history_spend_values(
+            cached_spend_values(),
+            &unavailable,
+            &thirty,
+            &unavailable,
+            "local Grok sessions",
+        );
+        let state = state.expect("30-day history is visible");
+        assert!(
+            !state.period_cost_is_partial,
+            "no usage in the period leaves nothing out"
+        );
+
         let (spend, state) = local_history_spend_values(
             cached_spend_values(),
             &unavailable,
