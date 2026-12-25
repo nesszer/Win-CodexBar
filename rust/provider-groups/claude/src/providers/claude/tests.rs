@@ -1243,6 +1243,27 @@ fn auto_fetch_error_asks_for_a_browser_sign_in_when_only_the_browser_can_help() 
 }
 
 #[test]
+fn auto_fetch_error_without_a_web_step_reports_claude_code() {
+    let credentials_off =
+        || ProviderError::OAuth("Reading Claude Code's credentials is off.".to_string());
+    let signed_out = || ProviderError::SignInRequired(CLAUDE_SIGNED_OUT_MESSAGE.to_string());
+    for oauth in [credentials_off(), oauth_rate_limited()] {
+        let err = claude_auto_fetch_error(vec![("OAuth", oauth), ("CLI", signed_out())]);
+        assert!(matches!(err, ProviderError::SignInRequired(_)), "{err:?}");
+        assert_eq!(err.to_string(), CLAUDE_SIGNED_OUT_MESSAGE);
+    }
+
+    let missing = ProviderError::NotInstalled("Claude CLI not found.".to_string());
+    let err = claude_auto_fetch_error(vec![("OAuth", credentials_off()), ("CLI", missing)]);
+    assert!(err.to_string().contains("Claude CLI not found."), "{err}");
+
+    // A browser sign-in would not help: this cookie source reads no browser.
+    let cli_failure = ProviderError::Other("Claude CLI failed: exit status 1".to_string());
+    let err = claude_auto_fetch_error(vec![("OAuth", oauth_rate_limited()), ("CLI", cli_failure)]);
+    assert!(matches!(err, ProviderError::Other(_)), "{err:?}");
+}
+
+#[test]
 fn auto_fetch_error_keeps_other_failure_mixes_untyped() {
     let cli_failure = || ProviderError::Parse("Claude CLI did not return usage data".to_string());
     let mixes = [
