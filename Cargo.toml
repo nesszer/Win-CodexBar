@@ -63,14 +63,8 @@ strip = "none"
 inherits = "release"
 opt-level = "z"
 
-# Codex log scan is about 1.6x slower at "z". Per-package opt-level 3 for the
-# scan's hot crates. Linux x86_64 build, cold scan, median of 5: plain JSONL
-# 2344 ms at "z" vs 1466 ms (1.60x); .jsonl.zst 1181 vs 740 ms (1.60x); 100k-row
-# SQLite read 38 vs 36 ms. Totals match across builds. Windows exe: 38.07 MiB at
-# "z", 42.15 MiB with these (+4.08 MiB). Removing any one of the three costs more
-# than 5% on a case: codexbar-base +53%, memchr +14%, ruzstd +15% (plain cold).
-# serde_json, serde_core, twox-hash and libsqlite3-sys changed no case by more
-# than 5%, so they stay at "z".
+# The log scan's hot crates run at opt-level 3: a cold Codex scan is 1.6x faster
+# for about 4 MiB of exe. Dropping any one of the three costs 14% or more.
 [profile.release-gpui.package.codexbar-base]
 opt-level = 3
 
