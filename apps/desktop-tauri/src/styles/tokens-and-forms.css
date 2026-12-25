@@ -33,33 +33,15 @@
        .title3     → 17px / 600
   */
   --font-body: 13px;
-  --font-body-weight: 400;
-  --font-medium-weight: 500;
-  --font-headline: 13px;
-  --font-headline-weight: 600;
-  --font-subheadline: 12px;
-  --font-footnote: 11px;
   --font-caption: 11px;
-  --font-caption2: 10px;
-  --font-title: 20px;
   --font-title3: 17px;
-  --line-tight: 1.3;
 
   /* macOS layout / sizing tokens */
-  --bar-height: 6px;
-  --bar-radius: 3px;
-  --menu-width: 280px;
-  --sidebar-width: 200px;
-  --icon-menu: 16px;
-  --icon-sidebar: 20px;
   --icon-about: 92px;
   --about-icon-radius: 16px;
 
   /* ── General surfaces / text ───────────────────────────────────── */
   --app-bg: #1c1c1e;
-  --app-bg-gradient-top: transparent;
-  --app-bg-gradient-from: #1c1c1e;
-  --app-bg-gradient-to: #1c1c1e;
   --panel-bg: rgba(44, 44, 46, 0.95);
   --panel-border: rgba(255, 255, 255, 0.08);
   --panel-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
@@ -80,7 +62,6 @@
   --provider-row-accent-selected: rgba(10, 132, 255, 0.8);
   --provider-row-text-primary: #f5f5f7;
   --provider-row-text-secondary: rgba(235, 235, 245, 0.5);
-  --provider-row-text-disabled: rgba(235, 235, 245, 0.3);
   --provider-row-drop-outline: rgba(10, 132, 255, 0.5);
   --provider-status-ok: #22c55e;
   --provider-status-stale: #f59e0b;
@@ -158,17 +139,12 @@
      surface plus a subtle hairline divider to stay flush with the
      window edge like the upstream NSMenu. */
   --menu-popover-bg: var(--app-bg);
-  --menu-popover-divider: rgba(255, 255, 255, 0.10);
-  --menu-popover-divider-strong: rgba(255, 255, 255, 0.16);
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
 
   --app-bg: #1c1c1e;
-  --app-bg-gradient-top: transparent;
-  --app-bg-gradient-from: #1c1c1e;
-  --app-bg-gradient-to: #1c1c1e;
   --panel-bg: rgba(44, 44, 46, 0.95);
   --panel-border: rgba(255, 255, 255, 0.08);
   --panel-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
@@ -188,7 +164,6 @@
   --provider-row-accent-selected: rgba(10, 132, 255, 0.8);
   --provider-row-text-primary: #f5f5f7;
   --provider-row-text-secondary: rgba(235, 235, 245, 0.5);
-  --provider-row-text-disabled: rgba(235, 235, 245, 0.3);
   --provider-row-drop-outline: rgba(10, 132, 255, 0.5);
   --provider-status-ok: #22c55e;
   --provider-status-stale: #f59e0b;
@@ -206,21 +181,15 @@
 
   --usage-bar-track: rgba(255, 255, 255, 0.15);
   --usage-bar-normal: #0a84ff;
-  --usage-bar-high: #ffd166;
   --usage-bar-critical: #ff9f43;
   --usage-bar-exhausted: #ff6c6c;
 
-  --pace-slow-bg: rgba(96, 165, 250, 0.16);
   --pace-slow-fg: #60a5fa;
-  --pace-steady-bg: rgba(34, 197, 94, 0.14);
   --pace-steady-fg: #22c55e;
-  --pace-racing-bg: rgba(251, 146, 60, 0.18);
   --pace-racing-fg: #fb923c;
-  --pace-burning-bg: rgba(239, 71, 111, 0.18);
   --pace-burning-fg: #ef476f;
 
   --pace-track-expected-fg: rgba(10, 132, 255, 0.45);
-  --chart-cost-fg: #0a84ff;
   --chart-credits-fg: #06d6a0;
 
   --chart-tooltip-bg: rgba(44, 44, 46, 0.96);
@@ -232,8 +201,6 @@
      surface plus a subtle hairline divider to stay flush with the
      window edge like the upstream NSMenu. */
   --menu-popover-bg: var(--app-bg);
-  --menu-popover-divider: rgba(255, 255, 255, 0.10);
-  --menu-popover-divider-strong: rgba(255, 255, 255, 0.16);
 }
 
 [data-theme="light"] {
@@ -241,9 +208,6 @@
   --surface-tint-rgb: 0, 0, 0;
 
   --app-bg: #f5f5f7;
-  --app-bg-gradient-top: transparent;
-  --app-bg-gradient-from: #f5f5f7;
-  --app-bg-gradient-to: #f5f5f7;
   --panel-bg: rgba(255, 255, 255, 0.96);
   --panel-border: rgba(0, 0, 0, 0.12);
   --panel-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
@@ -263,7 +227,6 @@
   --provider-row-accent-selected: rgba(0, 122, 255, 0.8);
   --provider-row-text-primary: #1d1d1f;
   --provider-row-text-secondary: rgba(60, 60, 67, 0.5);
-  --provider-row-text-disabled: rgba(60, 60, 67, 0.3);
   --provider-row-drop-outline: rgba(0, 122, 255, 0.5);
   --provider-status-ok: #15803d;
   --provider-status-stale: #b45309;
@@ -280,18 +243,13 @@
 
   --usage-bar-track: rgba(0, 0, 0, 0.1);
 
-  --pace-slow-bg: rgba(0, 122, 255, 0.12);
   /* #007aff is under 4.5:1 on the #f5f5f7 Settings background. */
   --pace-slow-fg: #0062cc;
-  --pace-steady-bg: rgba(21, 128, 61, 0.12);
   --pace-steady-fg: #15803d;
-  --pace-racing-bg: rgba(180, 83, 9, 0.14);
   --pace-racing-fg: #b45309;
-  --pace-burning-bg: rgba(185, 28, 28, 0.12);
   --pace-burning-fg: #b91c1c;
 
   --pace-track-expected-fg: rgba(0, 122, 255, 0.45);
-  --chart-cost-fg: #007aff;
   --chart-credits-fg: var(--chart-credits);
 
   --chart-tooltip-bg: rgba(255, 255, 255, 0.96);
@@ -299,8 +257,6 @@
   --chart-tooltip-text: #1d1d1f;
 
   --menu-popover-bg: var(--app-bg);
-  --menu-popover-divider: rgba(0, 0, 0, 0.10);
-  --menu-popover-divider-strong: rgba(0, 0, 0, 0.16);
 }
 
 * {
@@ -326,23 +282,12 @@ html {
   padding: 16px;
 }
 
-.shell--settings {
-  max-width: 540px;
-  padding: 16px 24px;
-}
-
 /* Preferences window container — compact, native-feeling, no hero framing. */
 .settings-surface {
   margin: 0 auto;
   max-width: 720px;
   padding: 14px 18px 20px;
   animation: surfaceFadeIn 80ms ease-out;
-}
-
-.grid {
-  display: grid;
-  gap: 18px;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
 }
 
 .panel {
@@ -356,51 +301,6 @@ html {
 .panel h2 {
   margin: 0 0 14px;
   font-size: 1rem;
-}
-
-.stack {
-  display: grid;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.stack li {
-  display: grid;
-  gap: 4px;
-}
-
-.stack span,
-.summary dd {
-  color: var(--text-secondary);
-}
-
-.mono strong {
-  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
-}
-
-.summary {
-  display: grid;
-  gap: 12px;
-  margin: 0;
-}
-
-.summary div {
-  display: grid;
-  gap: 4px;
-}
-
-.summary dt {
-  color: var(--text-secondary);
-  font-size: 0.82rem;
-  font-weight: 600;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.summary dd {
-  margin: 0;
 }
 
 .error {
@@ -506,17 +406,6 @@ html {
 
 .settings-field__control {
   flex-shrink: 0;
-}
-
-.settings-field__row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.settings-field__value {
-  font-size: 0.85rem;
-  color: var(--provider-row-text-secondary);
 }
 
 /* macOS-style checkbox (replaces iOS-style switch toggle) */
@@ -664,48 +553,6 @@ html {
 .text-input:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-/* provider list in providers tab */
-.provider-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.provider-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.03);
-  transition: background 0.12s;
-}
-
-.provider-row:hover {
-  background: rgba(255, 255, 255, 0.07);
-}
-
-.provider-row__info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.provider-row__info strong {
-  font-size: 0.9rem;
-  color: var(--text-primary);
-}
-
-.provider-row__meta {
-  font-size: 0.78rem;
-  color: var(--text-muted);
 }
 
 /* ── Credential cards (API Keys / Cookies tabs) ──────────────────── */
@@ -918,13 +765,6 @@ html {
   padding: 24px 0 0;
 }
 
-.about-header {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 12px;
-}
-
 .about-icon {
   width: 64px;
   height: 64px;
@@ -932,79 +772,9 @@ html {
   object-fit: contain;
 }
 
-.about-title-block {
-  text-align: left;
-}
-
-.about-title {
-  margin: 0;
-  font-size: 1.6rem;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.about-version {
-  margin: 2px 0 0;
-  font-size: 0.88rem;
-  color: var(--text-eyebrow);
-}
-
-.about-build {
-  color: var(--text-muted);
-}
-
-.about-tagline {
-  margin: 0 0 16px;
-  color: var(--text-secondary);
-  font-size: 0.88rem;
-  font-style: italic;
-}
-
-.about-details {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 16px;
-  padding: 12px 20px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.about-detail-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.about-detail-label {
-  font-size: 0.82rem;
-  color: var(--text-muted);
-}
-
-.about-detail-value {
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--text-primary);
-  text-transform: capitalize;
-}
-
-.about-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
 .about-update-msg {
   font-size: 0.82rem;
   color: var(--text-eyebrow);
-}
-
-.about-links {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
 }
 
 .about-link {
@@ -1022,10 +792,6 @@ html {
   text-decoration: underline;
 }
 
-.about-link-sep {
-  color: var(--text-muted);
-}
-
 .about-copyright {
   margin: 0;
   font-size: 0.76rem;
@@ -1036,4 +802,3 @@ html {
   font-size: inherit;
   color: var(--text-eyebrow);
 }
-

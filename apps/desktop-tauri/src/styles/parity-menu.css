@@ -40,31 +40,6 @@
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
 
-.menu-surface__header {
-  min-height: 20px;
-  padding: 0;
-}
-.menu-surface__title {
-  font-size: var(--font-caption2);
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-.menu-surface__brand-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
-  object-fit: contain;
-  flex-shrink: 0;
-}
-.menu-surface__btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  font-size: 13px;
-}
-
 .menu-surface__footer {
   display: flex;
   flex-direction: column;
@@ -313,28 +288,6 @@
   background: rgba(0, 0, 0, 0.10);
 }
 
-.provider-grid__dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.provider-grid__dot[data-status="ok"] {
-  background: #34c759;
-}
-.provider-grid__dot[data-status="warning"] {
-  background: #ffd60a;
-}
-.provider-grid__dot[data-status="exhausted"] {
-  background: #ff9f0a;
-}
-.provider-grid__dot[data-status="error"] {
-  background: #ff453a;
-}
-.provider-grid__item--active .provider-grid__dot {
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.3);
-}
-
 [data-theme="light"] .provider-grid__item:hover {
   background: rgba(0, 0, 0, 0.06);
 }
@@ -439,13 +392,11 @@
    gradient based on usage threshold — green → yellow → orange → red. */
 :root {
   --usage-bar-normal: #0a84ff;     /* macOS systemBlue — healthy */
-  --usage-bar-high: #ffd60a;       /* macOS systemYellow */
   --usage-bar-critical: #ff9f0a;   /* macOS systemOrange */
   --usage-bar-exhausted: #ff453a;  /* macOS systemRed    */
 }
 [data-theme="light"] {
   --usage-bar-normal: #007aff;
-  --usage-bar-high: #ffcc00;
   --usage-bar-critical: #ff9500;
   --usage-bar-exhausted: #ff3b30;
 }
@@ -463,4 +414,3 @@
   margin: 4px 0;
   background: none;
 }
-
