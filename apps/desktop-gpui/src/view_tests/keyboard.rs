@@ -5,9 +5,9 @@ use gpui::VisualTestContext;
 use serde_json::Value;
 
 use super::SEED_SNAPSHOT;
-use super::a11y::tree_json;
+use super::a11y::{pane_tree_without_costs, tree_json};
 use crate::model;
-use crate::settings_window::{Nav, Pane, SettingsView};
+use crate::settings_window::Pane;
 
 /// "element_id @ source_location" of every clickable node that can't take focus.
 pub(super) fn mouse_only_controls(json: &str) -> Vec<String> {
@@ -39,35 +39,7 @@ pub(super) fn mouse_only_controls(json: &str) -> Vec<String> {
 /// The pane's tree, seeded so provider rows and cards render, optionally with
 /// one provider's detail open.
 fn tree(pane: Pane, provider: Option<&str>) -> String {
-    // Turning cost tracking off saves settings to the shared temp file.
-    let _guard = super::save_lock();
-    let mut cx = super::test_cx();
-    let providers = model::load_providers_from(SEED_SNAPSHOT);
-    cx.update(|app| crate::install_store(providers, None, None, app));
-    let window = cx.add_window(|window, cx| SettingsView::new(pane, window, cx));
-    // Cost tracking off: these panes would otherwise scan the real usage logs on this thread.
-    window
-        .update(&mut cx, |view, _, cx| {
-            view.update(cx, |settings| settings.cost_usage_enabled = false)
-        })
-        .expect("the settings window is open");
-    cx.run_until_parked();
-    if let Some(id) = provider {
-        window
-            .update(&mut cx, |view, _, cx| {
-                view.navigate(
-                    Nav {
-                        pane: Pane::Providers,
-                        provider: Some(id.to_string()),
-                    },
-                    cx,
-                )
-            })
-            .expect("the settings window is open");
-        cx.run_until_parked();
-    }
-    let mut vcx = VisualTestContext::from_window(window.into(), &cx);
-    tree_json(&mut vcx)
+    pane_tree_without_costs(SEED_SNAPSHOT, pane, provider)
 }
 
 /// One line per source location: "location (count): first ids".

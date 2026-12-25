@@ -96,17 +96,13 @@ export function useFormattedResetTime(
     let countdown: string;
     if (days > 0) {
       const key = mode === "expires" ? "NextExpiresInDaysHours" : "ResetsInDaysHours";
-      countdown = t(key)
-        .replace("{}", String(days))
-        .replace("{}", String(hours));
+      countdown = fill(t(key), days, hours);
     } else if (hours === 0) {
       const key = mode === "expires" ? "NextExpiresInMinutes" : "ResetsInMinutes";
-      countdown = t(key).replace("{}", String(minutes));
+      countdown = fill(t(key), minutes);
     } else {
       const key = mode === "expires" ? "NextExpiresInHoursMinutes" : "ResetsInHoursMinutes";
-      countdown = t(key)
-        .replace("{}", String(hours))
-        .replace("{}", String(minutes));
+      countdown = fill(t(key), hours, minutes);
     }
     // Expiry wording keeps the countdown; reset wording adds the local clock.
     if (showBoth && mode === "reset") {
