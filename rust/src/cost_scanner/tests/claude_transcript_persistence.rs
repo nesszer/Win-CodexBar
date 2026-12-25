@@ -453,7 +453,6 @@ fn locked_store_file_scan_matches_fresh_scan_and_writes_nothing() {
     let started = std::time::Instant::now();
     let actual = scan_with_store(&config, Some(&store));
     let elapsed = started.elapsed();
-    drop(reset);
     blocker.execute_batch("ROLLBACK").unwrap();
 
     assert_matches_fresh_scan(&actual, &expected);
@@ -462,6 +461,7 @@ fn locked_store_file_scan_matches_fresh_scan_and_writes_nothing() {
             .iter()
             .all(|&(loads, saves)| loads == 0 && saves == 0)
     );
+    drop(reset);
     assert!(
         elapsed < std::time::Duration::from_secs(2),
         "scan took {elapsed:?}"
@@ -634,4 +634,112 @@ fn store_files_hold_no_prompt_tool_or_file_text() {
     }
     drop(keep);
     assert!(checked >= 1, "the main store file must exist");
+}
+
+/// Overwrite the root page of `table`, which leaves the file header and every
+/// other table readable.
+fn damage_table(store: &Path, table: &str) {
+    let db = rusqlite::Connection::open(store).unwrap();
+    db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    let (root, page_size): (usize, usize) = db
+        .query_row(
+            "SELECT rootpage, (SELECT page_size FROM pragma_page_size) \
+             FROM sqlite_master WHERE name = ?1",
+            [table],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    drop(db);
+    let mut bytes = fs::read(store).unwrap();
+    bytes[(root - 1) * page_size..root * page_size].fill(0xFF);
+    fs::write(store, bytes).unwrap();
+}
+
+#[test]
+fn damage_found_while_pruning_rebuilds_the_store() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    write_one_row_transcript(&config, "one", "a");
+    let expected = fresh_scan_without_store(&config);
+    fresh_scan_with_store(&config, &store);
+    damage_table(&store, "meta");
+
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+    assert_eq!(store_row_count(&store), 1);
+}
+
+#[test]
+fn damage_found_while_loading_rebuilds_the_store_in_the_same_scan() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    for name in ["one", "two", "three"] {
+        write_one_row_transcript(&config, name, name);
+    }
+    let expected = fresh_scan_without_store(&config);
+    fresh_scan_with_store(&config, &store);
+    damage_table(&store, "transcripts");
+
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+    assert_eq!(store_row_count(&store), 3);
+}
+
+#[test]
+fn damage_found_while_saving_rebuilds_the_store_for_the_next_scan() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    write_one_row_transcript(&config, "one", "a");
+    fresh_scan_with_store(&config, &store);
+    damage_table(&store, "transcripts");
+    // The store has no row for this file, so its load does not reach the damage.
+    fs::remove_file(transcript_path(&config, "one")).unwrap();
+    write_one_row_transcript(&config, "two", "b");
+    let expected = fresh_scan_without_store(&config);
+
+    let _reset = reset_cache();
+    assert_matches_fresh_scan(&scan_with_store(&config, Some(&store)), &expected);
+    assert_eq!(store_row_count(&store), 0);
+    assert_matches_fresh_scan(&scan_with_store(&config, Some(&store)), &expected);
+    assert_eq!(store_row_count(&store), 1);
+}
+
+#[test]
+fn a_deleted_or_different_store_is_filled_by_the_same_process() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    write_one_row_transcript(&config, "one", "a");
+
+    let _reset = reset_cache();
+    scan_with_store(&config, Some(&store));
+    fs::remove_dir_all(store.parent().unwrap()).unwrap();
+    scan_with_store(&config, Some(&store));
+    assert_eq!(store_row_count(&store), 1);
+
+    let other = root.path().join("other.sqlite");
+    scan_with_store(&config, Some(&other));
+    assert_eq!(store_row_count(&other), 1);
+}
+
+#[test]
+fn rows_are_pruned_after_the_whole_claude_folder_is_deleted() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    fs::create_dir_all(&config).unwrap();
+    scan_with_store(&config, Some(&store));
+    assert!(!store.exists(), "no Claude folder must not create a store");
+
+    write_one_row_transcript(&config, "one", "a");
+    fresh_scan_with_store(&config, &store);
+    let db = rusqlite::Connection::open(&store).unwrap();
+    db.execute("DELETE FROM meta WHERE key = 'last_prune'", [])
+        .unwrap();
+    drop(db);
+    fs::remove_dir_all(&config).unwrap();
+
+    fresh_scan_with_store(&config, &store);
+    assert_eq!(store_row_count(&store), 0);
 }

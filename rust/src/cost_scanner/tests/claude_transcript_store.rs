@@ -317,3 +317,20 @@ fn prune_removes_missing_files_and_waits_a_day_between_runs() {
     assert!(store.load(&gone_three).unwrap().is_none());
     assert!(store.load(&kept).unwrap().is_some());
 }
+
+#[cfg(unix)]
+#[test]
+fn an_existing_store_file_is_limited_to_its_owner() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("store.sqlite");
+    drop(TranscriptStore::open(&db).unwrap());
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let _store = TranscriptStore::open(&db).unwrap();
+    assert_eq!(
+        fs::metadata(&db).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}

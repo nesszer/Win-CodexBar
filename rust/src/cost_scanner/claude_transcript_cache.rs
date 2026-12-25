@@ -135,10 +135,10 @@ pub(super) struct CachedTranscript {
     /// A final line without a newline yet. It may still be growing, so every
     /// refresh reads it again.
     unterminated: ParsedLines,
-    /// The state the store holds for this file: set when the store loads it
-    /// and when a save of this state is queued. A failed save leaves it set, so
-    /// the store keeps the older row until the file changes again. Not stored.
-    saved: Option<TranscriptHeader>,
+    /// The id of the store that holds this file and the state it holds: set when
+    /// the store loads it and when a save of this state is queued, and cleared
+    /// when that save fails. Not stored.
+    saved: Option<(i64, TranscriptHeader)>,
     /// Set once this process has tried to load the file from the store, so
     /// concurrent walks do not load it again. Not stored.
     load_tried: bool,
@@ -356,7 +356,7 @@ impl CachedTranscript {
         }
     }
 
-    fn from_stored(stored: StoredTranscript) -> Self {
+    fn from_stored(stored: StoredTranscript, store_id: i64) -> Self {
         let mut transcript = Self {
             full_read_at: stored.full_read_at,
             resumed: stored.resumed,
@@ -371,7 +371,7 @@ impl CachedTranscript {
             },
             ..Self::default()
         };
-        transcript.saved = Some(transcript.header());
+        transcript.saved = Some((store_id, transcript.header()));
         transcript
     }
 
@@ -464,6 +464,8 @@ thread_local! {
 pub(super) struct TranscriptPersistence<'scope, 'env: 'scope> {
     scope: &'scope Scope<'scope, 'env>,
     writer: Writer<'scope>,
+    /// Id of the open store, kept here because the writer thread owns the store.
+    store_id: i64,
     loads_enabled: bool,
     /// Changed transcripts not yet sent, with the slot to clear if the write fails.
     dirty: Vec<(StoredTranscript, Slot)>,
@@ -484,35 +486,33 @@ enum Writer<'scope> {
     Done,
 }
 
-/// One transcript taken for a walk.
-pub(super) struct PreparedTranscript {
-    path: PathBuf,
-    slot: Slot,
+/// Delete the rows of deleted files from the store at `path`, for a walk that
+/// finds no Claude folder and so never opens it. A missing store stays missing.
+pub(super) fn prune_existing_store(path: &Path) {
+    if path.exists()
+        && let Err(error) = TranscriptStore::open_and_prune(path, SystemTime::now())
+    {
+        tracing::warn!(error = %error, "Claude transcript store could not be pruned");
+    }
 }
 
 impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
     /// Open the store at `path`. A store that cannot be opened or pruned is
     /// logged and skipped for the walk.
     pub(super) fn open(scope: &'scope Scope<'scope, 'env>, path: Option<&Path>) -> Self {
-        let writer = match path {
-            None => Writer::Done,
-            Some(path) => {
-                let opened = TranscriptStore::open(path).and_then(|mut store| {
-                    store.prune_missing_files(SystemTime::now())?;
-                    Ok(store)
-                });
-                match opened {
-                    Ok(store) => Writer::Idle(store),
-                    Err(error) => {
-                        tracing::warn!(error = %error, "Claude transcript store unavailable");
-                        Writer::Done
-                    }
-                }
-            }
-        };
+        let store = path.and_then(|path| {
+            TranscriptStore::open_and_prune(path, SystemTime::now())
+                .inspect_err(|error| {
+                    tracing::warn!(error = %error, "Claude transcript store unavailable");
+                })
+                .ok()
+        });
+        let store_id = store.as_ref().map_or(0, TranscriptStore::id);
+        let writer = store.map_or(Writer::Done, Writer::Idle);
         Self {
             scope,
             writer,
+            store_id,
             loads_enabled: true,
             dirty: Vec::new(),
             in_flight: Vec::new(),
@@ -523,20 +523,14 @@ impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
     /// loaded from the store first, so the refresh that follows decides whether
     /// the stored rows still hold. Every call runs before the first `finish`,
     /// so loads never race the writer.
-    pub(super) fn prepare(&mut self, path: &Path) -> PreparedTranscript {
+    pub(super) fn prepare(&mut self, path: &Path) {
         let slot = cached_transcript(path);
-        {
-            let mut transcript = slot.lock().unwrap_or_else(PoisonError::into_inner);
-            if !transcript.load_tried {
-                if let Some(stored) = self.load(path) {
-                    *transcript = CachedTranscript::from_stored(stored);
-                }
-                transcript.load_tried = true;
+        let mut transcript = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if !transcript.load_tried {
+            if let Some(stored) = self.load(path) {
+                *transcript = CachedTranscript::from_stored(stored, self.store_id);
             }
-        }
-        PreparedTranscript {
-            path: path.to_path_buf(),
-            slot,
+            transcript.load_tried = true;
         }
     }
 
@@ -553,29 +547,50 @@ impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
             Err(error) => {
                 tracing::warn!(error = %error, "Claude transcript load failed; no more loads this scan");
                 self.loads_enabled = false;
+                if error.is_damage() {
+                    self.rebuild_store();
+                }
                 None
             }
         }
     }
 
-    /// Queue `prepared` for the store when the walk changed its state. The
-    /// queue is sent every WRITE_CHUNK transcripts.
-    pub(super) fn finish(&mut self, prepared: PreparedTranscript) {
+    /// Swap a damaged store for an empty one, so this walk's saves fill it again.
+    fn rebuild_store(&mut self) {
+        let Writer::Idle(store) = std::mem::replace(&mut self.writer, Writer::Done) else {
+            return;
+        };
+        match store.rebuild() {
+            Ok(store) => {
+                self.store_id = store.id();
+                self.writer = Writer::Idle(store);
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, "Damaged Claude transcript store not rebuilt");
+            }
+        }
+    }
+
+    /// Queue the transcript of `path` for the store when this store does not
+    /// hold its current state. The queue is sent every WRITE_CHUNK transcripts.
+    pub(super) fn finish(&mut self, path: &Path) {
         if matches!(self.writer, Writer::Done) {
             return;
         }
+        // Looked up again, so a slot that replaced the prepared one is saved.
+        let slot = cached_transcript(path);
         let changed = {
-            let mut transcript = prepared.slot.lock().unwrap_or_else(PoisonError::into_inner);
-            let header = transcript.header();
-            if transcript.saved.as_ref() == Some(&header) {
+            let mut transcript = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            let current = Some((self.store_id, transcript.header()));
+            if transcript.saved == current {
                 None
             } else {
-                transcript.saved = Some(header);
-                Some(transcript.to_stored(&prepared.path))
+                transcript.saved = current;
+                Some(transcript.to_stored(path))
             }
         };
         if let Some(stored) = changed {
-            self.dirty.push((stored, prepared.slot));
+            self.dirty.push((stored, slot));
             if self.dirty.len() >= WRITE_CHUNK {
                 self.send_chunk();
             }
@@ -689,7 +704,14 @@ fn write_chunks(store: TranscriptStore, chunks: Receiver<Vec<StoredTranscript>>)
                     Ok(written) => written,
                     Err(error) => {
                         tracing::warn!(error = %error, "Claude transcript store disabled for this scan");
-                        store = None;
+                        let failed = store.take();
+                        // An empty store has a new id, so the next walk saves
+                        // every transcript to it.
+                        if error.is_damage()
+                            && let Some(Err(error)) = failed.map(TranscriptStore::rebuild)
+                        {
+                            tracing::warn!(error = %error, "Damaged Claude transcript store not rebuilt");
+                        }
                         vec![false; chunk.len()]
                     }
                 }

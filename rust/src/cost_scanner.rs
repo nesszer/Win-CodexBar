@@ -65,7 +65,7 @@ use claude_scan::{
     finalize_claude_summary, quota_history_record_from_usage, scan_claude_file_with_pricing,
     zero_fill_uninitialized_claude_daily_costs,
 };
-use claude_transcript_cache::TranscriptPersistence;
+use claude_transcript_cache::{TranscriptPersistence, prune_existing_store};
 use claude_usage::ClaudeUsageDedupKey;
 pub use daily_history::{
     ClaudeDailyAndHourlyCosts, DailyCostAndIncomplete, add_opencode_history_to_codex_daily,
@@ -869,7 +869,12 @@ impl CostScanner {
             account_mapped: roots.account_mapped,
             ..ClaudeRecordWalk::default()
         };
+        let store_path = self
+            .claude_transcript_store_path(CLAUDE_TRANSCRIPT_STORE_ENABLED.load(Ordering::Relaxed));
         if !walk.roots_present {
+            if let Some(path) = &store_path {
+                prune_existing_store(path);
+            }
             return walk;
         }
         let mut pricing = ClaudeScanPricingResolver::default();
@@ -878,15 +883,14 @@ impl CostScanner {
             self.walk_claude_roots(&roots.paths, cutoff, cancel, &mut |path| {
                 paths.push(path.to_path_buf());
             });
-        let store_path = self
-            .claude_transcript_store_path(CLAUDE_TRANSCRIPT_STORE_ENABLED.load(Ordering::Relaxed));
         std::thread::scope(|scope| {
             let mut persistence = TranscriptPersistence::open(scope, store_path.as_deref());
-            let mut prepared = paths
-                .iter()
-                .map(|path| persistence.prepare(path))
-                .collect::<Vec<_>>()
-                .into_iter();
+            for path in &paths {
+                if is_cancelled(cancel) {
+                    break;
+                }
+                persistence.prepare(path);
+            }
             replay_in_order(&paths, worker_count(), cancel, |path| {
                 let mut aggregation_failures = 0u32;
                 let mut file_result = scan_claude_file_with_pricing(
@@ -909,9 +913,7 @@ impl CostScanner {
                     walk.files_with_usage += 1;
                 }
                 walk.scan.absorb(file_result);
-                if let Some(prepared) = prepared.next() {
-                    persistence.finish(prepared);
-                }
+                persistence.finish(path);
             });
             persistence.close();
         });

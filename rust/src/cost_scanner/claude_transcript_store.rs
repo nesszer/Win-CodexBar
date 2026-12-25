@@ -56,7 +56,8 @@ const CREATE_SCHEMA: &str = "
     CREATE TABLE meta (
         key TEXT PRIMARY KEY NOT NULL,
         value INTEGER NOT NULL
-    );";
+    );
+    INSERT INTO meta (key, value) VALUES ('store_id', random());";
 const LOAD_ROW: &str = "SELECT created, modified, len, parsed_len, fingerprint, full_read_at, resumed, malformed_lines, rows, checksum FROM transcripts WHERE path = ?1";
 const UPSERT: &str = "INSERT OR REPLACE INTO transcripts (path, created, modified, len, parsed_len, fingerprint, full_read_at, resumed, malformed_lines, rows, checksum) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
 
@@ -68,6 +69,18 @@ pub(super) enum StoreError {
     Database(#[from] rusqlite::Error),
     #[error("store version {0} is newer than this app reads")]
     NewerVersion(u32),
+}
+
+impl StoreError {
+    /// Whether SQLite found the file damaged. A locked, full or newer database
+    /// is not damaged.
+    pub(super) fn is_damage(&self) -> bool {
+        matches!(
+            self,
+            Self::Database(rusqlite::Error::SqliteFailure(failure, _))
+                if matches!(failure.code, ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
+        )
+    }
 }
 
 /// One transcript as stored: its file state as of the last read, and its rows.
@@ -87,6 +100,8 @@ pub(super) struct StoredTranscript {
 
 pub(super) struct TranscriptStore {
     conn: Connection,
+    path: PathBuf,
+    id: i64,
 }
 
 impl TranscriptStore {
@@ -95,12 +110,37 @@ impl TranscriptStore {
     /// from the transcripts again.
     pub(super) fn open(path: &Path) -> Result<Self, StoreError> {
         match Self::open_database(path) {
-            Err(StoreError::Database(error)) if is_unreadable_database(&error) => {
+            Err(error) if error.is_damage() => {
                 remove_database_files(path)?;
                 Self::open_database(path)
             }
             result => result,
         }
+    }
+
+    /// Open the store and delete the rows of files that no longer exist.
+    pub(super) fn open_and_prune(path: &Path, now: SystemTime) -> Result<Self, StoreError> {
+        let mut store = Self::open(path)?;
+        match store.prune_missing_files(now) {
+            Ok(()) => Ok(store),
+            Err(error) if error.is_damage() => store.rebuild(),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Replace a store that turned out to be damaged after it was opened with
+    /// an empty one, which has a new id.
+    pub(super) fn rebuild(self) -> Result<Self, StoreError> {
+        let Self { conn, path, .. } = self;
+        drop(conn);
+        remove_database_files(&path)?;
+        Self::open_database(&path)
+    }
+
+    /// Random id given to the database when its tables are created. It tells a
+    /// rebuilt or different store from the one a transcript was saved to.
+    pub(super) fn id(&self) -> i64 {
+        self.id
     }
 
     fn open_database(path: &Path) -> Result<Self, StoreError> {
@@ -117,7 +157,14 @@ impl TranscriptStore {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         prepare_schema(&mut conn)?;
-        Ok(Self { conn })
+        let id = conn.query_row("SELECT value FROM meta WHERE key = 'store_id'", [], |row| {
+            row.get(0)
+        })?;
+        Ok(Self {
+            conn,
+            path: path.to_path_buf(),
+            id,
+        })
     }
 
     /// The stored transcript for `path`. A row that fails its checksum or
@@ -230,23 +277,36 @@ impl TranscriptStore {
     }
 }
 
-fn is_unreadable_database(error: &rusqlite::Error) -> bool {
-    matches!(
-        error,
-        rusqlite::Error::SqliteFailure(failure, _)
-            if matches!(failure.code, ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
-    )
-}
-
+/// Create the database file readable by its owner only, or limit an existing
+/// one to its owner. An existing file is never opened here: on Unix, closing it
+/// would drop the locks that this process's other connections hold on it.
 fn create_private_file(path: &Path) -> io::Result<()> {
     let mut options = OpenOptions::new();
-    options.create(true).append(true);
+    options.create_new(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path).map(drop)
+    match options.open(path) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => restrict_to_owner(path),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(unix)]
+fn restrict_to_owner(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if fs::metadata(path)?.permissions().mode() & 0o777 == 0o600 {
+        return Ok(());
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+fn restrict_to_owner(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 fn remove_database_files(path: &Path) -> io::Result<()> {
