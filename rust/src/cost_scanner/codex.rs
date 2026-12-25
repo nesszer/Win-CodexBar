@@ -362,13 +362,16 @@ struct CodexPreparedCandidate {
     parent_owner_expected: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct CodexFileScanOutcome {
     bytes_read: i64,
     is_complete: bool,
     /// Part of `bytes_read` spent checking a fork's replay before any parse.
     /// It is charged to the byte budget but is not scan progress.
     replay_bytes: i64,
+    /// Complete narrow-range records as source rows. Set only for a cold, non-fork,
+    /// non-archived pass whose scan window adds no event outside the narrow range.
+    source_rows: Option<Vec<crate::core::CodexSourceUsageRow>>,
     /// A fork's archived-parent baseline was accepted and saved. That is
     /// progress even when no byte was left to parse.
     baseline_established: bool,
@@ -690,6 +693,7 @@ impl CostScanner {
                 bytes_read: 0,
                 is_complete: false,
                 replay_bytes: 0,
+                source_rows: None,
                 baseline_established: false,
             };
         }
@@ -831,6 +835,7 @@ impl CostScanner {
                     bytes_read,
                     is_complete: false,
                     replay_bytes: 0,
+                    source_rows: None,
                     baseline_established: false,
                 }
             };
@@ -893,6 +898,7 @@ impl CostScanner {
             bytes_read: bytes,
             is_complete: false,
             replay_bytes: bytes,
+            source_rows: None,
             baseline_established: false,
         };
         let cached_inherited =
@@ -1156,6 +1162,7 @@ impl CostScanner {
                     bytes_read: parse_result.bytes_read,
                     is_complete: parse_result.is_complete,
                     replay_bytes: 0,
+                    source_rows: None,
                     baseline_established: false,
                 };
                 cache.files.insert(
@@ -1406,10 +1413,26 @@ impl CostScanner {
         // work. The entry keeps `parsed_bytes == 0` as its partial-coverage
         // marker (see the insert below).
         let terminal_archive_truncation = archived_source.is_some() && !parse_result.is_complete;
+        // Margin-free: no in-window event fell outside the narrow range, so the
+        // narrow records equal what the source-row path would re-read.
+        let margin_free = parse_result
+            .scan_day_bounds
+            .as_ref()
+            .is_none_or(|(low, high)| {
+                low.as_str() >= range.since_key.as_str()
+                    && high.as_str() <= range.until_key.as_str()
+            });
+        let source_rows = (!is_fork
+            && !resumed
+            && archived_source.is_none()
+            && parse_result.is_complete
+            && margin_free)
+            .then(|| crate::core::rows_from_records(&parse_result.records));
         let outcome = charge_replay(CodexFileScanOutcome {
             bytes_read: parse_result.bytes_read,
             is_complete: parse_result.is_complete || terminal_archive_truncation,
             replay_bytes: 0,
+            source_rows,
             // A baseline kept through this file's own evidence is saved below
             // with its new identity, so the next scan resumes from it even when
             // the check used the whole allowance.
@@ -1512,6 +1535,7 @@ fn skip_fresh_codex_file(
         bytes_read: 0,
         is_complete: true,
         replay_bytes: 0,
+        source_rows: None,
         baseline_established: false,
     }
 }

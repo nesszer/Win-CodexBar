@@ -23,6 +23,9 @@ impl CodexParserState {
 #[cfg(test)]
 #[path = "tests/codex_metadata.rs"]
 mod codex_metadata;
+#[cfg(test)]
+#[path = "tests/scan_day_bounds.rs"]
+mod scan_day_bounds;
 
 #[cfg(test)]
 #[path = "tests/save_skip.rs"]
