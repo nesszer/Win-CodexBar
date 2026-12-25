@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
 
 use super::claude_transcript_cache::ClaudeTranscriptRow;
 use super::claude_usage::{ClaudeUsageDedupKey, ClaudeUsageRow};
@@ -49,14 +50,15 @@ const CREATE_SCHEMA: &str = "
         full_read_at INTEGER,
         resumed INTEGER NOT NULL,
         malformed_lines INTEGER NOT NULL,
-        rows BLOB NOT NULL
+        rows BLOB NOT NULL,
+        checksum BLOB NOT NULL
     );
     CREATE TABLE meta (
         key TEXT PRIMARY KEY NOT NULL,
         value INTEGER NOT NULL
     );";
-const LOAD_ROW: &str = "SELECT created, modified, len, parsed_len, fingerprint, full_read_at, resumed, malformed_lines, rows FROM transcripts WHERE path = ?1";
-const UPSERT: &str = "INSERT OR REPLACE INTO transcripts (path, created, modified, len, parsed_len, fingerprint, full_read_at, resumed, malformed_lines, rows) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
+const LOAD_ROW: &str = "SELECT created, modified, len, parsed_len, fingerprint, full_read_at, resumed, malformed_lines, rows, checksum FROM transcripts WHERE path = ?1";
+const UPSERT: &str = "INSERT OR REPLACE INTO transcripts (path, created, modified, len, parsed_len, fingerprint, full_read_at, resumed, malformed_lines, rows, checksum) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum StoreError {
@@ -118,8 +120,8 @@ impl TranscriptStore {
         Ok(Self { conn })
     }
 
-    /// The stored transcript for `path`. A row that cannot be decoded counts as
-    /// missing.
+    /// The stored transcript for `path`. A row that fails its checksum or
+    /// cannot be decoded counts as missing.
     pub(super) fn load(&self, path: &Path) -> Result<Option<StoredTranscript>, StoreError> {
         let Some(key) = path.to_str() else {
             return Ok(None);
@@ -127,7 +129,7 @@ impl TranscriptStore {
         let stored = self
             .conn
             .prepare_cached(LOAD_ROW)?
-            .query_row(params![key], |row| stored_from_row(path, row))
+            .query_row(params![key], |row| stored_from_row(path, key, row))
             .optional()?;
         Ok(stored.flatten())
     }
@@ -166,6 +168,7 @@ impl TranscriptStore {
                         row.resumed,
                         row.malformed_lines,
                         row.rows,
+                        row.checksum(),
                     ])?;
                 }
             }
@@ -282,50 +285,41 @@ fn is_missing(path: &Path) -> bool {
 
 fn stored_from_row(
     path: &Path,
+    key: &str,
     row: &rusqlite::Row<'_>,
 ) -> rusqlite::Result<Option<StoredTranscript>> {
-    let blob: Vec<u8> = row.get(8)?;
-    let Some(rows) = decode_rows(&blob) else {
-        return Ok(None);
+    let encoded = EncodedTranscript {
+        path: key.to_owned(),
+        created: row.get(0)?,
+        modified: row.get(1)?,
+        len: row.get(2)?,
+        parsed_len: row.get(3)?,
+        fingerprint: row.get(4)?,
+        full_read_at: row.get(5)?,
+        resumed: row.get(6)?,
+        malformed_lines: row.get(7)?,
+        rows: row.get(8)?,
     };
-    let created = optional_time(row.get(0)?);
-    let modified = optional_time(row.get(1)?);
-    let len = u64::try_from(row.get::<_, i64>(2)?).ok();
-    let parsed_len = u64::try_from(row.get::<_, i64>(3)?).ok();
-    let fingerprint: Option<i64> = row.get(4)?;
-    let full_read_at = optional_time(row.get(5)?);
-    let resumed: bool = row.get(6)?;
-    let malformed_lines = u32::try_from(row.get::<_, i64>(7)?).ok();
-    let (
-        Some(created),
-        Some(modified),
-        Some(len),
-        Some(parsed_len),
-        Some(full_read_at),
-        Some(malformed_lines),
-    ) = (
-        created,
-        modified,
-        len,
-        parsed_len,
-        full_read_at,
-        malformed_lines,
-    )
-    else {
+    let checksum: Vec<u8> = row.get(9)?;
+    if checksum != encoded.checksum() {
         return Ok(None);
-    };
-    Ok(Some(StoredTranscript {
+    }
+    Ok(decode(path, &encoded))
+}
+
+fn decode(path: &Path, encoded: &EncodedTranscript) -> Option<StoredTranscript> {
+    Some(StoredTranscript {
         path: path.to_path_buf(),
-        created,
-        modified,
-        len,
-        parsed_len,
-        fingerprint: fingerprint.map(i64::cast_unsigned),
-        full_read_at,
-        resumed,
-        malformed_lines,
-        rows,
-    }))
+        created: optional_time(encoded.created)?,
+        modified: optional_time(encoded.modified)?,
+        len: u64::try_from(encoded.len).ok()?,
+        parsed_len: u64::try_from(encoded.parsed_len).ok()?,
+        fingerprint: encoded.fingerprint.map(i64::cast_unsigned),
+        full_read_at: optional_time(encoded.full_read_at)?,
+        resumed: encoded.resumed,
+        malformed_lines: u32::try_from(encoded.malformed_lines).ok()?,
+        rows: decode_rows(&encoded.rows)?,
+    })
 }
 
 struct EncodedTranscript {
@@ -339,6 +333,31 @@ struct EncodedTranscript {
     resumed: bool,
     malformed_lines: i64,
     rows: Vec<u8>,
+}
+
+impl EncodedTranscript {
+    /// SHA-256 over every column, so a damaged row reads as missing instead of
+    /// giving wrong models or counts. SQLite itself does not checksum pages.
+    fn checksum(&self) -> Vec<u8> {
+        let mut hasher = Sha256::new();
+        for value in [
+            self.created,
+            self.modified,
+            Some(self.len),
+            Some(self.parsed_len),
+            self.fingerprint,
+            self.full_read_at,
+            Some(i64::from(self.resumed)),
+            Some(self.malformed_lines),
+        ] {
+            hasher.update([u8::from(value.is_some())]);
+            hasher.update(value.unwrap_or_default().to_le_bytes());
+        }
+        hasher.update(self.path.len().to_le_bytes());
+        hasher.update(&self.path);
+        hasher.update(&self.rows);
+        hasher.finalize().to_vec()
+    }
 }
 
 fn encode(transcript: &StoredTranscript) -> Option<EncodedTranscript> {

@@ -133,6 +133,9 @@ fn garbage_or_truncated_blob_loads_as_missing() {
     drop(store);
 
     let valid = encode_rows(&sample_rows()).unwrap();
+    assert!(decode_rows(b"junk").is_none());
+    assert!(decode_rows(&valid[..valid.len() - 1]).is_none());
+
     let conn = Connection::open(&db).unwrap();
     conn.execute(
         "UPDATE transcripts SET rows = ?1",
@@ -150,6 +153,45 @@ fn garbage_or_truncated_blob_loads_as_missing() {
     .unwrap();
     let store = TranscriptStore::open(&db).unwrap();
     assert!(store.load(&path).unwrap().is_none());
+}
+
+#[test]
+fn damaged_rows_and_columns_load_as_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("store.sqlite");
+    let path = dir.path().join("one.jsonl");
+    let mut store = TranscriptStore::open(&db).unwrap();
+    let blob = encode_rows(&sample_rows()).unwrap();
+    for position in 0..blob.len() {
+        let mut damaged = blob.clone();
+        damaged[position] ^= 1;
+        store.save(&[stored(&path, sample_rows())]).unwrap();
+        store
+            .conn
+            .execute("UPDATE transcripts SET rows = ?1", params![damaged])
+            .unwrap();
+        assert!(store.load(&path).unwrap().is_none(), "byte {position}");
+    }
+    for column in [
+        "created",
+        "modified",
+        "len",
+        "parsed_len",
+        "fingerprint",
+        "full_read_at",
+        "malformed_lines",
+    ] {
+        store.save(&[stored(&path, sample_rows())]).unwrap();
+        assert!(store.load(&path).unwrap().is_some());
+        store
+            .conn
+            .execute(
+                &format!("UPDATE transcripts SET {column} = {column} + 1"),
+                [],
+            )
+            .unwrap();
+        assert!(store.load(&path).unwrap().is_none(), "{column}");
+    }
 }
 
 #[test]
