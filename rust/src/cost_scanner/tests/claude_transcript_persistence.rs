@@ -581,3 +581,57 @@ fn newer_store_version_is_left_untouched_by_a_scan() {
     assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
     assert_eq!(fs::read(&store).unwrap(), before);
 }
+
+#[test]
+fn store_files_hold_no_prompt_tool_or_file_text() {
+    const MARKER: &str = "PRIVACY-MARKER-9d41";
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    let now = Utc::now().to_rfc3339();
+    let path = transcript_path(&config, "private");
+    let lines = [
+        format!(
+            r#"{{"type":"user","timestamp":"{now}","message":{{"role":"user","content":"prompt {MARKER}"}}}}"#
+        ),
+        format!(
+            r#"{{"type":"assistant","timestamp":"{now}","requestId":"request-p","message":{{"id":"p","model":"claude-sonnet-4-5-20250929","content":[{{"type":"tool_use","id":"tool-1","name":"Write","input":{{"file_path":"/work/project-a/notes.txt","content":"file {MARKER}","command":"echo {MARKER}"}}}}],"usage":{{"input_tokens":100,"output_tokens":10}}}}}}"#
+        ),
+        format!(
+            r#"{{"type":"user","timestamp":"{now}","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"tool-1","content":"output {MARKER}"}}]}}}}"#
+        ),
+    ];
+    write_rows(&path, &lines);
+    assert!(fs::read_to_string(&path).unwrap().contains(MARKER));
+
+    let expected = fresh_scan_without_store(&config);
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+
+    // Hold a connection open so committed pages may still sit in the -wal file.
+    let keep = rusqlite::Connection::open(&store).unwrap();
+    let rows: i64 = keep
+        .query_row("SELECT COUNT(*) FROM transcripts", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+
+    let mut checked = 0;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = store.as_os_str().to_owned();
+        name.push(suffix);
+        let file = PathBuf::from(name);
+        if !file.exists() {
+            continue;
+        }
+        let bytes = fs::read(&file).unwrap();
+        assert!(
+            !bytes
+                .windows(MARKER.len())
+                .any(|window| window == MARKER.as_bytes()),
+            "{} holds transcript text",
+            file.display()
+        );
+        checked += 1;
+    }
+    drop(keep);
+    assert!(checked >= 1, "the main store file must exist");
+}
