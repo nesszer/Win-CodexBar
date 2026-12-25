@@ -16,7 +16,7 @@ use codexbar::codex_accounts::{
 use codexbar::core::{AccountList, ProviderAccountData, ProviderId, TokenAccountStore};
 use codexbar::providers::account_lists_for;
 use codexbar::providers::claude::claude_swap::ClaudeSwapAccountSource;
-use codexbar::settings::Settings;
+use codexbar::settings::{Language, Settings};
 use serde_json::Value;
 
 use crate::model::{Lane, Provider, RateWindow};
@@ -91,9 +91,8 @@ pub struct Words {
 }
 
 impl Words {
-    pub fn current() -> Self {
-        use codexbar::locale::{LocaleKey, current_language, get_text};
-        let lang = current_language();
+    pub fn of(lang: Language) -> Self {
+        use codexbar::locale::{LocaleKey, get_text};
         Self {
             account: get_text(lang, LocaleKey::Account),
             unavailable: get_text(lang, LocaleKey::CodexAccountsUsageUnavailable),
@@ -578,6 +577,14 @@ pub fn from_seed(raw: &str) -> Option<Sources> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn words_are_written_in_the_language_they_are_built_for() {
+        use codexbar::locale::{LocaleKey, get_text};
+        let zh = Words::of(Language::Chinese);
+        assert_eq!(zh.account, get_text(Language::Chinese, LocaleKey::Account));
+        assert_ne!(zh.account, Words::of(Language::English).account);
+    }
 
     fn words() -> Words {
         Words {

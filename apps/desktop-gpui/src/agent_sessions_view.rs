@@ -5,7 +5,8 @@ use codexbar::agent_sessions::{
     AgentSession, AgentSessionDiscovery, AgentSessionDiscoveryMode, AgentSessionDiscoveryResult,
     AgentSessionProvider, AgentSessionState, PiSessionDialect, SessionFocusResult, focus_session,
 };
-use codexbar::locale::{LocaleKey, current_language, get_text};
+use codexbar::locale::{LocaleKey, get_text};
+use codexbar::settings::Language;
 use codexbar::settings::Settings;
 use gpui::{Context, FontWeight, Role, SharedString, Window, div, prelude::*, px, rgb};
 
@@ -17,6 +18,8 @@ const DIVIDER_H: f32 = 1.0;
 
 pub struct AgentSessions {
     mode: AgentSessionDiscoveryMode,
+    /// The language the list is written in; the panel updates it.
+    lang: Language,
     /// None while the first scan runs.
     result: Option<AgentSessionDiscoveryResult>,
     /// A failed focus attempt or scan, shown under the list.
@@ -27,6 +30,7 @@ impl AgentSessions {
     /// Starts a scan right away, so each flyout open rescans.
     pub(crate) fn new(settings: &Settings, cx: &mut Context<Self>) -> Self {
         let mut view = Self {
+            lang: settings.ui_language,
             mode: discovery_mode(
                 settings.agent_sessions_enabled,
                 settings.agent_sessions_local_only,
@@ -37,6 +41,15 @@ impl AgentSessions {
         };
         view.scan(cx);
         view
+    }
+
+    /// Re-renders in the new language when it changes.
+    pub(crate) fn set_lang(&mut self, lang: Language, cx: &mut Context<Self>) {
+        if self.lang == lang {
+            return;
+        }
+        self.lang = lang;
+        cx.notify();
     }
 
     /// Height of the section in px, so the flyout window can fit it.
@@ -106,7 +119,7 @@ impl AgentSessions {
 impl Render for AgentSessions {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = crate::theme::current();
-        let lang = current_language();
+        let lang = self.lang;
         let text = |key: LocaleKey| SharedString::from(get_text(lang, key));
         let mut section = div()
             .flex()
@@ -280,6 +293,26 @@ fn state_label(state: AgentSessionState) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn set_lang_notifies_only_when_the_language_changes(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let view = cx.new(|cx| AgentSessions::new(&Settings::default(), cx));
+        cx.run_until_parked();
+        let count = Rc::new(Cell::new(0));
+        let seen = count.clone();
+        cx.update(|app| {
+            app.observe(&view, move |_, _| seen.set(seen.get() + 1))
+                .detach();
+        });
+        view.update(cx, |v, cx| v.set_lang(Language::English, cx));
+        cx.run_until_parked();
+        assert_eq!(count.get(), 0);
+        view.update(cx, |v, cx| v.set_lang(Language::Chinese, cx));
+        cx.run_until_parked();
+        assert_eq!(count.get(), 1);
+    }
     use codexbar::agent_sessions::{
         AgentSessionActivity, AgentSessionFocusTarget, AgentSessionSource, AgentSessionWorkspace,
     };

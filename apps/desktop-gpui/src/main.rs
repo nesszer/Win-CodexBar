@@ -54,7 +54,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use codexbar::core::{ProviderId, RefreshInteraction};
-use codexbar::locale::{LocaleKey, current_language, format_locale, get_text};
+use codexbar::locale::{LocaleKey, format_locale, get_text};
 use codexbar::settings::Language;
 use futures::StreamExt;
 use gpui::{
@@ -840,15 +840,18 @@ struct Look {
 }
 
 impl Look {
-    fn load(providers: &[Provider], now: f64) -> Self {
-        let settings = codexbar::settings::Settings::load();
+    fn from_settings(
+        settings: &codexbar::settings::Settings,
+        providers: &[Provider],
+        now: f64,
+    ) -> Self {
         Self {
-            display: Display::from_settings(&settings, providers),
+            display: Display::from_settings(settings, providers),
             now: chrono::DateTime::from_timestamp_millis((now * 1000.0) as i64).unwrap_or_default(),
             overview: true,
             all_accounts: settings.merged_overview_all_accounts,
             hide_personal_info: settings.hide_personal_info,
-            ask_error_reports: error_report_prompt::should_ask(&settings),
+            ask_error_reports: error_report_prompt::should_ask(settings),
             keep_height: settings.tray_panel_keep_height,
             theme: settings.theme,
         }
@@ -994,7 +997,7 @@ fn entries(
             providers,
             sources,
             look.hide_personal_info,
-            &accounts::Words::current(),
+            &accounts::Words::of(look.display.lang),
         ),
         _ => accounts::plain(providers),
     }
@@ -1063,6 +1066,8 @@ pub(crate) struct Panel {
     copied_timer: Option<gpui::Task<()>>,
     /// Settings > Menu > "movable tray panel" was on when the flyout opened.
     movable: bool,
+    /// The saved "movable tray panel" setting, as of the last sync.
+    movable_saved: bool,
     /// When the flyout opened; moves within SETTLE of it are the opening, not the user.
     opened_at: Instant,
     tracker: flyout_placement::MoveTracker,
@@ -1148,7 +1153,10 @@ impl Panel {
             || self
                 .reanchored_to
                 .is_some_and(|(_, asked)| (y - asked).abs() >= 0.5);
-        if moves && proof_origin().is_none() && !stays_open_on_blur() {
+        if moves
+            && proof_origin().is_none()
+            && !(self.movable_saved && flyout_placement::stored().is_some())
+        {
             self.reanchored_to = Some((f32::from(old.origin.x), y));
             self.move_to_anchor(window, cx);
         }
@@ -1188,7 +1196,13 @@ impl Panel {
         self.accounts = s.accounts.clone();
         self.spend = s.spend.clone();
         self.now = now_secs();
-        self.look = Look::load(&self.providers, self.now);
+        let settings = codexbar::settings::Settings::load();
+        self.look = Look::from_settings(&settings, &self.providers, self.now);
+        self.movable_saved = settings.tray_panel_movable;
+        if let Some(sessions) = &self.sessions {
+            let lang = self.look.display.lang;
+            sessions.update(cx, |s, cx| s.set_lang(lang, cx));
+        }
         self.fit_window(window, cx);
         cx.notify();
     }
@@ -1221,7 +1235,10 @@ impl Panel {
     fn grid(&self, cx: &mut Context<Self>) -> Div {
         let pal = self.pal;
         let overview = Self::grid_item(pal, "grid-overview".into(), self.selected.is_none())
-            .aria_label(get_text(current_language(), LocaleKey::PanelAllProviders))
+            .aria_label(get_text(
+                self.look.display.lang,
+                LocaleKey::PanelAllProviders,
+            ))
             .child(
                 div()
                     .mt(px(6.5))
@@ -1557,7 +1574,7 @@ impl Panel {
                             .id(("copy-error", n))
                             .focus_ring(pal.accent)
                             .role(Role::Button)
-                            .aria_label(get_text(current_language(), LocaleKey::ActionCopyError))
+                            .aria_label(get_text(lang, LocaleKey::ActionCopyError))
                             .flex_none()
                             .size(px(COPY_BUTTON))
                             .flex()
@@ -2034,7 +2051,7 @@ impl Panel {
         div()
             .id("panel-move")
             .role(Role::Button)
-            .aria_label(get_text(current_language(), LocaleKey::PanelMoveHandle))
+            .aria_label(get_text(self.look.display.lang, LocaleKey::PanelMoveHandle))
             .w_full()
             .h(px(18.0))
             .flex()
@@ -2074,7 +2091,7 @@ impl Panel {
             )
             .child(Self::small(
                 pal,
-                get_text(current_language(), LocaleKey::TrayMoveHandleHint),
+                get_text(self.look.display.lang, LocaleKey::TrayMoveHandleHint),
             ))
     }
 }
@@ -2103,7 +2120,7 @@ fn flyout_parts(cx: &mut App, settings: &codexbar::settings::Settings) -> Flyout
         let s = store(cx).read(cx);
         (s.providers.clone(), s.accounts.clone(), s.spend.clone())
     };
-    let look = Look::load(&providers, now_secs());
+    let look = Look::from_settings(settings, &providers, now_secs());
     let shown = entries(&providers, accounts.as_ref(), None, &look);
     let sessions = settings
         .agent_sessions_enabled
@@ -2200,6 +2217,7 @@ pub(crate) fn build_panel(
         copied: None,
         copied_timer: None,
         movable,
+        movable_saved: movable,
         opened_at: Instant::now(),
         tracker: Default::default(),
         _bounds: bounds_sub,
@@ -3159,5 +3177,44 @@ mod apply_settled_batch_tests {
             Some("settled")
         );
         assert!(cx.update(|app| store(app).read(app).refreshing));
+    }
+}
+
+#[cfg(test)]
+mod panel_sync_tests {
+    use super::*;
+    use codexbar::settings::{Language, Settings};
+
+    #[test]
+    fn a_settings_change_updates_the_open_flyout_language() {
+        let _guard = crate::view_tests::save_lock();
+        let original = Settings::load();
+        let mut s = Settings::load();
+        s.cost_usage_enabled = false;
+        s.ui_language_follows_system = false;
+        s.ui_language = Language::English;
+        s.save().expect("settings save");
+        let mut cx = crate::view_tests::test_cx();
+        cx.update(|app| crate::install_store(model::load_providers_from("[]"), None, None, app));
+        let window = cx.add_window(|window, cx| {
+            let parts = flyout_parts(cx, &Settings::load());
+            let mode = FlyoutMode::Live {
+                blur_dismiss: false,
+            };
+            build_panel(parts, false, mode, window, cx)
+        });
+        cx.run_until_parked();
+        let mut s = Settings::load();
+        s.ui_language_follows_system = false;
+        s.ui_language = Language::Chinese;
+        s.save().expect("settings save");
+        cx.update(settings_changed);
+        cx.run_until_parked();
+        let lang = window
+            .update(&mut cx, |panel, _, _| panel.look.display.lang)
+            .expect("the flyout stays open");
+        assert_eq!(lang, Settings::load().ui_language);
+        assert_eq!(lang, Language::Chinese);
+        original.save().expect("settings restore");
     }
 }
