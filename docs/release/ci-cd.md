@@ -88,9 +88,17 @@ through this manual path instead:
    gh workflow run unsigned-release-build.yml --repo nesszer/Win-CodexBar --ref main -f tag=vX.Y.Z -f sha=<full-40-character-sha>
    ~~~
 
-   It refuses a commit that isn't on main, and it publishes nothing: the six
-   assets, their manifest and the logs are kept for 14 days as the artifact
-   `codexbar-unsigned-vX.Y.Z`. Download it with `gh run download <run-id>`,
+   The workflow checks the tag and the commit first. It refuses a commit that
+   isn't on main, and a commit from before the split release build. Then it
+   builds the Tauri desktop, GPUI desktop and CLI programs at the same time on
+   separate runners. One last job checks that each program's commit and SHA-256
+   match what its build recorded, then packages the six files and their
+   manifest. It publishes nothing. The six assets, the manifest and the logs
+   are kept for 14 days as the artifact `codexbar-unsigned-vX.Y.Z`. The three
+   `codexbar-unsigned-part-*` artifacts are intermediate files and are never
+   released. Dependencies are not cached between runs, because a poisoned cache
+   in a release build is worse than a slow build. Download the final artifact
+   with `gh run download <run-id> -n codexbar-unsigned-vX.Y.Z -D <folder>`,
    recompute each hash and compare it with its sidecar. For a trial build, add
    `-f error_reporting=false`: it leaves Sentry out, its artifact name ends in
    `-trial`, and it may use the last release's tag, since `main` keeps that

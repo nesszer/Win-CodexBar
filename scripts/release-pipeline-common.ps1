@@ -7,6 +7,8 @@ This file is dot-sourced by the preflight, manifest, publisher, and focused test
 Set-StrictMode -Version Latest
 
 $ReleaseVpkVersion = '1.2.161'
+# The programs that can be built apart: part name and the exe name it is stored under.
+$ReleaseParts = [ordered]@{ tauri = 'codexbar-legacy.exe'; gpui = 'codexbar.exe'; cli = 'codexbar-cli.exe' }
 
 function Get-GlobalVpkPath {
     $root = $env:DOTNET_CLI_HOME
@@ -164,6 +166,54 @@ function Get-AssetSha256 {
         throw "Missing release asset: $Path"
     }
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+# Stores one built program with its logs. part.json is written last, so a half-saved part has no record.
+function Save-ReleasePart {
+    param(
+        [Parameter(Mandatory)][string]$Part, [Parameter(Mandatory)][string]$ExePath, [Parameter(Mandatory)][string]$Commit,
+        [Parameter(Mandatory)][string]$LogDir, [Parameter(Mandatory)][string]$PartsDir
+    )
+    $name = $Part.ToLowerInvariant()
+    if (-not $ReleaseParts.Contains($name)) { throw "Unknown release part '$Part'." }
+    if ($Commit -cnotmatch '^[0-9a-f]{40}$') { throw "Release part '$name' needs a full commit SHA; got '$Commit'." }
+    $folder = Join-Path $PartsDir $name
+    if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    Copy-Item -LiteralPath $ExePath -Destination (Join-Path $folder $ReleaseParts[$name])
+    foreach ($log in @("$name-build.log", "$name-build.err.log")) { Copy-Item -LiteralPath (Join-Path $LogDir $log) -Destination $folder }
+    $record = [ordered]@{ part = $name; commit = $Commit; exe = $ReleaseParts[$name]; sha256 = Get-AssetSha256 $ExePath }
+    (ConvertTo-JsonString $record) | Set-Content -LiteralPath (Join-Path $folder 'part.json') -Encoding ASCII
+    Write-Host "[ok] stored release part $name ($($record.sha256))"
+}
+
+# Checks all three stored programs before it copies the first one, so a bad part never leaves a mix behind.
+function Import-ReleaseParts {
+    param(
+        [Parameter(Mandatory)][string]$PartsDir, [Parameter(Mandatory)][string]$Commit,
+        [Parameter(Mandatory)][string]$BinDir, [Parameter(Mandatory)][string]$LogDir
+    )
+    foreach ($name in $ReleaseParts.Keys) {
+        $folder = Join-Path $PartsDir $name
+        $recordPath = Join-Path $folder 'part.json'
+        $exePath = Join-Path $folder $ReleaseParts[$name]
+        if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { throw "Release part '$name' has no record: $recordPath" }
+        if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) { throw "Release part '$name' has no program: $exePath" }
+        $record = Get-Content -Raw -LiteralPath $recordPath | ConvertFrom-Json
+        if ($record.part -cne $name -or $record.exe -cne $ReleaseParts[$name]) { throw "Release part '$name' has the record of another part." }
+        if ($record.commit -cne $Commit) { throw "Release part '$name' was built from $($record.commit), not from $Commit." }
+        $actual = Get-AssetSha256 $exePath
+        if ($record.sha256 -cne $actual) { throw "Release part '$name' has SHA-256 $actual, but its build recorded $($record.sha256)." }
+    }
+    New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+    foreach ($name in $ReleaseParts.Keys) {
+        $folder = Join-Path $PartsDir $name
+        Copy-Item -LiteralPath (Join-Path $folder $ReleaseParts[$name]) -Destination $BinDir -Force
+        Get-ChildItem -LiteralPath $folder -Filter '*.log' -File | Copy-Item -Destination $LogDir -Force
+    }
+    # The installer also ships the desktop program under its old name.
+    Copy-Item -LiteralPath (Join-Path $BinDir 'codexbar.exe') -Destination (Join-Path $BinDir 'codexbar-desktop.exe') -Force
+    Write-Host "[ok] all three release parts match commit $Commit and their recorded SHA-256"
 }
 
 function Get-SidecarSha256 {

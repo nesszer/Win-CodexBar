@@ -10,7 +10,9 @@ param(
     [Parameter(Mandatory)][string]$Sha = $env:RELEASE_SHA,
     [string]$RepoRoot = '',
     [string]$OutputDir = '',
-    [string]$Repository = 'https://github.com/nesszer/Win-CodexBar.git'
+    [string]$Repository = 'https://github.com/nesszer/Win-CodexBar.git',
+    [ValidateSet('All', 'Tauri', 'Gpui', 'Cli', 'Package')][string]$BuildPart = 'All',
+    [string]$PartsDir = ''
 )
 
 Set-StrictMode -Version Latest
@@ -78,6 +80,16 @@ if (-not (Test-CanonicalReleaseTag $Tag)) { throw "Invalid canonical release tag
 if ($Sha -notmatch '^[0-9a-fA-F]{40}$') { throw "Invalid immutable SHA '$Sha'." }
 if ((Normalize-GitHubRepository $Repository) -ne 'nesszer/win-codexbar') { throw 'Repository must be canonical nesszer/Win-CodexBar.' }
 if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) { throw "Missing repository root: $RepoRoot" }
+if (($BuildPart -eq 'All') -ne [string]::IsNullOrWhiteSpace($PartsDir)) { throw '-BuildPart Tauri, Gpui, Cli or Package needs -PartsDir, and -PartsDir needs one of them.' }
+if ($BuildPart -ne 'All') {
+    $PartsDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PartsDir)
+    # The output folder is emptied below, so it must not share files with the parts.
+    $partsPrefix = $PartsDir.TrimEnd('\') + '\'
+    $outputPrefix = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir).TrimEnd('\') + '\'
+    if ($partsPrefix.StartsWith($outputPrefix, [StringComparison]::OrdinalIgnoreCase) -or $outputPrefix.StartsWith($partsPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "The parts folder and the output folder must not contain each other: $PartsDir"
+    }
+}
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 Clear-DirectoryContents $OutputDir
@@ -99,20 +111,32 @@ $buildLog = Join-Path $OutputDir 'windows-release-build.log'
 
 try {
     Invoke-LoggedPowerShell (Join-Path $RepoRoot 'scripts\release-doctor.ps1') @('-Version', $version, '-SkipGitHub') $doctorLog
-    Invoke-LoggedPowerShell (Join-Path $RepoRoot 'scripts\windows-release-build.ps1') @(
+    $builderArguments = @(
         '-Ref', $Sha,
         '-RepoUrl', $Repository,
         '-WorkRoot', $workRoot,
         # Hosted releases skip Velopack until publishing is decided.
         '-SkipVelopack'
-    ) $buildLog
-    Invoke-LoggedPowerShell (Join-Path $RepoRoot 'scripts\emit-release-manifest.ps1') @(
-        '-AssetsDir', $assetsDir,
-        '-OutputDir', $OutputDir,
-        '-Tag', $Tag,
-        '-Sha', $Sha
-    ) (Join-Path $OutputDir 'emit-release-manifest.log')
-    Write-Host "Credential-free Windows release build passed for $Tag ($Sha)."
+    )
+    if ($BuildPart -ne 'All') { $builderArguments += @('-BuildPart', $BuildPart, '-PartsDir', $PartsDir) }
+    Invoke-LoggedPowerShell (Join-Path $RepoRoot 'scripts\windows-release-build.ps1') $builderArguments $buildLog
+    if ($BuildPart -in @('All', 'Package')) {
+        Invoke-LoggedPowerShell (Join-Path $RepoRoot 'scripts\emit-release-manifest.ps1') @(
+            '-AssetsDir', $assetsDir,
+            '-OutputDir', $OutputDir,
+            '-Tag', $Tag,
+            '-Sha', $Sha
+        ) (Join-Path $OutputDir 'emit-release-manifest.log')
+        Write-Host "Credential-free Windows release build passed for $Tag ($Sha)."
+    } else {
+        Write-Host "Built release part $BuildPart for $Tag ($Sha)."
+    }
+} catch {
+    # The finally block deletes the build logs, so a failed part keeps a copy first.
+    if ($BuildPart -ne 'All' -and (Test-Path -LiteralPath $assetsDir -PathType Container)) {
+        Get-ChildItem -LiteralPath $assetsDir -Filter '*.log' -File | Copy-Item -Destination $OutputDir -Force -ErrorAction SilentlyContinue
+    }
+    throw
 } finally {
     # Preserve the cache/ subdirectory (Cargo target + pnpm store) for
     # the next run; clean only source/ and assets/ which are rebuilt fresh.

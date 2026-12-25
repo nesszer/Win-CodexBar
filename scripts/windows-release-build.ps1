@@ -37,6 +37,14 @@
     Skip only the GPUI Velopack packaging. The Inno Setup installer, portable
     executable, CLI ZIP and sidecars are still built.
 
+.PARAMETER BuildPart
+    Build only one program (Tauri, Gpui or Cli) and store it in PartsDir, or
+    package three stored programs (Package). All, the default, builds and
+    packages everything here.
+
+.PARAMETER PartsDir
+    Folder for the stored programs. Needed with every BuildPart except All.
+
 
 .EXAMPLE
     .\scripts\windows-release-build.ps1 -Ref v0.27.4
@@ -50,7 +58,10 @@ param(
     [switch]$RefreshInstallerDependencies,
     [switch]$WarmCacheOnly,
     [switch]$SmokeInstall,
-    [switch]$SkipVelopack
+    [switch]$SkipVelopack,
+    [ValidateSet("All", "Tauri", "Gpui", "Cli", "Package")]
+    [string]$BuildPart = "All",
+    [string]$PartsDir = ""
 )
 
 Set-StrictMode -Version Latest
@@ -63,6 +74,17 @@ trap {
     [Environment]::Exit(1)
 }
 
+if (($BuildPart -eq "All") -ne [string]::IsNullOrWhiteSpace($PartsDir)) {
+    throw "-BuildPart Tauri, Gpui, Cli or Package needs -PartsDir, and -PartsDir needs one of them."
+}
+if ($BuildPart -ne "All") {
+    if ($WarmCacheOnly) { throw "-WarmCacheOnly works only without -BuildPart." }
+    if ($SmokeInstall -and $BuildPart -ne "Package") { throw "-SmokeInstall needs a run that packages the installer." }
+    $PartsDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PartsDir)
+}
+$buildTauri = $BuildPart -in @("All", "Tauri")
+$buildGpui = $BuildPart -in @("All", "Gpui")
+$buildCli = $BuildPart -in @("All", "Cli")
 $SourceDir = Join-Path $WorkRoot "source"
 $CacheDir = Join-Path $WorkRoot "cache"
 $PnpmStoreDir = Join-Path $CacheDir "pnpm-store"
@@ -410,80 +432,110 @@ try {
     if (-not $env:CI) {
         $env:CI = "true"
     }
-    Push-Location -LiteralPath $desktopAppDir
-    try {
-        $activePnpm = ((& $pnpm.Source --version) | Out-String).Trim()
-        if ($activePnpm -ne $expectedPnpm) {
-            throw "pnpm $activePnpm answers in apps\desktop-tauri; packageManager pins $expectedPnpm. Run scripts\install-release-prerequisites.ps1 or put a Corepack pnpm shim first on PATH."
+    if ($buildTauri -or $buildGpui) {
+        Push-Location -LiteralPath $desktopAppDir
+        try {
+            $activePnpm = ((& $pnpm.Source --version) | Out-String).Trim()
+            if ($activePnpm -ne $expectedPnpm) {
+                throw "pnpm $activePnpm answers in apps\desktop-tauri; packageManager pins $expectedPnpm. Run scripts\install-release-prerequisites.ps1 or put a Corepack pnpm shim first on PATH."
+            }
+            Write-Host "pnpm $activePnpm (pinned by packageManager)"
+            Invoke-Native $pnpm.Source @(
+                "install",
+                "--frozen-lockfile",
+                "--store-dir", $PnpmStoreDir
+            )
+        } finally {
+            Pop-Location
         }
-        Write-Host "pnpm $activePnpm (pinned by packageManager)"
-        Invoke-Native $pnpm.Source @(
-            "install",
-            "--frozen-lockfile",
-            "--store-dir", $PnpmStoreDir
-        )
-    } finally {
-        Pop-Location
     }
 
-    Write-Host "Starting GPUI and CLI builds alongside the Tauri build"
-    $gpuiBuild = Start-LoggedCargoBuild -Name "gpui" -CargoPath $cargo.Source `
-        -ArgumentList @("build", "-p", "codexbar-desktop-gpui", "--profile", "release-gpui") `
-        -TargetDir $GpuiCargoTargetDir -WorkingDirectory $SourceDir -LogDir $AssetsDir
-    $cliBuild = Start-LoggedCargoBuild -Name "cli" -CargoPath $cargo.Source `
-        -ArgumentList @("build", "--manifest-path", "rust\app\Cargo.toml", "--release", "--bin", "codexbar") `
-        -TargetDir $CliCargoTargetDir -WorkingDirectory $SourceDir -LogDir $AssetsDir
-    $tauriBuildLog = Join-Path $AssetsDir "tauri-build.log"
-    $tauriBuildErrLog = Join-Path $AssetsDir "tauri-build.err.log"
-    Write-Host "Running Tauri build. Logs: $tauriBuildLog and $tauriBuildErrLog"
-    $tauriBuildArgs = @(
-        "exec",
-        "tauri",
-        "build",
-        "--ci",
-        "--no-bundle"
-    )
-    if ($env:CARGO_BUILD_TARGET) {
-        $tauriBuildArgs += @("--target", $env:CARGO_BUILD_TARGET)
+    if ($BuildPart -eq "All") {
+        Write-Host "Starting GPUI and CLI builds alongside the Tauri build"
     }
-    $tauriBuildArgs += @("--", "--quiet")
-    $quotedArgs = $tauriBuildArgs | ForEach-Object {
-        if ($_ -match '[\s"]') {
-            '"' + ($_ -replace '"', '\"') + '"'
-        } else {
-            $_
+    $gpuiBuild = $null
+    $cliBuild = $null
+    if ($buildGpui) {
+        $gpuiBuild = Start-LoggedCargoBuild -Name "gpui" -CargoPath $cargo.Source `
+            -ArgumentList @("build", "-p", "codexbar-desktop-gpui", "--profile", "release-gpui") `
+            -TargetDir $GpuiCargoTargetDir -WorkingDirectory $SourceDir -LogDir $AssetsDir
+    }
+    if ($buildCli) {
+        $cliBuild = Start-LoggedCargoBuild -Name "cli" -CargoPath $cargo.Source `
+            -ArgumentList @("build", "--manifest-path", "rust\app\Cargo.toml", "--release", "--bin", "codexbar") `
+            -TargetDir $CliCargoTargetDir -WorkingDirectory $SourceDir -LogDir $AssetsDir
+    }
+    if ($buildTauri) {
+        $tauriBuildLog = Join-Path $AssetsDir "tauri-build.log"
+        $tauriBuildErrLog = Join-Path $AssetsDir "tauri-build.err.log"
+        Write-Host "Running Tauri build. Logs: $tauriBuildLog and $tauriBuildErrLog"
+        $tauriBuildArgs = @(
+            "exec",
+            "tauri",
+            "build",
+            "--ci",
+            "--no-bundle"
+        )
+        if ($env:CARGO_BUILD_TARGET) {
+            $tauriBuildArgs += @("--target", $env:CARGO_BUILD_TARGET)
         }
+        $tauriBuildArgs += @("--", "--quiet")
+        $quotedArgs = $tauriBuildArgs | ForEach-Object {
+            if ($_ -match '[\s"]') {
+                '"' + ($_ -replace '"', '\"') + '"'
+            } else {
+                $_
+            }
+        }
+        $commandLine = "pnpm " + ($quotedArgs -join " ")
+        $process = Start-Process -FilePath "cmd.exe" `
+            -ArgumentList @("/d", "/s", "/c", $commandLine) `
+            -WorkingDirectory $desktopAppDir `
+            -NoNewWindow `
+            -PassThru `
+            -RedirectStandardOutput $tauriBuildLog `
+            -RedirectStandardError $tauriBuildErrLog
     }
-    $commandLine = "pnpm " + ($quotedArgs -join " ")
-    $process = Start-Process -FilePath "cmd.exe" `
-        -ArgumentList @("/d", "/s", "/c", $commandLine) `
-        -WorkingDirectory $desktopAppDir `
-        -NoNewWindow `
-        -PassThru `
-        -RedirectStandardOutput $tauriBuildLog `
-        -RedirectStandardError $tauriBuildErrLog
-    $parallelProcesses = @($process, $gpuiBuild.Process, $cliBuild.Process)
-    while (@($parallelProcesses | Where-Object { -not $_.HasExited }).Count -gt 0) {
+    $runningBuilds = [ordered]@{}
+    if ($buildTauri) { $runningBuilds["tauri"] = $process }
+    if ($buildGpui) { $runningBuilds["gpui"] = $gpuiBuild.Process }
+    if ($buildCli) { $runningBuilds["cli"] = $cliBuild.Process }
+    while (@($runningBuilds.Values | Where-Object { -not $_.HasExited }).Count -gt 0) {
         Start-Sleep -Seconds 30
-        $running = @()
-        if (-not $process.HasExited) { $running += "tauri" }
-        if (-not $gpuiBuild.Process.HasExited) { $running += "gpui" }
-        if (-not $cliBuild.Process.HasExited) { $running += "cli" }
+        $running = @($runningBuilds.Keys | Where-Object { -not $runningBuilds[$_].HasExited })
         Write-Host "Builds still running: $($running -join ', ')"
     }
-    $process.WaitForExit()
-    $process.Refresh()
     $releaseBinDir = if ($env:CARGO_BUILD_TARGET) {
         Join-Path $DesktopCargoTargetDir "$($env:CARGO_BUILD_TARGET)\release"
     } else {
         Join-Path $DesktopCargoTargetDir "release"
     }
     $sourceExe = Join-Path $releaseBinDir "codexbar-desktop-tauri.exe"
-    if ($null -eq $process.ExitCode) {
-        if (Test-Path $sourceExe) {
-            Write-Host "Warning: Tauri build did not report an exit code, but produced $sourceExe."
-        } else {
-            Write-Host "Tauri build did not report an exit code. Last 200 stdout lines:"
+    $desktopExe = Join-Path $releaseBinDir "codexbar.exe"
+    $legacyDesktopExe = Join-Path $releaseBinDir "codexbar-desktop.exe"
+    $tauriExe = Join-Path $releaseBinDir "codexbar-legacy.exe"
+    $releaseExe = Join-Path $releaseBinDir "codexbar-cli.exe"
+    if ($buildTauri) {
+        $process.WaitForExit()
+        $process.Refresh()
+        if ($null -eq $process.ExitCode) {
+            if (Test-Path $sourceExe) {
+                Write-Host "Warning: Tauri build did not report an exit code, but produced $sourceExe."
+            } else {
+                Write-Host "Tauri build did not report an exit code. Last 200 stdout lines:"
+                if (Test-Path $tauriBuildLog) {
+                    Get-Content $tauriBuildLog -Tail 200
+                }
+                Write-Host "Last 200 stderr lines:"
+                if (Test-Path $tauriBuildErrLog) {
+                    Get-Content $tauriBuildErrLog -Tail 200
+                }
+                throw "pnpm tauri build completed without a reliable exit code"
+            }
+        }
+        $tauriExitCode = if ($null -eq $process.ExitCode) { 0 } else { $process.ExitCode }
+        if ($tauriExitCode -ne 0) {
+            Write-Host "Tauri build failed with exit code $tauriExitCode. Last 200 stdout lines:"
             if (Test-Path $tauriBuildLog) {
                 Get-Content $tauriBuildLog -Tail 200
             }
@@ -491,108 +543,106 @@ try {
             if (Test-Path $tauriBuildErrLog) {
                 Get-Content $tauriBuildErrLog -Tail 200
             }
-            throw "pnpm tauri build completed without a reliable exit code"
+            throw "pnpm tauri build exited with code $tauriExitCode"
         }
-    }
-    $tauriExitCode = if ($null -eq $process.ExitCode) { 0 } else { $process.ExitCode }
-    if ($tauriExitCode -ne 0) {
-        Write-Host "Tauri build failed with exit code $tauriExitCode. Last 200 stdout lines:"
-        if (Test-Path $tauriBuildLog) {
-            Get-Content $tauriBuildLog -Tail 200
+
+        # The webview source maps are uploaded to Sentry, never embedded in the shipped exe.
+        Assert-NoWebviewSourceMaps -DistDir (Join-Path $desktopAppDir "dist")
+
+        # Release builds keep debug info in a separate PDB. The token-gated step uploads
+        # this build's desktop exe and its PDB to Sentry by name: the persisted target dir
+        # also holds copies from earlier builds (codexbar.exe, codexbar-desktop.exe).
+        if ($env:SENTRY_AUTH_TOKEN) {
+            $sourcePdb = Join-Path $releaseBinDir "codexbar_desktop_tauri.pdb"
+            if (-not (Test-Path $sourcePdb)) {
+                throw "Missing $sourcePdb; the release build must keep debug info for Sentry."
+            }
+            $symbolFiles = @(Get-Item -LiteralPath $sourceExe, $sourcePdb)
+            Write-Host "Uploading $($symbolFiles.Count) debug files to Sentry project $sentryTarget"
+            Push-Location -LiteralPath $desktopAppDir
+            try {
+                Invoke-Native $pnpm.Source (@(
+                    "exec", "sentry-cli", "debug-files", "upload",
+                    $sentryTarget,
+                    "--wait"
+                ) + @($symbolFiles.FullName))
+            } finally {
+                Pop-Location
+            }
+        } else {
+            Write-Host "SENTRY_AUTH_TOKEN is not set; skipping the Sentry PDB upload."
         }
-        Write-Host "Last 200 stderr lines:"
-        if (Test-Path $tauriBuildErrLog) {
-            Get-Content $tauriBuildErrLog -Tail 200
+        if (-not (Test-Path $sourceExe)) {
+            throw "Missing expected Tauri binary: $sourceExe"
         }
-        throw "pnpm tauri build exited with code $tauriExitCode"
-    }
 
-    # The webview source maps are uploaded to Sentry, never embedded in the shipped exe.
-    Assert-NoWebviewSourceMaps -DistDir (Join-Path $desktopAppDir "dist")
-
-    # Release builds keep debug info in a separate PDB. The token-gated step uploads
-    # this build's desktop exe and its PDB to Sentry by name: the persisted target dir
-    # also holds copies from earlier builds (codexbar.exe, codexbar-desktop.exe).
-    if ($env:SENTRY_AUTH_TOKEN) {
-        $sourcePdb = Join-Path $releaseBinDir "codexbar_desktop_tauri.pdb"
-        if (-not (Test-Path $sourcePdb)) {
-            throw "Missing $sourcePdb; the release build must keep debug info for Sentry."
-        }
-        $symbolFiles = @(Get-Item -LiteralPath $sourceExe, $sourcePdb)
-        Write-Host "Uploading $($symbolFiles.Count) debug files to Sentry project $sentryTarget"
-        Push-Location -LiteralPath $desktopAppDir
-        try {
-            Invoke-Native $pnpm.Source (@(
-                "exec", "sentry-cli", "debug-files", "upload",
-                $sentryTarget,
-                "--wait"
-            ) + @($symbolFiles.FullName))
-        } finally {
-            Pop-Location
-        }
-    } else {
-        Write-Host "SENTRY_AUTH_TOKEN is not set; skipping the Sentry PDB upload."
-    }
-
-    $desktopExe = Join-Path $releaseBinDir "codexbar.exe"
-    $legacyDesktopExe = Join-Path $releaseBinDir "codexbar-desktop.exe"
-    $tauriExe = Join-Path $releaseBinDir "codexbar-legacy.exe"
-    $releaseExe = Join-Path $releaseBinDir "codexbar-cli.exe"
-    if (-not (Test-Path $sourceExe)) {
-        throw "Missing expected Tauri binary: $sourceExe"
-    }
-
-    Copy-Item $sourceExe $tauriExe -Force
-    if (Get-ObjdumpImportsWebView2Loader -ExePath $tauriExe) {
-        throw "codexbar-legacy.exe imports WebView2Loader.dll, but release builds are expected to statically link the loader."
-    }
-
-    Assert-LoggedCargoBuild $gpuiBuild
-    $gpuiBinDir = if ($env:CARGO_BUILD_TARGET) {
-        Join-Path $GpuiCargoTargetDir "$($env:CARGO_BUILD_TARGET)\release-gpui"
-    } else {
-        Join-Path $GpuiCargoTargetDir "release-gpui"
-    }
-    $sourceGpuiExe = Join-Path $gpuiBinDir "codexbar-desktop-gpui.exe"
-    if (-not (Test-Path $sourceGpuiExe)) {
-        throw "Missing expected GPUI binary: $sourceGpuiExe"
-    }
-    Copy-Item $sourceGpuiExe $desktopExe -Force
-    Copy-Item $sourceGpuiExe $legacyDesktopExe -Force
-
-    if ($env:SENTRY_AUTH_TOKEN) {
-        $gpuiPdb = Join-Path $gpuiBinDir "codexbar_desktop_gpui.pdb"
-        if (-not (Test-Path $gpuiPdb)) {
-            throw "Missing $gpuiPdb; the release build must keep debug info for Sentry."
-        }
-        $gpuiSymbolFiles = @(Get-Item -LiteralPath $sourceGpuiExe, $gpuiPdb)
-        Write-Host "Uploading $($gpuiSymbolFiles.Count) debug files to Sentry project $sentryTarget"
-        Push-Location -LiteralPath $desktopAppDir
-        try {
-            Invoke-Native $pnpm.Source (@(
-                "exec", "sentry-cli", "debug-files", "upload",
-                $sentryTarget,
-                "--wait"
-            ) + @($gpuiSymbolFiles.FullName))
-        } finally {
-            Pop-Location
+        Copy-Item $sourceExe $tauriExe -Force
+        if (Get-ObjdumpImportsWebView2Loader -ExePath $tauriExe) {
+            throw "codexbar-legacy.exe imports WebView2Loader.dll, but release builds are expected to statically link the loader."
         }
     }
 
-    Write-Host "CLI Cargo target cache: $CliCargoTargetDir"
-    Assert-LoggedCargoBuild $cliBuild
+    if ($buildGpui) {
+        Assert-LoggedCargoBuild $gpuiBuild
+        $gpuiBinDir = if ($env:CARGO_BUILD_TARGET) {
+            Join-Path $GpuiCargoTargetDir "$($env:CARGO_BUILD_TARGET)\release-gpui"
+        } else {
+            Join-Path $GpuiCargoTargetDir "release-gpui"
+        }
+        $sourceGpuiExe = Join-Path $gpuiBinDir "codexbar-desktop-gpui.exe"
+        if (-not (Test-Path $sourceGpuiExe)) {
+            throw "Missing expected GPUI binary: $sourceGpuiExe"
+        }
+        if ($BuildPart -eq "All") {
+            Copy-Item $sourceGpuiExe $desktopExe -Force
+            Copy-Item $sourceGpuiExe $legacyDesktopExe -Force
+        }
 
-    $cliBinDir = if ($env:CARGO_BUILD_TARGET) {
-        Join-Path $CliCargoTargetDir "$($env:CARGO_BUILD_TARGET)\release"
-    } else {
-        Join-Path $CliCargoTargetDir "release"
+        if ($env:SENTRY_AUTH_TOKEN) {
+            $gpuiPdb = Join-Path $gpuiBinDir "codexbar_desktop_gpui.pdb"
+            if (-not (Test-Path $gpuiPdb)) {
+                throw "Missing $gpuiPdb; the release build must keep debug info for Sentry."
+            }
+            $gpuiSymbolFiles = @(Get-Item -LiteralPath $sourceGpuiExe, $gpuiPdb)
+            Write-Host "Uploading $($gpuiSymbolFiles.Count) debug files to Sentry project $sentryTarget"
+            Push-Location -LiteralPath $desktopAppDir
+            try {
+                Invoke-Native $pnpm.Source (@(
+                    "exec", "sentry-cli", "debug-files", "upload",
+                    $sentryTarget,
+                    "--wait"
+                ) + @($gpuiSymbolFiles.FullName))
+            } finally {
+                Pop-Location
+            }
+        }
     }
-    $sourceCliExe = Join-Path $cliBinDir "codexbar.exe"
-    if (-not (Test-Path $sourceCliExe)) {
-        throw "Missing expected CLI binary: $sourceCliExe"
-    }
-    Copy-Item $sourceCliExe $releaseExe -Force
 
+    if ($buildCli) {
+        Write-Host "CLI Cargo target cache: $CliCargoTargetDir"
+        Assert-LoggedCargoBuild $cliBuild
+
+        $cliBinDir = if ($env:CARGO_BUILD_TARGET) {
+            Join-Path $CliCargoTargetDir "$($env:CARGO_BUILD_TARGET)\release"
+        } else {
+            Join-Path $CliCargoTargetDir "release"
+        }
+        $sourceCliExe = Join-Path $cliBinDir "codexbar.exe"
+        if (-not (Test-Path $sourceCliExe)) {
+            throw "Missing expected CLI binary: $sourceCliExe"
+        }
+        if ($BuildPart -eq "All") {
+            Copy-Item $sourceCliExe $releaseExe -Force
+        }
+    }
+
+    if ($BuildPart -eq "Package") {
+        Import-ReleaseParts -PartsDir $PartsDir -Commit $commit -BinDir $releaseBinDir -LogDir $AssetsDir
+    } elseif ($BuildPart -ne "All") {
+        $builtExe = switch ($BuildPart) { "Tauri" { $tauriExe } "Gpui" { $sourceGpuiExe } "Cli" { $sourceCliExe } }
+        Save-ReleasePart -Part $BuildPart -ExePath $builtExe -Commit $commit -LogDir $AssetsDir -PartsDir $PartsDir
+        return
+    }
     $verifyExecutablesScript = Join-Path $SourceDir "scripts\verify-windows-executables.ps1"
     if (-not (Test-Path $verifyExecutablesScript)) {
         throw "Executable verification script not found: $verifyExecutablesScript"
