@@ -1848,6 +1848,14 @@ impl Panel {
         {
             return;
         }
+        // A drag right after opening is not saved, but later height changes must follow it.
+        let dragging = cx
+            .default_global::<Flyout>()
+            .gesture_began
+            .filter(|began| *began >= self.opened_at);
+        if flyout_placement::gesture_guard_active(dragging, Instant::now()) {
+            self.bottom = None;
+        }
         if let Some(ticket) = self.tracker.moved(origin, self.opened_at.elapsed()) {
             self.bottom = None;
             cx.spawn(async move |this, cx| {

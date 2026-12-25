@@ -149,6 +149,37 @@ fn quick_height_changes_keep_the_bottom_edge() {
         .expect("the flyout stays open");
 }
 
+/// Right after opening, only a move the user started lets go of the bottom edge.
+#[test]
+fn an_early_drag_lets_go_of_the_bottom_edge() {
+    let _guard = super::save_lock();
+    super::test_cx();
+    let _restore = Restore(Settings::load());
+
+    let (window, mut cx) = open_flyout_growing(true);
+    window
+        .update(&mut cx, |panel, window, cx| {
+            panel.movable = true;
+            panel.bottom = Some(900.0);
+            cx.default_global::<crate::Flyout>().gesture_began = None;
+            panel.on_bounds(window, cx);
+            assert_eq!(panel.bottom, Some(900.0), "the flyout being placed");
+
+            let before = panel
+                .opened_at
+                .checked_sub(std::time::Duration::from_secs(1));
+            cx.default_global::<crate::Flyout>().gesture_began = before;
+            panel.on_bounds(window, cx);
+            assert_eq!(panel.bottom, Some(900.0), "a drag of the last flyout");
+
+            cx.default_global::<crate::Flyout>().gesture_began = Some(std::time::Instant::now());
+            panel.on_bounds(window, cx);
+            assert_eq!(panel.bottom, None, "a drag");
+            cx.default_global::<crate::Flyout>().gesture_began = None;
+        })
+        .expect("the flyout stays open");
+}
+
 /// Tab reaches the Menu pane's switch, and Enter turns it on and saves it.
 #[test]
 fn the_menu_switch_saves() {
