@@ -31,6 +31,17 @@ use reconciliation::*;
 #[cfg(test)]
 thread_local! {
     pub(crate) static ARCHIVE_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static UNRESOLVED_SKIP_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn unresolved_skip_disabled() -> bool {
+    UNRESOLVED_SKIP_DISABLED.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+const fn unresolved_skip_disabled() -> bool {
+    false
 }
 
 #[derive(Debug)]
@@ -1043,12 +1054,18 @@ impl CostScanner {
             && entry.codex_fork_timestamp == codex_fork_timestamp
             && entry.codex_lineage == codex_lineage
             && entry.codex_archived == codex_archived
+            && !unresolved_skip_disabled()
         {
             let marker = marker.clone();
             stats.token_timestamp_comparisons = stats
                 .token_timestamp_comparisons
                 .saturating_add(marker.token_timestamp_comparisons);
+            let stored_path_key = path_key.clone();
             let outcome = mark_unresolved_fork(cache, stats, path_key, marker.bytes_read, None);
+            // mark_unresolved_fork rewrites the entry without a marker; keep this one.
+            if let Some(entry) = cache.files.get_mut(&stored_path_key) {
+                entry.codex_unresolved_decode = Some(marker);
+            }
             return charge_replay(outcome);
         }
 
