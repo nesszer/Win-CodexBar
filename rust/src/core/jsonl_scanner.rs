@@ -463,6 +463,12 @@ pub struct CostUsageFileUsage {
     /// `codex_parsed_since_key`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_parsed_until_key: Option<String>,
+    /// Latest day a token row of this file can carry: the latest day of every
+    /// row read so far, in or out of the parsed range, or the mtime day when
+    /// that is later. `None` when some read rows were never checked (an entry
+    /// first cached before this field existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_last_row_day: Option<String>,
 }
 
 /// The inputs and totals of a rejected archived-subagent decode.
@@ -650,6 +656,8 @@ pub struct CodexParseResult {
     pub request_ledger: Option<CodexRequestLedgerState>,
     /// Lowest and highest scan-window day keys the narrow range filtered; `None` when none.
     pub scan_day_bounds: Option<(String, String)>,
+    /// Latest day of any token row this parse read, whatever the range.
+    pub last_row_day: Option<String>,
 }
 
 /// A billable Codex token-count delta.

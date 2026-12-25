@@ -33,5 +33,6 @@ pub(crate) fn test_file_usage(
         codex_unresolved_decode: None,
         codex_parsed_since_key: None,
         codex_parsed_until_key: None,
+        codex_last_row_day: None,
     }
 }

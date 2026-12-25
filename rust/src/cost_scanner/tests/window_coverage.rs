@@ -368,19 +368,7 @@ fn a_rollout_that_grew_before_it_was_archived_is_decoded_again() {
 
     let grown = Utc::now() - Duration::days(2);
     let body = format!("{}\n{}\n", token_line(at, 1_000), token_line(grown, 1_700));
-    let zst_path = PathBuf::from(format!("{}.zst", plain.display()));
-    let zst = ruzstd::encoding::compress_to_vec(
-        body.as_bytes(),
-        ruzstd::encoding::CompressionLevel::Fastest,
-    );
-    fs::write(&zst_path, zst).unwrap();
-    fs::OpenOptions::new()
-        .write(true)
-        .open(&zst_path)
-        .unwrap()
-        .set_modified(SystemTime::from(grown))
-        .unwrap();
-    fs::remove_file(&plain).unwrap();
+    archive_with_body(&plain, &body, grown);
 
     assert_window_matches(30, &sessions, &cache_root, "grown, then archived");
     assert_eq!(oracle(30, &sessions).input, 1_700);
@@ -408,6 +396,126 @@ fn rows_dated_after_the_files_mtime_are_read_by_a_later_scan() {
     JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
 
     assert_window_matches(30, &sessions, &cache_root, "row ahead of the mtime");
+    assert_eq!(oracle(30, &sessions).input, 1_700);
+}
+
+/// Compress `body` to the rollout's `.zst` twin, dated `at`, and drop the plain file.
+fn archive_with_body(plain: &Path, body: &str, at: DateTime<Utc>) {
+    let zst_path = PathBuf::from(format!("{}.zst", plain.display()));
+    let zst = ruzstd::encoding::compress_to_vec(
+        body.as_bytes(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    fs::write(&zst_path, zst).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&zst_path)
+        .unwrap()
+        .set_modified(SystemTime::from(at))
+        .unwrap();
+    fs::remove_file(plain).unwrap();
+}
+
+#[test]
+fn a_rollout_that_grew_before_it_was_archived_is_decoded_again_inside_the_cached_range() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let at = Utc::now() - Duration::days(6);
+    let plain = write_offset_file(&sessions, "rollout-grown.jsonl", at, 1_000);
+    scan_saved(30, &sessions, &cache_root, None);
+
+    let grown = Utc::now() - Duration::days(2);
+    let body = format!("{}\n{}\n", token_line(at, 1_000), token_line(grown, 1_700));
+    archive_with_body(&plain, &body, grown);
+
+    assert_window_matches(30, &sessions, &cache_root, "grown, then archived");
+    assert_eq!(oracle(30, &sessions).input, 1_700);
+    // One decode is enough: the entry now describes the archive.
+    let decodes = || crate::cost_scanner::codex::ARCHIVE_DECODES.with(std::cell::Cell::get);
+    let before = decodes();
+    scan_saved(30, &sessions, &cache_root, None);
+    assert_eq!(decodes(), before);
+}
+
+#[test]
+fn an_archived_rollout_read_past_the_decode_cap_keeps_its_rows() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let at = Utc::now() - Duration::days(6);
+    let later = Utc::now() - Duration::days(2);
+    let first = format!("{}\n", token_line(at, 1_000));
+    let body = format!("{first}{}\n", token_line(later, 1_700));
+    let plain =
+        partition_dir(&sessions, at.with_timezone(&Local).date_naive()).join("rollout-big.jsonl");
+    write_file(&plain, &body, later);
+    let scan = || {
+        CostScanner::new(30)
+            .with_cache_root(&cache_root)
+            .with_sessions_dirs(vec![sessions.clone()])
+            .with_options(CostScanOptions {
+                codex_zst_max_decompressed_bytes: Some(first.len() as u64 + 10),
+                ..CostScanOptions::default()
+            })
+            .scan_codex_detailed_with_cache(None)
+            .0
+    };
+    assert_eq!(scan().input_tokens, 1_700);
+    archive_with_body(&plain, &body, later);
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    cache.last_scan_unix_ms = 1;
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+    assert_eq!(scan().input_tokens, 1_700);
+}
+
+fn typed_line(id: &str, at: DateTime<Utc>, input: u64, total: u64) -> String {
+    let tokens = |input: u64| {
+        serde_json::json!({"input_tokens": input, "cached_input_tokens": 0,
+            "output_tokens": 0, "reasoning_output_tokens": 0})
+    };
+    serde_json::json!({
+        "type": "token_usage_record",
+        "timestamp": at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+        "payload": {
+            "thread_id": "synthetic-thread",
+            "session_id": "synthetic-thread",
+            "turn_id": "synthetic-turn",
+            "response_id": id,
+            "usage": tokens(input),
+            "thread_token_usage": tokens(total),
+            "turn_token_usage": tokens(total),
+        }
+    })
+    .to_string()
+}
+
+#[test]
+fn typed_rows_dated_after_the_files_mtime_are_read_by_a_later_scan() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let at = Utc::now() - Duration::days(6);
+    let ahead = Utc::now() - Duration::days(2);
+    let path = partition_dir(&sessions, at.with_timezone(&Local).date_naive()).join("typed.jsonl");
+    let ts = at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let head = [
+        serde_json::json!({"type": "session_meta", "timestamp": ts,
+            "payload": {"id": "synthetic-thread"}})
+        .to_string(),
+        serde_json::json!({"type": "turn_context", "timestamp": ts,
+            "payload": {"turn_id": "synthetic-turn", "model": "gpt-5"}})
+        .to_string(),
+        typed_line("r1", at, 1_000, 1_000),
+    ];
+    write_file(&path, &format!("{}\n", head.join("\n")), at);
+    append_line(&path, &typed_line("r2", ahead, 700, 1_700), at);
+    scan_saved(30, &sessions, &cache_root, None);
+    age_read_ranges(&cache_root, 5);
+
+    // As the earlier scan left it: every byte read, the later row not counted.
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    let ahead_day = CostUsageDayRange::day_key(ahead.with_timezone(&Local).date_naive());
+    let entry = cache.files.values_mut().next().unwrap();
+    assert!(entry.days.remove(&ahead_day).is_some());
+    cache.days.remove(&ahead_day);
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+
+    assert_window_matches(30, &sessions, &cache_root, "typed row ahead of the mtime");
     assert_eq!(oracle(30, &sessions).input, 1_700);
 }
 

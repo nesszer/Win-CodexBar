@@ -342,7 +342,12 @@ fn an_archived_child_keeps_its_days_when_its_parent_is_gone() {
     let child_days = cached_input_total(cached_file(&cache, &child));
     assert!(child_days > 0);
 
-    archive_in_place(&child, &codex.graveyard);
+    // A real archive: decoding it again would find no parent to bill from.
+    let zst = ruzstd::encoding::compress_to_vec(
+        std::fs::read(&child).unwrap().as_slice(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    archive_with_zst(&child, &zst, &codex.graveyard);
     // The parent's plain file goes away with no twin, so the child's parent owner is missing.
     std::fs::rename(&parent, codex.graveyard.join(parent.file_name().unwrap())).unwrap();
     write_rollout(&partition_dir(&codex.sessions, today()), today(), 9, 5);
