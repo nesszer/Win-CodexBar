@@ -6,7 +6,7 @@
 //! Refresh login and Cancel login. Those run on codexbar's Claude account manager on a background
 //! thread, then the list reloads, as the Tauri run() does. Reconciliation: a switch begins a generation and
 //! shows "reconciling" until the list reloads, then completes it (claude_reconcile.rs), as the Tauri
-//! shell does. Still captioned: the swap-accounts section (the real one is claude_swap_accounts.rs).
+//! shell does.
 use super::*;
 use crate::claude_reconcile::{
     self, ClaudeReconciliationState, ClaudeReconciliationStatus, ClaudeReconciliationToken,
@@ -256,23 +256,6 @@ impl ClaudeAction {
 }
 
 /// Runs one action (or only the reload when `op` is None) and then reloads the list.
-/// Runs a Claude account switch with its reconciliation, as the Switch button does.
-/// `claude_swap_accounts.rs` will call this for its own switch rows once it is ported.
-#[allow(dead_code)] // no caller until claude_swap_accounts.rs is ported
-pub(crate) fn switch_claude_account(
-    cx: &mut Context<SettingsView>,
-    id: String,
-    done: SharedString,
-) {
-    claude_run(
-        cx,
-        Some(ClaudeOp {
-            action: ClaudeAction::Switch(id),
-            done: Some(done),
-        }),
-    );
-}
-
 fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
     let started = CLAUDE_SECTION.with(|s| {
         let mut s = s.borrow_mut();
