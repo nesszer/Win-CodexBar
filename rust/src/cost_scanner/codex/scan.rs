@@ -34,22 +34,26 @@ fn codex_source_row_plan(
     scan_range: &CostUsageDayRange,
     narrow_source_rows: Option<(i64, Vec<CodexSourceUsageRow>)>,
 ) -> Option<CodexSourceRowPlan> {
-    let usage_safe = cache
-        .files
-        .get(&path.to_string_lossy().to_string())
-        .is_some_and(|usage| {
-            usage.codex_forked_from_id.is_none()
-                && !usage.codex_lineage.uses_parent_baseline()
-                && !usage.codex_unresolved_fork_parent
-        });
-    if !usage_safe {
+    let usage = cache.files.get(&path.to_string_lossy().to_string())?;
+    if usage.codex_forked_from_id.is_some()
+        || usage.codex_lineage.uses_parent_baseline()
+        || usage.codex_unresolved_fork_parent
+    {
         return None;
     }
     let (source_path, metadata) = codex_rollout_source(path)?;
     let source_rows = match narrow_source_rows {
-        // The narrow parse covered exactly the bytes the file has now. A file that
-        // grew after the parse has rows the parse never saw, so it is read again.
-        Some((covered_bytes, rows)) if covered_bytes == file_len_i64(&metadata) => rows,
+        // The entry's modified time and identity were read before the narrow parse.
+        // A file that grew or was rewritten since then is read again.
+        Some((covered_bytes, rows))
+            if covered_bytes == file_len_i64(&metadata)
+                && usage.mtime_unix_ms == system_time_to_unix_ms(metadata.modified().ok())
+                && usage.codex_file_identity.is_some()
+                && usage.codex_file_identity
+                    == JsonlScanner::codex_file_identity(&source_path, &metadata) =>
+        {
+            rows
+        }
         _ => read_source_rows(path, scan_range).ok()?,
     };
     let recoverable_cache = cache
@@ -996,7 +1000,6 @@ mod summary_view_tests {
 #[cfg(test)]
 mod narrow_source_row_tests {
     use super::*;
-    use crate::core::test_fixtures::test_file_usage;
     use crate::core::{CostUsageDayRange, read_source_rows};
     use chrono::{Duration, TimeZone, Utc};
     use std::collections::HashMap;
@@ -1019,6 +1022,47 @@ mod narrow_source_row_tests {
         format!(
             "{{\"type\":\"session_meta\",\"timestamp\":\"{at}\",\"payload\":{{\"session_id\":\"child-session\",\"forked_from_id\":\"{parent_id}\"}}}}\n"
         )
+    }
+
+    /// Parses `before`, replaces the file with `after`, then plans its source rows.
+    /// `mtime_shift` moves the new modified time relative to the parsed one.
+    /// Returns the planned rows and a fresh read.
+    fn plan_after_rewrite(
+        before: &str,
+        after: &str,
+        mtime_shift: std::time::Duration,
+    ) -> (Vec<CodexSourceUsageRow>, Vec<CodexSourceUsageRow>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        std::fs::write(&path, before).unwrap();
+        let parsed_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let today = Local::now().date_naive();
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(
+            &CostScanner::new(30),
+            &path,
+            &range,
+            &mut cache,
+            None,
+            &mut stats,
+        );
+        assert!(
+            outcome.source_rows.is_some(),
+            "the narrow parse must offer rows"
+        );
+
+        std::fs::write(&path, after).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(parsed_mtime + mtime_shift)
+            .unwrap();
+        let plan = codex_source_row_plan(&cache, &path, &range, outcome.source_rows)
+            .expect("plan for a complete root file");
+        (plan.source_rows, read_source_rows(&path, &range).unwrap())
     }
 
     fn parse_outcome(
@@ -1046,28 +1090,25 @@ mod narrow_source_row_tests {
 
     #[test]
     fn source_rows_reread_when_the_file_grew_after_the_narrow_parse() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("rollout.jsonl");
         let today = Local::now().date_naive();
-        std::fs::write(&path, event_line(today, 10)).unwrap();
-        let range = CostUsageDayRange::new(today - Duration::days(2), today);
-        let old_size = i64::try_from(std::fs::metadata(&path).unwrap().len()).unwrap();
-        let narrow_rows = read_source_rows(&path, &range).unwrap();
-
-        let mut body = std::fs::read_to_string(&path).unwrap();
-        body.push_str(&event_line(today, 25));
-        std::fs::write(&path, body).unwrap();
-
-        let mut cache = CostUsageCache::default();
-        cache.files.insert(
-            path.to_string_lossy().to_string(),
-            test_file_usage(old_size, HashMap::new()),
-        );
-        let plan = codex_source_row_plan(&cache, &path, &range, Some((old_size, narrow_rows)))
-            .expect("plan for a complete root file");
-        let fresh = read_source_rows(&path, &range).unwrap();
+        let before = event_line(today, 10);
+        let after = format!("{before}{}", event_line(today, 25));
+        // The modified time is put back, so only the length shows the change.
+        let (planned, fresh) = plan_after_rewrite(&before, &after, std::time::Duration::ZERO);
         assert_eq!(fresh.len(), 2);
-        assert_eq!(plan.source_rows, fresh);
+        assert_eq!(planned, fresh);
+    }
+
+    #[test]
+    fn source_rows_reread_when_the_file_was_rewritten_at_the_same_length() {
+        let today = Local::now().date_naive();
+        let (planned, fresh) = plan_after_rewrite(
+            &event_line(today, 10),
+            &event_line(today, 90),
+            std::time::Duration::from_secs(5),
+        );
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(planned, fresh);
     }
 
     #[test]
@@ -1136,11 +1177,54 @@ mod narrow_source_row_tests {
         let mut cache = CostUsageCache::default();
         let mut stats = CostScanStats::default();
         let outcome = parse_outcome(&scanner, &plain, &range, &mut cache, None, &mut stats);
+        assert!(outcome.is_complete);
+        assert!(outcome.bytes_read > 0, "the archive must decode");
         assert!(outcome.source_rows.is_none());
     }
 
     #[test]
-    fn forked_rollout_falls_back_to_a_reread() {
+    fn resolved_fork_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("parent.jsonl");
+        let child = dir.path().join("child.jsonl");
+        let today = Local::now().date_naive();
+        let yesterday = today - Duration::days(1);
+        std::fs::write(
+            &parent,
+            format!(
+                "{}{}",
+                r#"{"type":"session_meta","payload":{"session_id":"parent-session"}}
+"#,
+                event_line(yesterday, 10)
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &child,
+            format!(
+                "{}{}",
+                fork_meta_line("parent-session"),
+                event_line(today + Duration::days(1), 25)
+            ),
+        )
+        .unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today + Duration::days(1));
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        // The first look at the child, before its parent is known, records the fork.
+        let waiting = parse_outcome(&scanner, &child, &range, &mut cache, None, &mut stats);
+        assert!(!waiting.is_complete);
+        let parsed = parse_outcome(&scanner, &parent, &range, &mut cache, None, &mut stats);
+        assert!(parsed.source_rows.is_some());
+
+        let outcome = parse_outcome(&scanner, &child, &range, &mut cache, None, &mut stats);
+        assert!(outcome.is_complete, "the parent must resolve");
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn unresolved_fork_offers_no_source_rows() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rollout.jsonl");
         let today = Local::now().date_naive();
@@ -1158,6 +1242,7 @@ mod narrow_source_row_tests {
         let outcome = parse_outcome(&scanner, &path, &range, &mut cache, None, &mut stats);
         let key = path.to_string_lossy().to_string();
         assert!(cache.files[&key].codex_forked_from_id.is_some());
+        assert!(!outcome.is_complete);
         assert!(outcome.source_rows.is_none());
     }
 }

@@ -1,7 +1,9 @@
 use super::*;
+use chrono::TimeZone;
 
 /// Parses one token_count event per timestamp in a fresh rollout file and
-/// returns the scan-day bounds the narrow range recorded.
+/// returns the scan-day bounds the narrow range recorded. Each event falls at
+/// local noon, because day keys use the machine's time zone.
 fn scan_day_bounds_for(days: &[&str]) -> Option<(String, String)> {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("rollout-bounds.jsonl");
@@ -11,10 +13,19 @@ fn scan_day_bounds_for(days: &[&str]) -> Option<(String, String)> {
         serde_json::json!({"type": "turn_context", "timestamp": "2026-10-15T12:00:00Z", "payload": {"model": "gpt-5"}})
     ));
     for day in days {
+        let noon = day
+            .parse::<chrono::NaiveDate>()
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        let at = chrono::Local
+            .from_local_datetime(&noon)
+            .unwrap()
+            .to_rfc3339();
         body.push_str(&format!(
             "{}\n",
             serde_json::json!({
-                "type": "event_msg", "timestamp": format!("{day}T12:00:00Z"),
+                "type": "event_msg", "timestamp": at,
                 "payload": {"type": "token_count", "info": {"last_token_usage": {
                     "input_tokens": 100, "cached_input_tokens": 20, "output_tokens": 10
                 }}}
