@@ -3172,13 +3172,34 @@ fn a_second_parent_drops_an_archived_fork_cached_for_the_same_period() {
         assert_eq!(cached.input_tokens, fresh, "pass {pass}");
     }
 
-    // With one owner again, the fork is billed from its archive again.
+    // With one owner again, the first refresh counts both files again.
     std::fs::remove_file(copy).unwrap();
-    for _ in 0..3 {
-        explicit_scan(90, &codex.dirs(), &codex.cache_root);
-    }
     let (restored, _, _) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
     assert_eq!(restored.input_tokens, 180);
+    assert_eq!(restored.sessions_count, 2);
+}
+
+/// The saved usage is the only copy once both parents are gone, so two claims on
+/// the parent must not erase it.
+#[test]
+fn an_archived_fork_is_counted_again_after_both_of_its_parents_are_gone() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    archive_as_zst(&codex, &child);
+    explicit_scan(90, &codex.dirs(), &codex.cache_root);
+
+    let copy = write_parent_copy(&codex, fork_at);
+    let (during, _, cache) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert_eq!(during.input_tokens, 0);
+    assert_eq!(during.sessions_count, 0);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 30);
+
+    std::fs::remove_file(parent).unwrap();
+    std::fs::remove_file(copy).unwrap();
+    let (after, _, _) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert_eq!(after.input_tokens, 30);
+    assert_eq!(after.sessions_count, 1);
 }
 
 #[test]

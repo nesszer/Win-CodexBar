@@ -13,7 +13,7 @@ type DayModels = HashMap<String, HashMap<String, Vec<i64>>>;
 pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplits {
     let mut split_acc: HashMap<String, HashMap<String, Option<CodexRequestSplit>>> = HashMap::new();
     let cursor = cache.codex_priority_turns_cursor.as_ref();
-    for (path, usage) in &cache.files {
+    for (path, usage) in cache.counted_files() {
         let forked =
             usage.codex_forked_from_id.is_some() || usage.codex_lineage.uses_parent_baseline();
         // A fork's own rows are kept apart from the source-row cache because their
@@ -146,7 +146,6 @@ pub(crate) fn archived_only_cache(cache: &CostUsageCache) -> Option<CostUsageCac
 }
 
 pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
-    cache.days.clear();
     let files = &cache.files;
     cache.codex_fork_rows.retain(|path, _| {
         files.get(path).is_some_and(|usage| {
@@ -156,7 +155,8 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
     });
     cache.codex_request_splits = derive_request_splits(cache);
     let cursor = cache.codex_priority_turns_cursor.as_ref();
-    for (path, usage) in &cache.files {
+    let mut days = DayModels::new();
+    for (path, usage) in cache.counted_files() {
         let rows = cache
             .codex_source_rows
             .get(path)
@@ -169,7 +169,7 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
             .and_then(|(overlay, rows)| priority_days(rows, &usage.days, overlay));
         let file_days = overlaid.as_ref().unwrap_or(&usage.days);
         for (day, models) in file_days {
-            let day_entry = cache.days.entry(day.clone()).or_default();
+            let day_entry = days.entry(day.clone()).or_default();
             for (model, packed) in models {
                 let dest = day_entry
                     .entry(model.clone())
@@ -221,6 +221,7 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
             }
         }
     }
+    cache.days = days;
 }
 
 /// Request-level long-context split of one file's rows, keyed day -> model with
