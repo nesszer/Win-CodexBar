@@ -114,9 +114,7 @@ impl TranscriptStore {
         }
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        if version != STORE_VERSION {
-            reset_schema(&mut conn)?;
-        }
+        prepare_schema(&mut conn)?;
         Ok(Self { conn })
     }
 
@@ -134,17 +132,29 @@ impl TranscriptStore {
         Ok(stored.flatten())
     }
 
-    /// Write the transcripts in transactions of WRITE_CHUNK. A transcript whose
-    /// values cannot be stored is skipped.
-    pub(super) fn save(&mut self, transcripts: &[StoredTranscript]) -> Result<(), StoreError> {
+    /// Write the transcripts in transactions of WRITE_CHUNK. Returns, for each
+    /// transcript, whether its row is in the store. A transcript whose values
+    /// cannot be stored is skipped and counted in a warning.
+    pub(super) fn save(
+        &mut self,
+        transcripts: &[StoredTranscript],
+    ) -> Result<Vec<bool>, StoreError> {
+        let mut written = Vec::with_capacity(transcripts.len());
         for chunk in transcripts.chunks(WRITE_CHUNK) {
-            let encoded: Vec<EncodedTranscript> = chunk.iter().filter_map(encode).collect();
+            let encoded: Vec<Option<EncodedTranscript>> = chunk.iter().map(encode).collect();
+            let skipped = encoded.iter().filter(|row| row.is_none()).count();
+            if skipped > 0 {
+                tracing::warn!(
+                    skipped,
+                    "Claude transcript values could not be stored; skipped"
+                );
+            }
             let tx = self
                 .conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
             {
                 let mut upsert = tx.prepare_cached(UPSERT)?;
-                for row in &encoded {
+                for row in encoded.iter().flatten() {
                     upsert.execute(params![
                         row.path,
                         row.created,
@@ -160,8 +170,9 @@ impl TranscriptStore {
                 }
             }
             tx.commit()?;
+            written.extend(encoded.iter().map(Option::is_some));
         }
-        Ok(())
+        Ok(written)
     }
 
     /// Delete the rows of files that no longer exist, at most once a day.
@@ -248,11 +259,21 @@ fn remove_database_files(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn reset_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
+/// Create the schema unless another connection already did. The version is
+/// read inside the write transaction, so a connection that opened before
+/// another one committed cannot drop the rows that connection wrote.
+fn prepare_schema(conn: &mut Connection) -> Result<(), StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute_batch(CREATE_SCHEMA)?;
-    tx.pragma_update(None, "user_version", STORE_VERSION)?;
-    tx.commit()
+    let version: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > STORE_VERSION {
+        return Err(StoreError::NewerVersion(version));
+    }
+    if version != STORE_VERSION {
+        tx.execute_batch(CREATE_SCHEMA)?;
+        tx.pragma_update(None, "user_version", STORE_VERSION)?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 fn is_missing(path: &Path) -> bool {

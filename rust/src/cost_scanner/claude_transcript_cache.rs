@@ -29,7 +29,7 @@ use std::time::{Duration, Instant, SystemTime};
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 
-use super::claude_transcript_store::{StoreError, StoredTranscript, TranscriptStore, WRITE_CHUNK};
+use super::claude_transcript_store::{StoredTranscript, TranscriptStore, WRITE_CHUNK};
 use super::claude_usage::{ClaudeUsageDedupKey, ClaudeUsageRow, event_dedup_key, event_model};
 use super::{ClaudeEvent, is_cancelled, is_preliminary_claude_usage};
 
@@ -135,6 +135,13 @@ pub(super) struct CachedTranscript {
     /// A final line without a newline yet. It may still be growing, so every
     /// refresh reads it again.
     unterminated: ParsedLines,
+    /// The state the store holds for this file: set when the store loads it
+    /// and when a save of this state is queued. A failed save leaves it set, so
+    /// the store keeps the older row until the file changes again. Not stored.
+    saved: Option<TranscriptHeader>,
+    /// Set once this process has tried to load the file from the store, so
+    /// concurrent walks do not load it again. Not stored.
+    load_tried: bool,
     #[cfg(test)]
     bytes_read: u64,
 }
@@ -156,14 +163,22 @@ impl CachedTranscript {
         let (mut file, before, can_resume) = match self.open(path, now) {
             Ok(opened) => opened,
             Err(error) => {
-                *self = Self::default();
+                let load_tried = self.load_tried;
+                *self = Self {
+                    load_tried,
+                    ..Self::default()
+                };
                 return Err(error);
             }
         };
         if !can_resume {
+            // The store was already consulted for this slot. A fresh read must
+            // not make the next walk load the same file again.
+            let load_tried = self.load_tried;
             *self = Self {
                 full_read_at: Some(now),
                 created: before.created().ok(),
+                load_tried,
                 ..Self::default()
             };
         }
@@ -342,7 +357,7 @@ impl CachedTranscript {
     }
 
     fn from_stored(stored: StoredTranscript) -> Self {
-        Self {
+        let mut transcript = Self {
             full_read_at: stored.full_read_at,
             resumed: stored.resumed,
             created: stored.created,
@@ -355,7 +370,9 @@ impl CachedTranscript {
                 malformed_lines: stored.malformed_lines,
             },
             ..Self::default()
-        }
+        };
+        transcript.saved = Some(transcript.header());
+        transcript
     }
 
     /// The stored form keeps only the newline-terminated lines.
@@ -448,25 +465,29 @@ pub(super) struct TranscriptPersistence<'scope, 'env: 'scope> {
     scope: &'scope Scope<'scope, 'env>,
     writer: Writer<'scope>,
     loads_enabled: bool,
-    dirty: Vec<StoredTranscript>,
+    /// Changed transcripts not yet sent, with the slot to clear if the write fails.
+    dirty: Vec<(StoredTranscript, Slot)>,
+    /// Sent chunks whose written flags arrive when the writer stops, in send order.
+    in_flight: Vec<Vec<Slot>>,
 }
+
+type Slot = Arc<Mutex<CachedTranscript>>;
 
 enum Writer<'scope> {
     /// No save yet. The store stays here so loads can use it.
     Idle(TranscriptStore),
     Running {
         queue: SyncSender<Vec<StoredTranscript>>,
-        handle: ScopedJoinHandle<'scope, ()>,
+        handle: ScopedJoinHandle<'scope, Vec<Vec<bool>>>,
     },
     /// No more saves: there is no store, the writer could not start, or the walk closed.
     Done,
 }
 
-/// One transcript taken for a walk, with its header from before the walk read it.
+/// One transcript taken for a walk.
 pub(super) struct PreparedTranscript {
     path: PathBuf,
-    slot: Arc<Mutex<CachedTranscript>>,
-    before: TranscriptHeader,
+    slot: Slot,
 }
 
 impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
@@ -494,6 +515,7 @@ impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
             writer,
             loads_enabled: true,
             dirty: Vec::new(),
+            in_flight: Vec::new(),
         }
     }
 
@@ -503,19 +525,18 @@ impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
     /// so loads never race the writer.
     pub(super) fn prepare(&mut self, path: &Path) -> PreparedTranscript {
         let slot = cached_transcript(path);
-        let before = {
+        {
             let mut transcript = slot.lock().unwrap_or_else(PoisonError::into_inner);
-            if transcript.full_read_at.is_none() {
+            if !transcript.load_tried {
                 if let Some(stored) = self.load(path) {
                     *transcript = CachedTranscript::from_stored(stored);
                 }
+                transcript.load_tried = true;
             }
-            transcript.header()
-        };
+        }
         PreparedTranscript {
             path: path.to_path_buf(),
             slot,
-            before,
         }
     }
 
@@ -526,6 +547,7 @@ impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
         if !self.loads_enabled {
             return None;
         }
+        count_io(path, true);
         match store.load(path) {
             Ok(stored) => stored,
             Err(error) => {
@@ -543,11 +565,17 @@ impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
             return;
         }
         let changed = {
-            let transcript = prepared.slot.lock().unwrap_or_else(PoisonError::into_inner);
-            (transcript.header() != prepared.before).then(|| transcript.to_stored(&prepared.path))
+            let mut transcript = prepared.slot.lock().unwrap_or_else(PoisonError::into_inner);
+            let header = transcript.header();
+            if transcript.saved.as_ref() == Some(&header) {
+                None
+            } else {
+                transcript.saved = Some(header);
+                Some(transcript.to_stored(&prepared.path))
+            }
         };
         if let Some(stored) = changed {
-            self.dirty.push(stored);
+            self.dirty.push((stored, prepared.slot));
             if self.dirty.len() >= WRITE_CHUNK {
                 self.send_chunk();
             }
@@ -556,17 +584,22 @@ impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
 
     /// Send the queued transcripts to the writer, starting it on the first call.
     fn send_chunk(&mut self) {
-        let chunk = std::mem::replace(&mut self.dirty, Vec::with_capacity(WRITE_CHUNK));
+        let pending = std::mem::replace(&mut self.dirty, Vec::with_capacity(WRITE_CHUNK));
+        let (chunk, slots): (Vec<StoredTranscript>, Vec<Slot>) = pending.into_iter().unzip();
         if matches!(self.writer, Writer::Idle(_)) {
             self.start_writer();
         }
         let Writer::Running { queue, .. } = &self.writer else {
+            forget_saves(&slots);
             return;
         };
         let waited = Instant::now();
         let sent = queue.send(chunk).is_ok();
         note_queue_wait(waited.elapsed());
-        if !sent {
+        if sent {
+            self.in_flight.push(slots);
+        } else {
+            forget_saves(&slots);
             self.stop_writer();
         }
     }
@@ -581,21 +614,42 @@ impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
             .spawn_scoped(self.scope, move || write_chunks(store, chunks));
         match spawned {
             Ok(handle) => self.writer = Writer::Running { queue, handle },
-            Err(error) => tracing::warn!(
-                error = %error,
-                "Claude transcript store writer unavailable; this scan does not save"
-            ),
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "Claude transcript store writer unavailable; this scan does not save"
+                );
+            }
         }
     }
 
-    /// Stop the writer and wait for it. A writer that panicked is logged, and
-    /// the scan keeps its result.
+    /// Stop the writer and wait for it. A transcript that was not written is
+    /// marked unsaved, so the next walk saves it again. A writer that panicked
+    /// is logged, and the scan keeps its result.
     fn stop_writer(&mut self) {
-        if let Writer::Running { queue, handle } = std::mem::replace(&mut self.writer, Writer::Done)
-        {
-            drop(queue);
-            if handle.join().is_err() {
+        let in_flight = std::mem::take(&mut self.in_flight);
+        let Writer::Running { queue, handle } = std::mem::replace(&mut self.writer, Writer::Done)
+        else {
+            return;
+        };
+        drop(queue);
+        match handle.join() {
+            Ok(results) => {
+                for (index, slots) in in_flight.iter().enumerate() {
+                    let flags = results.get(index);
+                    for (position, slot) in slots.iter().enumerate() {
+                        let written = flags.and_then(|flags| flags.get(position)).copied();
+                        if written != Some(true) {
+                            forget_saves(std::slice::from_ref(slot));
+                        }
+                    }
+                }
+            }
+            Err(_) => {
                 tracing::warn!("Claude transcript store writer stopped unexpectedly");
+                for slots in &in_flight {
+                    forget_saves(slots);
+                }
             }
         }
     }
@@ -610,19 +664,40 @@ impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
     }
 }
 
-/// Encode and write each chunk. After the first store error the chunks are
-/// received and dropped, so the walk never waits on a dead writer.
-fn write_chunks(store: TranscriptStore, chunks: Receiver<Vec<StoredTranscript>>) {
-    let mut store = Some(store);
-    for chunk in chunks {
-        let Some(active) = store.as_mut() else {
-            continue;
-        };
-        if let Err(error) = active.save(&chunk) {
-            tracing::warn!(error = %error, "Claude transcript store disabled for this scan");
-            store = None;
-        }
+/// Clear the saved marker of transcripts that were not written, so a later
+/// walk saves them again. Clearing a marker only costs one extra save.
+fn forget_saves(slots: &[Slot]) {
+    for slot in slots {
+        slot.lock().unwrap_or_else(PoisonError::into_inner).saved = None;
     }
+}
+
+/// Encode and write each chunk, and return one written flag per transcript.
+/// After the first store error the chunks are received and reported as not
+/// written, so the walk never waits on a dead writer.
+fn write_chunks(store: TranscriptStore, chunks: Receiver<Vec<StoredTranscript>>) -> Vec<Vec<bool>> {
+    let mut store = Some(store);
+    let mut results = Vec::new();
+    for chunk in chunks {
+        let written = match store.as_mut() {
+            None => vec![false; chunk.len()],
+            Some(active) => {
+                for stored in &chunk {
+                    count_io(&stored.path, false);
+                }
+                match active.save(&chunk) {
+                    Ok(written) => written,
+                    Err(error) => {
+                        tracing::warn!(error = %error, "Claude transcript store disabled for this scan");
+                        store = None;
+                        vec![false; chunk.len()]
+                    }
+                }
+            }
+        };
+        results.push(written);
+    }
+    results
 }
 
 #[cfg(test)]
@@ -642,3 +717,29 @@ pub(super) fn take_queue_wait() -> Duration {
 #[cfg(test)]
 #[path = "tests/claude_transcript_cache.rs"]
 mod tests;
+
+/// Loads and saves per transcript file, for tests.
+#[cfg(test)]
+static IO_COUNTS: LazyLock<Mutex<HashMap<PathBuf, (u32, u32)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+fn count_io(path: &Path, is_load: bool) {
+    let mut counts = IO_COUNTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let entry = counts.entry(path.to_path_buf()).or_insert((0, 0));
+    if is_load {
+        entry.0 += 1;
+    } else {
+        entry.1 += 1;
+    }
+}
+
+#[cfg(not(test))]
+fn count_io(_path: &Path, _is_load: bool) {}
+
+/// Take the load and save counts recorded so far, for each file.
+#[cfg(test)]
+pub(super) fn take_io_counts() -> Vec<(PathBuf, (u32, u32))> {
+    let mut counts = IO_COUNTS.lock().unwrap_or_else(PoisonError::into_inner);
+    counts.drain().collect()
+}

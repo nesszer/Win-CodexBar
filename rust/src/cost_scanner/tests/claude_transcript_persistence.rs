@@ -1,7 +1,9 @@
 //! Persisted Claude transcript store: each scan in a new process must match a scan without the store.
 
 use super::*;
-use crate::cost_scanner::claude_transcript_cache::{forget_cached_transcripts, take_queue_wait};
+use crate::cost_scanner::claude_transcript_cache::{
+    forget_cached_transcripts, take_io_counts, take_queue_wait,
+};
 use std::sync::atomic::AtomicBool;
 
 fn row(timestamp: &str, id: &str, input: u64) -> String {
@@ -33,15 +35,27 @@ fn scan_with_store(config_dir: &Path, store: Option<&Path>) -> CostSummary {
     scanner.scan_claude()
 }
 
+/// Serializes the tests that reset the process-wide transcript cache, so a reset
+/// cannot land in the middle of the walks the counting test checks.
+static CACHE_RESET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn reset_cache() -> std::sync::MutexGuard<'static, ()> {
+    let guard = CACHE_RESET_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    forget_cached_transcripts();
+    guard
+}
+
 /// The answer key: a scan in a new process with no store.
 fn fresh_scan_without_store(config_dir: &Path) -> CostSummary {
-    forget_cached_transcripts();
+    let _reset = reset_cache();
     scan_with_store(config_dir, None)
 }
 
 /// A scan in a new process that reuses the store file.
 fn fresh_scan_with_store(config_dir: &Path, store: &Path) -> CostSummary {
-    forget_cached_transcripts();
+    let _reset = reset_cache();
     scan_with_store(config_dir, Some(store))
 }
 
@@ -228,14 +242,13 @@ fn cancelled_walk_then_resumed_matches() {
     );
     write_rows(&transcript_path(&config, "two"), &[row(&now, "c", 300)]);
 
-    forget_cached_transcripts();
+    let expected = fresh_scan_without_store(&config);
+
+    let _reset = reset_cache();
     let cancel = AtomicBool::new(true);
     let _ = mapped_cancelled_scan(&config, &store, &cancel);
 
-    assert_matches_fresh_scan(
-        &fresh_scan_with_store(&config, &store),
-        &fresh_scan_without_store(&config),
-    );
+    assert_matches_fresh_scan(&scan_with_store(&config, Some(&store)), &expected);
 }
 
 #[test]
@@ -251,7 +264,7 @@ fn writer_queue_wait_stays_under_300_ms_for_a_full_first_run() {
         );
     }
 
-    forget_cached_transcripts();
+    let _reset = reset_cache();
     take_queue_wait();
     let summary = scan_with_store(&config, Some(&store));
     let waited = take_queue_wait();
@@ -331,7 +344,7 @@ fn scan_without_the_process_switch_creates_no_store_file() {
     let config = root.path().join("claude");
     let now = Utc::now().to_rfc3339();
     write_rows(&transcript_path(&config, "one"), &[row(&now, "a", 100)]);
-    forget_cached_transcripts();
+    let _reset = reset_cache();
     let summary = CostScanner::new(30)
         .with_claude_account_config_dir(Some(config))
         .with_cache_root(root.path())
@@ -344,4 +357,71 @@ fn scan_without_the_process_switch_creates_no_store_file() {
             .join("claude-transcripts-v1.sqlite")
             .exists()
     );
+}
+
+fn counts_for(config: &Path) -> Vec<(u32, u32)> {
+    take_io_counts()
+        .into_iter()
+        .filter(|(path, _)| path.starts_with(config))
+        .map(|(_, counts)| counts)
+        .collect()
+}
+
+#[test]
+fn concurrent_walks_load_and_save_each_transcript_once() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    let now = Utc::now().to_rfc3339();
+    let names = ["one", "two", "three", "four"];
+    for (index, name) in names.iter().enumerate() {
+        write_rows(
+            &transcript_path(&config, name),
+            &[row(&now, &format!("id-{index}"), 100 + index as u64)],
+        );
+    }
+    let expected = fresh_scan_without_store(&config);
+
+    let three_walks = || -> Vec<CostSummary> {
+        std::thread::scope(|scope| {
+            let walks: Vec<_> = (0..3)
+                .map(|_| scope.spawn(|| scan_with_store(&config, Some(&store))))
+                .collect();
+            walks.into_iter().map(|walk| walk.join().unwrap()).collect()
+        })
+    };
+
+    let _reset = reset_cache();
+    take_io_counts();
+    for summary in three_walks() {
+        assert_matches_fresh_scan(&summary, &expected);
+    }
+    let first_run = counts_for(&config);
+    let stored_rows: i64 = rusqlite::Connection::open(&store)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM transcripts", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        stored_rows,
+        names.len() as i64,
+        "every transcript is committed once"
+    );
+    assert_eq!(first_run.len(), names.len(), "every transcript is loaded");
+    for (loads, saves) in &first_run {
+        assert!(
+            *loads <= 1 && *saves <= 1,
+            "first run: loads {loads}, saves {saves}"
+        );
+    }
+
+    forget_cached_transcripts();
+    for summary in three_walks() {
+        assert_matches_fresh_scan(&summary, &expected);
+    }
+    let later_run = counts_for(&config);
+    assert_eq!(later_run.len(), names.len(), "every transcript is loaded");
+    for (loads, saves) in &later_run {
+        assert!(*loads <= 1, "later run: loads {loads}");
+        assert_eq!(*saves, 0, "an unchanged transcript is not saved again");
+    }
 }
