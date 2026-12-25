@@ -6,6 +6,7 @@ use gpui::{VisualTestContext, WindowHandle};
 use serde_json::{Value, json};
 
 use super::a11y::tree_json;
+use super::focus::focused_label;
 use crate::settings_window::{Nav, Pane, SettingsView};
 
 /// Days in the synthetic window, 2026-01-01 through 2026-04-30. Over 45 days, so the trend uses weekly buckets.
@@ -83,15 +84,6 @@ fn label_of(vcx: &mut VisualTestContext, window: WindowHandle<SettingsView>, key
     window
         .update(vcx, |view, _, _| view.text_for_test(key).to_string())
         .expect("settings window should stay open")
-}
-
-/// The accessible label of the control with keyboard focus, read from the a11y tree.
-fn focused_label(vcx: &mut VisualTestContext) -> Option<String> {
-    let tree: Value = serde_json::from_str(&tree_json(vcx)).expect("the tree is valid JSON");
-    let key = tree["gpui_focus"].as_str()?;
-    tree["nodes"][key]["aria"]["label"]
-        .as_str()
-        .map(str::to_owned)
 }
 
 /// Presses Tab until the control labelled `label` has focus, or panics after `limit` presses.

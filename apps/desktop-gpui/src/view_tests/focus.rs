@@ -39,7 +39,13 @@ fn focused_handle(vcx: &mut VisualTestContext) -> Option<FocusHandle> {
 
 /// The accessible label of the control that has keyboard focus, read from the a11y tree.
 pub(super) fn focused_label(vcx: &mut VisualTestContext) -> Option<String> {
-    let tree: Value = serde_json::from_str(&tree_json(vcx)).expect("the tree is valid JSON");
+    // The key press already redrew the window, so read that frame; the first call has no tree yet.
+    let current = vcx.update(|window, _| window.debug_a11y_tree_json());
+    let json = match current {
+        Some(json) => json,
+        None => tree_json(vcx),
+    };
+    let tree: Value = serde_json::from_str(&json).expect("the tree is valid JSON");
     let key = tree["gpui_focus"].as_str()?;
     tree["nodes"][key]["aria"]["label"]
         .as_str()
