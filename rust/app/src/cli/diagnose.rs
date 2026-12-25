@@ -214,6 +214,28 @@ fn diagnostic_fetch_context(
     }
 }
 
+/// [`diagnostic_fetch_context`] with the rules of `codexbar usage` applied, both
+/// from one read of the saved cookies.
+fn scoped_diagnostic_context(
+    provider_id: ProviderId,
+    settings: &Settings,
+    api_keys: &ApiKeys,
+    manual_cookies: &ManualCookies,
+    source_mode: SourceMode,
+    web_timeout: u64,
+) -> FetchContext {
+    let mut ctx = diagnostic_fetch_context(
+        provider_id,
+        settings,
+        api_keys,
+        manual_cookies,
+        source_mode,
+        web_timeout,
+    );
+    super::usage::scope_key_lane(provider_id, settings, || manual_cookies.clone(), &mut ctx);
+    ctx
+}
+
 async fn collect_provider_diagnostic(
     provider_id: ProviderId,
     settings: &Settings,
@@ -224,7 +246,7 @@ async fn collect_provider_diagnostic(
 ) -> ProviderDiagnosticExport {
     let provider = instantiate_provider(provider_id);
     let source_mode = configured_source_mode(provider_id, settings, source_mode);
-    let mut ctx = diagnostic_fetch_context(
+    let ctx = scoped_diagnostic_context(
         provider_id,
         settings,
         api_keys,
@@ -232,7 +254,6 @@ async fn collect_provider_diagnostic(
         source_mode,
         web_timeout,
     );
-    super::usage::scope_key_lane(provider_id, settings, &mut ctx);
     let fetch_result =
         crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await;
     let (usage, source, error, fetch_attempts) = match fetch_result {
@@ -739,6 +760,31 @@ mod tests {
         assert!(!opt_in_auto.manual_cookie_missing);
         let opt_in_web = manual_cookie_context(ProviderId::Zed, "manual", None, SourceMode::Web);
         assert!(opt_in_web.manual_cookie_missing);
+    }
+
+    #[test]
+    fn claude_auto_without_a_saved_cookie_reads_no_browser_in_diagnose() {
+        use crate::cli::fetch_context::test_support;
+        test_support::with_empty_config(|| {
+            let id = ProviderId::Claude;
+            let context = |cookies: &ManualCookies| {
+                scoped_diagnostic_context(
+                    id,
+                    &Settings::default(),
+                    &ApiKeys::default(),
+                    cookies,
+                    SourceMode::Auto,
+                    30,
+                )
+            };
+            let ctx = context(&test_support::cookies_then_save_one(id));
+            assert_eq!(ctx.manual_cookie_header, None);
+            assert!(ctx.manual_cookie_missing);
+
+            let ctx = context(&ManualCookies::load());
+            assert!(ctx.manual_cookie_header.is_some());
+            assert!(!ctx.manual_cookie_missing);
+        });
     }
 
     #[test]

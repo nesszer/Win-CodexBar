@@ -478,7 +478,7 @@ impl ClaudeOAuthFetcher {
     /// tests never touch the shared gate file. The CLI version is pinned so
     /// the User-Agent is deterministic.
     #[cfg(test)]
-    fn for_test_server(api_base: impl Into<String>) -> Self {
+    pub(super) fn for_test_server(api_base: impl Into<String>) -> Self {
         Self {
             client: Client::new(),
             api_base: api_base.into(),

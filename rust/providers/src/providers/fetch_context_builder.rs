@@ -198,11 +198,12 @@ pub fn build_fetch_context(
                     cookie_header.as_deref(),
                     usage_source,
                 );
-                let keeps_auto_without_cookie = usage_source == SourceMode::Auto
-                    && cookie_header
-                        .as_deref()
-                        .is_none_or(|header| header.trim().is_empty())
-                    && provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::KeepAuto;
+                let keeps_auto_without_cookie = manual_cookie_keeps_auto(
+                    provider.as_ref(),
+                    cookie_source,
+                    cookie_header.as_deref(),
+                    usage_source,
+                );
                 let source_mode = if has_kimi_code_api_key && usage_source == SourceMode::Auto {
                     SourceMode::Auto
                 } else if let Some(mode) = grok_source_mode_for_manual_cookie(id, usage_source) {
@@ -423,6 +424,21 @@ pub fn manual_cookie_fails_closed(
         && cookie_header.is_none_or(|header| header.trim().is_empty())
         && provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::FailClosedWeb
         && !(provider.web_is_opt_in() && source_mode != SourceMode::Web)
+}
+
+/// Whether a Manual cookie source without a usable cookie keeps Auto but reads
+/// no browser (`ManualEmptyCookiePolicy::KeepAuto`). The app, `usage`, `hooks`,
+/// `guard`, `diagnose` and `serve` use this rule.
+pub fn manual_cookie_keeps_auto(
+    provider: &dyn Provider,
+    cookie_source: &str,
+    cookie_header: Option<&str>,
+    source_mode: SourceMode,
+) -> bool {
+    cookie_source == "manual"
+        && source_mode == SourceMode::Auto
+        && cookie_header.is_none_or(|header| header.trim().is_empty())
+        && provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::KeepAuto
 }
 
 /// Whether the per-provider browser picker applies to `id` under `settings`:

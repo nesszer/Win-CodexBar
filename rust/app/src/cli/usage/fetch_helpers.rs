@@ -4,15 +4,18 @@ use super::UsageCommand;
 use super::render::{
     render_brief_text, render_json_result, render_text_error, render_text_with_status,
 };
-use crate::cli::fetch_context::populate_api_region_from_settings;
 pub(super) use crate::cli::fetch_context::populate_saved_cookie;
+use crate::cli::fetch_context::{
+    populate_api_region_from_settings, skip_browser_without_saved_cookie,
+};
 use crate::cli_usage_cache;
 use crate::core::{
     ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride, TokenAccountStore,
     TokenAccountSupport,
 };
 use crate::providers::{
-    close_unknown_account_lanes, instantiate_provider, unreadable_accounts_fail_closed,
+    close_unknown_account_lanes, instantiate_provider, manual_cookie_keeps_auto,
+    unreadable_accounts_fail_closed,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
@@ -218,16 +221,29 @@ pub(super) fn usage_fetch_context(
     // the saved manual cookie.
     let saved_cookie_allowed =
         !account_projected && command.account.is_none() && !command.all_accounts;
+    // One read, so the header and the no-browser step agree.
+    let saved_cookies = std::cell::LazyCell::new(saved_cookies);
     populate_saved_cookie(
         provider_id,
         settings,
         || {
             if saved_cookie_allowed {
-                saved_cookies()
+                ManualCookies::clone(&saved_cookies)
             } else {
                 ManualCookies::default()
             }
         },
+        &mut ctx,
+    );
+    let account_selected = account_ref.is_some()
+        || settings
+            .selected_token_account(provider_id, accounts)
+            .is_some();
+    skip_browser_without_saved_cookie(
+        provider_id,
+        settings,
+        account_selected,
+        || ManualCookies::clone(&saved_cookies),
         &mut ctx,
     );
     populate_saved_organization(
@@ -291,15 +307,26 @@ fn apply_saved_source(
 /// Give `serve`, `guard`, `hooks` and `diagnose` the source, account, key and
 /// cookie rules of `codexbar usage` for a provider that keeps its key lane with
 /// cookies off: a selected account is the only one read, and Off reads no
-/// browser. Other providers are left as the caller built them.
+/// browser. A provider that keeps Auto under Manual without a saved cookie reads
+/// no browser either. Other providers are left as the caller built them.
+/// `load_cookies` gives a caller's own read of the saved cookies, if it has one.
 pub(crate) fn scope_key_lane(
     provider_id: ProviderId,
     settings: &Settings,
+    load_cookies: impl FnOnce() -> ManualCookies,
     ctx: &mut crate::core::FetchContext,
 ) {
-    if instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
+    let provider = instantiate_provider(provider_id);
+    if provider.cookies_off_keeps_key_lane()
+        || manual_cookie_keeps_auto(
+            provider.as_ref(),
+            settings.cookie_source(provider_id),
+            ctx.manual_cookie_header.as_deref(),
+            ctx.source_mode,
+        )
+    {
         let accounts = load_cli_accounts(provider_id, settings, None);
-        scope_key_lane_to(provider_id, settings, &accounts, ctx);
+        scope_key_lane_to(provider_id, settings, &accounts, load_cookies, ctx);
     }
 }
 
@@ -309,9 +336,20 @@ pub(crate) fn scope_key_lane_to(
     provider_id: ProviderId,
     settings: &Settings,
     accounts: &LoadedAccounts,
+    load_cookies: impl FnOnce() -> ManualCookies,
     ctx: &mut crate::core::FetchContext,
 ) {
     if !instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
+        let accounts = accounts.as_ref().ok().and_then(Option::as_ref);
+        skip_browser_without_saved_cookie(
+            provider_id,
+            settings,
+            settings
+                .selected_token_account(provider_id, accounts)
+                .is_some(),
+            load_cookies,
+            ctx,
+        );
         return;
     }
     apply_saved_source(provider_id, settings, ctx);
@@ -320,7 +358,7 @@ pub(crate) fn scope_key_lane_to(
         close_unknown_account_lanes(ctx);
         return;
     }
-    populate_saved_cookie(provider_id, settings, ManualCookies::load, ctx);
+    populate_saved_cookie(provider_id, settings, load_cookies, ctx);
     ctx.key_lane_allowed = true;
 }
 

@@ -114,7 +114,7 @@ In JSON and TOON output, a provider that fails becomes a row with `provider`, th
 
 The first three use the same names as the desktop's provider states.
 
-Claude reports `browserSignInRequired` with `signInUrl` `https://claude.ai/login` when all three of these happen: its OAuth usage endpoint is rate limited, no claude.ai browser session is found, and the CLI probe fails. Until the rate limit lifts, signing in to claude.ai in a browser is the only fix. The `error` text says so.
+Claude reports `browserSignInRequired` with `signInUrl` `https://claude.ai/login` when the fetch may read a browser (for example, with the Automatic cookie source) and all three of these happen: its OAuth usage endpoint is rate limited, no claude.ai browser session is found, and the CLI probe fails. Until the rate limit lifts, signing in to claude.ai in a browser is the only fix. The `error` text says so.
 
 ```json
 {
