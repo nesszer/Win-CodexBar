@@ -2365,10 +2365,10 @@ impl SettingsView {
         )
     }
 
-    fn content(&self, cx: &mut Context<Self>) -> Div {
+    fn content(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let body = match self.nav.pane {
             Pane::General => self.general(cx),
-            Pane::UsageSpend => self.usage_spend(cx),
+            Pane::UsageSpend => self.usage_spend(window, cx),
             Pane::Notifications => self.notifications_pane(cx),
             Pane::MenuBar => self.menu_bar_pane(cx),
             Pane::Menu => self.menu_pane(cx),
@@ -2444,7 +2444,7 @@ impl Render for SettingsView {
         let covered = cover_if(self.switcher_sheet || self.spend.share.open);
         let title_bar = self.title_bar(cx);
         let sidebar = self.sidebar(window, cx);
-        let content = self.content(cx);
+        let content = self.content(window, cx);
         drop(covered);
         div()
             .id("settings-root")
