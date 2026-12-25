@@ -154,10 +154,9 @@ fn cached_archive_is_reusable(
             .parsed_bytes
             .and_then(|bytes| u64::try_from(bytes).ok())
             .is_some_and(|bytes| bytes > max_decompressed_bytes);
-        codex_entry_covers_range(cache, entry, range)
+        codex_source_entry_covers_range(cache, entry, true, range)
             && (read_past_cap
-                || (codex_usage_uses_parent(entry)
-                    && JsonlScanner::cache_covers_range(cache, range))
+                || codex_usage_uses_parent(entry)
                 || codex_entry_matches_source(Path::new(path_key), entry)
                 || !JsonlScanner::codex_archive_opens(Path::new(path_key)))
             && !entry.codex_unresolved_fork_parent

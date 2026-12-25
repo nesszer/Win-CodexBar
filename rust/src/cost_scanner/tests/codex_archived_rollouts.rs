@@ -385,6 +385,36 @@ fn write_fork_child(sessions: &Path, fork_at: DateTime<Utc>) -> PathBuf {
 }
 
 #[test]
+fn a_second_parent_after_a_shorter_scan_makes_an_archived_fork_unresolved() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (_parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    let zst = ruzstd::encoding::compress_to_vec(
+        std::fs::read(&child).unwrap().as_slice(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    archive_with_zst(&child, &zst, &codex.graveyard);
+    explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+
+    // Two rollouts now claim the parent's session, so neither is its owner.
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent-copy.jsonl",
+        "parent-session",
+        None,
+        fork_at,
+        fork_at - Duration::minutes(5),
+        &[90, 140],
+    );
+    let (cached, _, _) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    let fresh_root = codex.cache_root.join("fresh");
+    std::fs::create_dir_all(&fresh_root).unwrap();
+    let (fresh, _, _) = explicit_scan(90, &codex.dirs(), &fresh_root);
+    assert_eq!(cached.input_tokens, fresh.input_tokens);
+}
+
+#[test]
 fn a_fork_of_an_archived_parent_keeps_its_own_tokens() {
     let codex = CodexHome::new();
     let fork_at = recent_codex_fixture_time();

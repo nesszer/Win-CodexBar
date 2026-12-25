@@ -699,6 +699,23 @@ pub(super) fn codex_entry_covers_range(
     }
 }
 
+/// `codex_entry_covers_range`, except that an archived fork is judged by the
+/// cache-wide range. Archived entries outside a pass's candidates are not checked
+/// against its lineage plan, so a fork kept by its own range could stay billed
+/// after its parent became ambiguous.
+pub(super) fn codex_source_entry_covers_range(
+    cache: &CostUsageCache,
+    entry: &CostUsageFileUsage,
+    archived: bool,
+    range: &CostUsageDayRange,
+) -> bool {
+    if archived && super::codex_usage_uses_parent(entry) {
+        JsonlScanner::cache_covers_range(cache, range)
+    } else {
+        codex_entry_covers_range(cache, entry, range)
+    }
+}
+
 fn codex_mtime_day(mtime_unix_ms: i64) -> Option<String> {
     let at = DateTime::<Utc>::from_timestamp_millis(mtime_unix_ms)?;
     Some(CostUsageDayRange::day_key(
@@ -798,14 +815,15 @@ pub(super) fn cached_codex_file_is_complete_for_range(
     range: &CostUsageDayRange,
 ) -> bool {
     cache.files.get(path_key).is_some_and(|usage| {
-        if !codex_entry_covers_range(cache, usage, range) {
-            return false;
-        }
         // An archived rollout's plain path has no file; its `.zst` twin
         // supplies the metadata and identity the entry was cached with.
         let Some((source_path, metadata)) = codex_rollout_source(Path::new(path_key)) else {
             return false;
         };
+        let archived = source_path.as_path() != Path::new(path_key);
+        if !codex_source_entry_covers_range(cache, usage, archived, range) {
+            return false;
+        }
         let identity_matches = codex_file_identity_matches(
             usage.codex_file_identity.as_deref(),
             JsonlScanner::codex_file_identity(&source_path, &metadata).as_deref(),
