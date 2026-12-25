@@ -185,7 +185,10 @@ mod tests {
     #[test]
     fn app_support_default_resolves_to_config_dir() {
         clear_app_support_directory_override();
-        let dir = app_support_directory();
-        assert!(dir.to_string_lossy().contains("codex-accounts"));
+        let expected = dirs::config_dir()
+            .expect("config dir")
+            .join("CodexBar")
+            .join("codex-accounts");
+        assert_eq!(app_support_directory(), expected);
     }
 }
