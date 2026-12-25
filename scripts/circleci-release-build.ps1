@@ -81,19 +81,6 @@ if ($Sha -notmatch '^[0-9a-fA-F]{40}$') { throw "Invalid immutable SHA '$Sha'." 
 if ((Normalize-GitHubRepository $Repository) -ne 'nesszer/win-codexbar') { throw 'Repository must be canonical nesszer/Win-CodexBar.' }
 if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) { throw "Missing repository root: $RepoRoot" }
 if (($BuildPart -eq 'All') -ne [string]::IsNullOrWhiteSpace($PartsDir)) { throw '-BuildPart Tauri, Gpui, Cli or Package needs -PartsDir, and -PartsDir needs one of them.' }
-if ($BuildPart -ne 'All') {
-    $PartsDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PartsDir)
-    # The output folder is emptied below, so it must not share files with the parts.
-    $partsPrefix = $PartsDir.TrimEnd('\') + '\'
-    $outputPrefix = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir).TrimEnd('\') + '\'
-    if ($partsPrefix.StartsWith($outputPrefix, [StringComparison]::OrdinalIgnoreCase) -or $outputPrefix.StartsWith($partsPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "The parts folder and the output folder must not contain each other: $PartsDir"
-    }
-}
-
-New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-Clear-DirectoryContents $OutputDir
-$version = Get-ReleaseVersionFromTag $Tag
 # Use a fixed WorkRoot so the Cargo target and pnpm store caches persist
 # across hosted release runs. The
 # source checkout inside WorkRoot is cleaned before each build.
@@ -105,6 +92,21 @@ $tempRoot = if ($env:USERPROFILE) {
     Join-Path ([IO.Path]::GetTempPath()) 'cb'
 }
 $workRoot = Join-Path $tempRoot 'release'
+if ($BuildPart -ne 'All') {
+    $PartsDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PartsDir)
+    # The output folder is emptied below, so it must not share files with the parts.
+    if ((Test-PathInside $PartsDir $OutputDir) -or (Test-PathInside $OutputDir $PartsDir)) {
+        throw "The parts folder and the output folder must not contain each other: $PartsDir"
+    }
+    # The cleanup at the end deletes folders inside the work folder, even when the build refuses to start.
+    if (Test-PathInside $PartsDir $workRoot) {
+        throw "The parts folder must be outside the work folder ${workRoot}: $PartsDir"
+    }
+}
+
+New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+Clear-DirectoryContents $OutputDir
+$version = Get-ReleaseVersionFromTag $Tag
 $assetsDir = Join-Path $workRoot 'assets'
 $doctorLog = Join-Path $OutputDir 'release-doctor.log'
 $buildLog = Join-Path $OutputDir 'windows-release-build.log'

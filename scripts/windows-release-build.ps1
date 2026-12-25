@@ -75,6 +75,8 @@ trap {
     [Environment]::Exit(1)
 }
 
+. (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
+
 if (($BuildPart -eq "All") -ne [string]::IsNullOrWhiteSpace($PartsDir)) {
     throw "-BuildPart Tauri, Gpui, Cli or Package needs -PartsDir, and -PartsDir needs one of them."
 }
@@ -83,8 +85,7 @@ if ($BuildPart -ne "All") {
     if ($SmokeInstall -and $BuildPart -ne "Package") { throw "-SmokeInstall needs a run that packages the installer." }
     $PartsDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PartsDir)
     # Builds clean folders inside WorkRoot, which would delete parts saved there.
-    $workPrefix = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkRoot).TrimEnd('\') + '\'
-    if (($PartsDir.TrimEnd('\') + '\').StartsWith($workPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    if (Test-PathInside $PartsDir $WorkRoot) {
         throw "The parts folder must be outside the work folder ${WorkRoot}: $PartsDir"
     }
 }
@@ -287,7 +288,6 @@ function Get-ObjdumpImportsWebView2Loader {
     return [bool]($output | Select-String -Pattern "DLL Name: WebView2Loader.dll" -Quiet)
 }
 
-. (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
 $buildVelopack = -not ($WarmCacheOnly -or $SkipVelopack)
 if ($buildVelopack) {
     $vpk = Get-GlobalVpkPath
