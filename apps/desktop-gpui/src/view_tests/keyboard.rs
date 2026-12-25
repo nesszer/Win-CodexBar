@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use codexbar::locale::{LocaleKey, current_language, get_text};
 use gpui::VisualTestContext;
 use serde_json::{Map, Value};
 
@@ -18,8 +19,20 @@ fn actions_of(node: &Value) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-/// Whether the nearest group or grid above `key` takes focus. Release trees have no
-/// element ids, so this is how a chart cell is told apart from a mouse-only control.
+/// Accessible names of the charts whose cells or bars are reached with arrow keys.
+const CHART_LABELS: [LocaleKey; 3] = [
+    LocaleKey::TokenActivityTitle,
+    LocaleKey::UsageSpendHourlyEstimatedSpend,
+    LocaleKey::UsageSpendDailySpend,
+];
+
+fn chart_label(key: LocaleKey) -> String {
+    get_text(current_language(), key)
+}
+
+/// Whether the nearest group or grid above `key` is a chart that takes focus. Release trees
+/// have no element ids, so the chart is known by its accessible name. Focus alone is not
+/// enough: the Settings root is a focusable group too.
 fn in_focusable_chart(
     key: &str,
     nodes: &Map<String, Value>,
@@ -29,7 +42,11 @@ fn in_focusable_chart(
     while let Some(parent) = current {
         let node = &nodes[*parent];
         if matches!(node["aria"]["role"].as_str(), Some("Group" | "Grid")) {
-            return actions_of(node).contains(&"Focus");
+            let label = node["aria"]["label"].as_str();
+            return actions_of(node).contains(&"Focus")
+                && CHART_LABELS
+                    .iter()
+                    .any(|key| label == Some(chart_label(*key).as_str()));
         }
         current = parents.get(parent);
     }
@@ -75,6 +92,30 @@ pub(super) fn mouse_only_controls(json: &str) -> Vec<String> {
         .collect();
     out.sort();
     out
+}
+
+/// Without element ids, only cells of a focusable chart are excused, not every control
+/// below a focusable group.
+#[test]
+fn without_ids_only_chart_cells_are_excused() {
+    let tree = |role: &str, label: &str, actions: &[&str]| {
+        serde_json::json!({ "nodes": {
+            "parent": {
+                "children": ["child"],
+                "aria": { "role": role, "label": label, "on_action": actions },
+            },
+            "child": { "aria": { "role": "Button", "label": "x", "on_action": ["Click"] } },
+        }})
+        .to_string()
+    };
+    let flagged = ["child @ ?".to_string()];
+    let settings_root = tree("Group", "CodexBar Settings", &["Focus"]);
+    assert_eq!(mouse_only_controls(&settings_root), flagged);
+    for key in CHART_LABELS {
+        let label = chart_label(key);
+        assert!(mouse_only_controls(&tree("Group", &label, &["Focus"])).is_empty());
+        assert_eq!(mouse_only_controls(&tree("Grid", &label, &[])), flagged);
+    }
 }
 
 /// The pane's tree, seeded so provider rows and cards render, optionally with

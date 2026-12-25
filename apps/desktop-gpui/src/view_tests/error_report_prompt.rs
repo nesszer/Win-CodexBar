@@ -53,7 +53,7 @@ fn open_flyout(dsn: Option<&'static str>) -> (WindowHandle<Panel>, VisualTestCon
 
 /// The card is the one labeled with the prompt's title.
 fn asks(cx: &mut VisualTestContext) -> bool {
-    let title = get_text(current_language(), LocaleKey::ErrorReportingPromptTitle).to_string();
+    let title = get_text(current_language(), LocaleKey::ErrorReportingPromptTitle);
     aria_labels(&tree_json(cx)).contains(&title)
 }
 
