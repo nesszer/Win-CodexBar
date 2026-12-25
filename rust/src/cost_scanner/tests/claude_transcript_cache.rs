@@ -300,3 +300,50 @@ fn unused_transcripts_are_dropped() {
     assert!(cache.slots.contains_key(Path::new("kept")));
     assert!(!cache.slots.contains_key(Path::new("unused")));
 }
+
+#[test]
+fn unchanged_file_is_not_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jsonl");
+    std::fs::write(&path, format!("{}\n", usage_line("1", 0, 1))).unwrap();
+
+    let mut transcript = CachedTranscript::default();
+    transcript.refresh(&path, Instant::now(), None).unwrap();
+    let opens = OPENS.with(|opens| opens.get());
+    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, Instant::now(), None).unwrap();
+    assert_eq!(OPENS.with(|opens| opens.get()), opens);
+    assert_eq!(outputs(&transcript), [1]);
+}
+
+#[test]
+fn changed_files_are_read_again_at_the_next_walk() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jsonl");
+    std::fs::write(&path, format!("{}\n", usage_line("1", 0, 1))).unwrap();
+    let mut transcript = CachedTranscript::default();
+    transcript.refresh(&path, Instant::now(), None).unwrap();
+
+    append(&path, &format!("{}\n", usage_line("2", 1, 2)));
+    transcript.refresh(&path, Instant::now(), None).unwrap();
+    assert_eq!(outputs(&transcript), [1, 2]);
+
+    append(&path, &usage_line("3", 2, 3)[..40]);
+    let opens = OPENS.with(|opens| opens.get());
+    transcript.refresh(&path, Instant::now(), None).unwrap();
+    assert!(OPENS.with(|opens| opens.get()) > opens);
+    assert_eq!(outputs(&transcript), [1, 2]);
+
+    std::fs::write(&path, format!("{}\n", usage_line("9", 3, 9))).unwrap();
+    transcript.refresh(&path, Instant::now(), None).unwrap();
+    assert_eq!(outputs(&transcript), [9]);
+
+    std::fs::write(&path, format!("{}\n", usage_line("8", 4, 8))).unwrap();
+    set_modified(&path, 5);
+    transcript.refresh(&path, Instant::now(), None).unwrap();
+    assert_eq!(outputs(&transcript), [8]);
+
+    std::fs::remove_file(&path).unwrap();
+    assert!(transcript.refresh(&path, Instant::now(), None).is_err());
+    assert!(outputs(&transcript).is_empty());
+}
