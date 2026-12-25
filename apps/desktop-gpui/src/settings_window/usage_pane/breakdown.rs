@@ -3,7 +3,7 @@
 //! ProjectConversations.
 
 use crate::KeyboardFocus;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{ElementId, Role, Stateful, relative};
 
@@ -445,6 +445,20 @@ impl SettingsView {
             rows.len().min(PROJECT_INITIAL_ROWS)
         };
         let hide = self.settings.hide_personal_info;
+        let shared_names = if hide {
+            HashSet::new()
+        } else {
+            shared_project_names(rows)
+        };
+        let mut conversations_by_project: HashMap<&str, Vec<&Value>> = HashMap::new();
+        if !self.spend.breakdown.expanded_projects.is_empty() {
+            for session in array(contract, "conversations") {
+                conversations_by_project
+                    .entry(string(session, "projectId"))
+                    .or_default()
+                    .push(session);
+            }
+        }
         let mut list = div().mt(px(2.0)).flex().flex_col().gap(px(6.0));
         for (i, project) in rows[..shown].iter().enumerate() {
             let id = string(project, "id").to_string();
@@ -455,9 +469,7 @@ impl SettingsView {
             } else {
                 project.get("path").and_then(Value::as_str)
             };
-            let shares_name = rows
-                .iter()
-                .any(|o| string(o, "id") != id && string(o, "displayName") == name);
+            let shares_name = shared_names.contains(name.as_str());
             let mut meta = String::new();
             if independent {
                 meta.push_str(&get_text(lang, K::UsageSpendIndependentChat));
@@ -525,11 +537,10 @@ impl SettingsView {
                         })),
                 );
             if expanded {
-                let conversations: Vec<&Value> = array(contract, "conversations")
-                    .iter()
-                    .filter(|s| string(s, "projectId") == id)
-                    .collect();
-                section = section.child(self.conversations(&id, &conversations, cx));
+                let conversations = conversations_by_project
+                    .get(id.as_str())
+                    .map_or(&[][..], Vec::as_slice);
+                section = section.child(self.conversations(&id, conversations, cx));
             }
             list = list.child(section);
         }
@@ -748,6 +759,22 @@ fn token_mix_text(contract: &Value, value: Option<f64>) -> String {
     mark_lower_bound(format_compact(value), value.is_some() && partial)
 }
 
+/// Display names that two or more distinct project ids share. Rows that repeat one id do not count.
+fn shared_project_names<'a>(rows: &[&'a Value]) -> HashSet<&'a str> {
+    let mut ids_by_name: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for &row in rows {
+        ids_by_name
+            .entry(string(row, "displayName"))
+            .or_default()
+            .insert(string(row, "id"));
+    }
+    ids_by_name
+        .into_iter()
+        .filter(|(_, ids)| ids.len() > 1)
+        .map(|(name, _)| name)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -776,5 +803,85 @@ mod tests {
         assert_eq!(token_mix_text(&partial, None), format_compact(None));
         assert_eq!(token_mix_text(&complete, Some(700.0)), "700");
         assert_eq!(token_mix_text(&missing, Some(700.0)), "≥700");
+    }
+
+    fn project(id: &str, name: &str, path: &str) -> Value {
+        serde_json::json!({"id": id, "displayName": name, "path": path})
+    }
+
+    /// The per-row scan that shared_project_names replaces.
+    fn shares_name_by_scan(rows: &[&Value], id: &str, name: &str) -> bool {
+        rows.iter()
+            .any(|o| string(o, "id") != id && string(o, "displayName") == name)
+    }
+
+    #[test]
+    fn shared_names_unique_names_share_nothing() {
+        let rows = [project("a", "Alpha", "/p/a"), project("b", "Beta", "/p/b")];
+        let refs: Vec<&Value> = rows.iter().collect();
+        let shared = shared_project_names(&refs);
+        assert!(shared.is_empty());
+        assert!(!shares_name_by_scan(&refs, "a", "Alpha"));
+        assert!(!shares_name_by_scan(&refs, "b", "Beta"));
+    }
+
+    #[test]
+    fn shared_names_two_ids_with_one_name_share() {
+        let rows = [
+            project("a", "Same", "/p/a"),
+            project("b", "Same", "/p/b"),
+            project("c", "Other", "/p/c"),
+        ];
+        let refs: Vec<&Value> = rows.iter().collect();
+        let shared = shared_project_names(&refs);
+        assert!(shared.contains("Same"));
+        assert!(!shared.contains("Other"));
+        assert!(shares_name_by_scan(&refs, "a", "Same"));
+        assert!(shares_name_by_scan(&refs, "b", "Same"));
+        assert!(!shares_name_by_scan(&refs, "c", "Other"));
+    }
+
+    #[test]
+    fn shared_names_same_id_twice_does_not_share() {
+        let rows = [project("a", "Same", "/p/a"), project("a", "Same", "/p/a")];
+        let refs: Vec<&Value> = rows.iter().collect();
+        assert!(shared_project_names(&refs).is_empty());
+        assert!(!shares_name_by_scan(&refs, "a", "Same"));
+    }
+
+    #[test]
+    fn shared_names_empty_names_follow_the_scan_rule() {
+        let rows = [project("a", "", "/p/a"), project("b", "", "/p/b")];
+        let refs: Vec<&Value> = rows.iter().collect();
+        let shared = shared_project_names(&refs);
+        assert!(shared.contains(""));
+        assert!(shares_name_by_scan(&refs, "a", ""));
+        assert!(shares_name_by_scan(&refs, "b", ""));
+        let alone = [project("a", "", "/p/a")];
+        let alone_refs: Vec<&Value> = alone.iter().collect();
+        assert!(shared_project_names(&alone_refs).is_empty());
+        assert!(!shares_name_by_scan(&alone_refs, "a", ""));
+    }
+
+    #[test]
+    fn path_line_shows_exactly_when_the_scan_said_so() {
+        let rows = [
+            project("a", "Same", "/p/a"),
+            project("b", "Same", "/p/b"),
+            project("c", "Solo", "/p/c"),
+        ];
+        let refs: Vec<&Value> = rows.iter().collect();
+        let shared = shared_project_names(&refs);
+        for row in &refs {
+            let id = string(row, "id");
+            let name = string(row, "displayName");
+            let expected = name == "Same";
+            for hide in [false, true] {
+                let shown_before = !hide && shares_name_by_scan(&refs, id, name);
+                let shown_now = !hide && shared.contains(name);
+                assert_eq!(shown_before, shown_now, "row {id} hide {hide}");
+                assert_eq!(shown_now, !hide && expected, "row {id} hide {hide}");
+            }
+        }
     }
 }

@@ -468,7 +468,9 @@ mod tests {
         if let Some(root) = std::env::var_os(ROOT) {
             let root = PathBuf::from(root);
             let login = child(&root, true, 0);
-            std::fs::write(root.join("child.pid"), login.id.to_string()).unwrap();
+            // Renamed into place: the waiting test must never read a half-written file.
+            std::fs::write(root.join("child.pid.tmp"), login.id.to_string()).unwrap();
+            std::fs::rename(root.join("child.pid.tmp"), root.join("child.pid")).unwrap();
             let deadline = Instant::now() + Duration::from_secs(10);
             while !root.join("exit-now").exists() {
                 assert!(Instant::now() < deadline);

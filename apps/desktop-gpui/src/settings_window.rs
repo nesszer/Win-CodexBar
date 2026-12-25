@@ -2173,6 +2173,8 @@ impl SettingsView {
         };
         let chip = div()
             .id("shortcut-chip")
+            .role(Role::Group)
+            .aria_label(format!("{}: {text}", self.t(K::GlobalShortcutFieldLabel)))
             .track_focus(&self.chip_focus)
             .min_w(px(160.0))
             .h(px(30.0))
@@ -2448,6 +2450,8 @@ impl Render for SettingsView {
         drop(covered);
         div()
             .id("settings-root")
+            .role(Role::Group)
+            .aria_label("CodexBar Settings")
             .track_focus(&self.root_focus)
             .focus_nav()
             .size_full()

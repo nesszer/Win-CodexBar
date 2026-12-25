@@ -1076,7 +1076,7 @@ impl Panel {
         self.sessions.as_ref().map_or(0.0, |s| s.read(cx).height())
     }
 
-    fn fit_window(&mut self, window: &mut Window, cx: &mut App) {
+    fn fit_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.rebuild();
         let old = window.bounds();
         let content = content_height(
@@ -1100,7 +1100,6 @@ impl Panel {
             capped_height(content, f32::from(b.size.height))
         });
         self.held_height = h;
-        window.resize(size(px(PANEL_W), px(h)));
         let old_y = f32::from(old.origin.y);
         let bottom = *self
             .bottom
@@ -1113,8 +1112,25 @@ impl Panel {
                 .is_some_and(|(_, asked)| (y - asked).abs() >= 0.5);
         if moves && proof_origin().is_none() && !stays_open_on_blur() {
             self.reanchored_to = Some((f32::from(old.origin.x), y));
-            window_place::pin_origin(window, point(old.origin.x, px(y)), cx);
+            self.move_to_anchor(window, cx);
         }
+        // Queued after the move, so `on_bounds` never sees the new size at the old place.
+        window.resize(size(px(PANEL_W), px(h)));
+    }
+
+    /// Moves the window to the newest `reanchored_to`. When refits queue up, the first
+    /// move already goes to the last place, so `on_bounds` can't take one for a drag.
+    fn move_to_anchor(&self, window: &Window, cx: &mut Context<Self>) {
+        let Some(hwnd) = window_place::raw_hwnd(window) else {
+            return;
+        };
+        let scale = window.scale_factor();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Some((x, y))) = this.read_with(cx, |this, _| this.reanchored_to) {
+                window_place::pin_now(hwnd, scale, point(px(x), px(y)));
+            }
+        })
+        .detach();
     }
 
     fn select(&mut self, selected: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1603,6 +1619,7 @@ impl Panel {
             .children(icon.map(|path| {
                 svg()
                     .path(path)
+                    .flex_none()
                     .size(px(16.0))
                     .text_color(rgb(pal.text))
                     .group_hover(id, |s| s.text_color(rgb(pal.ink)))
@@ -1718,6 +1735,8 @@ impl Render for Panel {
             .then(|| error_report_prompt::card(pal, cx));
         div()
             .id("panel")
+            .role(Role::Group)
+            .aria_label("CodexBar")
             .focus_nav()
             .key_context("Panel")
             .track_focus(&self.focus)

@@ -251,6 +251,8 @@ impl SettingsView {
         let dialog =
             div()
                 .id("switcher-dialog")
+                .role(Role::Dialog)
+                .aria_label(self.t(K::SwitcherShortcutsTitle))
                 .track_focus(&st.focus)
                 .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                     this.switcher_key(ev, window, cx)
