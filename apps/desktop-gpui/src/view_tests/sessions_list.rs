@@ -249,16 +249,6 @@ fn ids(indexes: impl Iterator<Item = usize>) -> Vec<String> {
     indexes.map(id).collect()
 }
 
-fn aria_labels(json: &str) -> Vec<String> {
-    let tree: Value = serde_json::from_str(json).expect("the accessibility tree is JSON");
-    tree["nodes"]
-        .as_object()
-        .into_iter()
-        .flat_map(|nodes| nodes.values())
-        .filter_map(|node| node["aria"]["label"].as_str().map(str::to_string))
-        .collect()
-}
-
 impl List {
     fn install(&mut self, summary: Value) {
         self.window
@@ -533,7 +523,7 @@ fn every_row_and_the_search_box_have_a_screen_reader_label() {
         super::a11y::unlabeled_controls(&json).is_empty(),
         "a named control has no label"
     );
-    let labels = aria_labels(&json);
+    let labels = super::a11y::aria_labels(&json);
     let shown = list.view(|view, _| view.sessions_on_screen_for_test(COUNT));
     assert!(!shown.is_empty(), "no rows are on screen");
     for position in shown {

@@ -20,14 +20,13 @@ fn open_settings() -> (WindowHandle<SettingsView>, VisualTestContext) {
 pub(super) fn open_settings_on(pane: Pane) -> (WindowHandle<SettingsView>, VisualTestContext) {
     let mut cx = super::test_cx();
     cx.update(|app| {
-        crate::install_store(Vec::new(), None, None, app);
         // The app binds these in main; the test app skips main, so bind the same keys here.
         app.bind_keys([
             KeyBinding::new("tab", FocusNextControl, None),
             KeyBinding::new("shift-tab", FocusPrevControl, None),
         ]);
     });
-    let window = cx.add_window(move |window, cx| SettingsView::new(pane, window, cx));
+    let window = super::add_settings_window(&mut cx, "[]", pane);
     cx.run_until_parked();
     let vcx = VisualTestContext::from_window(window.into(), &cx);
     (window, vcx)
