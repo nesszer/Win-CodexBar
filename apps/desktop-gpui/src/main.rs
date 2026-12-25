@@ -1099,14 +1099,14 @@ impl Panel {
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let s = store(cx).read(cx);
+        // Rows can be inserted above the selected one while a refresh runs.
+        let selected = self.selected.and_then(|i| self.providers.get(i));
+        self.selected = selected.and_then(|old| s.providers.iter().position(|p| p.id == old.id));
         self.providers = s.providers.clone();
         self.accounts = s.accounts.clone();
         self.spend = s.spend.clone();
         self.now = now_secs();
         self.look = Look::load(&self.providers, self.now);
-        if self.selected.is_some_and(|i| i >= self.providers.len()) {
-            self.selected = None;
-        }
         self.fit_window(window, cx);
         cx.notify();
     }

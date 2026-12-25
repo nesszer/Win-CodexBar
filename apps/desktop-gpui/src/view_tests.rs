@@ -9,6 +9,7 @@ mod a11y_b;
 mod a11y_c;
 mod a11y_d;
 mod error_report_prompt;
+mod flyout_selection;
 mod focus;
 mod keep_height;
 mod keyboard;

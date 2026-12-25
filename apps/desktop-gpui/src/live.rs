@@ -974,6 +974,8 @@ mod settle_round_tests {
         fetches: Vec<ProviderFetch>,
         mut gates: HashMap<String, oneshot::Sender<()>>,
     ) -> (Vec<String>, FetchRound) {
+        // Tests that change credentials hold the same lock.
+        let _guard = crate::view_tests::save_lock();
         let epochs = credential_epochs();
         let (callback_tx, callback_rx) = mpsc::channel::<String>();
         let (round_tx, round_rx) = mpsc::channel::<FetchRound>();
