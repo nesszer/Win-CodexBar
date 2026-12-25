@@ -289,15 +289,13 @@ fn tok_badge(text: SharedString, warn: bool) -> AnyElement {
     }
 }
 
-/// Mirrors the parent button styles. act == None renders disabled (no click, dimmed).
-fn tok_button(
+/// Mirrors the parent button styles; dimmed when not `enabled`. The caller adds the press.
+pub(super) fn account_button(
     key: (&'static str, usize),
     label: SharedString,
     primary: bool,
-    pid: ProviderId,
-    act: Option<Act>,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
+    enabled: bool,
+) -> gpui::Stateful<Div> {
     let base = div()
         .id(key)
         .focus_ring(crate::theme::current().accent)
@@ -324,16 +322,33 @@ fn tok_button(
             .bg(white(0.06))
             .border_color(white(0.10))
     };
-    let Some(act) = act else {
-        return base.opacity(0.45).into_any_element();
-    };
-    let el = if primary {
+    if !enabled {
+        return base.opacity(0.45);
+    }
+    if primary {
         base.hover(|s| s.bg(gpui::rgba(0x0a84ff40)))
     } else {
         base.hover(|s| s.bg(white(0.10)))
+    }
+}
+
+/// act == None renders disabled (no click, dimmed).
+fn tok_button(
+    key: (&'static str, usize),
+    label: SharedString,
+    primary: bool,
+    pid: ProviderId,
+    act: Option<Act>,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let base = account_button(key, label, primary, act.is_some());
+    let Some(act) = act else {
+        return base.into_any_element();
     };
-    el.on_press(cx.listener(move |this, _ev, window, cx| this.tok_run(pid, act, Some(window), cx)))
-        .into_any_element()
+    base.on_press(
+        cx.listener(move |this, _ev, window, cx| this.tok_run(pid, act, Some(window), cx)),
+    )
+    .into_any_element()
 }
 
 impl SettingsView {

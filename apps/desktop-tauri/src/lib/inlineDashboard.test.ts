@@ -69,7 +69,6 @@ const days: DailyCostPoint[] = [
 ];
 
 const base = {
-  providerId: "codex",
   costHistory: days,
   tokensHistory: [{ date: "2026-10-11", tokens: 380_000 }],
   t,
@@ -217,7 +216,6 @@ describe("inlineDashboardModel", () => {
   it("shows a tokens-only dashboard for Muse without priced cost", () => {
     const model = inlineDashboardModel({
       ...base,
-      providerId: "muse",
       summary: summary({
         todayCost: null,
         thirtyDayCost: null,
@@ -235,7 +233,6 @@ describe("inlineDashboardModel", () => {
   it("uses the cost layout for Muse without the tokens-only flag and no priced cost", () => {
     const model = inlineDashboardModel({
       ...base,
-      providerId: "muse",
       summary: summary({ todayCost: null, thirtyDayCost: null, periodCost: null }),
       quotaHistory: null,
     });
@@ -250,7 +247,6 @@ describe("inlineDashboardModel", () => {
   it("shows the cost layout for Muse once any cost is priced", () => {
     const model = inlineDashboardModel({
       ...base,
-      providerId: "muse",
       summary: summary({ todayCost: 1.25, thirtyDayCost: 40, periodCost: 40 }),
       quotaHistory: null,
     });
@@ -265,7 +261,6 @@ describe("inlineDashboardModel", () => {
   it("prefixes partial Muse tokens with ≥ in the tokens-only layout", () => {
     const model = inlineDashboardModel({
       ...base,
-      providerId: "muse",
       summary: summary({
         todayCost: null,
         thirtyDayCost: null,
@@ -284,7 +279,6 @@ describe("inlineDashboardModel", () => {
   it("prefixes partial priced Muse history with ≥ in the cost layout", () => {
     const model = inlineDashboardModel({
       ...base,
-      providerId: "muse",
       summary: summary({ tokensAreLowerBound: true }),
       quotaHistory: null,
     });
@@ -299,7 +293,6 @@ describe("inlineDashboardModel", () => {
   it("uses the tokens-only layout for Grok without priced cost", () => {
     const model = inlineDashboardModel({
       ...base,
-      providerId: "grok",
       summary: summary({
         todayCost: null,
         thirtyDayCost: null,
@@ -317,7 +310,6 @@ describe("inlineDashboardModel", () => {
   it("uses the cost layout for Grok once any cost is priced", () => {
     const model = inlineDashboardModel({
       ...base,
-      providerId: "grok",
       summary: summary(),
       quotaHistory: null,
     });
@@ -390,7 +382,6 @@ describe("inlineDashboardModel lower-bound tokens", () => {
   it("marks only the cost of the window that has unpriced requests", () => {
     const periodModel = inlineDashboardModel({
       ...base,
-      providerId: "grok",
       summary: summary({ periodUnpricedRequestCount: 1 }),
       quotaHistory: null,
     });
@@ -398,7 +389,6 @@ describe("inlineDashboardModel lower-bound tokens", () => {
 
     const todayModel = inlineDashboardModel({
       ...base,
-      providerId: "grok",
       summary: summary({ todayUnpricedRequestCount: 1 }),
       quotaHistory: null,
     });

@@ -1,6 +1,5 @@
 import type { AccountUsageEntry } from "../generated/AccountUsageEntry";
 import type { AccountUsageWindow } from "../generated/AccountUsageWindow";
-import type { ClaudeSwapOverviewAccount } from "../generated/ClaudeSwapOverviewAccount";
 import type { UpdateStatePayload } from "../generated/UpdateStatePayload";
 import type { Language } from "./settings";
 
@@ -47,12 +46,6 @@ export type AccountUsageWindowBridge = AccountUsageWindow;
 
 /** A saved token account's last successful usage. Holds no identity, plan or error. */
 export type AccountUsageEntryBridge = AccountUsageEntry;
-
-/**
- * One claude-swap or tcr pool account for Overview rows. `label` is the unmasked
- * label; the frontend shows `Account <slot>` instead while personal info is hidden.
- */
-export type ClaudeSwapOverviewAccountBridge = ClaudeSwapOverviewAccount;
 
 // ── Frontend-only narrowings of generated string fields ─────────────
 

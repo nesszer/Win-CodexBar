@@ -8,16 +8,16 @@ use gpui::{Bounds, Hsla, Path, PathBuilder, Pixels, Point, canvas, point, px, rg
 
 // Same geometry as the Tauri chart: a 300 x 76 box with 4 px padding.
 const CHART_WIDTH: f32 = 300.0;
-const CHART_HEIGHT: f32 = 76.0;
+pub(super) const CHART_HEIGHT: f32 = 76.0;
 const CHART_PADDING: f32 = 4.0;
-const PAD_X: f32 = CHART_PADDING / CHART_WIDTH;
-const PAD_Y: f32 = CHART_PADDING / CHART_HEIGHT;
+pub(super) const PAD_X: f32 = CHART_PADDING / CHART_WIDTH;
+pub(super) const PAD_Y: f32 = CHART_PADDING / CHART_HEIGHT;
 const DASHES: usize = 12;
 const DOT_RADIUS: f32 = 3.0;
 const DOT_SIDES: usize = 12;
 
 /// A point as fractions of the chart box: (x from left, y from top).
-type Frac = (f32, f32);
+pub(super) type Frac = (f32, f32);
 
 /// Tauri `chartX`: a percentage of the window to a horizontal fraction of the box.
 fn x_fraction(percent: f64) -> f32 {
@@ -65,7 +65,7 @@ fn lerp(a: Frac, b: Frac, t: f32) -> Frac {
 }
 
 /// Splits a line into short segments, drawn with gaps to look dashed (as burndown.rs does).
-fn dashed_segments(line: [Frac; 2]) -> Vec<[Frac; 2]> {
+pub(super) fn dashed_segments(line: [Frac; 2]) -> Vec<[Frac; 2]> {
     (0..DASHES)
         .map(|i| {
             let n = DASHES as f32;
@@ -84,7 +84,11 @@ fn to_point(bounds: Bounds<Pixels>, (fx, fy): Frac) -> Point<Pixels> {
     )
 }
 
-fn stroke_polyline(bounds: Bounds<Pixels>, points: &[Frac], width: Pixels) -> Option<Path> {
+pub(super) fn stroke_polyline(
+    bounds: Bounds<Pixels>,
+    points: &[Frac],
+    width: Pixels,
+) -> Option<Path> {
     let (first, rest) = points.split_first()?;
     let mut builder = PathBuilder::stroke(width);
     builder.move_to(to_point(bounds, *first));
@@ -94,7 +98,7 @@ fn stroke_polyline(bounds: Bounds<Pixels>, points: &[Frac], width: Pixels) -> Op
     builder.build().ok()
 }
 
-fn dot_path(bounds: Bounds<Pixels>, center: Frac) -> Option<Path> {
+pub(super) fn dot_path(bounds: Bounds<Pixels>, center: Frac) -> Option<Path> {
     let c = to_point(bounds, center);
     let mut builder = PathBuilder::fill();
     for i in 0..DOT_SIDES {

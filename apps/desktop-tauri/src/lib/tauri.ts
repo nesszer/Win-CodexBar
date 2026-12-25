@@ -24,7 +24,6 @@ import type {
   LocaleStrings,
   NotificationSoundEvent,
   ProviderBrowserChoice,
-  ProviderCatalogEntry,
   ProviderStatusEntry,
   ProviderStatusEntryWire,
   ProviderChartData,
@@ -103,10 +102,6 @@ export const claudeSwapAccountReauthenticate = (slot: number) =>
 
 export function getBootstrapState(): Promise<BootstrapState> {
   return invoke<BootstrapStateWire>(COMMANDS.get_bootstrap_state).then(toBootstrapState);
-}
-
-export function getProviderCatalog(): Promise<ProviderCatalogEntry[]> {
-  return invoke<ProviderCatalogEntry[]>(COMMANDS.get_provider_catalog);
 }
 
 export function getProviderStatuses(): Promise<ProviderStatusEntry[]> {
@@ -202,11 +197,6 @@ export function endFlyoutGesture(): Promise<void> {
 
 export function openSettingsWindow(tab: string): Promise<void> {
   return invoke<void>(COMMANDS.open_settings_window, { tab });
-}
-
-/** Open (or focus) the detached flyout ("Pop Out Dashboard") window. */
-export function openFlyoutWindow(): Promise<void> {
-  return invoke<void>(COMMANDS.open_flyout_window);
 }
 
 export function closeSettingsWindow(): Promise<void> {

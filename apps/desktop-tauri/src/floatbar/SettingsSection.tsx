@@ -1,4 +1,3 @@
-import { useCallback, useState } from "react";
 import { Field, SettingSelect, SettingToggle, type SettingsControl } from "../components/FormControls";
 import { useDraftNumber } from "../hooks/useDraftNumber";
 import { useLocale } from "../hooks/useLocale";

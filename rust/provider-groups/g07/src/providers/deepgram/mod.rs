@@ -12,7 +12,10 @@ use crate::core::{
     RateWindow, SourceMode, UsageSnapshot,
 };
 use crate::providers::http_util::{StatusPolicy, send_json};
+use futures::StreamExt;
 
+/// Usage requests in flight at once when a key has several projects.
+const MAX_USAGE_REQUESTS: usize = 4;
 const DEEPGRAM_API_BASE: &str = "https://api.deepgram.com/v1";
 const DEEPGRAM_CREDENTIAL_TARGET: &str = "codexbar-deepgram";
 
@@ -70,6 +73,7 @@ struct DeepgramUsageSummary {
 
 pub struct DeepgramProvider {
     metadata: ProviderMetadata,
+    base: String,
     client: Client,
 }
 
@@ -89,6 +93,7 @@ impl DeepgramProvider {
                 status_page_url: Some("https://status.deepgram.com"),
                 tertiary_label_key: None,
             },
+            base: DEEPGRAM_API_BASE.to_string(),
             client: crate::core::credentialed_http_client_builder()
                 .timeout(std::time::Duration::from_secs(15))
                 .build()
@@ -105,8 +110,11 @@ impl DeepgramProvider {
         }
 
         let mut summaries = Vec::with_capacity(projects.len());
-        for project in projects {
-            summaries.push(self.fetch_project_usage(api_key, &project).await?);
+        let mut usages = futures::stream::iter(projects)
+            .map(|project| async move { self.fetch_project_usage(api_key, &project).await })
+            .buffered(MAX_USAGE_REQUESTS);
+        while let Some(summary) = usages.next().await {
+            summaries.push(summary?);
         }
 
         Ok(snapshot_from_summary(&aggregate_summaries(&summaries)?))
@@ -146,7 +154,7 @@ impl DeepgramProvider {
     ) -> Result<T, ProviderError> {
         let request = self
             .client
-            .get(format!("{DEEPGRAM_API_BASE}{path}"))
+            .get(format!("{}{path}", self.base))
             .header("Authorization", format!("Token {api_key}"))
             .header("Accept", "application/json");
         send_json(request, policy, parse_label).await
@@ -403,3 +411,6 @@ mod tests {
         assert_eq!(snapshot.login_method.as_deref(), Some("Project: Prod"));
     }
 }
+
+#[cfg(test)]
+mod parallel_tests;

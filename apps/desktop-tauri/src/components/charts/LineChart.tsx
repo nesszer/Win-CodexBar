@@ -22,8 +22,6 @@ export interface LineChartProps {
   height?: number;
   valueFormatter?: (n: number) => string;
   ariaLabel: string;
-  /** When true, render a faint filled area under the line. Defaults true. */
-  area?: boolean;
   animations?: boolean;
   emptyMessage?: string;
 }
@@ -36,7 +34,6 @@ export function LineChart({
   height = 56,
   valueFormatter,
   ariaLabel,
-  area = true,
   animations = true,
   emptyMessage,
 }: LineChartProps) {
@@ -116,8 +113,7 @@ export function LineChart({
         role="img"
         aria-label={ariaLabel}
       >
-        {area &&
-          segments.map((points, i) => {
+        {segments.map((points, i) => {
             if (points.length < 2) return null;
             const path = [
               `M ${points[0].x.toFixed(1)} ${baselineY.toFixed(1)}`,

@@ -109,7 +109,12 @@ impl Settings {
         };
         let content = match crate::secure_file::read_string(path) {
             Ok(content) => content,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Self {
+                    load_state: SettingsLoadState::MISSING_FILE,
+                    ..Self::default()
+                };
+            }
             Err(error) => {
                 tracing::warn!(
                     "settings.json could not be read ({error}); using defaults and leaving the file untouched"
