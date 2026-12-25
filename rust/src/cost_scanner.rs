@@ -32,10 +32,12 @@ use crate::core::{
 };
 use crate::cost_reporting_period::{CostReportingPeriod, MAX_ROLLING_DAYS};
 use crate::opencodego_local;
+use claude_read_ahead::{replay_in_order, worker_count};
 mod claude_breakdowns;
 mod claude_events;
 mod claude_incomplete;
 mod claude_pricing;
+mod claude_read_ahead;
 mod claude_roots;
 mod claude_scan;
 mod claude_transcript_cache;
@@ -834,30 +836,34 @@ impl CostScanner {
             return walk;
         }
         let mut pricing = ClaudeScanPricingResolver::default();
+        let mut paths = Vec::new();
         let traversal_read_failures =
             self.walk_claude_roots(&roots.paths, cutoff, cancel, &mut |path| {
-                let mut aggregation_failures = 0u32;
-                let mut file_result = scan_claude_file_with_pricing(
-                    path,
-                    cutoff,
-                    &mut walk.completed_keys,
-                    cancel,
-                    &mut pricing,
-                    &mut walk.incomplete,
-                    |record| {
-                        if !on_record(record) || record.timestamp.is_none() {
-                            aggregation_failures = aggregation_failures.saturating_add(1);
-                        }
-                    },
-                );
-                file_result.aggregation_failures = file_result
-                    .aggregation_failures
-                    .saturating_add(aggregation_failures);
-                if file_result.counted > 0 {
-                    walk.files_with_usage += 1;
-                }
-                walk.scan.absorb(file_result);
+                paths.push(path.to_path_buf());
             });
+        replay_in_order(&paths, worker_count(), cancel, |path| {
+            let mut aggregation_failures = 0u32;
+            let mut file_result = scan_claude_file_with_pricing(
+                path,
+                cutoff,
+                &mut walk.completed_keys,
+                cancel,
+                &mut pricing,
+                &mut walk.incomplete,
+                |record| {
+                    if !on_record(record) || record.timestamp.is_none() {
+                        aggregation_failures = aggregation_failures.saturating_add(1);
+                    }
+                },
+            );
+            file_result.aggregation_failures = file_result
+                .aggregation_failures
+                .saturating_add(aggregation_failures);
+            if file_result.counted > 0 {
+                walk.files_with_usage += 1;
+            }
+            walk.scan.absorb(file_result);
+        });
         walk.scan.read_failures = walk
             .scan
             .read_failures
