@@ -304,14 +304,10 @@ pub fn gesture_guard_active(began: Option<Instant>, now: Instant) -> bool {
     began.is_some_and(|b| now.duration_since(b) < GESTURE_GUARD)
 }
 
-/// The top edge after a resize from `old_h` to `new_h`. A panel that opens above the
-/// tray grows upward, so its bottom edge (the tray side) stays where it was.
-pub fn reanchored_y(old_y: f32, old_h: f32, new_h: f32, grows_up: bool) -> f32 {
-    if grows_up {
-        old_y + old_h - new_h
-    } else {
-        old_y
-    }
+/// The top edge after a resize to `new_h`. A panel that opens above the tray grows
+/// upward, so its `bottom` edge (the tray side) stays where it was.
+pub fn reanchored_y(old_y: f32, bottom: f32, new_h: f32, grows_up: bool) -> f32 {
+    if grows_up { bottom - new_h } else { old_y }
 }
 
 #[cfg(test)]
@@ -518,11 +514,11 @@ mod tests {
 
     #[test]
     fn reanchor_keeps_the_tray_side_edge() {
-        // Grows upward: bottom stays at 800 (500 + 300).
-        assert_eq!(reanchored_y(500.0, 300.0, 400.0, true), 400.0);
+        // Grows upward: bottom stays at 800.
+        assert_eq!(reanchored_y(500.0, 800.0, 400.0, true), 400.0);
         // Shrinks upward: bottom stays at 800, so the top moves down to 600.
-        assert_eq!(reanchored_y(500.0, 300.0, 200.0, true), 600.0);
+        assert_eq!(reanchored_y(500.0, 800.0, 200.0, true), 600.0);
         // Opens below the tray: the top edge is the anchor, so it stays.
-        assert_eq!(reanchored_y(500.0, 300.0, 400.0, false), 500.0);
+        assert_eq!(reanchored_y(500.0, 800.0, 400.0, false), 500.0);
     }
 }

@@ -36,6 +36,10 @@ fn save_keep(on: bool) {
 }
 
 fn open_flyout() -> (WindowHandle<Panel>, TestAppContext) {
+    open_flyout_growing(false)
+}
+
+fn open_flyout_growing(up: bool) -> (WindowHandle<Panel>, TestAppContext) {
     let mut cx = super::test_cx();
     let providers = model::load_providers_from(SEED);
     assert_eq!(providers.len(), 2, "the seed has two providers");
@@ -45,7 +49,7 @@ fn open_flyout() -> (WindowHandle<Panel>, TestAppContext) {
         let mode = FlyoutMode::Live {
             blur_dismiss: false,
         };
-        crate::build_panel(parts, false, mode, window, cx)
+        crate::build_panel(parts, up, mode, window, cx)
     });
     cx.run_until_parked();
     (window, cx)
@@ -120,6 +124,29 @@ fn a_change_applies_to_the_open_flyout() {
     save_keep(false);
     cx.update(crate::settings_changed);
     assert_eq!(height(window, &mut cx), provider, "turned off");
+}
+
+/// Refits that follow each other before the window has moved still end on the same bottom edge.
+#[test]
+fn quick_height_changes_keep_the_bottom_edge() {
+    let _guard = super::save_lock();
+    super::test_cx();
+    let _restore = Restore(Settings::load());
+    let (overview, provider) = natural_heights();
+
+    let (window, mut cx) = open_flyout_growing(true);
+    window
+        .update(&mut cx, |panel, window, cx| {
+            let top = f32::from(window.bounds().origin.y);
+            let bottom = top + overview;
+            panel.bottom = Some(bottom);
+            for (tab, h) in [(Some(0), provider), (None, overview), (Some(0), provider)] {
+                panel.select(tab, window, cx);
+                let (_, y) = panel.reanchored_to.expect("the refit moves the panel");
+                assert_eq!(y + h, bottom, "tab {tab:?}");
+            }
+        })
+        .expect("the flyout stays open");
 }
 
 /// Tab reaches the Menu pane's switch, and Enter turns it on and saves it.
