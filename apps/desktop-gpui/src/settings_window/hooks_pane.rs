@@ -990,6 +990,8 @@ impl SettingsView {
         div().child(
             div()
                 .id("hooks-pane")
+                .role(Role::Group)
+                .aria_label(self.t(K::TabHooks))
                 .track_focus(&state.focus)
                 .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                     if ev.keystroke.key == "escape" && this.hooks.menu.is_some() {

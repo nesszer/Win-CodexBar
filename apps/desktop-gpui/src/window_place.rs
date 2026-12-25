@@ -8,26 +8,24 @@
 use gpui::{App, Pixels, Point, Window};
 
 /// After the window is placed, moves it so its client area starts at `want`.
+/// Runs outside the update: gpui drops a move reported while the app is borrowed.
 pub fn pin_origin(window: &Window, want: Point<Pixels>, cx: &mut App) {
-    window.defer(cx, move |window, _| pin_now(window, want));
+    let Some(hwnd) = raw_hwnd(window) else {
+        return;
+    };
+    let scale = window.scale_factor();
+    cx.spawn(async move |_| pin_now(hwnd, scale, want)).detach();
 }
 
+/// Moves the window now. Call it outside an update.
 #[cfg(windows)]
-fn pin_now(window: &Window, want: Point<Pixels>) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+pub fn pin_now(hwnd: isize, s: f32, want: Point<Pixels>) {
     use windows::Win32::Foundation::{HWND, POINT, RECT};
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
     };
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return;
-    };
-    let RawWindowHandle::Win32(h) = handle.as_raw() else {
-        return;
-    };
-    let hwnd = HWND(h.hwnd.get() as *mut core::ffi::c_void);
-    let s = window.scale_factor();
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
     let want_x = (f32::from(want.x) * s).round() as i32;
     let want_y = (f32::from(want.y) * s).round() as i32;
     unsafe {
@@ -56,7 +54,7 @@ fn pin_now(window: &Window, want: Point<Pixels>) {
 }
 
 #[cfg(not(windows))]
-fn pin_now(_: &Window, _: Point<Pixels>) {}
+pub fn pin_now(_: isize, _: f32, _: Point<Pixels>) {}
 
 /// The window's HWND as an integer, so a task can use it after the window
 /// update ends (Win32 calls that send messages must run outside an update).
