@@ -667,7 +667,8 @@ fn damage_found_while_pruning_rebuilds_the_store() {
     db.execute("DELETE FROM meta WHERE key = 'last_prune'", [])
         .unwrap();
     drop(db);
-    damage_table(&store, "transcripts");
+    // Pruning lists the paths from this index and does not read the table.
+    damage_table(&store, "sqlite_autoindex_transcripts_1");
 
     assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
     assert_eq!(store_row_count(&store), 1);
