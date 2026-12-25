@@ -2,7 +2,7 @@ use super::*;
 use crate::core::codex_included_pricing::mark_included_records;
 use crate::core::{
     CodexForkAccountingState, CodexParseMode, CodexRequestLedgerState, CodexSessionLineage,
-    CodexSessionMetadata, codex_listing_rollout_path, codex_rollout_source,
+    CodexSessionMetadata, CodexUnresolvedDecode, codex_listing_rollout_path, codex_rollout_source,
 };
 
 mod cache_days;
@@ -27,6 +27,11 @@ use pending_range::{
     CodexPendingScanContext, CodexPendingScanDisposition, codex_cache_has_validated_state,
 };
 use reconciliation::*;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ARCHIVE_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Debug)]
 enum CodexAccountingMode {
@@ -807,6 +812,7 @@ impl CostScanner {
                         codex_request_ledger: None,
                         codex_archived,
                         codex_request_split: Default::default(),
+                        codex_unresolved_decode: None,
                     },
                 );
                 stats.files_parsed = stats.files_parsed.saturating_add(1);
@@ -1017,6 +1023,35 @@ impl CostScanner {
         stats.codex_read_receipt.history_reads =
             stats.codex_read_receipt.history_reads.saturating_add(1);
 
+        // An archived subagent whose parent is still archived gets the same
+        // rejected baseline on every refresh. Skip the decode while the file,
+        // its lineage and the scan inputs that shaped that decode are unchanged.
+        // The entry is read unfiltered: the lineage filter above drops entries
+        // waiting on an unresolved fork parent, which is the state this marks.
+        if let Some(entry) = cache.files.get(&path_key)
+            && let Some(marker) = &entry.codex_unresolved_decode
+            && archived_source.is_some()
+            && matches!(&accounting_mode, CodexAccountingMode::InferSubagent { start_ordinal } if *start_ordinal == marker.start_ordinal)
+            && marker.scan_since_key == range.scan_since_key
+            && marker.scan_until_key == range.scan_until_key
+            && entry.size == size
+            && entry.mtime_unix_ms == mtime_ms
+            && entry.codex_file_identity.is_some()
+            && identity_matches_cached(entry)
+            && entry.codex_session_id == codex_session_id
+            && entry.codex_forked_from_id == codex_forked_from_id
+            && entry.codex_fork_timestamp == codex_fork_timestamp
+            && entry.codex_lineage == codex_lineage
+            && entry.codex_archived == codex_archived
+        {
+            let marker = marker.clone();
+            stats.token_timestamp_comparisons = stats
+                .token_timestamp_comparisons
+                .saturating_add(marker.token_timestamp_comparisons);
+            let outcome = mark_unresolved_fork(cache, stats, path_key, marker.bytes_read, None);
+            return charge_replay(outcome);
+        }
+
         // Resume only for the same physical file. A restored replacement at
         // the same path can be larger than the cached entry, so the size check
         // alone is not enough.
@@ -1137,6 +1172,7 @@ impl CostScanner {
                         codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                         codex_archived: None,
                         codex_request_split,
+                        codex_unresolved_decode: None,
                     },
                 );
                 stats.files_resumed = stats.files_resumed.saturating_add(1);
@@ -1209,6 +1245,10 @@ impl CostScanner {
                 unreachable!("unresolved forks return before parsing")
             }
         };
+        #[cfg(test)]
+        if archived_source.is_some() {
+            ARCHIVE_DECODES.with(|count| count.set(count.get() + 1));
+        }
         let parse_outcome = match archived_source.as_deref() {
             // An archive is decoded whole, once: its decompressed stream has
             // no byte cursor to resume from, so the per-refresh allowance
@@ -1269,13 +1309,35 @@ impl CostScanner {
                 CodexLineageDecision::ParentReady(baseline) => Some(baseline),
                 _ => None,
             };
-            return charge_replay(mark_unresolved_fork(
+            // Only a complete inferred-baseline rejection is replayed on skip; a
+            // third-disjunct (monotonic) rejection is left to decode again.
+            let unresolved_decode = (accounting_mode.infers_subagent_baseline()
+                && archived_source.is_some()
+                && parse_result.is_complete
+                && (parse_result.fork_baseline_ambiguous
+                    || !parse_result.fork_baseline_locally_resolved))
+                .then(|| CodexUnresolvedDecode {
+                    start_ordinal: match &accounting_mode {
+                        CodexAccountingMode::InferSubagent { start_ordinal } => *start_ordinal,
+                        _ => None,
+                    },
+                    scan_since_key: range.scan_since_key.clone(),
+                    scan_until_key: range.scan_until_key.clone(),
+                    bytes_read: parse_result.bytes_read,
+                    token_timestamp_comparisons: parse_result.token_timestamp_comparisons,
+                });
+            let stored_path_key = path_key.clone();
+            let outcome = mark_unresolved_fork(
                 cache,
                 stats,
                 path_key,
                 parse_result.bytes_read,
                 rejected_baseline,
-            ));
+            );
+            if let Some(entry) = cache.files.get_mut(&stored_path_key) {
+                entry.codex_unresolved_decode = unresolved_decode;
+            }
+            return charge_replay(outcome);
         }
         // A resumed parse returns only the suffix; its prefix is the cached day
         // map, which is billed as the non-fork resume path bills it.
@@ -1392,6 +1454,7 @@ impl CostScanner {
                 codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                 codex_archived,
                 codex_request_split,
+                codex_unresolved_decode: None,
             },
         );
         if resumed {

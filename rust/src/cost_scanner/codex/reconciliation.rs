@@ -267,6 +267,7 @@ mod tests {
             codex_request_ledger: None,
             codex_archived: None,
             codex_request_split: Default::default(),
+            codex_unresolved_decode: None,
         }
     }
 
@@ -399,6 +400,7 @@ mod tests {
         let archived = || CostUsageFileUsage {
             codex_archived: Some(true),
             codex_request_split: Default::default(),
+            codex_unresolved_decode: None,
             ..usage("2026-01-01", 10)
         };
         let mut cache = CostUsageCache {

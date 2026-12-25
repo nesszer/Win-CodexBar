@@ -2670,3 +2670,65 @@ fn a_child_whose_deleted_parent_is_now_claimed_by_two_files_is_not_counted() {
     );
     assert!(cache.codex_pending_paths.contains(&key(&child)));
 }
+
+/// An archived subagent child whose fork baseline was inferred is decoded on
+/// the first pass; a later pass with nothing changed must not decode it again.
+#[test]
+fn an_unchanged_archived_subagent_with_an_inferred_baseline_is_not_decoded_again() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    // Only the inherited prefix and a row equal to its baseline: nothing in the
+    // file confirms the fork baseline, so the inference stays unresolved.
+    let body = archived_subagent_body(base + Duration::seconds(10))
+        .lines()
+        .filter(|line| !line.contains("turn_context") && !line.contains("\"ordinal\":20,"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &body,
+    );
+    let decodes = || crate::cost_scanner::codex::ARCHIVE_DECODES.with(std::cell::Cell::get);
+    crate::cost_scanner::codex::ARCHIVE_DECODES.with(|count| count.set(0));
+
+    let _ = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(decodes(), 1);
+    let _ = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(decodes(), 1, "an unchanged archive was decoded again");
+}
+
+/// Rewriting an archived subagent whose fork baseline was inferred makes the
+/// next pass decode it once more; the pass after that skips it again.
+#[test]
+fn a_rewritten_archived_subagent_with_an_inferred_baseline_is_decoded_once_more() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let body = archived_subagent_body(base + Duration::seconds(10))
+        .lines()
+        .filter(|line| !line.contains("turn_context") && !line.contains("\"ordinal\":20,"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let dir = partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive());
+    write_zst_only(&dir, "rollout-archived-subagent.jsonl", &body);
+    let decodes = || crate::cost_scanner::codex::ARCHIVE_DECODES.with(std::cell::Cell::get);
+    crate::cost_scanner::codex::ARCHIVE_DECODES.with(|count| count.set(0));
+
+    let _ = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(decodes(), 1);
+    write_zst_only(
+        &dir,
+        "rollout-archived-subagent.jsonl",
+        &(body.clone() + "\n"),
+    );
+    let _ = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(decodes(), 2, "a rewritten archive was not decoded again");
+    let _ = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(
+        decodes(),
+        2,
+        "an unchanged rewritten archive was decoded again"
+    );
+}
