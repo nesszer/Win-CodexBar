@@ -284,8 +284,9 @@ impl CodexLineageGraph {
         // required to resolve an active node.
         let mut relevant = vec![false; self.nodes.len()];
         let mut pending = VecDeque::new();
+        let scan_window = super::CodexScanWindow::new(sessions_dirs, range);
         for (index, node) in self.nodes.iter().enumerate() {
-            if super::is_codex_path_in_scan_window(Path::new(&node.path), sessions_dirs, range) {
+            if scan_window.contains(Path::new(&node.path)) {
                 relevant[index] = true;
                 pending.push_back(index);
             }

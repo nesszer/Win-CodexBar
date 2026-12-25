@@ -2670,3 +2670,402 @@ fn a_child_whose_deleted_parent_is_now_claimed_by_two_files_is_not_counted() {
     );
     assert!(cache.codex_pending_paths.contains(&key(&child)));
 }
+
+/// An archived subagent child whose fork baseline was inferred is decoded on
+/// the first pass; a later pass with nothing changed must not decode it again.
+#[test]
+fn an_unchanged_archived_subagent_with_an_inferred_baseline_is_not_decoded_again() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    // Only the inherited prefix and a row equal to its baseline: nothing in the
+    // file confirms the fork baseline, so the inference stays unresolved.
+    let body = archived_subagent_body(base + Duration::seconds(10))
+        .lines()
+        .filter(|line| !line.contains("turn_context") && !line.contains("\"ordinal\":20,"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let plain = write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &body,
+    );
+    let decodes = || crate::cost_scanner::codex::ARCHIVE_DECODES.with(std::cell::Cell::get);
+    crate::cost_scanner::codex::ARCHIVE_DECODES.with(|count| count.set(0));
+
+    let (_, first_stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(decodes(), 1);
+    assert!(first_stats.codex_history_read_paths.contains(&key(&plain)));
+    let (_, stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(decodes(), 1, "an unchanged archive was decoded again");
+    assert!(
+        stats.codex_history_read_paths.is_empty(),
+        "a skipped archive was reported as read"
+    );
+    assert_eq!(stats.codex_read_receipt.history_reads, 0);
+}
+
+/// Rewriting an archived subagent whose fork baseline was inferred makes the
+/// next pass decode it once more; the pass after that skips it again.
+#[test]
+fn a_rewritten_archived_subagent_with_an_inferred_baseline_is_decoded_once_more() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let body = archived_subagent_body(base + Duration::seconds(10))
+        .lines()
+        .filter(|line| !line.contains("turn_context") && !line.contains("\"ordinal\":20,"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let dir = partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive());
+    write_zst_only(&dir, "rollout-archived-subagent.jsonl", &body);
+    let decodes = || crate::cost_scanner::codex::ARCHIVE_DECODES.with(std::cell::Cell::get);
+    crate::cost_scanner::codex::ARCHIVE_DECODES.with(|count| count.set(0));
+
+    let _ = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(decodes(), 1);
+    write_zst_only(
+        &dir,
+        "rollout-archived-subagent.jsonl",
+        &(body.clone() + "\n"),
+    );
+    let _ = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(decodes(), 2, "a rewritten archive was not decoded again");
+    let _ = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(
+        decodes(),
+        2,
+        "an unchanged rewritten archive was decoded again"
+    );
+}
+
+/// Rows of an archived subagent child whose fork baseline stays unresolved: the
+/// inherited prefix and a row equal to its baseline, nothing confirming it.
+fn unresolved_child_body(base: DateTime<Utc>) -> String {
+    archived_subagent_body(base + Duration::seconds(10))
+        .lines()
+        .filter(|line| !line.contains("turn_context") && !line.contains("\"ordinal\":20,"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+fn decode_count() -> usize {
+    crate::cost_scanner::codex::ARCHIVE_DECODES.with(std::cell::Cell::get)
+}
+
+fn reset_decode_count() {
+    crate::cost_scanner::codex::ARCHIVE_DECODES.with(|count| count.set(0));
+}
+
+fn set_unresolved_skip_disabled(disabled: bool) {
+    crate::cost_scanner::codex::UNRESOLVED_SKIP_DISABLED.with(|flag| flag.set(disabled));
+}
+
+/// Runs `passes` all-available scans and returns the summary and cache of the last.
+fn scan_passes(codex: &CodexHome, passes: usize) -> (CostSummary, CostUsageCache) {
+    let mut last = None;
+    for _ in 0..passes {
+        let (summary, _, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+        last = Some((summary, cache));
+    }
+    last.expect("at least one pass")
+}
+
+/// The cache as JSON with the wall-clock scan time and every entry's
+/// unresolved-decode marker removed.
+fn cache_json_without_marker(cache: &CostUsageCache) -> serde_json::Value {
+    let mut value = serde_json::to_value(cache).unwrap();
+    value.as_object_mut().unwrap().remove("last_scan_unix_ms");
+    for entry in value["files"].as_object_mut().unwrap().values_mut() {
+        entry
+            .as_object_mut()
+            .unwrap()
+            .remove("codex_unresolved_decode");
+    }
+    value
+}
+
+/// Golden check: over six passes the skip leaves the same cache, summary and
+/// pending state as a run that decodes on every pass, apart from the marker.
+#[test]
+fn skipping_an_unresolved_child_leaves_the_same_state_as_decoding_every_pass() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let plain = write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &unresolved_child_body(base),
+    );
+    reset_decode_count();
+    let (summary, cache) = scan_passes(&codex, 6);
+    assert_eq!(decode_count(), 1);
+    assert!(
+        cached_file(&cache, &plain)
+            .codex_unresolved_decode
+            .is_some()
+    );
+    let skipped = cache_json_without_marker(&cache);
+
+    std::fs::remove_dir_all(&codex.cache_root).unwrap();
+    set_unresolved_skip_disabled(true);
+    reset_decode_count();
+    let (full_summary, full_cache) = scan_passes(&codex, 6);
+    set_unresolved_skip_disabled(false);
+    assert_eq!(decode_count(), 6);
+
+    assert_eq!(format!("{summary:?}"), format!("{full_summary:?}"));
+    assert_eq!(full_cache.codex_pending_paths, cache.codex_pending_paths);
+    assert_eq!(
+        full_cache.codex_scan_incomplete,
+        cache.codex_scan_incomplete
+    );
+    assert_eq!(skipped, cache_json_without_marker(&full_cache));
+}
+
+/// Five passes with nothing changed decode the child once, and the marker the
+/// first decode wrote is still there after the last skip.
+#[test]
+fn an_unchanged_unresolved_child_is_decoded_once_over_five_passes() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let plain = write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &unresolved_child_body(base),
+    );
+    reset_decode_count();
+    let (_, first) = scan_passes(&codex, 1);
+    let first_marker =
+        serde_json::to_value(&cached_file(&first, &plain).codex_unresolved_decode).unwrap();
+
+    let (_, cache) = scan_passes(&codex, 4);
+    assert_eq!(decode_count(), 1, "an unchanged archive was decoded again");
+    let marker =
+        serde_json::to_value(&cached_file(&cache, &plain).codex_unresolved_decode).unwrap();
+    assert_eq!(first_marker, marker);
+}
+
+/// A child restored to a plain `.jsonl` is read as plain rows and loses its marker.
+#[test]
+fn a_restored_plain_child_drops_the_marker_and_is_read_as_plain() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let plain = write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &unresolved_child_body(base),
+    );
+    reset_decode_count();
+    let (_, cache) = scan_passes(&codex, 1);
+    assert!(
+        cached_file(&cache, &plain)
+            .codex_unresolved_decode
+            .is_some()
+    );
+
+    std::fs::write(&plain, unresolved_child_body(base)).unwrap();
+    std::fs::remove_file(zst_twin(&plain)).unwrap();
+    let (_, cache) = scan_passes(&codex, 1);
+    assert_eq!(decode_count(), 1, "a plain file is read, not decoded");
+    assert!(
+        cached_file(&cache, &plain)
+            .codex_unresolved_decode
+            .is_none()
+    );
+}
+
+/// A replacement archive with the same bytes, size and modified time is a new
+/// file, so the skip does not apply to it.
+#[test]
+fn a_replaced_child_with_the_same_size_and_time_is_decoded_again() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let dir = partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive());
+    let plain = write_zst_only(
+        &dir,
+        "rollout-archived-subagent.jsonl",
+        &unresolved_child_body(base),
+    );
+    let zst = zst_twin(&plain);
+    reset_decode_count();
+    let _ = scan_passes(&codex, 1);
+    assert_eq!(decode_count(), 1);
+
+    let bytes = std::fs::read(&zst).unwrap();
+    let modified = std::fs::metadata(&zst).unwrap().modified().unwrap();
+    let replacement = dir.join("replacement.tmp");
+    std::fs::write(&replacement, &bytes).unwrap();
+    std::fs::rename(&replacement, &zst).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&zst)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let _ = scan_passes(&codex, 1);
+    assert_eq!(
+        decode_count(),
+        2,
+        "a replaced archive was not decoded again"
+    );
+}
+
+/// Writing an archive in place keeps its file identity, so the size and the
+/// modified time each have to force a decode on their own.
+#[test]
+fn a_child_rewritten_in_place_is_decoded_again() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let dir = partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive());
+    let name = "rollout-archived-subagent.jsonl";
+    let body = unresolved_child_body(base);
+    let zst = zst_twin(&write_zst_only(&dir, name, &body));
+    let set_modified = |time| {
+        let file = std::fs::OpenOptions::new().write(true).open(&zst).unwrap();
+        file.set_modified(time).unwrap();
+    };
+    let before = std::fs::metadata(&zst).unwrap();
+    reset_decode_count();
+    let _ = scan_passes(&codex, 2);
+    assert_eq!(decode_count(), 1);
+
+    let later = before.modified().unwrap() + std::time::Duration::from_secs(5);
+    write_zst_only(&dir, name, &body);
+    set_modified(later);
+    assert_eq!(std::fs::metadata(&zst).unwrap().len(), before.len());
+    let _ = scan_passes(&codex, 2);
+    assert_eq!(decode_count(), 2, "a new modified time was not noticed");
+
+    write_zst_only(&dir, name, &(body + "{\"type\":\"compacted\"}\n"));
+    set_modified(later);
+    assert_ne!(std::fs::metadata(&zst).unwrap().len(), before.len());
+    let _ = scan_passes(&codex, 2);
+    assert_eq!(decode_count(), 3, "a new size was not noticed");
+}
+
+/// A skipped child is decoded, and resolved, by the first scan that finds its parent.
+#[test]
+fn a_skipped_child_resolves_on_the_scan_that_finds_its_parent() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let child = write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &unresolved_child_body(base),
+    );
+    reset_decode_count();
+    let (_, cache) = scan_passes(&codex, 2);
+    assert_eq!(decode_count(), 1);
+    assert!(cached_file(&cache, &child).codex_unresolved_fork_parent);
+
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "parent.jsonl",
+        "parent-id",
+        None,
+        base,
+        base,
+        &[1_000],
+    );
+    let (_, cache) = scan_passes(&codex, 1);
+    let entry = cached_file(&cache, &child);
+    assert_eq!(decode_count(), 2);
+    assert!(!entry.codex_unresolved_fork_parent);
+    assert!(entry.codex_unresolved_decode.is_none());
+}
+
+/// A marker whose start ordinal no longer matches the inferred one is not reused.
+#[test]
+fn a_changed_start_ordinal_in_the_marker_forces_a_decode() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let plain = write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &unresolved_child_body(base),
+    );
+    reset_decode_count();
+    let (_, cache) = scan_passes(&codex, 1);
+    let original =
+        serde_json::to_value(&cached_file(&cache, &plain).codex_unresolved_decode).unwrap();
+
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&codex.cache_root));
+    cache
+        .files
+        .get_mut(&key(&plain))
+        .unwrap()
+        .codex_unresolved_decode
+        .as_mut()
+        .unwrap()
+        .start_ordinal = Some(99);
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&codex.cache_root));
+
+    let (_, cache) = scan_passes(&codex, 1);
+    assert_eq!(
+        decode_count(),
+        2,
+        "a marker with another start ordinal was reused"
+    );
+    let rebuilt =
+        serde_json::to_value(&cached_file(&cache, &plain).codex_unresolved_decode).unwrap();
+    assert_eq!(original, rebuilt);
+}
+
+/// A scan over a different range re-decodes the child, because the range keys
+/// are part of the marker.
+#[test]
+fn a_changed_scan_range_decodes_an_unresolved_child_again() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &unresolved_child_body(base),
+    );
+    reset_decode_count();
+    let _ = scan_passes(&codex, 1);
+    assert_eq!(decode_count(), 1);
+
+    let (_, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(
+        decode_count(),
+        2,
+        "a changed scan range was not decoded again"
+    );
+    let (_, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(decode_count(), 2);
+}
+
+/// A cache written before the marker existed has no marker: the child is decoded
+/// once, writes the marker, and is skipped after that.
+#[test]
+fn a_cache_entry_without_the_marker_is_decoded_once_more() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let plain = write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &unresolved_child_body(base),
+    );
+    reset_decode_count();
+    let _ = scan_passes(&codex, 1);
+
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&codex.cache_root));
+    cache
+        .files
+        .get_mut(&key(&plain))
+        .unwrap()
+        .codex_unresolved_decode = None;
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&codex.cache_root));
+
+    let (_, cache) = scan_passes(&codex, 1);
+    assert_eq!(decode_count(), 2);
+    assert!(
+        cached_file(&cache, &plain)
+            .codex_unresolved_decode
+            .is_some()
+    );
+    let _ = scan_passes(&codex, 1);
+    assert_eq!(decode_count(), 2);
+}

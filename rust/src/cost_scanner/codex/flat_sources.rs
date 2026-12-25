@@ -615,6 +615,7 @@ mod tests {
             codex_request_ledger: None,
             codex_archived: None,
             codex_request_split: Default::default(),
+            codex_unresolved_decode: None,
         }
     }
 

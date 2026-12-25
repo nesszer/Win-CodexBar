@@ -2,7 +2,7 @@ use super::*;
 use crate::core::codex_included_pricing::mark_included_records;
 use crate::core::{
     CodexForkAccountingState, CodexParseMode, CodexRequestLedgerState, CodexSessionLineage,
-    CodexSessionMetadata, codex_listing_rollout_path, codex_rollout_source,
+    CodexSessionMetadata, CodexUnresolvedDecode, codex_listing_rollout_path, codex_rollout_source,
 };
 
 mod cache_days;
@@ -27,6 +27,22 @@ use pending_range::{
     CodexPendingScanContext, CodexPendingScanDisposition, codex_cache_has_validated_state,
 };
 use reconciliation::*;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ARCHIVE_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static UNRESOLVED_SKIP_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn unresolved_skip_disabled() -> bool {
+    UNRESOLVED_SKIP_DISABLED.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+const fn unresolved_skip_disabled() -> bool {
+    false
+}
 
 #[derive(Debug)]
 enum CodexAccountingMode {
@@ -192,6 +208,44 @@ pub(super) fn first_codex_partition_date(sessions_dirs: &[PathBuf]) -> Option<Na
         .and_then(|year| NaiveDate::from_ymd_opt(year, 1, 1))
 }
 
+/// Scan-window membership for many paths. The dated directories are built once per scan.
+struct CodexScanWindow<'a> {
+    sessions_dirs: &'a [PathBuf],
+    range: &'a CostUsageDayRange,
+    date_dirs: HashSet<PathBuf>,
+}
+
+impl<'a> CodexScanWindow<'a> {
+    fn new(sessions_dirs: &'a [PathBuf], range: &'a CostUsageDayRange) -> Self {
+        let dates = codex_scan_dates(range);
+        let date_dirs = codex_dated_roots(sessions_dirs)
+            .iter()
+            .flat_map(|sessions_dir| {
+                dates.iter().map(move |date| {
+                    sessions_dir
+                        .join(date.format("%Y").to_string())
+                        .join(date.format("%m").to_string())
+                        .join(date.format("%d").to_string())
+                })
+            })
+            .collect();
+        Self {
+            sessions_dirs,
+            range,
+            date_dirs,
+        }
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        is_flat_codex_path_in_scan_window(path, self.sessions_dirs, self.range)
+            || is_nested_legacy_codex_path_in_scan_window(path, self.sessions_dirs, self.range)
+            || path
+                .ancestors()
+                .any(|ancestor| self.date_dirs.contains(ancestor))
+    }
+}
+
+#[cfg(test)]
 fn is_codex_path_in_scan_window(
     path: &Path,
     sessions_dirs: &[PathBuf],
@@ -211,6 +265,83 @@ fn is_codex_path_in_scan_window(
             path.starts_with(date_dir)
         })
     })
+}
+
+#[cfg(test)]
+mod scan_window_tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    fn day(year: i32, month: u32, date: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, date).expect("valid test date")
+    }
+
+    fn candidate_paths(roots: &[PathBuf], dates: &[NaiveDate]) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        for root in roots {
+            paths.push(root.clone());
+            for date in dates {
+                let year = date.format("%Y").to_string();
+                let month = date.format("%m").to_string();
+                let day = date.format("%d").to_string();
+                let month_dir = root.join(&year).join(&month);
+                let day_dir = month_dir.join(&day);
+                paths.push(root.join(&year));
+                paths.push(month_dir.clone());
+                paths.push(day_dir.clone());
+                paths.push(day_dir.join("rollout-a.jsonl"));
+                paths.push(day_dir.join("rollout-a.jsonl.zst"));
+                paths.push(day_dir.join("nested").join("rollout-b.jsonl"));
+                paths.push(month_dir.join(format!("{day}x")).join("rollout-c.jsonl"));
+                paths.push(month_dir.join("rollout-d.jsonl"));
+                paths.push(root.join(format!("rollout-{year}-{month}-{day}T10-00-00-abc.jsonl")));
+                paths.push(root.join(format!(
+                    "rollout-{year}-{month}-{day}T10-00-00-abc.jsonl.zst"
+                )));
+                paths.push(PathBuf::from(format!(
+                    "{}\\{year}\\{month}\\{day}\\rollout-w.jsonl",
+                    root.display()
+                )));
+            }
+        }
+        paths
+    }
+
+    #[test]
+    fn indexed_window_matches_per_path_window_check() {
+        let ranges = [
+            (day(2027, 12, 28), day(2028, 1, 3)),
+            (day(2028, 2, 27), day(2028, 3, 2)),
+            (day(2027, 2, 27), day(2027, 3, 2)),
+            (day(2027, 1, 1), day(2027, 1, 1)),
+            (day(2027, 3, 3), day(2027, 3, 1)),
+        ];
+        let sessions_dirs = vec![
+            PathBuf::from("/work/project-a/.codex/sessions"),
+            PathBuf::from("/work/project-b/sessions"),
+        ];
+        let mut roots = codex_dated_roots(&sessions_dirs);
+        roots.push(PathBuf::from("/work/other/archived_sessions"));
+
+        for (since, until) in ranges {
+            let range = CostUsageDayRange::new(since, until);
+            let dates: Vec<NaiveDate> = (-4..=4)
+                .map(|offset| since + chrono::Duration::days(offset))
+                .chain((-4..=4).map(|offset| until + chrono::Duration::days(offset)))
+                .collect();
+            let window = CodexScanWindow::new(&sessions_dirs, &range);
+            let paths = candidate_paths(&roots, &dates);
+            let mut inside = 0;
+            for path in &paths {
+                let expected = is_codex_path_in_scan_window(path, &sessions_dirs, &range);
+                assert_eq!(window.contains(path), expected, "{}", path.display());
+                inside += usize::from(expected);
+            }
+            if since <= until {
+                assert!(inside > 0, "range {since} to {until} matched no path");
+            }
+        }
+    }
 }
 
 /// Claude cost calculation for the usage scanner.
@@ -422,6 +553,7 @@ impl CostScanner {
             });
         }
 
+        let scan_window = CodexScanWindow::new(sessions_dirs, range);
         // Persisted paths are retried even if their directory partition was not
         // rediscovered this pass, as long as they remain in the requested scan
         // window. Missing paths are pruned after a complete discovery pass.
@@ -430,7 +562,7 @@ impl CostScanner {
                 continue;
             }
             let path = PathBuf::from(path_key);
-            if !is_codex_path_in_scan_window(&path, sessions_dirs, range) {
+            if !scan_window.contains(&path) {
                 continue;
             }
             let Ok(metadata) = fs::metadata(&path) else {
@@ -691,6 +823,7 @@ impl CostScanner {
                         codex_request_ledger: None,
                         codex_archived,
                         codex_request_split: Default::default(),
+                        codex_unresolved_decode: None,
                     },
                 );
                 stats.files_parsed = stats.files_parsed.saturating_add(1);
@@ -897,6 +1030,41 @@ impl CostScanner {
             return charge_replay(skip_fresh_codex_file(summary, stats, entry, range));
         }
 
+        // An archived subagent whose parent is still archived gets the same
+        // rejected baseline on every refresh. Skip the decode while the file,
+        // its lineage and the scan inputs that shaped that decode are unchanged.
+        // The entry is read unfiltered: the lineage filter above drops entries
+        // waiting on an unresolved fork parent, which is the state this marks.
+        if let Some(entry) = cache.files.get(&path_key)
+            && let Some(marker) = &entry.codex_unresolved_decode
+            && archived_source.is_some()
+            && matches!(&accounting_mode, CodexAccountingMode::InferSubagent { start_ordinal } if *start_ordinal == marker.start_ordinal)
+            && marker.scan_since_key == range.scan_since_key
+            && marker.scan_until_key == range.scan_until_key
+            && entry.size == size
+            && entry.mtime_unix_ms == mtime_ms
+            && entry.codex_file_identity.is_some()
+            && identity_matches_cached(entry)
+            && entry.codex_session_id == codex_session_id
+            && entry.codex_forked_from_id == codex_forked_from_id
+            && entry.codex_fork_timestamp == codex_fork_timestamp
+            && entry.codex_lineage == codex_lineage
+            && entry.codex_archived == codex_archived
+            && !unresolved_skip_disabled()
+        {
+            let marker = marker.clone();
+            stats.token_timestamp_comparisons = stats
+                .token_timestamp_comparisons
+                .saturating_add(marker.token_timestamp_comparisons);
+            let stored_path_key = path_key.clone();
+            let outcome = mark_unresolved_fork(cache, stats, path_key, marker.bytes_read, None);
+            // mark_unresolved_fork rewrites the entry without a marker; keep this one.
+            if let Some(entry) = cache.files.get_mut(&stored_path_key) {
+                entry.codex_unresolved_decode = Some(marker);
+            }
+            return charge_replay(outcome);
+        }
+
         stats.codex_history_read_paths.push(path_key.clone());
         stats.codex_read_receipt.history_reads =
             stats.codex_read_receipt.history_reads.saturating_add(1);
@@ -1021,6 +1189,7 @@ impl CostScanner {
                         codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                         codex_archived: None,
                         codex_request_split,
+                        codex_unresolved_decode: None,
                     },
                 );
                 stats.files_resumed = stats.files_resumed.saturating_add(1);
@@ -1093,6 +1262,10 @@ impl CostScanner {
                 unreachable!("unresolved forks return before parsing")
             }
         };
+        #[cfg(test)]
+        if archived_source.is_some() {
+            ARCHIVE_DECODES.with(|count| count.set(count.get() + 1));
+        }
         let parse_outcome = match archived_source.as_deref() {
             // An archive is decoded whole, once: its decompressed stream has
             // no byte cursor to resume from, so the per-refresh allowance
@@ -1153,13 +1326,35 @@ impl CostScanner {
                 CodexLineageDecision::ParentReady(baseline) => Some(baseline),
                 _ => None,
             };
-            return charge_replay(mark_unresolved_fork(
+            // Only a complete inferred-baseline rejection is replayed on skip; a
+            // third-disjunct (monotonic) rejection is left to decode again.
+            let unresolved_decode = (accounting_mode.infers_subagent_baseline()
+                && archived_source.is_some()
+                && parse_result.is_complete
+                && (parse_result.fork_baseline_ambiguous
+                    || !parse_result.fork_baseline_locally_resolved))
+                .then(|| CodexUnresolvedDecode {
+                    start_ordinal: match &accounting_mode {
+                        CodexAccountingMode::InferSubagent { start_ordinal } => *start_ordinal,
+                        _ => None,
+                    },
+                    scan_since_key: range.scan_since_key.clone(),
+                    scan_until_key: range.scan_until_key.clone(),
+                    bytes_read: parse_result.bytes_read,
+                    token_timestamp_comparisons: parse_result.token_timestamp_comparisons,
+                });
+            let stored_path_key = path_key.clone();
+            let outcome = mark_unresolved_fork(
                 cache,
                 stats,
                 path_key,
                 parse_result.bytes_read,
                 rejected_baseline,
-            ));
+            );
+            if let Some(entry) = cache.files.get_mut(&stored_path_key) {
+                entry.codex_unresolved_decode = unresolved_decode;
+            }
+            return charge_replay(outcome);
         }
         // A resumed parse returns only the suffix; its prefix is the cached day
         // map, which is billed as the non-fork resume path bills it.
@@ -1276,6 +1471,7 @@ impl CostScanner {
                 codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                 codex_archived,
                 codex_request_split,
+                codex_unresolved_decode: None,
             },
         );
         if resumed {

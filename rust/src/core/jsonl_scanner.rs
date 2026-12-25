@@ -450,6 +450,20 @@ pub struct CostUsageFileUsage {
     /// record only requests whose full input is known. Old caches load without it and keep the aggregate rule.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub codex_request_split: CodexFileRequestSplits,
+    /// Set when an archived subagent's inferred baseline was rejected for this
+    /// exact file and scan range, so an unchanged archive is not decoded again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_unresolved_decode: Option<CodexUnresolvedDecode>,
+}
+
+/// The inputs and totals of a rejected archived-subagent decode.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodexUnresolvedDecode {
+    pub start_ordinal: Option<i64>,
+    pub scan_since_key: String,
+    pub scan_until_key: String,
+    pub bytes_read: i64,
+    pub token_timestamp_comparisons: u64,
 }
 
 /// Billing-relevant Codex session lineage.

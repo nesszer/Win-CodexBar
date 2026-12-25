@@ -198,13 +198,14 @@ pub(super) fn refresh_codex_archived_markers(
     // needs a complete, uncancelled discovery; setting does not, so an entry kept
     // through an incomplete scan still gets its marker.
     let pending: HashSet<&str> = pending.iter().map(String::as_str).collect();
+    let scan_window = super::CodexScanWindow::new(sessions_dirs, range);
     for (path, usage) in &mut cache.files {
         let may_clear_path = may_clear && !pending.contains(path.as_str());
         match codex_rollout_presence(Path::new(path)) {
             CodexRolloutPresence::Plain => {
                 if may_clear_path
                     && usage.codex_archived.is_some()
-                    && super::is_codex_path_in_scan_window(Path::new(path), sessions_dirs, range)
+                    && scan_window.contains(Path::new(path))
                 {
                     usage.codex_archived = None;
                 }
@@ -266,6 +267,7 @@ mod tests {
             codex_request_ledger: None,
             codex_archived: None,
             codex_request_split: Default::default(),
+            codex_unresolved_decode: None,
         }
     }
 
@@ -398,6 +400,7 @@ mod tests {
         let archived = || CostUsageFileUsage {
             codex_archived: Some(true),
             codex_request_split: Default::default(),
+            codex_unresolved_decode: None,
             ..usage("2026-01-01", 10)
         };
         let mut cache = CostUsageCache {
