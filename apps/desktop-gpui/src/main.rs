@@ -947,8 +947,15 @@ fn header_only(p: &Provider, rows: &[Row]) -> bool {
 fn card_height(p: &Provider, look: &Look, cx: &App) -> f32 {
     let rows = rows_of(p, look);
     if let Some(error) = error_text(p, look.display.lang) {
-        // The error sits beside the 18 px copy button and is clamped to 4 lines.
-        let width = CONTENT_W - COPY_BUTTON - 8.0;
+        // The error sits beside the 18 px copy button and the plan, and is
+        // clamped to 4 lines.
+        let plan = p.plan.as_ref().map_or(0.0, |plan| {
+            let plan = SharedString::from(plan.clone());
+            let size =
+                error_report_prompt::text_size(cx, plan, 10.0, FontWeight::NORMAL, LINE_H, None);
+            8.0 + f32::from(size.width).ceil().min(ERROR_PLAN_MAX)
+        });
+        let width = CONTENT_W - COPY_BUTTON - 8.0 - plan;
         let text = small_height(&error, width, cx).min(4.0 * LINE_H);
         return 6.0 + 16.0 + 4.0 + text.max(COPY_BUTTON) + 6.0;
     }
@@ -962,6 +969,8 @@ fn card_height(p: &Provider, look: &Look, cx: &App) -> f32 {
 const HEADER_ONLY_H: f32 = 45.0;
 /// CopyIconButton: 18x18, beside a card's error text.
 const COPY_BUTTON: f32 = 18.0;
+/// A long plan name leaves an error at least half of the card.
+const ERROR_PLAN_MAX: f32 = CONTENT_W / 2.0;
 /// The copy button shows its checkmark this long (CardHeader.tsx).
 const COPIED_FOR: Duration = Duration::from_millis(900);
 
@@ -1610,7 +1619,10 @@ impl Panel {
                     .justify_between()
                     .gap(px(8.0))
                     .child(subtitle)
-                    .children(p.plan.clone().map(|t| Self::small(pal, t))),
+                    .children(p.plan.clone().map(|t| {
+                        Self::small(pal, t)
+                            .when(p.error.is_some(), |plan| plan.max_w(px(ERROR_PLAN_MAX)))
+                    })),
             )
             .when(!header_only(p, &rows), |card| {
                 card.child(div().mt(px(6.0)).h(px(1.0)).bg(pal.tint(0.12)))

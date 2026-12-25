@@ -5,8 +5,8 @@
 use codexbar::locale::{LocaleKey, current_language, get_text};
 use codexbar::settings::{Language, Settings};
 use gpui::{
-    App, Context, Div, FontWeight, Role, SharedString, Stateful, TextRun, Window, WindowTextSystem,
-    div, font, prelude::*, px, transparent_black,
+    App, Context, Div, FontWeight, Pixels, Role, SharedString, Size, Stateful, TextRun, Window,
+    WindowTextSystem, div, font, prelude::*, px, size as size_of, transparent_black,
 };
 
 use crate::press::Press;
@@ -63,6 +63,18 @@ pub(crate) fn text_height(
     line: f32,
     width: f32,
 ) -> f32 {
+    f32::from(text_size(cx, text, size, weight, line, Some(width)).height)
+}
+
+/// Size of `text`, wrapped to `width` when there is one.
+pub(crate) fn text_size(
+    cx: &App,
+    text: SharedString,
+    size: f32,
+    weight: FontWeight,
+    line: f32,
+    width: Option<f32>,
+) -> Size<Pixels> {
     let mut font = font(FONT);
     font.weight = weight;
     let run = TextRun {
@@ -74,12 +86,12 @@ pub(crate) fn text_height(
         strikethrough: None,
     };
     WindowTextSystem::new(cx.text_system().clone())
-        .shape_text(text, px(size), &[run], Some(px(width)), None)
-        .map_or(line, |lines| {
-            lines
-                .iter()
-                .map(|l| f32::from(l.size(px(line)).height))
-                .sum()
+        .shape_text(text, px(size), &[run], width.map(px), None)
+        .map_or(size_of(px(0.0), px(line)), |lines| {
+            lines.iter().fold(Size::default(), |all, l| {
+                let l = l.size(px(line));
+                size_of(all.width.max(l.width), all.height + l.height)
+            })
         })
 }
 

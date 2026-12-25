@@ -561,12 +561,16 @@ pub fn localize_provider_text(text: &str, lang: Language) -> String {
     parts.join(" · ")
 }
 
-/// A provider's English reset description in the UI language. The countdown and
-/// the "Resets" prefix are translated; other provider text stays as the suffix.
+/// A provider's English reset description in the UI language. Only text that
+/// starts with "Resets" reads as a reset; anything else ("ends 6/9/2026",
+/// "Daily usage") is a provider line of its own.
 pub fn localize_reset_description(description: &str, lang: Language) -> Option<String> {
     let trimmed = description.trim();
     if trimmed.is_empty() {
         return None;
+    }
+    if lang == Language::English {
+        return Some(description.to_string());
     }
     if ["reset", "resets"]
         .iter()
@@ -578,7 +582,10 @@ pub fn localize_reset_description(description: &str, lang: Language) -> Option<S
     if let Some(body) = after(["resets in ", "reset in "]) {
         return Some(localize_reset_countdown(body.trim(), lang));
     }
-    let body = after(["resets ", "reset "]).unwrap_or(trimmed).trim();
+    let Some(body) = after(["resets ", "reset "]) else {
+        return Some(localize_provider_text(trimmed, lang));
+    };
+    let body = body.trim();
     Some(match strip_prefix_ci(body, "at ") {
         Some(time) => format_locale(lang, K::ResetsAtTime, &[&localize_dates(time.trim(), lang)]),
         None => format_locale(lang, K::ResetsAtLabel, &[&localize_dates(body, lang)]),
@@ -665,7 +672,15 @@ mod tests {
             reset("Resets in 40 seconds", Language::Chinese),
             "1 分钟后重置"
         );
-        assert_eq!(reset("Jan 5", Language::Chinese), "重置 1月5日");
+        assert_eq!(reset("Resets Jan 5", Language::Chinese), "重置 1月5日");
+        assert_eq!(reset("Jan 5", Language::Chinese), "1月5日");
+        for text in ["ends 6/9/2026", "renews in 14 days", "12 of 50 credits"] {
+            assert_eq!(reset(text, Language::English), text);
+            let zh = reset(text, Language::Chinese);
+            assert_eq!(zh, localize_provider_text(text, Language::Chinese));
+            assert!(!zh.contains("重置"), "{zh}");
+            assert!(!zh.bytes().any(|b| b.is_ascii_alphabetic()), "{zh}");
+        }
         assert_eq!(localize_reset_description(" ", Language::Chinese), None);
     }
 }
