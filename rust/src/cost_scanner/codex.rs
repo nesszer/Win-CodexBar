@@ -131,11 +131,13 @@ fn codex_fork_uses_local_inference(usage: &CostUsageFileUsage) -> bool {
 }
 
 /// Whether an archived rollout's cached entry may be reused this pass: the
-/// cache covers the requested range, the entry is not waiting on an
-/// unresolved fork parent, and a locally inferred fork baseline is still
-/// authoritative under the lineage planner — the same parent-readiness check
-/// the plain path applies. Otherwise the archive is a scan candidate and is
-/// decoded from byte zero.
+/// entry covers the requested range, it is not waiting on an unresolved fork
+/// parent, and a locally inferred fork baseline is still authoritative under
+/// the lineage planner — the same parent-readiness check the plain path
+/// applies. Past the cache-wide range the archive must also be the file the
+/// entry was read from: a rollout can grow after its last parse and then be
+/// archived. Otherwise the archive is a scan candidate and is decoded from
+/// byte zero.
 fn cached_archive_is_reusable(
     cache: &CostUsageCache,
     planner: &CodexLineagePlanner,
@@ -144,6 +146,8 @@ fn cached_archive_is_reusable(
 ) -> bool {
     cache.files.get(path_key).is_some_and(|entry| {
         codex_entry_covers_range(cache, entry, range)
+            && (JsonlScanner::cache_covers_range(cache, range)
+                || codex_entry_matches_source(Path::new(path_key), entry))
             && !entry.codex_unresolved_fork_parent
             && (!codex_fork_uses_local_inference(entry)
                 || planner.cached_usage_is_safe(cache, entry))

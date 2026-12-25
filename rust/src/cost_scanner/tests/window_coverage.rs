@@ -346,6 +346,71 @@ fn archived_rollouts_reach_every_window() {
     }
 }
 
+/// The scans leave the cache as it was on an earlier day: every read range ends
+/// `days` before today.
+fn age_read_ranges(cache_root: &Path, days: i64) {
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(cache_root));
+    let until = CostUsageDayRange::day_key(Local::now().date_naive() - Duration::days(days));
+    cache.scan_until_key = Some(until.clone());
+    for entry in cache.files.values_mut() {
+        entry.codex_parsed_until_key = Some(until.clone());
+    }
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(cache_root));
+}
+
+#[test]
+fn a_rollout_that_grew_before_it_was_archived_is_decoded_again() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let at = Utc::now() - Duration::days(6);
+    let plain = write_offset_file(&sessions, "rollout-grown.jsonl", at, 1_000);
+    scan_saved(30, &sessions, &cache_root, None);
+    age_read_ranges(&cache_root, 5);
+
+    let grown = Utc::now() - Duration::days(2);
+    let body = format!("{}\n{}\n", token_line(at, 1_000), token_line(grown, 1_700));
+    let zst_path = PathBuf::from(format!("{}.zst", plain.display()));
+    let zst = ruzstd::encoding::compress_to_vec(
+        body.as_bytes(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    fs::write(&zst_path, zst).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&zst_path)
+        .unwrap()
+        .set_modified(SystemTime::from(grown))
+        .unwrap();
+    fs::remove_file(&plain).unwrap();
+
+    assert_window_matches(30, &sessions, &cache_root, "grown, then archived");
+    assert_eq!(oracle(30, &sessions).input, 1_700);
+}
+
+#[test]
+fn rows_dated_after_the_files_mtime_are_read_by_a_later_scan() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let at = Utc::now() - Duration::days(6);
+    let ahead = Utc::now() - Duration::days(2);
+    let path = partition_dir(&sessions, at.with_timezone(&Local).date_naive()).join("ahead.jsonl");
+    write_file(&path, &format!("{}\n", token_line(at, 1_000)), at);
+    let first_len = i64::try_from(fs::metadata(&path).unwrap().len()).unwrap();
+    append_line(&path, &token_line(ahead, 1_700), at);
+    scan_saved(30, &sessions, &cache_root, None);
+    age_read_ranges(&cache_root, 5);
+
+    // As the earlier scan left it: every byte read, the later row not counted.
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    let ahead_day = CostUsageDayRange::day_key(ahead.with_timezone(&Local).date_naive());
+    let entry = cache.files.values_mut().next().unwrap();
+    assert!(entry.size > first_len);
+    assert!(entry.days.remove(&ahead_day).is_some());
+    cache.days.remove(&ahead_day);
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+
+    assert_window_matches(30, &sessions, &cache_root, "row ahead of the mtime");
+    assert_eq!(oracle(30, &sessions).input, 1_700);
+}
+
 struct Rng(u64);
 
 impl Rng {

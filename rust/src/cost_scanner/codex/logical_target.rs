@@ -692,30 +692,58 @@ pub(super) fn codex_entry_covers_range(
 ) -> bool {
     match (&entry.codex_parsed_since_key, &entry.codex_parsed_until_key) {
         (Some(parsed_since), Some(parsed_until)) => {
-            let mtime_day =
-                DateTime::<Utc>::from_timestamp_millis(entry.mtime_unix_ms).map(|mtime| {
-                    CostUsageDayRange::day_key(
-                        crate::cost_reporting_period::cost_bucket_zone().date(mtime),
-                    )
-                });
-            codex_parsed_days_cover_range(parsed_since, parsed_until, mtime_day.as_deref(), range)
+            let last_day = codex_last_possible_row_day(entry);
+            codex_parsed_days_cover_range(parsed_since, parsed_until, last_day.as_deref(), range)
         }
         _ => JsonlScanner::cache_covers_range(cache, range),
     }
 }
 
-/// Pure form of `codex_entry_covers_range` over day keys. A file whose mtime
-/// day is on or before the parsed end cannot hold rows past that end, so it
-/// needs no later parse even when the range reaches beyond it.
+/// Latest day a row of this file can carry: the later of its mtime day and its
+/// last token row's day. The parser notes that row even when its day is outside
+/// the parsed range, so rows dated ahead of the file's mtime are seen here.
+/// `None` when the token rows are out of order or the last one has no readable
+/// time, because the last row then says nothing about the latest day.
+fn codex_last_possible_row_day(entry: &CostUsageFileUsage) -> Option<String> {
+    if entry.codex_token_timestamps_monotonic != Some(true) {
+        return None;
+    }
+    let day_key = |at: DateTime<Utc>| {
+        CostUsageDayRange::day_key(crate::cost_reporting_period::cost_bucket_zone().date(at))
+    };
+    let mtime_day = day_key(DateTime::<Utc>::from_timestamp_millis(entry.mtime_unix_ms)?);
+    let Some(last_token) = entry.codex_last_token_timestamp.as_deref() else {
+        return Some(mtime_day);
+    };
+    let last_token = DateTime::parse_from_rfc3339(last_token).ok()?;
+    Some(mtime_day.max(day_key(last_token.with_timezone(&Utc))))
+}
+
+/// Whether the rollout's readable source is still the file this entry was
+/// cached from: same size, mtime and identity.
+pub(super) fn codex_entry_matches_source(path: &Path, entry: &CostUsageFileUsage) -> bool {
+    codex_rollout_source(path).is_some_and(|(source_path, metadata)| {
+        entry.size == file_len_i64(&metadata)
+            && entry.mtime_unix_ms == system_time_to_unix_ms(metadata.modified().ok())
+            && codex_file_identity_matches(
+                entry.codex_file_identity.as_deref(),
+                JsonlScanner::codex_file_identity(&source_path, &metadata).as_deref(),
+            )
+    })
+}
+
+/// Pure form of `codex_entry_covers_range` over day keys. A file whose last
+/// possible row day is on or before the parsed end holds no rows past that end,
+/// so it needs no later parse even when the range reaches beyond it.
 pub(super) fn codex_parsed_days_cover_range(
     parsed_since_key: &str,
     parsed_until_key: &str,
-    mtime_day_key: Option<&str>,
+    last_day_key: Option<&str>,
     range: &CostUsageDayRange,
 ) -> bool {
     parsed_since_key <= range.since_key.as_str()
         && (parsed_until_key >= range.until_key.as_str()
-            || mtime_day_key.is_some_and(|day| day <= parsed_until_key))
+            || last_day_key.is_some_and(|day| day <= parsed_until_key))
 }
 
 pub(super) fn cached_codex_file_is_fresh(
@@ -925,7 +953,7 @@ mod tests {
     }
 
     #[test]
-    fn parsed_days_need_a_stamped_start_and_an_end_or_a_mtime_day_inside_it() {
+    fn parsed_days_need_a_stamped_start_and_an_end_or_a_last_day_inside_it() {
         let range = december_range();
         assert!(!codex_parsed_days_cover_range(
             "2026-12-10",
@@ -963,8 +991,21 @@ mod tests {
             .timestamp_millis();
         entry.codex_parsed_since_key = Some("2026-12-01".to_string());
         entry.codex_parsed_until_key = Some("2026-12-19".to_string());
+        entry.codex_token_timestamps_monotonic = Some(true);
         let mut cache = CostUsageCache::default();
         assert!(codex_entry_covers_range(&cache, &entry, &range));
+
+        // A row dated after the file's mtime, rows out of order, or an
+        // unreadable last time: the parsed end proves nothing past itself.
+        entry.codex_last_token_timestamp = Some("2026-12-21T12:00:00Z".to_string());
+        assert!(!codex_entry_covers_range(&cache, &entry, &range));
+        entry.codex_last_token_timestamp = Some("not a time".to_string());
+        assert!(!codex_entry_covers_range(&cache, &entry, &range));
+        entry.codex_last_token_timestamp = Some("2026-12-18T12:00:00Z".to_string());
+        assert!(codex_entry_covers_range(&cache, &entry, &range));
+        entry.codex_token_timestamps_monotonic = Some(false);
+        assert!(!codex_entry_covers_range(&cache, &entry, &range));
+        entry.codex_token_timestamps_monotonic = Some(true);
 
         entry.codex_parsed_until_key = Some("2026-12-18".to_string());
         assert!(!codex_entry_covers_range(&cache, &entry, &range));
