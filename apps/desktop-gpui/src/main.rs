@@ -991,6 +991,10 @@ fn content_height(
 }
 
 // ── View ──────────────────────────────────────────────────────────────
+/// A card's provider id and its place among that provider's cards. Unlike a
+/// card index, it survives rows inserted above it.
+type CardKey = (String, usize);
+
 pub(crate) struct Panel {
     providers: Vec<Provider>,
     accounts: Option<accounts::Sources>,
@@ -1008,7 +1012,7 @@ pub(crate) struct Panel {
     system_accent: Option<u32>,
     focus: FocusHandle,
     /// The card whose error was just copied; it shows a checkmark.
-    copied: Option<usize>,
+    copied: Option<CardKey>,
     /// Settings > Menu > "movable tray panel" was on when the flyout opened.
     movable: bool,
     /// When the flyout opened; moves within SETTLE of it are the opening, not the user.
@@ -1026,14 +1030,21 @@ pub(crate) struct Panel {
 }
 
 impl Panel {
+    fn card_key(&self, n: usize) -> Option<CardKey> {
+        let id = &self.entries.get(n)?.provider.id;
+        let before = self.entries[..n].iter();
+        Some((id.clone(), before.filter(|e| e.provider.id == *id).count()))
+    }
+
     fn copy_error(&mut self, n: usize, error: SharedString, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(error.to_string()));
-        self.copied = Some(n);
+        let key = self.card_key(n);
+        self.copied = key.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED_FOR).await;
             this.update(cx, |this, cx| {
-                if this.copied == Some(n) {
+                if this.copied == key {
                     this.copied = None;
                     cx.notify();
                 }
@@ -1439,7 +1450,7 @@ impl Panel {
         let subtitle = match &p.error {
             Some(e) => {
                 let error = SharedString::from(e.clone());
-                let icon = if self.copied == Some(n) {
+                let icon = if self.copied.is_some() && self.copied == self.card_key(n) {
                     "icons/check.svg"
                 } else {
                     "icons/copy.svg"

@@ -57,3 +57,41 @@ fn the_selected_provider_stays_selected_when_the_list_changes() {
     set_providers(&mut cx, first);
     assert_eq!(selected_id(window, &mut cx), None, "selected row removed");
 }
+
+#[test]
+fn the_copied_checkmark_follows_its_card_when_a_row_arrives_above() {
+    let _guard = super::save_lock();
+    let mut cx = super::test_cx();
+    let both = model::load_providers_from(SEED);
+    let second = both[1..].to_vec();
+    cx.update(|app| crate::install_store(second, None, None, app));
+    let window = cx.add_window(|window, cx| {
+        let parts = crate::flyout_parts(cx, &Settings::load());
+        let mode = FlyoutMode::Live {
+            blur_dismiss: false,
+        };
+        crate::build_panel(parts, false, mode, window, cx)
+    });
+    let copied_card = |cx: &mut TestAppContext| {
+        window
+            .update(cx, |panel, _, _| {
+                let copied = panel.copied.clone()?;
+                (0..panel.entries.len()).find(|&n| panel.card_key(n).as_ref() == Some(&copied))
+            })
+            .expect("the flyout stays open")
+    };
+    window
+        .update(&mut cx, |panel, _, cx| {
+            panel.copy_error(0, "offline".into(), cx)
+        })
+        .expect("the flyout stays open");
+    assert_eq!(copied_card(&mut cx), Some(0));
+
+    set_providers(&mut cx, both);
+    cx.run_until_parked();
+    assert_eq!(copied_card(&mut cx), Some(1), "row above");
+
+    cx.executor().advance_clock(crate::COPIED_FOR);
+    cx.run_until_parked();
+    assert_eq!(copied_card(&mut cx), None, "the checkmark goes away");
+}
