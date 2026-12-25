@@ -118,8 +118,10 @@ fn pricing_inputs(period: &'static str, settings_file: Option<&Path>) -> Option<
     })
 }
 
-/// The settings for this check, or None when nothing it depends on changed since the last one.
-/// A file that could not be read is not remembered, so the next check reads it again.
+/// The settings for this check, or None when its inputs match the last one's.
+/// A file that was missing or could not be read is not remembered, so the next check reads it
+/// again. An edit that keeps the file's length and change time is not seen until either of them
+/// or the period changes.
 fn settings_if_changed(
     last: &Cell<Option<PricingInputs>>,
     inputs: Option<PricingInputs>,
@@ -129,7 +131,8 @@ fn settings_if_changed(
         return None;
     }
     let settings = load();
-    last.set(inputs.filter(|_| !settings.load_state.is_unreadable_file()));
+    let state = settings.load_state;
+    last.set(inputs.filter(|_| !state.is_unreadable_file() && !state.is_missing_file()));
     Some(settings)
 }
 

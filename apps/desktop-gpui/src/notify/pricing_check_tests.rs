@@ -1,8 +1,34 @@
 //! DeepSeek pricing checks: when settings are reloaded and when toasts come.
 
 use super::*;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+/// A folder made for one test and removed when the test ends, also when it fails.
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new(name: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .expect("clock after 1970")
+            .as_nanos();
+        let id = std::process::id();
+        let dir = std::env::temp_dir().join(format!("wcb-pricing-{name}-{id}-{nanos}"));
+        std::fs::create_dir(&dir).expect("create a new test folder");
+        Self(dir)
+    }
+
+    fn settings_file(&self) -> PathBuf {
+        self.0.join("settings.json")
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _removed = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 fn load_counted(loads: &Cell<u32>) -> Settings {
     loads.set(loads.get() + 1);
@@ -71,14 +97,14 @@ fn unchanged_inputs_load_once() {
 
 #[test]
 fn unknown_or_unreadable_settings_load_every_time() {
-    let name = "unknown_or_unreadable_settings_load_every_time";
+    let dir = TestDir::new("unknown");
     let last = Cell::new(None);
     let loads = Cell::new(0);
     assert!(settings_if_changed(&last, None, || load_counted(&loads)).is_some());
     assert!(settings_if_changed(&last, None, || load_counted(&loads)).is_some());
     assert_eq!(loads.get(), 2);
 
-    let path = std::env::temp_dir().join(format!("wcb-pricing-{}-{name}.json", std::process::id()));
+    let path = dir.settings_file();
     std::fs::write(&path, "not json").expect("write settings");
     let unreadable = Settings::load_from_path(Some(&path));
     assert!(unreadable.load_state.is_unreadable_file());
@@ -89,14 +115,37 @@ fn unknown_or_unreadable_settings_load_every_time() {
     };
     assert!(settings_if_changed(&last, Some(inputs), || unreadable.clone()).is_some());
     assert!(settings_if_changed(&last, Some(inputs), || unreadable.clone()).is_some());
-    std::fs::remove_file(&path).expect("remove settings");
+}
+
+#[test]
+fn file_that_was_missing_during_the_load_is_read_again() {
+    let dir = TestDir::new("missing");
+    let path = dir.settings_file();
+    let away = path.with_extension("away");
+    let saved = settings_with_deepseek(true);
+    saved.save_to_path(&path).expect("save settings");
+    let last = Cell::new(None);
+
+    // The file is moved away after its stamp was taken and comes back unchanged.
+    let inputs = pricing_inputs("peak", Some(&path));
+    assert!(inputs.is_some());
+    std::fs::rename(&path, &away).expect("move settings away");
+    let load = || Settings::load_from_path(Some(&path));
+    let missing = settings_if_changed(&last, inputs, load).expect("first check loads");
+    assert!(missing.load_state.is_missing_file());
+    std::fs::rename(&away, &path).expect("move settings back");
+
+    assert_eq!(pricing_inputs("peak", Some(&path)), inputs);
+    let found = settings_if_changed(&last, inputs, load).expect("second check loads");
+    assert!(found.enabled_providers.contains("deepseek"));
+    assert!(settings_if_changed(&last, inputs, load).is_none());
 }
 
 #[test]
 fn inputs_follow_the_settings_file() {
-    let name = "inputs_follow_the_settings_file";
+    let dir = TestDir::new("inputs");
     assert!(pricing_inputs("peak", None).is_none());
-    let path = std::env::temp_dir().join(format!("wcb-pricing-{}-{name}.json", std::process::id()));
+    let path = dir.settings_file();
     let missing: &Path = &path;
     assert!(pricing_inputs("peak", Some(missing)).is_none());
 
@@ -120,13 +169,12 @@ fn inputs_follow_the_settings_file() {
     let earlier = pricing_inputs("peak", Some(&path)).expect("stamp");
     assert_eq!(earlier.settings_len, longer.settings_len);
     assert_ne!(earlier, longer);
-    std::fs::remove_file(&path).expect("remove settings");
 }
 
 #[test]
 fn toasts_come_at_the_same_checks_as_before() {
-    let name = "toasts_come_at_the_same_checks_as_before";
-    let path = std::env::temp_dir().join(format!("wcb-pricing-{}-{name}.json", std::process::id()));
+    let dir = TestDir::new("toasts");
+    let path = dir.settings_file();
     std::fs::write(&path, "not json").expect("write settings");
     let unreadable = Settings::load_from_path(Some(&path));
     assert!(unreadable.load_state.is_unreadable_file());
@@ -178,5 +226,4 @@ fn toasts_come_at_the_same_checks_as_before() {
         total_toasts += old_toasts.len();
     }
     assert!(total_toasts > 0, "the sequences must toast at least once");
-    std::fs::remove_file(&path).expect("remove settings");
 }
