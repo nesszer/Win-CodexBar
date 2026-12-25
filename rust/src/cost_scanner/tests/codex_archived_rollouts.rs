@@ -2905,6 +2905,70 @@ fn a_replaced_child_with_the_same_size_and_time_is_decoded_again() {
     );
 }
 
+/// Writing an archive in place keeps its file identity, so the size and the
+/// modified time each have to force a decode on their own.
+#[test]
+fn a_child_rewritten_in_place_is_decoded_again() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let dir = partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive());
+    let name = "rollout-archived-subagent.jsonl";
+    let body = unresolved_child_body(base);
+    let zst = zst_twin(&write_zst_only(&dir, name, &body));
+    let set_modified = |time| {
+        let file = std::fs::OpenOptions::new().write(true).open(&zst).unwrap();
+        file.set_modified(time).unwrap();
+    };
+    let before = std::fs::metadata(&zst).unwrap();
+    reset_decode_count();
+    let _ = scan_passes(&codex, 2);
+    assert_eq!(decode_count(), 1);
+
+    let later = before.modified().unwrap() + std::time::Duration::from_secs(5);
+    write_zst_only(&dir, name, &body);
+    set_modified(later);
+    assert_eq!(std::fs::metadata(&zst).unwrap().len(), before.len());
+    let _ = scan_passes(&codex, 2);
+    assert_eq!(decode_count(), 2, "a new modified time was not noticed");
+
+    write_zst_only(&dir, name, &(body + "{\"type\":\"compacted\"}\n"));
+    set_modified(later);
+    assert_ne!(std::fs::metadata(&zst).unwrap().len(), before.len());
+    let _ = scan_passes(&codex, 2);
+    assert_eq!(decode_count(), 3, "a new size was not noticed");
+}
+
+/// A skipped child is decoded, and resolved, by the first scan that finds its parent.
+#[test]
+fn a_skipped_child_resolves_on_the_scan_that_finds_its_parent() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let child = write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &unresolved_child_body(base),
+    );
+    reset_decode_count();
+    let (_, cache) = scan_passes(&codex, 2);
+    assert_eq!(decode_count(), 1);
+    assert!(cached_file(&cache, &child).codex_unresolved_fork_parent);
+
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "parent.jsonl",
+        "parent-id",
+        None,
+        base,
+        base,
+        &[1_000],
+    );
+    let (_, cache) = scan_passes(&codex, 1);
+    let entry = cached_file(&cache, &child);
+    assert_eq!(decode_count(), 2);
+    assert!(!entry.codex_unresolved_fork_parent);
+    assert!(entry.codex_unresolved_decode.is_none());
+}
+
 /// A marker whose start ordinal no longer matches the inferred one is not reused.
 #[test]
 fn a_changed_start_ordinal_in_the_marker_forces_a_decode() {
