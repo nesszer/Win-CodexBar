@@ -39,17 +39,20 @@ fn read_source(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
-/// Product code only: the source with every `#[cfg(test)]` item removed. A
-/// single-line item (`mod x;`, `use`, an enum variant) drops its own line; a
-/// braced item drops lines until its braces balance. Product code after an
-/// early test-only `use` or `mod x;` stays in the result.
+/// Product code only: the source with every `#[cfg(test)]` item removed. An
+/// item whose first line ends in `{` drops lines up to the closing brace at its
+/// own indent, which rustfmt guarantees, so braces inside strings and comments
+/// don't matter. Any other item drops its first line only. Product code after
+/// a test-only item stays in the result.
 fn product_part(source: &str) -> String {
     let mut product = String::new();
     let mut pending_item = false;
-    let mut test_depth: i64 = 0;
+    let mut test_block_end: Option<String> = None;
     for line in source.lines() {
-        if test_depth > 0 {
-            test_depth += brace_delta(line);
+        if let Some(end) = &test_block_end {
+            if line.starts_with(end.as_str()) {
+                test_block_end = None;
+            }
             continue;
         }
         let trimmed = line.trim_start();
@@ -62,21 +65,16 @@ fn product_part(source: &str) -> String {
                 continue;
             }
             pending_item = false;
-            test_depth = brace_delta(line);
+            if line.trim_end().ends_with('{') {
+                let indent = &line[..line.len() - trimmed.len()];
+                test_block_end = Some(format!("{indent}}}"));
+            }
             continue;
         }
         product.push_str(line);
         product.push('\n');
     }
     product
-}
-
-fn brace_delta(line: &str) -> i64 {
-    line.chars().fold(0, |depth, c| match c {
-        '{' => depth + 1,
-        '}' => depth - 1,
-        _ => depth,
-    })
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -124,8 +122,8 @@ fn scan(root: &Path) -> BTreeMap<String, ProviderSource> {
         {
             entry.spawn_files.push(relative.display().to_string());
         }
-        for (index, _) in source.match_indices("fn spawns_cli_child") {
-            let signature: String = source[index..].chars().take(120).collect();
+        for (index, _) in product.match_indices("fn spawns_cli_child") {
+            let signature: String = product[index..].chars().take(120).collect();
             let normalized = signature.split_whitespace().collect::<Vec<_>>().join(" ");
             if normalized.starts_with("fn spawns_cli_child(&self) -> bool { true }") {
                 entry.overrides_spawn_child = true;
@@ -222,8 +220,19 @@ fn guard_flags_unguarded_spawns_and_ignores_test_only_code() {
     write("delta/mod.rs", "fn fetch() { Command::new(\"z\"); }\n");
     write("delta/mod_tests.rs", "fn x() { Command::new(\"z\"); }\n");
 
+    write(
+        "epsilon/mod.rs",
+        "#[cfg(test)]\nmod tests {\n    fn sample() { let _ = \"{\"; }\n}\nfn fetch() { Command::new(\"e\"); }\n",
+    );
+    write(
+        "zeta/mod.rs",
+        "fn fetch() { Command::new(\"z\"); }\n#[cfg(test)]\nmod tests {\n    impl P for M { fn spawns_cli_child(&self) -> bool { true } }\n}\n",
+    );
+
     let found = violations(&scan(&root));
-    assert_eq!(found.len(), 2, "unexpected violations: {found:?}");
-    assert!(found[0].starts_with("alpha:"), "{found:?}");
-    assert!(found[1].starts_with("delta:"), "{found:?}");
+    let names: Vec<&str> = found
+        .iter()
+        .filter_map(|line| line.split(':').next())
+        .collect();
+    assert_eq!(names, ["alpha", "delta", "epsilon", "zeta"], "{found:?}");
 }
