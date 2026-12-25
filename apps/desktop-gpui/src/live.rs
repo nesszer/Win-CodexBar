@@ -148,7 +148,7 @@ pub(crate) fn to_provider(
     work_days: Option<u8>,
     now: DateTime<Utc>,
 ) -> Provider {
-    let meta = instantiate_provider(id).metadata().clone();
+    let meta = id.metadata();
     let mut p = Provider {
         hidden_windows: Vec::new(),
         id: id.cli_name().to_string(),
@@ -509,13 +509,13 @@ async fn fetch_one(
     permits: std::sync::Arc<tokio::sync::Semaphore>,
     interaction: RefreshInteraction,
 ) -> FetchOutcome {
-    let release = if instantiate_provider(id).spawns_cli_child() {
+    let provider = instantiate_provider(id);
+    let release = if provider.spawns_cli_child() {
         SlotRelease::Never
     } else {
         SlotRelease::AfterHold
     };
     run_with_slot(permits, release, move || async move {
-        let provider = instantiate_provider(id);
         let fetch = scope_refresh_interaction(
             interaction,
             codexbar::browser::choice::scoped_for(id, provider.fetch_usage(&ctx)),
