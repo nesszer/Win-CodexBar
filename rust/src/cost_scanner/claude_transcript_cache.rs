@@ -203,7 +203,10 @@ impl CachedTranscript {
             now.duration_since(read_at)
                 .is_ok_and(|age| age < FULL_READ_INTERVAL)
         });
-        if !recently_read || self.parsed_len != self.len {
+        if self.full_read_at.is_none()
+            || (self.resumed && !recently_read)
+            || self.parsed_len != self.len
+        {
             return false;
         }
         let Ok(metadata) = std::fs::metadata(path) else {

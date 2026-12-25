@@ -123,7 +123,8 @@ impl TranscriptStore {
         };
         let stored = self
             .conn
-            .query_row(LOAD_ROW, params![key], |row| stored_from_row(path, row))
+            .prepare_cached(LOAD_ROW)?
+            .query_row(params![key], |row| stored_from_row(path, row))
             .optional()?;
         Ok(stored.flatten())
     }
