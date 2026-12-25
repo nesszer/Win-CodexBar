@@ -1,6 +1,7 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/credentials/GrokAccountsSection.tsx (147 lines).
 //! Ported: account list, switch, save current, remove, add login, cancel login, sign in again, per-account usage (states, bar, window, reset countdown).
 //! Difference: usage is fetched one account at a time (Tauri fetches them in parallel).
+use super::claude_accounts::{ordinals, section_caption};
 use super::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -51,14 +52,6 @@ struct GrokSection {
 
 thread_local! {
     static GROK_SECTION: RefCell<GrokSection> = RefCell::new(GrokSection::default());
-}
-
-fn grok_caption(text: impl Into<SharedString>) -> Div {
-    div()
-        .flex_none()
-        .text_size(px(11.0))
-        .text_color(rgb(crate::theme::current().text_2))
-        .child(text.into())
 }
 
 fn load_grok_rows() -> Result<Vec<GrokRow>, String> {
@@ -275,17 +268,6 @@ fn grok_run(cx: &mut Context<SettingsView>, op: Option<GrokOp>) {
     .detach();
 }
 
-fn grok_ordinals(rows: &[GrokRow]) -> HashMap<String, usize> {
-    let mut map = HashMap::new();
-    for row in rows {
-        if !map.contains_key(&row.id) {
-            let next = map.len() + 1;
-            map.insert(row.id.clone(), next);
-        }
-    }
-    map
-}
-
 fn grok_name(row: &GrokRow, ordinal: Option<usize>, hide: bool, word: &str) -> String {
     if !hide {
         return row.email.clone();
@@ -357,22 +339,22 @@ impl SettingsView {
             )
         });
         let word = self.t(K::Account);
-        let ordinals = grok_ordinals(&rows);
+        let ordinals = ordinals(rows.iter().map(|row| &row.id));
 
         let mut fields: Vec<AnyElement> = Vec::new();
-        fields.push(grok_caption(self.t(K::GrokAccountsHint)).into_any_element());
-        fields.push(grok_caption(self.t(K::GrokAccountsSourceHint)).into_any_element());
+        fields.push(section_caption(self.t(K::GrokAccountsHint)).into_any_element());
+        fields.push(section_caption(self.t(K::GrokAccountsSourceHint)).into_any_element());
         if let Some(e) = error {
-            fields.push(grok_caption(e).into_any_element());
+            fields.push(section_caption(e).into_any_element());
         }
         if let Some(m) = message {
-            fields.push(grok_caption(m).into_any_element());
+            fields.push(section_caption(m).into_any_element());
         }
         if logging_in {
-            fields.push(grok_caption(self.t(K::GrokAccountsSigningIn)).into_any_element());
+            fields.push(section_caption(self.t(K::GrokAccountsSigningIn)).into_any_element());
         }
         if rows.is_empty() {
-            fields.push(grok_caption(self.t(K::GrokAccountsEmpty)).into_any_element());
+            fields.push(section_caption(self.t(K::GrokAccountsEmpty)).into_any_element());
         }
         for (index, row) in rows.iter().enumerate() {
             let name = grok_name(row, ordinals.get(&row.id).copied(), hide, word.trim());
@@ -445,14 +427,14 @@ impl SettingsView {
                     .child(name),
             );
         if row.is_active {
-            card = card.child(grok_caption(self.t(K::TokenAccountActive)));
+            card = card.child(section_caption(self.t(K::TokenAccountActive)));
         }
         if !meta.is_empty() {
-            card = card.child(grok_caption(meta));
+            card = card.child(section_caption(meta));
         }
         card = card.child(match usage {
             Some(u) => self.grok_usage_details(u),
-            None => grok_caption(self.t(K::GrokUsageLoading)),
+            None => section_caption(self.t(K::GrokUsageLoading)),
         });
 
         let sign_in_required = usage.is_some_and(|u| u.status == GrokUsageStatus::SignInRequired);
@@ -518,13 +500,13 @@ impl SettingsView {
     fn grok_usage_details(&self, u: &GrokAccountUsage) -> Div {
         match u.status {
             GrokUsageStatus::SignInRequired => {
-                return grok_caption(self.t(K::GrokUsageSignInRequired));
+                return section_caption(self.t(K::GrokUsageSignInRequired));
             }
-            GrokUsageStatus::Failed => return grok_caption(self.t(K::GrokUsageFailed)),
+            GrokUsageStatus::Failed => return section_caption(self.t(K::GrokUsageFailed)),
             GrokUsageStatus::Ready | GrokUsageStatus::Unavailable => {}
         }
         let Some(percent) = grok_percent(u) else {
-            return grok_caption(self.t(K::GrokUsageUnavailable));
+            return section_caption(self.t(K::GrokUsageUnavailable));
         };
         let mut head = Vec::new();
         if let Some(window) = grok_window_label(u.window_minutes) {
@@ -550,7 +532,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(4.0))
             .flex_none()
-            .child(grok_caption(head.join(" · ")))
+            .child(section_caption(head.join(" · ")))
             .child(
                 div()
                     .relative()
@@ -570,7 +552,7 @@ impl SettingsView {
                             .bg(rgb(color)),
                     ),
             )
-            .child(grok_caption(reset))
+            .child(section_caption(reset))
     }
 
     fn grok_action(
