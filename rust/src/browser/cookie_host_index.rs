@@ -64,13 +64,14 @@ pub(super) fn read_rows<T>(
     db: &Path,
     domain: &str,
     hosts_sql: &str,
-    now: Instant,
+    clock: impl FnOnce() -> Instant,
     rows: impl FnOnce(&Path) -> Result<T, CookieError>,
 ) -> Result<Option<T>, CookieError> {
     let slot = slot_for(db);
     let mut guard = lock_slot(&slot);
-    // Read the stamp after waiting for the slot, so a skip is based on the file as
-    // it is now, not as it was before another lookup's copy.
+    // Read the clock and the stamp after waiting for the slot, so a skip is based on
+    // the entry's age and the file as they are now, not before another lookup's copy.
+    let now = clock();
     let Some(stamp) = read_stamp(db) else {
         drop(guard);
         return copy_and_read(db, rows).map(Some);
@@ -375,9 +376,13 @@ mod tests {
         let db = firefox_db(&dir.0, &[("a", "other.test")]);
         let start = Instant::now();
         let read = |at: Instant| {
-            read_rows(&db, "absent.test", FIREFOX_HOSTS, at, |path| {
-                count_rows(path, "moz_cookies")
-            })
+            read_rows(
+                &db,
+                "absent.test",
+                FIREFOX_HOSTS,
+                move || at,
+                |path| count_rows(path, "moz_cookies"),
+            )
             .unwrap()
         };
         assert_eq!(read(start), Some(1));
@@ -465,9 +470,13 @@ mod tests {
         let db = dir.0.join("Cookies");
         write_chromium_db(&db, std::iter::once("example.com".to_string()));
         let read = |at: Instant| {
-            read_rows(&db, "absent.test", CHROMIUM_HOSTS, at, |path| {
-                count_rows(path, "cookies")
-            })
+            read_rows(
+                &db,
+                "absent.test",
+                CHROMIUM_HOSTS,
+                move || at,
+                |path| count_rows(path, "cookies"),
+            )
             .unwrap()
         };
         assert_eq!(read(Instant::now()), Some(1));
@@ -539,9 +548,13 @@ mod tests {
         write_chromium_db(&db, (0..=MAX_HOSTS).map(|i| format!("h{i}.example.org")));
         assert!(read_names(&db, CHROMIUM_HOSTS).is_none());
         let read = |at: Instant| {
-            read_rows(&db, "absent.test", CHROMIUM_HOSTS, at, |path| {
-                count_rows(path, "cookies")
-            })
+            read_rows(
+                &db,
+                "absent.test",
+                CHROMIUM_HOSTS,
+                move || at,
+                |path| count_rows(path, "cookies"),
+            )
             .unwrap()
         };
         let rows = i64::try_from(MAX_HOSTS + 1).expect("row count fits i64");
@@ -556,9 +569,13 @@ mod tests {
         let db = dir.0.join("Cookies");
         write_chromium_db(&db, (0..MAX_HOSTS).map(|i| format!("h{i}.example.org")));
         let read = |at: Instant| {
-            read_rows(&db, "absent.test", CHROMIUM_HOSTS, at, |path| {
-                count_rows(path, "cookies")
-            })
+            read_rows(
+                &db,
+                "absent.test",
+                CHROMIUM_HOSTS,
+                move || at,
+                |path| count_rows(path, "cookies"),
+            )
             .unwrap()
         };
         assert_eq!(

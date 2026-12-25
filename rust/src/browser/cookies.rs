@@ -298,7 +298,7 @@ impl CookieExtractor {
             &cookies_db,
             domain,
             "SELECT DISTINCT host_key FROM cookies",
-            Instant::now(),
+            Instant::now,
             |temp| Self::query_chromium_rows(temp, domain),
         )
         .map_err(|e| {
@@ -314,10 +314,6 @@ impl CookieExtractor {
         let mut abe_decrypt_failures: u32 = 0;
 
         for (name, encrypted_value, host_key, path, expires_utc, is_secure, is_http_only) in rows {
-            if !domain_matches(&host_key, domain) {
-                continue;
-            }
-
             // Decrypt the cookie value
             let value = match Self::decrypt_chromium_cookie(&encrypted_value, &encryption_key) {
                 Ok(v) => v,
@@ -379,7 +375,7 @@ impl CookieExtractor {
         Ok(cookies)
     }
 
-    /// Reads the cookie rows whose host could match `domain`. Values stay encrypted.
+    /// Reads the cookie rows whose host matches `domain`. Values stay encrypted.
     fn query_chromium_rows(db: &Path, domain: &str) -> Result<Vec<ChromiumRow>, CookieError> {
         let conn = Connection::open(db)?;
         let domain_pattern = format!("%{}", domain);
@@ -390,20 +386,28 @@ impl CookieExtractor {
              FROM cookies
              WHERE host_key LIKE ?1 OR host_key LIKE ?2",
         )?;
-        let rows = stmt
-            .query_map([&domain_pattern, &dot_domain_pattern], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,   // name
-                    row.get::<_, Vec<u8>>(1)?,  // encrypted_value
-                    row.get::<_, String>(2)?,   // host_key
-                    row.get::<_, String>(3)?,   // path
-                    row.get::<_, i64>(4)?,      // expires_utc
-                    row.get::<_, i32>(5)? != 0, // is_secure
-                    row.get::<_, i32>(6)? != 0, // is_httponly
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+        let rows = stmt.query_map([&domain_pattern, &dot_domain_pattern], |row| {
+            Ok((
+                row.get::<_, String>(0)?,   // name
+                row.get::<_, Vec<u8>>(1)?,  // encrypted_value
+                row.get::<_, String>(2)?,   // host_key
+                row.get::<_, String>(3)?,   // path
+                row.get::<_, i64>(4)?,      // expires_utc
+                row.get::<_, i32>(5)? != 0, // is_secure
+                row.get::<_, i32>(6)? != 0, // is_httponly
+            ))
+        })?;
+
+        // The LIKE patterns also match hosts like `notexample.com`, so keep only real
+        // matches as they are read.
+        let mut matching = Vec::new();
+        for row in rows {
+            let row: ChromiumRow = row?;
+            if domain_matches(&row.2, domain) {
+                matching.push(row);
+            }
+        }
+        Ok(matching)
     }
 
     /// Get the Chromium encryption key from Local State
@@ -660,7 +664,7 @@ impl CookieExtractor {
             &cookies_db,
             domain,
             "SELECT DISTINCT host FROM moz_cookies",
-            Instant::now(),
+            Instant::now,
             |temp| Self::query_firefox_cookies(temp, domain),
         )?;
         Ok(rows.unwrap_or_default())
