@@ -263,6 +263,10 @@ impl AugmentProvider {
 
 #[async_trait]
 impl Provider for AugmentProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::Augment
     }

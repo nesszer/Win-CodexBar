@@ -8,9 +8,10 @@ mod pat;
 pub mod reset_observations;
 mod weekly_reset;
 
+use std::path::Path;
+use std::time::Duration;
+
 use async_trait::async_trait;
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 
 use crate::agent_sessions::AgentSessionProvider;
 use crate::core::{
@@ -18,6 +19,8 @@ use crate::core::{
     ProviderFetchResult, ProviderId, ResetCreditsObservation, ResumeSource, SourceMode,
     UpcomingResetWeekly,
 };
+
+use crate::host::{CommandOptions, CommandRunner};
 
 pub use api::CodexApi;
 
@@ -208,6 +211,10 @@ impl Default for CodexProvider {
 
 #[async_trait]
 impl Provider for CodexProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn automatic_metric_prioritizes_exhausted_window(&self) -> bool {
         false
     }
@@ -241,7 +248,16 @@ impl Provider for CodexProvider {
         }
 
         if ctx.source_mode == SourceMode::Auto && self.api.has_pat_credentials() {
-            let version = detect_codex_version();
+            let version = match tokio::task::spawn_blocking(detect_codex_version).await {
+                Ok(version) => version,
+                Err(error) => {
+                    tracing::warn!(
+                        panicked = error.is_panic(),
+                        "Codex version probe task did not finish"
+                    );
+                    None
+                }
+            };
             match self.api.fetch_usage_pat(version.as_deref()).await {
                 Ok((usage, cost, account_identity)) => {
                     return Ok(fetch_result(usage, cost, "pat", account_identity, None));
@@ -281,25 +297,79 @@ impl Provider for CodexProvider {
     }
 }
 
+/// Longest wait for `codex --version` before it is killed.
+const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Detect the version of the codex CLI
 fn detect_codex_version() -> Option<String> {
     let codex_path = crate::codex_cli::locate_codex_binary()?;
+    codex_version_at(&codex_path, VERSION_PROBE_TIMEOUT)
+}
 
-    #[cfg(windows)]
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-    let mut cmd = std::process::Command::new(codex_path);
-    cmd.args(["--version"]);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let output = cmd.output().ok()?;
-
-    if output.status.success() {
-        let version_str = String::from_utf8_lossy(&output.stdout);
-        super::extract_semver(&version_str)
+fn codex_version_at(codex_path: &Path, timeout: Duration) -> Option<String> {
+    let options = CommandOptions {
+        timeout,
+        extra_args: vec!["--version".to_string()],
+        ..CommandOptions::default()
+    };
+    // npm installs `codex` as a `.cmd` shim, so the timeout must end Node too.
+    let result = CommandRunner::new()
+        .with_contained_tree()
+        .run(codex_path.to_str()?, None, &options)
+        .ok()?;
+    if result.exit_code == Some(0) {
+        super::extract_semver(&result.text)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod version_probe_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn fake_codex(dir: &Path, unix: &str, windows: &str) -> std::path::PathBuf {
+        let (name, text) = if cfg!(windows) {
+            ("codex.cmd", format!("@echo off\r\n{windows}\r\n"))
+        } else {
+            ("codex", format!("#!/bin/sh\n{unix}\n"))
+        };
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    #[test]
+    fn reads_the_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let codex = fake_codex(dir.path(), "echo codex-cli 1.2.3", "echo codex-cli 1.2.3");
+        assert_eq!(
+            codex_version_at(&codex, VERSION_PROBE_TIMEOUT).as_deref(),
+            Some("1.2.3")
+        );
+    }
+
+    #[test]
+    fn a_hung_probe_stops_at_its_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let codex = fake_codex(
+            dir.path(),
+            "exec sleep 60",
+            "ping -n 60 127.0.0.1 >nul 2>&1",
+        );
+        let started = Instant::now();
+        assert_eq!(codex_version_at(&codex, Duration::from_millis(200)), None);
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "probe took {:?}",
+            started.elapsed()
+        );
     }
 }
 

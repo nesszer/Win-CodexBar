@@ -104,12 +104,41 @@ impl std::fmt::Display for CommandError {
 
 impl std::error::Error for CommandError {}
 
+/// Keeps a spawned child and everything it starts together. On Windows, dropping
+/// it ends whatever is still running, such as the Node process behind an npm
+/// `.cmd` shim, which killing the shim alone leaves behind. Does nothing on
+/// other systems.
+pub struct ProcessTree {
+    #[cfg(windows)]
+    _job: crate::managed_process::ProcessJob,
+}
+
+impl ProcessTree {
+    /// Call right after the spawn. `None` means the child runs uncontained.
+    #[cfg(windows)]
+    pub fn contain(child: &Child, label: &str) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        let handle = child.as_raw_handle();
+        crate::managed_process::ProcessJob::create(label)
+            .and_then(|job| job.contain(handle).map(|()| Self { _job: job }))
+            .inspect_err(|error| tracing::warn!(%error, "child process tree is not contained"))
+            .ok()
+    }
+
+    #[cfg(not(windows))]
+    pub fn contain(_child: &Child, _label: &str) -> Option<Self> {
+        None
+    }
+}
+
 /// Command runner for executing CLI tools
 pub struct CommandRunner {
     /// Environment variables to add.
     env_additions: ProcessEnvironment<HashMap<String, String>>,
     /// Whether the child inherits the ambient process environment.
     inherit_environment: bool,
+    /// Whether processes the child started end with the run.
+    contain_tree: bool,
 }
 
 impl CommandRunner {
@@ -121,6 +150,7 @@ impl CommandRunner {
         Self {
             env_additions: ProcessEnvironment::default(),
             inherit_environment: true,
+            contain_tree: false,
         }
     }
 
@@ -136,6 +166,12 @@ impl CommandRunner {
     /// unrelated API keys, cookies, cloud credentials, or agent sockets.
     pub fn without_inherited_env(mut self) -> Self {
         self.inherit_environment = false;
+        self
+    }
+
+    /// End everything the child started when the run returns (Windows only).
+    pub fn with_contained_tree(mut self) -> Self {
+        self.contain_tree = true;
         self
     }
 
@@ -158,6 +194,11 @@ impl CommandRunner {
     ) -> Result<CommandResult, CommandError> {
         let binary_path = Self::resolve_binary(binary)?;
         let mut child = self.spawn_child(&binary_path, options)?;
+        let _tree = if self.contain_tree {
+            ProcessTree::contain(&child, "command-runner")
+        } else {
+            None
+        };
 
         let start = Instant::now();
         let deadline = start + options.timeout;
@@ -484,11 +525,13 @@ impl CommandRunner {
         let options = options.clone();
         let env = self.env_additions.clone();
         let inherit_environment = self.inherit_environment;
+        let contain_tree = self.contain_tree;
 
         tokio::task::spawn_blocking(move || {
             let runner = CommandRunner {
                 env_additions: env,
                 inherit_environment,
+                contain_tree,
             };
             runner.run(&binary, input.as_deref(), &options)
         })
@@ -570,6 +613,42 @@ mod tests {
             "timeout took {:?}",
             started.elapsed()
         );
+    }
+
+    /// Runs a script whose own child outlives the timeout; returns whether that
+    /// grandchild reached its last line.
+    #[cfg(windows)]
+    fn grandchild_finishes(runner: &CommandRunner) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("shim.cmd");
+        std::fs::write(&shim, "@echo off\r\ncmd /c \"%~dp0child.cmd\"\r\n").unwrap();
+        std::fs::write(
+            dir.path().join("child.cmd"),
+            "@echo off\r\necho x>\"%~dp0started\"\r\nping -n 8 127.0.0.1\r\necho x>\"%~dp0finished\"\r\n",
+        )
+        .unwrap();
+        let options = CommandOptions {
+            timeout: Duration::from_secs(4),
+            ..CommandOptions::default()
+        };
+        let result = runner.run(shim.to_str().unwrap(), None, &options).unwrap();
+        assert!(result.timed_out);
+        assert!(
+            dir.path().join("started").exists(),
+            "grandchild never started"
+        );
+        std::thread::sleep(Duration::from_secs(8));
+        dir.path().join("finished").exists()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn contained_run_ends_grandchildren_at_the_timeout() {
+        assert!(!grandchild_finishes(
+            &CommandRunner::new().with_contained_tree()
+        ));
+        // Without containment the same grandchild survives, so the check above can fail.
+        assert!(grandchild_finishes(&CommandRunner::new()));
     }
 
     #[cfg(windows)]
