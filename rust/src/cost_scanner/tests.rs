@@ -36,6 +36,9 @@ mod claude_cowork;
 #[path = "tests/claude_hourly.rs"]
 mod claude_hourly;
 #[cfg(test)]
+#[path = "tests/claude_parallel.rs"]
+mod claude_parallel;
+#[cfg(test)]
 #[path = "tests/claude_walk.rs"]
 mod claude_walk;
 #[cfg(test)]

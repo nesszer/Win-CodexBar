@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use super::claude_incomplete::{ClaudeIncompleteReport, ClaudeIncompleteTracker};
 use super::claude_pricing::ClaudeScanPricingResolver;
+use super::claude_read_ahead::{replay_in_order, worker_count};
 use super::today::day_key;
 use super::{
     ClaudeFileScanResult, CostScanner, CostSummary, add_claude_record_to_daily_tokens,
@@ -195,31 +196,33 @@ fn claude_token_activity(days: u32, keys: &[String]) -> Vec<TokenActivityDay> {
     let mut pricing = ClaudeScanPricingResolver::default();
     let mut incomplete = ClaudeIncompleteTracker::default();
     let mut scan = ClaudeFileScanResult::default();
-    let traversal_read_failures = {
-        let mut handle_file = |path: &Path| {
-            let mut aggregation_failures = 0u32;
-            let mut result = scan_claude_file_with_pricing(
-                path,
-                &cutoff,
-                &mut seen,
-                None,
-                &mut pricing,
-                &mut incomplete,
-                |record| {
-                    if record.timestamp.is_none()
-                        || !add_claude_record_to_daily_tokens(&mut totals, record)
-                    {
-                        aggregation_failures = aggregation_failures.saturating_add(1);
-                    }
-                },
-            );
-            result.aggregation_failures = result
-                .aggregation_failures
-                .saturating_add(aggregation_failures);
-            scan.absorb(result);
-        };
-        scanner.walk_claude_roots(&roots.paths, &cutoff, None, &mut handle_file)
-    };
+    let mut paths = Vec::new();
+    let traversal_read_failures =
+        scanner.walk_claude_roots(&roots.paths, &cutoff, None, &mut |path| {
+            paths.push(path.to_path_buf());
+        });
+    replay_in_order(&paths, worker_count(), None, |path| {
+        let mut aggregation_failures = 0u32;
+        let mut result = scan_claude_file_with_pricing(
+            path,
+            &cutoff,
+            &mut seen,
+            None,
+            &mut pricing,
+            &mut incomplete,
+            |record| {
+                if record.timestamp.is_none()
+                    || !add_claude_record_to_daily_tokens(&mut totals, record)
+                {
+                    aggregation_failures = aggregation_failures.saturating_add(1);
+                }
+            },
+        );
+        result.aggregation_failures = result
+            .aggregation_failures
+            .saturating_add(aggregation_failures);
+        scan.absorb(result);
+    });
     scan.read_failures = scan
         .read_failures
         .saturating_add(roots.read_failures)
