@@ -1,7 +1,7 @@
 //! Persisted Claude transcript store: each scan in a new process must match a scan without the store.
 
 use super::*;
-use crate::cost_scanner::claude_transcript_cache::forget_cached_transcripts;
+use crate::cost_scanner::claude_transcript_cache::{forget_cached_transcripts, take_queue_wait};
 use std::sync::atomic::AtomicBool;
 
 fn row(timestamp: &str, id: &str, input: u64) -> String {
@@ -235,6 +235,32 @@ fn cancelled_walk_then_resumed_matches() {
     assert_matches_fresh_scan(
         &fresh_scan_with_store(&config, &store),
         &fresh_scan_without_store(&config),
+    );
+}
+
+#[test]
+fn writer_queue_wait_stays_under_300_ms_for_a_full_first_run() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    let now = Utc::now().to_rfc3339();
+    for index in 0..600 {
+        write_rows(
+            &transcript_path(&config, &format!("file-{index}")),
+            &[row(&now, &format!("id-{index}"), 100 + index)],
+        );
+    }
+
+    forget_cached_transcripts();
+    take_queue_wait();
+    let summary = scan_with_store(&config, Some(&store));
+    let waited = take_queue_wait();
+
+    assert!(summary.input_tokens > 0);
+    assert!(store.exists());
+    assert!(
+        waited < std::time::Duration::from_millis(300),
+        "writer queue wait was {waited:?}"
     );
 }
 

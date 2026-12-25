@@ -21,7 +21,9 @@ use std::fs::{File, Metadata};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::thread::{self, Scope, ScopedJoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
@@ -428,11 +430,36 @@ pub(super) fn forget_cached_transcripts() {
     *CACHE.lock().unwrap_or_else(PoisonError::into_inner) = TranscriptCache::default();
 }
 
-/// Carries a walk's transcripts to the on-disk store. Without a store every
-/// call does nothing and the scan runs in memory as before.
-pub(super) struct TranscriptPersistence {
-    store: Option<TranscriptStore>,
+/// Chunks that may wait in the queue between a walk and its writer. A full
+/// queue makes the walk wait for the writer.
+const WRITE_QUEUE_CHUNKS: usize = 4;
+
+#[cfg(test)]
+thread_local! {
+    /// Time this thread spent blocked on a full writer queue, for tests.
+    static QUEUE_WAIT: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// Carries a walk's transcripts to the on-disk store. Loads run on the walk's
+/// thread before any save. Saves are encoded and written on one writer thread
+/// per walk, started at the first save and joined before the walk returns.
+/// Without a store every call does nothing.
+pub(super) struct TranscriptPersistence<'scope, 'env: 'scope> {
+    scope: &'scope Scope<'scope, 'env>,
+    writer: Writer<'scope>,
+    loads_enabled: bool,
     dirty: Vec<StoredTranscript>,
+}
+
+enum Writer<'scope> {
+    /// No save yet. The store stays here so loads can use it.
+    Idle(TranscriptStore),
+    Running {
+        queue: SyncSender<Vec<StoredTranscript>>,
+        handle: ScopedJoinHandle<'scope, ()>,
+    },
+    /// No more saves: there is no store, the writer could not start, or the walk closed.
+    Done,
 }
 
 /// One transcript taken for a walk, with its header from before the walk read it.
@@ -442,40 +469,45 @@ pub(super) struct PreparedTranscript {
     before: TranscriptHeader,
 }
 
-impl TranscriptPersistence {
+impl<'scope, 'env: 'scope> TranscriptPersistence<'scope, 'env> {
     /// Open the store at `path`. A store that cannot be opened or pruned is
     /// logged and skipped for the walk.
-    pub(super) fn open(path: Option<&Path>) -> Self {
-        let mut persistence = Self {
-            store: None,
-            dirty: Vec::new(),
-        };
-        if let Some(path) = path {
-            let opened = TranscriptStore::open(path).and_then(|mut store| {
-                store.prune_missing_files(SystemTime::now())?;
-                Ok(store)
-            });
-            match opened {
-                Ok(store) => persistence.store = Some(store),
-                Err(error) => tracing::warn!(error = %error, "Claude transcript store unavailable"),
+    pub(super) fn open(scope: &'scope Scope<'scope, 'env>, path: Option<&Path>) -> Self {
+        let writer = match path {
+            None => Writer::Done,
+            Some(path) => {
+                let opened = TranscriptStore::open(path).and_then(|mut store| {
+                    store.prune_missing_files(SystemTime::now())?;
+                    Ok(store)
+                });
+                match opened {
+                    Ok(store) => Writer::Idle(store),
+                    Err(error) => {
+                        tracing::warn!(error = %error, "Claude transcript store unavailable");
+                        Writer::Done
+                    }
+                }
             }
+        };
+        Self {
+            scope,
+            writer,
+            loads_enabled: true,
+            dirty: Vec::new(),
         }
-        persistence
     }
 
     /// Take `path` for a walk. A transcript this process has not read yet is
     /// loaded from the store first, so the refresh that follows decides whether
-    /// the stored rows still hold.
+    /// the stored rows still hold. Every call runs before the first `finish`,
+    /// so loads never race the writer.
     pub(super) fn prepare(&mut self, path: &Path) -> PreparedTranscript {
         let slot = cached_transcript(path);
         let before = {
             let mut transcript = slot.lock().unwrap_or_else(PoisonError::into_inner);
             if transcript.full_read_at.is_none() {
-                let loaded = self.store.as_ref().map(|store| store.load(path));
-                match loaded {
-                    Some(Ok(Some(stored))) => *transcript = CachedTranscript::from_stored(stored),
-                    Some(Err(error)) => self.disable(&error),
-                    Some(Ok(None)) | None => {}
+                if let Some(stored) = self.load(path) {
+                    *transcript = CachedTranscript::from_stored(stored);
                 }
             }
             transcript.header()
@@ -487,10 +519,27 @@ impl TranscriptPersistence {
         }
     }
 
+    fn load(&mut self, path: &Path) -> Option<StoredTranscript> {
+        let Writer::Idle(store) = &self.writer else {
+            return None;
+        };
+        if !self.loads_enabled {
+            return None;
+        }
+        match store.load(path) {
+            Ok(stored) => stored,
+            Err(error) => {
+                tracing::warn!(error = %error, "Claude transcript load failed; no more loads this scan");
+                self.loads_enabled = false;
+                None
+            }
+        }
+    }
+
     /// Queue `prepared` for the store when the walk changed its state. The
-    /// queue is written every WRITE_CHUNK transcripts.
+    /// queue is sent every WRITE_CHUNK transcripts.
     pub(super) fn finish(&mut self, prepared: PreparedTranscript) {
-        if self.store.is_none() {
+        if matches!(self.writer, Writer::Done) {
             return;
         }
         let changed = {
@@ -500,28 +549,94 @@ impl TranscriptPersistence {
         if let Some(stored) = changed {
             self.dirty.push(stored);
             if self.dirty.len() >= WRITE_CHUNK {
-                self.flush();
+                self.send_chunk();
             }
         }
     }
 
-    /// Write the queued transcripts. Called at the end of a walk, including one
-    /// that was cancelled.
-    pub(super) fn flush(&mut self) {
-        if let Some(store) = self.store.as_mut() {
-            let result = store.save(&self.dirty);
-            self.dirty.clear();
-            if let Err(error) = result {
-                self.disable(&error);
+    /// Send the queued transcripts to the writer, starting it on the first call.
+    fn send_chunk(&mut self) {
+        let chunk = std::mem::replace(&mut self.dirty, Vec::with_capacity(WRITE_CHUNK));
+        if matches!(self.writer, Writer::Idle(_)) {
+            self.start_writer();
+        }
+        let Writer::Running { queue, .. } = &self.writer else {
+            return;
+        };
+        let waited = Instant::now();
+        let sent = queue.send(chunk).is_ok();
+        note_queue_wait(waited.elapsed());
+        if !sent {
+            self.stop_writer();
+        }
+    }
+
+    fn start_writer(&mut self) {
+        let Writer::Idle(store) = std::mem::replace(&mut self.writer, Writer::Done) else {
+            return;
+        };
+        let (queue, chunks) = sync_channel(WRITE_QUEUE_CHUNKS);
+        let spawned = thread::Builder::new()
+            .name("claude-transcript-writer".to_owned())
+            .spawn_scoped(self.scope, move || write_chunks(store, chunks));
+        match spawned {
+            Ok(handle) => self.writer = Writer::Running { queue, handle },
+            Err(error) => tracing::warn!(
+                error = %error,
+                "Claude transcript store writer unavailable; this scan does not save"
+            ),
+        }
+    }
+
+    /// Stop the writer and wait for it. A writer that panicked is logged, and
+    /// the scan keeps its result.
+    fn stop_writer(&mut self) {
+        if let Writer::Running { queue, handle } = std::mem::replace(&mut self.writer, Writer::Done)
+        {
+            drop(queue);
+            if handle.join().is_err() {
+                tracing::warn!("Claude transcript store writer stopped unexpectedly");
             }
         }
     }
 
-    fn disable(&mut self, error: &StoreError) {
-        tracing::warn!(error = %error, "Claude transcript store disabled for this scan");
-        self.store = None;
-        self.dirty.clear();
+    /// Send what is queued and wait for the writer. Called at the end of every
+    /// walk, including one that was cancelled.
+    pub(super) fn close(&mut self) {
+        if !self.dirty.is_empty() {
+            self.send_chunk();
+        }
+        self.stop_writer();
     }
+}
+
+/// Encode and write each chunk. After the first store error the chunks are
+/// received and dropped, so the walk never waits on a dead writer.
+fn write_chunks(store: TranscriptStore, chunks: Receiver<Vec<StoredTranscript>>) {
+    let mut store = Some(store);
+    for chunk in chunks {
+        let Some(active) = store.as_mut() else {
+            continue;
+        };
+        if let Err(error) = active.save(&chunk) {
+            tracing::warn!(error = %error, "Claude transcript store disabled for this scan");
+            store = None;
+        }
+    }
+}
+
+#[cfg(test)]
+fn note_queue_wait(waited: Duration) {
+    QUEUE_WAIT.with(|total| total.set(total.get().saturating_add(waited)));
+}
+
+#[cfg(not(test))]
+fn note_queue_wait(_waited: Duration) {}
+
+/// Return and reset the time this thread spent waiting on the writer queue.
+#[cfg(test)]
+pub(super) fn take_queue_wait() -> Duration {
+    QUEUE_WAIT.with(|total| total.replace(Duration::ZERO))
 }
 
 #[cfg(test)]

@@ -880,39 +880,41 @@ impl CostScanner {
             });
         let store_path = self
             .claude_transcript_store_path(CLAUDE_TRANSCRIPT_STORE_ENABLED.load(Ordering::Relaxed));
-        let mut persistence = TranscriptPersistence::open(store_path.as_deref());
-        let mut prepared = paths
-            .iter()
-            .map(|path| persistence.prepare(path))
-            .collect::<Vec<_>>()
-            .into_iter();
-        replay_in_order(&paths, worker_count(), cancel, |path| {
-            let mut aggregation_failures = 0u32;
-            let mut file_result = scan_claude_file_with_pricing(
-                path,
-                cutoff,
-                &mut walk.completed_keys,
-                cancel,
-                &mut pricing,
-                &mut walk.incomplete,
-                |record| {
-                    if !on_record(record) || record.timestamp.is_none() {
-                        aggregation_failures = aggregation_failures.saturating_add(1);
-                    }
-                },
-            );
-            file_result.aggregation_failures = file_result
-                .aggregation_failures
-                .saturating_add(aggregation_failures);
-            if file_result.counted > 0 {
-                walk.files_with_usage += 1;
-            }
-            walk.scan.absorb(file_result);
-            if let Some(prepared) = prepared.next() {
-                persistence.finish(prepared);
-            }
+        std::thread::scope(|scope| {
+            let mut persistence = TranscriptPersistence::open(scope, store_path.as_deref());
+            let mut prepared = paths
+                .iter()
+                .map(|path| persistence.prepare(path))
+                .collect::<Vec<_>>()
+                .into_iter();
+            replay_in_order(&paths, worker_count(), cancel, |path| {
+                let mut aggregation_failures = 0u32;
+                let mut file_result = scan_claude_file_with_pricing(
+                    path,
+                    cutoff,
+                    &mut walk.completed_keys,
+                    cancel,
+                    &mut pricing,
+                    &mut walk.incomplete,
+                    |record| {
+                        if !on_record(record) || record.timestamp.is_none() {
+                            aggregation_failures = aggregation_failures.saturating_add(1);
+                        }
+                    },
+                );
+                file_result.aggregation_failures = file_result
+                    .aggregation_failures
+                    .saturating_add(aggregation_failures);
+                if file_result.counted > 0 {
+                    walk.files_with_usage += 1;
+                }
+                walk.scan.absorb(file_result);
+                if let Some(prepared) = prepared.next() {
+                    persistence.finish(prepared);
+                }
+            });
+            persistence.close();
         });
-        persistence.flush();
         walk.scan.read_failures = walk
             .scan
             .read_failures
