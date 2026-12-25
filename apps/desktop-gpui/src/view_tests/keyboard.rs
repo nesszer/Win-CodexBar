@@ -98,6 +98,8 @@ pub(super) fn mouse_only_controls(json: &str) -> Vec<String> {
 /// below a focusable group.
 #[test]
 fn without_ids_only_chart_cells_are_excused() {
+    // The chart names follow the saved language, so keep this off the real settings.
+    let _lock = super::save_lock();
     let tree = |role: &str, label: &str, actions: &[&str]| {
         serde_json::json!({ "nodes": {
             "parent": {
