@@ -300,10 +300,11 @@ fn state_label(state: AgentSessionState) -> &'static str {
 mod tests {
     use super::*;
 
-    #[gpui::test]
-    fn set_lang_notifies_only_when_the_language_changes(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn set_lang_notifies_only_when_the_language_changes() {
         use std::cell::Cell;
         use std::rc::Rc;
+        let mut cx = crate::view_tests::test_cx();
         let view = cx.new(|cx| AgentSessions::new(&Settings::default(), cx));
         cx.run_until_parked();
         let count = Rc::new(Cell::new(0));
@@ -312,10 +313,10 @@ mod tests {
             app.observe(&view, move |_, _| seen.set(seen.get() + 1))
                 .detach();
         });
-        view.update(cx, |v, cx| v.set_lang(Language::English, cx));
+        view.update(&mut cx, |v, cx| v.set_lang(Language::English, cx));
         cx.run_until_parked();
         assert_eq!(count.get(), 0);
-        view.update(cx, |v, cx| v.set_lang(Language::Chinese, cx));
+        view.update(&mut cx, |v, cx| v.set_lang(Language::Chinese, cx));
         cx.run_until_parked();
         assert_eq!(count.get(), 1);
     }

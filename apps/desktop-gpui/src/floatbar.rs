@@ -453,6 +453,10 @@ impl FloatBar {
             self.local_usage.clear();
             return;
         }
+        if !self.settings.cost_usage_enabled {
+            // Don't leave the old amounts up until a running scan ends.
+            self.local_usage.clear();
+        }
         if self.usage_loading {
             self.usage_changed_again = true;
             return;
@@ -476,21 +480,28 @@ impl FloatBar {
                         .collect::<HashMap<_, _>>()
                 })
                 .await;
-            this.update(cx, |this, cx| {
-                this.usage_loading = false;
-                if this.settings.float_bar_show_cost {
-                    this.local_usage = loaded;
-                } else {
-                    this.local_usage.clear();
-                }
-                cx.notify();
-                if std::mem::take(&mut this.usage_changed_again) {
-                    this.load_local_usage(cx);
-                }
-            })
-            .ok();
+            this.update(cx, |this, cx| this.finish_local_usage(loaded, cx))
+                .ok();
         })
         .detach();
+    }
+
+    /// Takes a finished scan's amounts, unless cost was turned off while it ran.
+    fn finish_local_usage(
+        &mut self,
+        loaded: HashMap<String, ProviderLocalUsageSummary>,
+        cx: &mut Context<Self>,
+    ) {
+        self.usage_loading = false;
+        if self.settings.float_bar_show_cost && self.settings.cost_usage_enabled {
+            self.local_usage = loaded;
+        } else {
+            self.local_usage.clear();
+        }
+        cx.notify();
+        if std::mem::take(&mut self.usage_changed_again) {
+            self.load_local_usage(cx);
+        }
     }
 }
 
@@ -1222,27 +1233,77 @@ mod tests {
         );
     }
 
+    fn synthetic_usage() -> HashMap<String, ProviderLocalUsageSummary> {
+        let summary = serde_json::from_value(serde_json::json!({
+            "todayCost": 1.5,
+            "periodCost": 3.0,
+            "reportingPeriod": "month",
+            "estimateNote": "",
+            "tokenCostUpdatedAtMs": 0
+        }))
+        .expect("summary");
+        HashMap::from([("codex".to_string(), summary)])
+    }
+
     #[test]
-    fn cost_turned_off_during_a_scan_leaves_no_usage() {
+    fn a_finished_scan_shows_only_while_cost_is_on() {
+        let _guard = crate::view_tests::save_lock();
+        let mut cx = crate::view_tests::test_cx();
+        let _restore = save_cost_bar();
+        let view = view_with(&mut cx, 3);
+        for (show, track) in [(true, true), (false, true), (true, false)] {
+            view.update(&mut cx, |this, cx| {
+                this.usage_loading = true;
+                this.settings.float_bar_show_cost = show;
+                this.settings.cost_usage_enabled = track;
+                this.finish_local_usage(synthetic_usage(), cx);
+                assert_eq!(
+                    !this.local_usage.is_empty(),
+                    show && track,
+                    "show cost {show}, track costs {track}"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn turning_track_costs_off_clears_the_amounts_during_a_scan() {
         let _guard = crate::view_tests::save_lock();
         let mut cx = crate::view_tests::test_cx();
         let _restore = save_cost_bar();
         let view = view_with(&mut cx, 3);
         view.update(&mut cx, |this, cx| {
-            let summary: ProviderLocalUsageSummary = serde_json::from_value(serde_json::json!({
-                "todayCost": 1.5,
-                "periodCost": 3.0,
-                "reportingPeriod": "month",
-                "estimateNote": "",
-                "tokenCostUpdatedAtMs": 0
-            }))
-            .expect("summary");
-            this.local_usage.insert("codex".to_string(), summary);
-            this.load_local_usage(cx);
-            this.settings.float_bar_show_cost = false;
+            this.settings.cost_usage_enabled = true;
+            this.local_usage = synthetic_usage();
+            this.usage_loading = true;
+            // The saved settings have Track costs off.
+            this.reload(cx);
         });
         cx.run_until_parked();
-        assert!(view.read_with(&cx, |this, _| this.local_usage.is_empty()));
+        view.read_with(&cx, |this, _| {
+            assert!(this.usage_loading, "the scan is still running");
+            assert!(this.local_usage.is_empty());
+        });
+    }
+
+    #[test]
+    fn a_change_during_a_scan_runs_one_more_scan_after_it() {
+        let _guard = crate::view_tests::save_lock();
+        let mut cx = crate::view_tests::test_cx();
+        let _restore = save_cost_bar();
+        let view = view_with(&mut cx, 3);
+        view.update(&mut cx, |this, cx| {
+            for _ in 0..3 {
+                this.load_local_usage(cx);
+            }
+            assert_eq!(this.usage_loads, 1);
+        });
+        cx.run_until_parked();
+        view.read_with(&cx, |this, _| {
+            assert_eq!(this.usage_loads, 2);
+            assert!(!this.usage_loading);
+            assert!(!this.usage_changed_again);
+        });
     }
 
     #[test]
