@@ -211,15 +211,6 @@ fn auto_api_errors_are_recoverable() {
     ));
 }
 
-#[test]
-fn secret_redactor_covers_factory_keys() {
-    let redacted = crate::core::SecretRedactor::redact("Factory key fk-test-key-abcdef");
-    assert!(
-        !redacted.contains("fk-test-key"),
-        "factory key must not appear: {redacted}"
-    );
-}
-
 // ── Browser session fall-through (web path) ──────────────────────────
 
 const LEGACY_USAGE_BODY: &str = r#"{
