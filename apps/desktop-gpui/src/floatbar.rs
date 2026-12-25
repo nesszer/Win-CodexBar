@@ -960,7 +960,9 @@ pub fn open(cx: &mut App) {
                     last_origin: None,
                     save_gen: 0,
                     _bounds: None,
+                    #[cfg(test)]
                     settings_loads: 0,
+                    #[cfg(test)]
                     usage_loads: 0,
                     settings_loading: false,
                     settings_changed_again: false,
