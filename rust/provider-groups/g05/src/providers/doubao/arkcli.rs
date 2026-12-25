@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use super::{CodingPlanQuota, CodingPlanResult, coding_plan_snapshot};
 use crate::core::{ProviderError, UsageSnapshot};
+use crate::host::command_runner::ProcessTree;
 
 #[derive(Debug, Deserialize)]
 struct ArkcliUsageResponse {
@@ -151,6 +152,7 @@ fn run_arkcli_usage_plan() -> Result<Vec<u8>, ProviderError> {
     let mut child = command
         .spawn()
         .map_err(|e| ProviderError::Other(format!("Failed to launch arkcli: {e}")))?;
+    let tree = ProcessTree::contain(&child, "arkcli");
 
     // ponytail: 15s wall-clock via join timeout isn't available on std Command;
     // kill after wait timeout via a simple timed poll loop.
@@ -173,6 +175,8 @@ fn run_arkcli_usage_plan() -> Result<Vec<u8>, ProviderError> {
             }
         }
     }
+    // A process arkcli left behind would hold the pipes open, and this read has no deadline.
+    drop(tree);
     let output = child
         .wait_with_output()
         .map_err(|e| ProviderError::Other(format!("arkcli wait failed: {e}")))?;

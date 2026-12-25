@@ -312,7 +312,9 @@ fn codex_version_at(codex_path: &Path, timeout: Duration) -> Option<String> {
         extra_args: vec!["--version".to_string()],
         ..CommandOptions::default()
     };
+    // npm installs `codex` as a `.cmd` shim, so the timeout must end Node too.
     let result = CommandRunner::new()
+        .with_contained_tree()
         .run(codex_path.to_str()?, None, &options)
         .ok()?;
     if result.exit_code == Some(0) {
