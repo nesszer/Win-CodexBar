@@ -91,6 +91,16 @@ fn the_copied_checkmark_follows_its_card_when_a_row_arrives_above() {
     cx.run_until_parked();
     assert_eq!(copied_card(&mut cx), Some(1), "row above");
 
+    cx.executor().advance_clock(crate::COPIED_FOR / 2);
+    window
+        .update(&mut cx, |panel, _, cx| {
+            panel.copy_error(1, "offline".into(), cx)
+        })
+        .expect("the flyout stays open");
+    cx.executor().advance_clock(crate::COPIED_FOR / 2);
+    cx.run_until_parked();
+    assert_eq!(copied_card(&mut cx), Some(1), "the first copy's timer");
+
     cx.executor().advance_clock(crate::COPIED_FOR);
     cx.run_until_parked();
     assert_eq!(copied_card(&mut cx), None, "the checkmark goes away");

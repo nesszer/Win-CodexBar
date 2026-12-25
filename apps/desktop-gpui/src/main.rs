@@ -216,8 +216,10 @@ pub struct Store {
     pub spend: Option<Spend>,
     /// Overview account rows; None while "Show all accounts" is off.
     pub accounts: Option<accounts::Sources>,
-    /// The current fetch round; account sources from an older round are dropped.
+    /// Moves with each fetch and account change; account sources from an older round are dropped.
     pub round: u64,
+    /// The last fetch that started. Account changes move `round` but not this.
+    fetch_round: u64,
     /// Counts token-account edits that reloaded the account rows.
     pub token_account_edits: u64,
     pub refreshing: bool,
@@ -369,6 +371,7 @@ pub(crate) fn install_store(
         spend,
         accounts,
         round: 0,
+        fetch_round: 0,
         token_account_edits: 0,
         refreshing: false,
         rerun: None,
@@ -475,6 +478,7 @@ fn refresh_with(interaction: RefreshInteraction, cx: &mut App) {
     store.update(cx, |s, _| {
         s.refreshing = true;
         s.round = s.round.wrapping_add(1);
+        s.fetch_round = s.fetch_round.wrapping_add(1);
         #[cfg(test)]
         {
             s.refresh_starts.push(interaction);
@@ -490,7 +494,10 @@ fn refresh_with(interaction: RefreshInteraction, cx: &mut App) {
 const PARTIAL_INTERVAL: Duration = Duration::from_millis(100);
 
 fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: &mut App) {
-    let round = store.read(cx).round;
+    let (round, fetch_round) = {
+        let s = store.read(cx);
+        (s.round, s.fetch_round)
+    };
     let epochs = live::credential_epochs();
     let epochs_for_fetch = epochs.clone();
     let (settled_tx, mut settled_rx) =
@@ -512,7 +519,7 @@ fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: 
                 batch.push(next);
             }
             cx.update(|cx| {
-                apply_settled_batch(&listener_store, round, &listener_epochs, batch, cx)
+                apply_settled_batch(&listener_store, fetch_round, &listener_epochs, batch, cx)
             });
             cx.background_executor().timer(PARTIAL_INTERVAL).await;
         }
@@ -540,16 +547,17 @@ fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: 
 
 /// Puts the providers that settled so far in the store while the round still runs.
 /// Batches from a round that is no longer running are dropped; publish_round has the last word.
+/// An account change during the round drops only that provider's batch.
 fn apply_settled_batch(
     store: &Entity<Store>,
-    round: u64,
+    fetch_round: u64,
     epochs: &HashMap<ProviderId, u64>,
     batch: Vec<(Provider, model::LiveDetail, bool)>,
     cx: &mut App,
 ) {
     let enabled = codexbar::settings::Settings::load().get_enabled_provider_ids();
     store.update(cx, |s, cx| {
-        if !s.refreshing || s.round != round {
+        if !s.refreshing || s.fetch_round != fetch_round {
             return;
         }
         for (provider, detail, stale) in batch {
@@ -1013,6 +1021,8 @@ pub(crate) struct Panel {
     focus: FocusHandle,
     /// The card whose error was just copied; it shows a checkmark.
     copied: Option<CardKey>,
+    /// Clears `copied`; a newer copy replaces it, which cancels the older timer.
+    copied_timer: Option<gpui::Task<()>>,
     /// Settings > Menu > "movable tray panel" was on when the flyout opened.
     movable: bool,
     /// When the flyout opened; moves within SETTLE of it are the opening, not the user.
@@ -1038,20 +1048,16 @@ impl Panel {
 
     fn copy_error(&mut self, n: usize, error: SharedString, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(error.to_string()));
-        let key = self.card_key(n);
-        self.copied = key.clone();
+        self.copied = self.card_key(n);
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.copied_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED_FOR).await;
             this.update(cx, |this, cx| {
-                if this.copied == key {
-                    this.copied = None;
-                    cx.notify();
-                }
+                this.copied = None;
+                cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     fn rebuild(&mut self) {
@@ -2095,6 +2101,7 @@ pub(crate) fn build_panel(
         look,
         focus,
         copied: None,
+        copied_timer: None,
         movable,
         opened_at: Instant::now(),
         tracker: Default::default(),
@@ -2809,6 +2816,7 @@ mod apply_settled_batch_tests {
             store(app).update(app, |s, _| {
                 s.refreshing = refreshing;
                 s.round = round;
+                s.fetch_round = round;
             });
         });
     }
@@ -3016,27 +3024,38 @@ mod apply_settled_batch_tests {
     }
 
     #[test]
-    fn old_account_batch_after_a_token_switch_changes_nothing() {
+    fn a_token_switch_drops_only_that_providers_batch() {
         let _guard = save_lock();
         let mut cx = test_cx();
         save_enabled(&[ProviderId::Mistral, ProviderId::Kiro]);
         clear_model(ProviderId::Mistral);
-        install(&mut cx, vec![provider(ProviderId::Mistral)]);
+        clear_model(ProviderId::Kiro);
+        install(
+            &mut cx,
+            vec![
+                provider(ProviderId::Mistral),
+                live::pending_provider(ProviderId::Kiro),
+            ],
+        );
         set_round(&mut cx, true, 7);
         let old_epochs = live::credential_epochs();
         cx.update(|app| account_changed(app, ProviderId::Mistral));
-        let before = format!("{:?}", rows(&mut cx));
-        let round = cx.update(|app| store(app).read(app).round);
-        assert_eq!(round, 8, "the enabled account switch bumps the round");
         apply(
             &mut cx,
-            round,
+            7,
             &old_epochs,
-            vec![settled(ProviderId::Mistral, "old account", false)],
+            vec![
+                settled(ProviderId::Mistral, "old account", false),
+                settled(ProviderId::Kiro, "settled", false),
+            ],
         );
         let after = rows(&mut cx);
-        assert_eq!(format!("{:?}", after), before);
         assert!(live::is_pending(row(&after, ProviderId::Mistral)));
+        assert!(model::live_detail("mistral").is_none());
+        assert_eq!(
+            row(&after, ProviderId::Kiro).plan.as_deref(),
+            Some("settled")
+        );
         assert!(cx.update(|app| store(app).read(app).refreshing));
     }
 }
