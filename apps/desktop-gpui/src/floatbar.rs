@@ -368,6 +368,18 @@ pub struct FloatBar {
     /// Counts moves so only the last one of a burst is written.
     save_gen: u64,
     _bounds: Option<gpui::Subscription>,
+    /// Settings loads started, for the reload-count tests.
+    #[cfg(test)]
+    settings_loads: usize,
+    /// Usage scans started, for the reload-count tests.
+    #[cfg(test)]
+    usage_loads: usize,
+    /// One settings load or usage scan runs at a time. A change that arrives
+    /// meanwhile sets the matching "changed again" flag, and one more runs after.
+    settings_loading: bool,
+    settings_changed_again: bool,
+    usage_loading: bool,
+    usage_changed_again: bool,
 }
 
 impl FloatBar {
@@ -402,17 +414,31 @@ impl FloatBar {
     }
 
     /// Re-reads settings off the UI thread (Settings::load reads and decrypts
-    /// settings.json; this runs on every store change), then redraws.
+    /// settings.json; this runs on every store change), then redraws. A call
+    /// while a load runs is applied by one more load after it.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.settings_loading {
+            self.settings_changed_again = true;
+            return;
+        }
+        self.settings_loading = true;
+        #[cfg(test)]
+        {
+            self.settings_loads += 1;
+        }
         cx.spawn(async move |this, cx| {
             let settings = cx
                 .background_executor()
                 .spawn(async { Settings::load() })
                 .await;
             this.update(cx, |this, cx| {
+                this.settings_loading = false;
                 this.settings = settings;
                 this.load_local_usage(cx);
                 cx.notify();
+                if std::mem::take(&mut this.settings_changed_again) {
+                    this.reload(cx);
+                }
             })
             .ok();
         })
@@ -426,6 +452,15 @@ impl FloatBar {
         if !self.settings.float_bar_show_cost {
             self.local_usage.clear();
             return;
+        }
+        if self.usage_loading {
+            self.usage_changed_again = true;
+            return;
+        }
+        self.usage_loading = true;
+        #[cfg(test)]
+        {
+            self.usage_loads += 1;
         }
         let providers = crate::store(cx).read(cx).providers.clone();
         let ids: Vec<String> = visible(&providers, &self.settings)
@@ -442,8 +477,16 @@ impl FloatBar {
                 })
                 .await;
             this.update(cx, |this, cx| {
-                this.local_usage = loaded;
+                this.usage_loading = false;
+                if this.settings.float_bar_show_cost {
+                    this.local_usage = loaded;
+                } else {
+                    this.local_usage.clear();
+                }
                 cx.notify();
+                if std::mem::take(&mut this.usage_changed_again) {
+                    this.load_local_usage(cx);
+                }
             })
             .ok();
         })
@@ -508,6 +551,12 @@ impl FloatBar {
             last_origin: None,
             save_gen: 0,
             _bounds: None,
+            settings_loads: 0,
+            usage_loads: 0,
+            settings_loading: false,
+            settings_changed_again: false,
+            usage_loading: false,
+            usage_changed_again: false,
         }
     }
 }
@@ -911,6 +960,12 @@ pub fn open(cx: &mut App) {
                     last_origin: None,
                     save_gen: 0,
                     _bounds: None,
+                    settings_loads: 0,
+                    usage_loads: 0,
+                    settings_loading: false,
+                    settings_changed_again: false,
+                    usage_loading: false,
+                    usage_changed_again: false,
                 }
             });
             view.update(cx, |this, cx| {
@@ -1066,5 +1121,125 @@ mod tests {
         assert_eq!(group(0), "0");
         assert_eq!(group(999), "999");
         assert_eq!(group(1_234_567), "1,234,567");
+    }
+
+    use gpui::{Entity, TestAppContext};
+
+    /// Puts the shared settings back when a test ends, also after a failed assert.
+    struct RestoreSettings(Settings);
+
+    impl Drop for RestoreSettings {
+        fn drop(&mut self) {
+            if let Err(e) = self.0.save() {
+                eprintln!("restore settings: {e:#}");
+            }
+        }
+    }
+
+    /// Saves the bar with cost on and cost usage off, so no real log is scanned.
+    fn save_cost_bar() -> RestoreSettings {
+        let restore = RestoreSettings(Settings::load());
+        let mut s = Settings::load();
+        s.float_bar_show_cost = true;
+        s.cost_usage_enabled = false;
+        s.save().expect("settings save");
+        restore
+    }
+
+    fn save_scale(scale: u8) {
+        let mut s = Settings::load();
+        s.float_bar_scale = scale;
+        s.save().expect("settings save");
+    }
+
+    /// The first `n` providers, each with a synthetic headline.
+    fn synthetic_providers(n: usize) -> Vec<Provider> {
+        use codexbar::core::{ProviderFetchResult, RateWindow, UsageSnapshot};
+        ProviderId::all()
+            .iter()
+            .take(n)
+            .map(|id| {
+                let headline = RateWindow::informational("$1.00").hidden_on_card();
+                let result = ProviderFetchResult::new(UsageSnapshot::new(headline), "web");
+                crate::live::to_provider(*id, Ok(result), None, chrono::Utc::now())
+            })
+            .collect()
+    }
+
+    fn view_with(cx: &mut TestAppContext, providers: usize) -> Entity<FloatBar> {
+        cx.update(|app| crate::install_store(synthetic_providers(providers), None, None, app));
+        cx.new(FloatBar::for_test)
+    }
+
+    #[test]
+    fn a_burst_of_changes_reloads_twice_at_most() {
+        let _guard = crate::view_tests::save_lock();
+        let mut cx = crate::view_tests::test_cx();
+        let _restore = save_cost_bar();
+        let view = view_with(&mut cx, 3);
+        view.update(&mut cx, |this, cx| {
+            for _ in 0..10 {
+                this.reload(cx);
+            }
+        });
+        cx.run_until_parked();
+        let (settings, usage) =
+            view.read_with(&cx, |this, _| (this.settings_loads, this.usage_loads));
+        assert_eq!(settings, 2, "settings loads for a burst of ten reloads");
+        assert!(
+            usage <= 2,
+            "usage scans for a burst of ten reloads: {usage}"
+        );
+    }
+
+    #[test]
+    fn the_last_save_wins_and_later_changes_still_load() {
+        let _guard = crate::view_tests::save_lock();
+        let mut cx = crate::view_tests::test_cx();
+        let _restore = save_cost_bar();
+        let view = view_with(&mut cx, 3);
+        view.update(&mut cx, |this, cx| {
+            save_scale(100);
+            this.reload(cx);
+            save_scale(150);
+            this.reload(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            view.read_with(&cx, |this, _| this.settings.float_bar_scale),
+            150
+        );
+        view.update(&mut cx, |this, cx| {
+            save_scale(125);
+            this.reload(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            view.read_with(&cx, |this, _| this.settings.float_bar_scale),
+            125
+        );
+    }
+
+    #[test]
+    fn cost_turned_off_during_a_scan_leaves_no_usage() {
+        let _guard = crate::view_tests::save_lock();
+        let mut cx = crate::view_tests::test_cx();
+        let _restore = save_cost_bar();
+        let view = view_with(&mut cx, 3);
+        view.update(&mut cx, |this, cx| {
+            let summary: ProviderLocalUsageSummary = serde_json::from_value(serde_json::json!({
+                "todayCost": 1.5,
+                "periodCost": 3.0,
+                "reportingPeriod": "month",
+                "estimateNote": "",
+                "tokenCostUpdatedAtMs": 0
+            }))
+            .expect("summary");
+            this.local_usage.insert("codex".to_string(), summary);
+            this.load_local_usage(cx);
+            this.settings.float_bar_show_cost = false;
+        });
+        cx.run_until_parked();
+        assert!(view.read_with(&cx, |this, _| this.local_usage.is_empty()));
     }
 }
