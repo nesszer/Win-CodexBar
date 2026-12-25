@@ -67,11 +67,14 @@ pub(super) fn read_rows<T>(
     now: Instant,
     rows: impl FnOnce(&Path) -> Result<T, CookieError>,
 ) -> Result<Option<T>, CookieError> {
-    let Some(stamp) = read_stamp(db) else {
-        return copy_and_read(db, rows).map(Some);
-    };
     let slot = slot_for(db);
     let mut guard = lock_slot(&slot);
+    // Read the stamp after waiting for the slot, so a skip is based on the file as
+    // it is now, not as it was before another lookup's copy.
+    let Some(stamp) = read_stamp(db) else {
+        drop(guard);
+        return copy_and_read(db, rows).map(Some);
+    };
     let known = guard
         .as_ref()
         .filter(|entry| entry.is_usable(&stamp, now))
