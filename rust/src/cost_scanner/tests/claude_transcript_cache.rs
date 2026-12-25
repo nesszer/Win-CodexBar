@@ -364,6 +364,27 @@ fn unchanged_file_is_not_opened_again() {
 }
 
 #[test]
+fn unchanged_file_is_not_opened_after_a_full_read_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jsonl");
+    std::fs::write(&path, format!("{}\n", usage_line("1", 0, 1))).unwrap();
+    let start = SystemTime::now();
+    let mut transcript = CachedTranscript::default();
+    transcript.refresh(&path, start, None).unwrap();
+
+    let later = start + FULL_READ_INTERVAL + Duration::from_secs(1);
+    let opens = OPENS.with(|opens| opens.get());
+    transcript.refresh(&path, later, None).unwrap();
+    assert_eq!(OPENS.with(|opens| opens.get()), opens);
+    assert_eq!(outputs(&transcript), [1]);
+
+    append(&path, &format!("{}\n", usage_line("2", 1, 2)));
+    transcript.refresh(&path, later, None).unwrap();
+    assert_eq!(outputs(&transcript), [1, 2]);
+    assert!(!transcript.resumed);
+}
+
+#[test]
 fn changed_files_are_read_again_at_the_next_walk() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.jsonl");
