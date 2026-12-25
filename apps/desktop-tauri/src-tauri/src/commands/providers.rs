@@ -10,6 +10,7 @@ use codexbar::core::{
     HookUsageWindow, ProviderPlanObservation, RefreshInteraction, scope_refresh_interaction,
 };
 use codexbar::notifications::{LimitResetObservation, LimitResetSample, WarningScope};
+use codexbar::refresh_slots::run_with_slot;
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -417,25 +418,25 @@ fn spawn_provider_refreshes(
         };
 
         handles.push(tokio::spawn(async move {
-            let Ok(_permit) = fetch_permits.acquire_owned().await else {
-                return;
-            };
-            scope_refresh_interaction(
-                interaction,
-                refresh_provider(
-                    app_handle,
-                    id,
-                    ctx,
-                    stamp,
-                    ActiveTokenAccount {
-                        id: token_account_id,
-                        label: token_account_label,
-                    },
-                    hooks_enabled,
-                    pace_work_days,
-                ),
-            )
-            .await;
+            run_with_slot(fetch_permits, move || {
+                scope_refresh_interaction(
+                    interaction,
+                    refresh_provider(
+                        app_handle,
+                        id,
+                        ctx,
+                        stamp,
+                        ActiveTokenAccount {
+                            id: token_account_id,
+                            label: token_account_label,
+                        },
+                        hooks_enabled,
+                        pace_work_days,
+                    ),
+                )
+            })
+            .await
+            .ok();
         }));
     }
 
