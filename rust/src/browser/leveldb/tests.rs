@@ -11,7 +11,10 @@ use super::local_storage::{
 };
 use super::snappy::{self, SnappyError};
 use super::table::{TableError, read_table};
-use super::{Entry, LevelDbError, Record, log, read_current_value_strict, read_entries};
+use super::{
+    Entry, FileStamp, LevelDbError, MAX_TOTAL_SCAN_BYTES, Record, files_unchanged, log,
+    read_current_value_strict, read_entries, read_entries_with_budget,
+};
 
 // ---------------------------------------------------------------------------------------------
 // Fixture builders
@@ -702,5 +705,84 @@ fn read_local_storage_entries_reads_a_profile_directory() {
             key: "access_token".into(),
             value: "a.b.c".into()
         }]
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reusing a finished read
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn a_file_stamp_needs_both_times_and_tells_creation_times_apart() {
+    use std::time::{Duration, SystemTime};
+
+    let name = std::ffi::OsStr::new("000003.log");
+    let time = SystemTime::UNIX_EPOCH;
+    let later = time + Duration::from_secs(1);
+    let stamp = |modified, created| FileStamp::new(name, 40, modified, created);
+
+    assert!(stamp(Some(time), None).is_none());
+    assert!(stamp(None, Some(time)).is_none());
+    assert_eq!(stamp(Some(time), Some(time)), stamp(Some(time), Some(time)));
+    // Another file with the same name, size and change time.
+    assert_ne!(
+        stamp(Some(time), Some(time)),
+        stamp(Some(time), Some(later))
+    );
+}
+
+#[test]
+fn a_finished_read_is_reusable_until_a_database_file_differs() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("000003.log");
+    std::fs::write(&log, b"x").unwrap();
+    let read = || {
+        read_entries_with_budget(dir.path(), MAX_TOTAL_SCAN_BYTES, None)
+            .unwrap()
+            .files
+    };
+    let Some(files) = read() else {
+        // No creation times here, so no read is ever reusable.
+        assert!(std::fs::metadata(&log).unwrap().created().is_err());
+        return;
+    };
+    assert!(files_unchanged(dir.path(), &files));
+
+    std::fs::write(dir.path().join("LOCK"), b"").unwrap();
+    assert!(files_unchanged(dir.path(), &files));
+
+    let mut replaced = files.clone();
+    replaced[0].created += std::time::Duration::from_secs(1);
+    assert!(!files_unchanged(dir.path(), &replaced));
+
+    std::fs::write(dir.path().join("000004.ldb"), b"x").unwrap();
+    assert!(!files_unchanged(dir.path(), &files));
+    let both = read().unwrap();
+    assert!(files_unchanged(dir.path(), &both));
+
+    std::fs::remove_file(&log).unwrap();
+    assert!(!files_unchanged(dir.path(), &both));
+}
+
+/// Opening a pipe nobody writes to never returns, so this fails when the check opens it.
+#[cfg(unix)]
+#[test]
+fn a_new_file_is_not_opened_to_check_an_earlier_read() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("000003.log"), b"x").unwrap();
+    let scan = read_entries_with_budget(dir.path(), MAX_TOTAL_SCAN_BYTES, None).unwrap();
+    let Some(files) = scan.files else { return };
+
+    let made = std::process::Command::new("mkfifo")
+        .arg(dir.path().join("000004.ldb"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let path = dir.path().to_path_buf();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(files_unchanged(&path, &files)));
+    assert_eq!(
+        receiver.recv_timeout(std::time::Duration::from_secs(10)),
+        Ok(false)
     );
 }

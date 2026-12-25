@@ -6,7 +6,6 @@
 //! cookie discovery, so a manual credential or a cookie session always takes precedence.
 
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,9 +15,7 @@ use crate::browser::detection::BrowserDetector;
 use crate::browser::leveldb::local_storage::{
     LocalStorageEntry, local_storage_dir, read_local_storage_entries_with_budget,
 };
-use crate::browser::leveldb::{
-    LevelDbError, MAX_DIRECTORY_ENTRIES, MAX_FILE_BYTES, MAX_TOTAL_SCAN_BYTES,
-};
+use crate::browser::leveldb::{FileStamp, LevelDbError, MAX_TOTAL_SCAN_BYTES, files_unchanged};
 use crate::codex_accounts::api::jwt_payload;
 
 const ACCESS_TOKEN_KEY: &str = "access_token";
@@ -35,19 +32,17 @@ static SCANS: Mutex<Scans> = Mutex::new(Scans::new());
 /// One complete scan of a directory, reused while its database files are unchanged.
 struct Scan {
     origin: String,
-    files: Vec<DatabaseFile>,
-    /// `access_token` items only. Expiry is checked on every use, not here.
-    entries: Vec<LocalStorageEntry>,
+    files: Vec<FileStamp>,
+    tokens: Vec<AccessToken>,
     scanned_bytes: u64,
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct DatabaseFile {
-    name: OsString,
-    len: u64,
-    modified: SystemTime,
-    /// Differs when another file took this name.
-    created: SystemTime,
+/// A well-formed access token of at most `MAX_JWT_BYTES`. It may have expired: that is checked on
+/// every use.
+#[derive(Clone)]
+struct AccessToken {
+    value: String,
+    expires_unix: f64,
 }
 
 /// Current Kimi web access tokens stored by Chromium browsers for `region`, in browser and
@@ -96,12 +91,12 @@ fn tokens_with_scans(
     let mut tokens = Vec::new();
     let mut remaining_bytes = MAX_TOTAL_SCAN_BYTES;
     for dir in &dirs {
-        match access_token_entries(scans, dir, origin, remaining_bytes) {
-            Ok((entries, scanned_bytes)) => {
+        match directory_tokens(scans, dir, origin, remaining_bytes) {
+            Ok((found, scanned_bytes)) => {
                 remaining_bytes = remaining_bytes.saturating_sub(scanned_bytes);
-                for token in access_tokens(&entries, now_unix) {
-                    if seen.insert(token.clone()) {
-                        tokens.push(token);
+                for token in found {
+                    if token.expires_unix > now_unix && seen.insert(token.value.clone()) {
+                        tokens.push(token.value);
                     }
                 }
             }
@@ -115,93 +110,53 @@ fn tokens_with_scans(
     tokens
 }
 
-/// The `access_token` items of `dir` for `origin` and the bytes a full scan reads, from the last
-/// scan when no database file changed since.
-fn access_token_entries(
+/// The access tokens of `dir` for `origin` and the bytes a full scan reads, from the last scan when
+/// no database file changed since and its bytes still fit in `remaining_bytes`.
+fn directory_tokens(
     scans: &mut Scans,
     dir: &Path,
     origin: &str,
     remaining_bytes: u64,
-) -> Result<(Vec<LocalStorageEntry>, u64), LevelDbError> {
-    // Listed before the scan: a write during the scan makes the next listing differ.
-    let files = database_files(dir);
+) -> Result<(Vec<AccessToken>, u64), LevelDbError> {
     if let Some(scan) = scans.get(dir)
         && scan.origin == origin
-        && files.as_ref() == Some(&scan.files)
+        && scan.scanned_bytes <= remaining_bytes
+        && files_unchanged(dir, &scan.files)
     {
-        if scan.scanned_bytes > remaining_bytes {
-            return Err(LevelDbError::ResourceLimit);
-        }
-        return Ok((scan.entries.clone(), scan.scanned_bytes));
+        return Ok((scan.tokens.clone(), scan.scanned_bytes));
     }
 
     scans.remove(dir);
-    let (mut entries, scanned_bytes) =
-        read_local_storage_entries_with_budget(dir, origin, remaining_bytes)?;
-    entries.retain(|entry| entry.key == ACCESS_TOKEN_KEY);
-    // The reader skips files it cannot open. Such a partial scan must run again next time.
-    if let Some(files) = files
-        && scanned_bytes == expected_scan_bytes(&files)
-    {
+    let read = read_local_storage_entries_with_budget(dir, origin, remaining_bytes)?;
+    let tokens = access_tokens(&read.entries);
+    if let Some(files) = read.files {
         scans.insert(
             dir.to_path_buf(),
             Scan {
                 origin: origin.to_string(),
                 files,
-                entries: entries.clone(),
-                scanned_bytes,
+                tokens: tokens.clone(),
+                scanned_bytes: read.scanned_bytes,
             },
         );
     }
-    Ok((entries, scanned_bytes))
+    Ok((tokens, read.scanned_bytes))
 }
 
-/// The LevelDB log and table files of `dir`, or `None` when any of them cannot be opened, the
-/// file system keeps no creation times or the directory has more entries than the reader accepts.
-fn database_files(dir: &Path) -> Option<Vec<DatabaseFile>> {
-    let mut files = Vec::new();
-    for (count, entry) in std::fs::read_dir(dir).ok()?.enumerate() {
-        if count == MAX_DIRECTORY_ENTRIES {
-            return None;
-        }
-        let path = entry.ok()?.path();
-        let is_database_file = path.extension().is_some_and(|extension| {
-            ["log", "ldb", "sst"]
-                .iter()
-                .any(|kind| extension.eq_ignore_ascii_case(kind))
-        });
-        if !is_database_file {
-            continue;
-        }
-        // Opened, so an earlier scan is not reused for a file that can no longer be read. Windows
-        // directory listings can also show an old size for a file the browser still has open.
-        let metadata = std::fs::File::open(&path).ok()?.metadata().ok()?;
-        files.push(DatabaseFile {
-            name: path.file_name()?.to_os_string(),
-            len: metadata.len(),
-            modified: metadata.modified().ok()?,
-            created: metadata.created().ok()?,
-        });
-    }
-    files.sort();
-    Some(files)
-}
-
-fn expected_scan_bytes(files: &[DatabaseFile]) -> u64 {
-    files
-        .iter()
-        .map(|file| file.len)
-        .filter(|&len| len <= MAX_FILE_BYTES)
-        .sum()
-}
-
-fn access_tokens(entries: &[LocalStorageEntry], now_unix: f64) -> impl Iterator<Item = String> {
+fn access_tokens(entries: &[LocalStorageEntry]) -> Vec<AccessToken> {
     entries
         .iter()
         .filter(|entry| entry.key == ACCESS_TOKEN_KEY)
         .filter(|entry| entry.value.len() <= MAX_STORED_TOKEN_BYTES)
-        .map(|entry| normalized_value(&entry.value))
-        .filter(move |token| is_current_jwt(token, now_unix))
+        .filter_map(|entry| {
+            let value = normalized_value(&entry.value);
+            let expires_unix = jwt_expiry(&value)?;
+            Some(AccessToken {
+                value,
+                expires_unix,
+            })
+        })
+        .collect()
 }
 
 /// Web storage may hold the token as a JSON string (`"eyJ..."`) or as bare text.
@@ -209,15 +164,20 @@ fn normalized_value(value: &str) -> String {
     serde_json::from_str::<String>(value).unwrap_or_else(|_| value.trim().to_string())
 }
 
-fn is_current_jwt(token: &str, now_unix: f64) -> bool {
-    token.len() <= MAX_JWT_BYTES
+/// The expiry of a three-segment ASCII JWT, or `None` for anything Kimi would not send.
+fn jwt_expiry(token: &str) -> Option<f64> {
+    let is_well_formed = token.len() <= MAX_JWT_BYTES
         && token.split('.').count() == 3
         && token
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-        && jwt_payload(token)
-            .and_then(|payload| payload.get("exp").and_then(serde_json::Value::as_f64))
-            .is_some_and(|exp| exp.is_finite() && exp > now_unix)
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+    if !is_well_formed {
+        return None;
+    }
+    jwt_payload(token)?
+        .get("exp")?
+        .as_f64()
+        .filter(|expiry| expiry.is_finite())
 }
 
 #[cfg(test)]
@@ -242,7 +202,11 @@ mod tests {
     }
 
     fn tokens(entries: &[LocalStorageEntry], now: f64) -> Vec<String> {
-        access_tokens(entries, now).collect()
+        access_tokens(entries)
+            .into_iter()
+            .filter(|token| token.expires_unix > now)
+            .map(|token| token.value)
+            .collect()
     }
 
     #[test]

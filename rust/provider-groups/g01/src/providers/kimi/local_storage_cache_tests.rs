@@ -2,6 +2,7 @@
 //! `tokens_with_scans`. All data is synthetic and lives in temporary folders.
 
 use super::*;
+use crate::browser::leveldb::MAX_DIRECTORY_ENTRIES;
 use std::path::Path;
 use std::time::Duration;
 
@@ -55,6 +56,11 @@ fn modified(path: &Path) -> SystemTime {
     std::fs::metadata(path).unwrap().modified().unwrap()
 }
 
+/// Scans kept for one readable profile: none where the file system records no creation times.
+fn kept_scans(path: &Path) -> usize {
+    usize::from(std::fs::metadata(path).unwrap().created().is_ok())
+}
+
 fn set_modified(path: &Path, time: SystemTime) {
     std::fs::OpenOptions::new()
         .write(true)
@@ -84,12 +90,15 @@ fn unchanged_file_is_not_read_again() {
         vec![TOKEN_A]
     );
 
-    // Same length and same modified time: the file is not read again.
+    assert_eq!(scans.len(), kept_scans(&path));
+
+    // Same length and same modified time: the file is not read again while its scan is kept.
     std::fs::write(&path, record(origin, 1, Some(TOKEN_B))).unwrap();
     set_modified(&path, original);
+    let expected = if scans.is_empty() { TOKEN_B } else { TOKEN_A };
     assert_eq!(
         tokens_with_scans(&mut scans, &profiles, origin, NOW),
-        vec![TOKEN_A]
+        vec![expected]
     );
 
     set_modified(&path, original + Duration::from_secs(60));
@@ -217,7 +226,8 @@ fn partial_scan_is_not_remembered() {
         tokens_with_scans(&mut scans, &profiles, origin, NOW),
         vec![TOKEN_A]
     );
-    assert_eq!(scans.len(), 1);
+    let log = local_storage_dir(profile.path()).join(LOG_FILE);
+    assert_eq!(scans.len(), kept_scans(&log));
 }
 
 #[test]
@@ -226,42 +236,40 @@ fn too_many_directory_entries_stop_a_reused_scan() {
     let profile = profile_with_token(origin, TOKEN_A);
     let dir = local_storage_dir(profile.path());
     let mut scans = Scans::new();
-    assert!(access_token_entries(&mut scans, &dir, origin, MAX_TOTAL_SCAN_BYTES).is_ok());
+    assert!(directory_tokens(&mut scans, &dir, origin, MAX_TOTAL_SCAN_BYTES).is_ok());
 
     // None of these is a database file, but the reader counts every entry.
     for index in 0..MAX_DIRECTORY_ENTRIES {
         std::fs::write(dir.join(format!("{index}.tmp")), b"").unwrap();
     }
     assert!(matches!(
-        access_token_entries(&mut scans, &dir, origin, MAX_TOTAL_SCAN_BYTES),
+        directory_tokens(&mut scans, &dir, origin, MAX_TOTAL_SCAN_BYTES),
         Err(LevelDbError::ResourceLimit)
     ));
     assert!(scans.is_empty());
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn another_file_with_the_same_name_size_and_time_is_read() {
+fn values_kimi_would_not_send_are_not_kept() {
     let origin = KimiRegion::International.web_base_url();
-    let profile = tempfile::tempdir().unwrap();
+    let profile = profile_with_token(origin, "not-a-token");
     let profiles = [profile.path().to_path_buf()];
-    let path = write_log(profile.path(), &[record(origin, 1, Some(TOKEN_A))]);
-    let original = modified(&path);
     let mut scans = Scans::new();
-    assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
-        vec![TOKEN_A]
-    );
 
-    std::thread::sleep(Duration::from_millis(50));
-    let other = path.with_extension("new");
-    std::fs::write(&other, record(origin, 1, Some(TOKEN_B))).unwrap();
-    set_modified(&other, original);
-    std::fs::rename(&other, &path).unwrap();
-    assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
-        vec![TOKEN_B]
-    );
+    assert!(tokens_with_scans(&mut scans, &profiles, origin, NOW).is_empty());
+    let log = local_storage_dir(profile.path()).join(LOG_FILE);
+    assert_eq!(scans.len(), kept_scans(&log));
+    assert!(scans.values().all(|scan| scan.tokens.is_empty()));
+
+    // At the size limit a token is kept; one byte more and it is not.
+    for (length, kept) in [(MAX_JWT_BYTES, 1), (MAX_JWT_BYTES + 1, 0)] {
+        let value = format!("{TOKEN_A}{}", "a".repeat(length - TOKEN_A.len()));
+        let entry = LocalStorageEntry {
+            key: ACCESS_TOKEN_KEY.into(),
+            value,
+        };
+        assert_eq!(access_tokens(&[entry]).len(), kept);
+    }
 }
 
 #[cfg(windows)]
@@ -300,18 +308,18 @@ fn byte_budget_applies_to_new_and_reused_scans() {
     let mut scans = Scans::new();
 
     assert!(matches!(
-        access_token_entries(&mut scans, &dir, origin, 1),
+        directory_tokens(&mut scans, &dir, origin, 1),
         Err(LevelDbError::ResourceLimit)
     ));
     assert!(scans.is_empty());
 
-    let (_, bytes) = access_token_entries(&mut scans, &dir, origin, MAX_TOTAL_SCAN_BYTES).unwrap();
-    assert_eq!(scans.len(), 1);
+    let (_, bytes) = directory_tokens(&mut scans, &dir, origin, MAX_TOTAL_SCAN_BYTES).unwrap();
+    assert_eq!(scans.len(), kept_scans(&dir.join(LOG_FILE)));
     assert!(matches!(
-        access_token_entries(&mut scans, &dir, origin, bytes - 1),
+        directory_tokens(&mut scans, &dir, origin, bytes - 1),
         Err(LevelDbError::ResourceLimit)
     ));
-    assert!(access_token_entries(&mut scans, &dir, origin, bytes).is_ok());
+    assert!(directory_tokens(&mut scans, &dir, origin, bytes).is_ok());
 }
 
 #[test]
