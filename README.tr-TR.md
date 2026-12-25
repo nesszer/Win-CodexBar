@@ -105,7 +105,7 @@ Tüm geçmişi [CHANGELOG.md](CHANGELOG.md) dosyasında görebilirsiniz.
 | Infini | API Anahtarı | Oturum, Haftalık, Kota |
 | Perplexity | Çerezler | Krediler, Plan |
 | Abacus AI | Çerezler | Krediler |
-| Mistral | Çerezler | Faturalandırma, Kullanım |
+| Mistral | API / Çerezler | Faturalandırma, Kullanım |
 | OpenCode Go | Çerezler | Kullanım, Zen Bakiyesi |
 | Kilo | API Anahtarı / CLI | Kullanım |
 | Codebuff | API Anahtarı / Yerel Yapılandırma | Krediler, Haftalık |
@@ -165,7 +165,7 @@ codexbar-cli usage -p all
 codexbar-cli cost -p codex
 ```
 
-Yükleyici derlemeleri tepsi uygulaması olarak `codexbar.exe` ve konsol CLI aracı olarak `codexbar-cli.exe` içerir. Başlat Menüsü kısayolları masaüstü uygulamasını, terminal komutları `codexbar-cli.exe` dosyasını başlatır. `codexbar-desktop.exe`, eski kısayollar ve otomatik başlatma girdileri için uyumluluk takma adı olarak kurulmaya devam eder.
+Yükleyici derlemeleri konsol CLI aracını `codexbar-cli.exe` olarak içerir. `codexbar.exe` tepsi uygulamasıdır ve `codexbar-desktop.exe` eski kısayollar ve otomatik başlatma girdileri için tutulan özdeş bir kopyadır. `codexbar-legacy.exe`, bir sürüm boyunca tutulan önceki tepsi uygulaması sürümüdür. Çalıştırmak için CodexBar'dan çıkın ve ardından Başlat Menüsü'nden "CodexBar (previous version)" öğesini başlatın. CodexBar'ın Başlat Menüsü kısayolu tepsi uygulamasını başlatır.
 
 ## Sürüm Derlemeleri
 

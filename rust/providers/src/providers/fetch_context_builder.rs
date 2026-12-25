@@ -164,6 +164,9 @@ pub fn build_fetch_context(
                 let cookie_missing = cookie_header.is_none();
                 (source_mode, cookie_header, cookie_missing)
             }
+            "off" if usage_source != SourceMode::Web && provider.cookies_off_keeps_key_lane() => {
+                (usage_source, None, true)
+            }
             "off" if provider_uses_oauth_without_cookies(id, usage_source) => {
                 (SourceMode::OAuth, None, false)
             }
@@ -357,6 +360,41 @@ pub fn build_fetch_context(
         optional_details_enabled: settings.optional_details_enabled(id),
         live_usage_enabled: settings.live_usage_enabled(id),
         ..FetchContext::default()
+    }
+}
+
+/// Whether an unreadable account store must stop a fetch: the provider could
+/// answer with a key that belongs to another account than the one selected
+/// there. An explicit Automatic cookie source leaves saved cookie accounts
+/// inactive, so no account can be selected then.
+pub fn unreadable_accounts_fail_closed(id: ProviderId, settings: &Settings) -> bool {
+    instantiate_provider(id).cookies_off_keeps_key_lane()
+        && !settings.cookie_source_is_explicitly_automatic(id)
+}
+
+/// Close every lane of a fetch whose selected account is unknown: neither a
+/// browser, a saved cookie nor a key may stand in for it.
+pub fn close_unknown_account_lanes(ctx: &mut FetchContext) {
+    ctx.key_lane_allowed = false;
+    ctx.api_key = None;
+    ctx.manual_cookie_header = None;
+    ctx.manual_cookie_missing = true;
+    ctx.token_account_isolated = true;
+}
+
+/// Decide the key lane of a context built from the saved settings and the
+/// selected account: allowed when the account store was read or cannot select
+/// an account, otherwise every lane is closed.
+pub fn admit_key_lane(
+    id: ProviderId,
+    settings: &Settings,
+    accounts_readable: bool,
+    ctx: &mut FetchContext,
+) {
+    if accounts_readable || !unreadable_accounts_fail_closed(id, settings) {
+        ctx.key_lane_allowed = true;
+    } else {
+        close_unknown_account_lanes(ctx);
     }
 }
 
@@ -596,5 +634,107 @@ mod tests {
             settings.set_cookie_source(id, "auto");
             assert!(!picker_applies(id, &settings), "{id:?}");
         }
+    }
+
+    #[test]
+    fn mistral_cookies_off_in_auto_uses_the_key_lane_without_a_browser() {
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Mistral, "auto");
+        settings.set_cookie_source(ProviderId::Mistral, "off");
+        let ctx = build_fetch_context(
+            ProviderId::Mistral,
+            &settings,
+            &ManualCookies::default(),
+            &ApiKeys::default(),
+            None,
+        );
+        assert_eq!(ctx.source_mode, SourceMode::Auto);
+        assert!(ctx.manual_cookie_missing);
+        assert!(ctx.manual_cookie_header.is_none());
+    }
+
+    #[test]
+    fn the_key_lane_opens_only_after_the_accounts_are_known() {
+        let id = ProviderId::Mistral;
+        let build = |settings: &Settings| {
+            build_fetch_context(
+                id,
+                settings,
+                &ManualCookies::default(),
+                &ApiKeys::default(),
+                None,
+            )
+        };
+        let mut settings = Settings::default();
+        let mut ctx = build(&settings);
+        assert!(!ctx.key_lane_allowed);
+        admit_key_lane(id, &settings, true, &mut ctx);
+        assert!(ctx.key_lane_allowed);
+
+        admit_key_lane(id, &settings, false, &mut ctx);
+        assert!(!ctx.key_lane_allowed);
+        assert!(ctx.manual_cookie_missing && ctx.token_account_isolated);
+
+        // Automatic ignores saved cookie accounts, so the store does not matter.
+        settings.set_cookie_source(id, "auto");
+        let mut ctx = build(&settings);
+        admit_key_lane(id, &settings, false, &mut ctx);
+        assert!(ctx.key_lane_allowed && !ctx.manual_cookie_missing);
+    }
+
+    #[test]
+    fn mistral_selected_cookie_account_is_used_under_auto_and_manual() {
+        let account = TokenAccount::new("Work", "ory_session_synthetic=abc");
+        for cookie_source in ["auto", "manual"] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(ProviderId::Mistral, cookie_source);
+            let ctx = build_fetch_context(
+                ProviderId::Mistral,
+                &settings,
+                &ManualCookies::default(),
+                &ApiKeys::default(),
+                Some(&account),
+            );
+            assert_eq!(ctx.source_mode, SourceMode::Auto, "{cookie_source}");
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                Some("ory_session_synthetic=abc"),
+                "{cookie_source}"
+            );
+            assert!(ctx.token_account_kind.is_some());
+        }
+    }
+
+    #[test]
+    fn mistral_empty_manual_in_auto_keeps_browser_sessions() {
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Mistral, "auto");
+        settings.set_cookie_source(ProviderId::Mistral, "manual");
+        let ctx = build_fetch_context(
+            ProviderId::Mistral,
+            &settings,
+            &ManualCookies::default(),
+            &ApiKeys::default(),
+            None,
+        );
+        assert_eq!(ctx.source_mode, SourceMode::Auto);
+        assert!(!ctx.manual_cookie_missing);
+        assert!(ctx.manual_cookie_header.is_none());
+    }
+
+    #[test]
+    fn mistral_api_source_stays_on_oauth_lane() {
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Mistral, "oauth");
+        let mut cookies = ManualCookies::default();
+        cookies.set(ProviderId::Mistral.cli_name(), "ory_session_synthetic=abc");
+        let ctx = build_fetch_context(
+            ProviderId::Mistral,
+            &settings,
+            &cookies,
+            &ApiKeys::default(),
+            None,
+        );
+        assert_eq!(ctx.source_mode, SourceMode::OAuth);
     }
 }

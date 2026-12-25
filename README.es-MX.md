@@ -100,7 +100,7 @@ Consulta el historial completo en [CHANGELOG.md](CHANGELOG.md).
 | Infini | Clave API | Sesión, Semanal, Cuota |
 | Perplexity | Cookies | Créditos, Plan |
 | Abacus AI | Cookies | Créditos |
-| Mistral | Cookies | Facturación, Uso |
+| Mistral | API / Cookies | Facturación, Uso |
 | OpenCode Go | Cookies | Uso, Saldo Zen |
 | Kilo | Clave API / CLI | Uso |
 | Codebuff | Clave API / Configuración local | Créditos, Semanal |
@@ -147,7 +147,7 @@ codexbar usage -p all
 codexbar cost -p codex
 ```
 
-Las compilaciones con instalador incluyen `codexbar.exe` como la CLI de consola y `codexbar-desktop.exe` como la aplicación de bandeja. Los accesos directos del Menú Inicio lanzan la aplicación de escritorio; los comandos de terminal usan `codexbar.exe`.
+Las compilaciones con instalador incluyen la CLI de consola en `codexbar-cli.exe`. `codexbar.exe` es la aplicación de bandeja y `codexbar-desktop.exe` es una copia idéntica para accesos directos antiguos y entradas de inicio automático. `codexbar-legacy.exe` es la versión anterior de la aplicación de bandeja, conservada durante una versión. Para ejecutarla, cierra CodexBar y después inicia "CodexBar (previous version)" desde el Menú Inicio. El acceso directo de CodexBar en el Menú Inicio inicia la aplicación de bandeja.
 
 ## Compilaciones de versión
 

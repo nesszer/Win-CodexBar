@@ -22,6 +22,8 @@ const GEOMETRY_FILE: &str = "window_geometry.json";
 const GEOMETRY_VERSION: u32 = 1;
 /// The entry key the flyout uses in the geometry file.
 const FLYOUT_KEY: &str = "flyout_gpui";
+/// Set once the Tauri geometry has been imported.
+const IMPORT_MARKER: &str = "gpui_imported";
 /// Keeps the panel this far from the edges of its display (Tauri's `MARGIN`).
 const MARGIN: f32 = 8.0;
 /// Moves within this time of opening are the window settling, not the user.
@@ -100,6 +102,96 @@ pub fn clear() -> Result<(), String> {
     }
     file.version = GEOMETRY_VERSION;
     save_file(&file)
+}
+
+/// Converts the Tauri `flyout` entry (physical pixels) to `flyout_gpui` (logical)
+/// once, returning the saved float bar position when it is on-screen. The marker is
+/// set only when the flyout needs no later retry.
+fn plan_import(
+    f: &mut GeometryFile,
+    scale_at: impl Fn(i32, i32) -> Option<f32>,
+) -> Option<Option<(f32, f32)>> {
+    if f.entries.contains_key(IMPORT_MARKER) {
+        return None;
+    }
+    if f.version < 1 {
+        for e in f.entries.values_mut() {
+            e.width = None;
+            e.height = None;
+        }
+    }
+    if !f.entries.contains_key(FLYOUT_KEY)
+        && let Some(old) = f.entries.get("flyout").copied()
+        && let Some(s) = scale_at(old.x, old.y)
+    {
+        f.entries.insert(
+            FLYOUT_KEY.into(),
+            StoredGeometry {
+                x: (old.x as f32 / s).round() as i32,
+                y: (old.y as f32 / s).round() as i32,
+                width: None,
+                height: None,
+            },
+        );
+    }
+    let bar = f
+        .entries
+        .get("floatbar")
+        .filter(|e| e.x > -10_000 && e.y > -10_000)
+        .map(|e| (e.x as f32, e.y as f32));
+    // An unknown display scale leaves the flyout for the next launch.
+    if f.entries.contains_key(FLYOUT_KEY) || !f.entries.contains_key("flyout") {
+        f.entries.insert(
+            IMPORT_MARKER.into(),
+            StoredGeometry {
+                x: 0,
+                y: 0,
+                width: None,
+                height: None,
+            },
+        );
+    }
+    f.version = GEOMETRY_VERSION;
+    Some(bar)
+}
+
+/// Imports the Tauri geometry once on launch.
+#[cfg(windows)]
+pub fn import_tauri() {
+    let Some(bytes) = file_path().and_then(|p| std::fs::read(p).ok()) else {
+        return;
+    };
+    let Ok(mut f) = serde_json::from_slice::<GeometryFile>(&bytes) else {
+        return;
+    };
+    let Some(bar) = plan_import(&mut f, scale_at) else {
+        return;
+    };
+    if let Some((x, y)) = bar
+        && crate::floatbar::saved_path().is_some_and(|p| !p.exists())
+        && !crate::floatbar::save_saved(x, y)
+    {
+        // Not written, so the next launch tries again.
+        f.entries.remove(IMPORT_MARKER);
+    }
+    let _ = save_file(&f);
+}
+
+/// The scale factor of the display nearest a physical pixel point. Tauri saves
+/// the raw corner, which may be off-screen; `placed_origin` clamps it on open.
+#[cfg(windows)]
+fn scale_at(x: i32, y: i32) -> Option<f32> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+
+    let m = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
+    if m.is_invalid() {
+        return None;
+    }
+    let (mut dx, mut dy) = (0u32, 0u32);
+    unsafe { GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) }.ok()?;
+    Some(dx as f32 / 96.0)
 }
 
 /// A display work area or a panel rectangle, in logical pixels.
@@ -212,14 +304,10 @@ pub fn gesture_guard_active(began: Option<Instant>, now: Instant) -> bool {
     began.is_some_and(|b| now.duration_since(b) < GESTURE_GUARD)
 }
 
-/// The top edge after a resize from `old_h` to `new_h`. A panel that opens above the
-/// tray grows upward, so its bottom edge (the tray side) stays where it was.
-pub fn reanchored_y(old_y: f32, old_h: f32, new_h: f32, grows_up: bool) -> f32 {
-    if grows_up {
-        old_y + old_h - new_h
-    } else {
-        old_y
-    }
+/// The top edge after a resize to `new_h`. A panel that opens above the tray grows
+/// upward, so its `bottom` edge (the tray side) stays where it was.
+pub fn reanchored_y(old_y: f32, bottom: f32, new_h: f32, grows_up: bool) -> f32 {
+    if grows_up { bottom - new_h } else { old_y }
 }
 
 #[cfg(test)]
@@ -311,13 +399,126 @@ mod tests {
         ));
     }
 
+    fn entry(x: i32, y: i32) -> StoredGeometry {
+        StoredGeometry {
+            x,
+            y,
+            width: None,
+            height: None,
+        }
+    }
+
+    fn geo(version: u32, entries: &[(&str, StoredGeometry)]) -> GeometryFile {
+        GeometryFile {
+            version,
+            entries: entries
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), *value))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn import_converts_tauri_flyout_at_display_scale() {
+        let tauri = StoredGeometry {
+            x: 150,
+            y: 300,
+            width: Some(10),
+            height: Some(20),
+        };
+        let mut f = geo(1, &[("flyout", tauri)]);
+        assert_eq!(plan_import(&mut f, |_, _| Some(1.5)), Some(None));
+        assert_eq!(f.entries.get(FLYOUT_KEY), Some(&entry(100, 200)));
+        assert_eq!(f.entries.get("flyout"), Some(&tauri));
+        assert!(f.entries.contains_key(IMPORT_MARKER));
+        assert_eq!(f.version, GEOMETRY_VERSION);
+    }
+
+    #[test]
+    fn import_keeps_existing_gpui_flyout() {
+        let mut f = geo(1, &[("flyout", entry(150, 300)), (FLYOUT_KEY, entry(5, 6))]);
+        assert_eq!(plan_import(&mut f, |_, _| Some(1.5)), Some(None));
+        assert_eq!(f.entries.get(FLYOUT_KEY), Some(&entry(5, 6)));
+    }
+
+    #[test]
+    fn import_is_a_no_op_after_the_marker() {
+        let mut f = geo(1, &[("floatbar", entry(10, 20))]);
+        assert_eq!(
+            plan_import(&mut f, |_, _| Some(1.0)),
+            Some(Some((10.0, 20.0)))
+        );
+        let before = f.entries.clone();
+        assert_eq!(plan_import(&mut f, |_, _| Some(1.0)), None);
+        assert_eq!(f.entries, before);
+    }
+
+    #[test]
+    fn import_leaves_other_tauri_entries_unchanged() {
+        let floatbar = StoredGeometry {
+            x: 12,
+            y: 34,
+            width: Some(300),
+            height: Some(80),
+        };
+        let mut f = geo(
+            1,
+            &[
+                ("floatbar", floatbar),
+                ("settings", entry(7, 8)),
+                ("flyout", entry(150, 300)),
+            ],
+        );
+        assert_eq!(
+            plan_import(&mut f, |_, _| Some(1.5)),
+            Some(Some((12.0, 34.0)))
+        );
+        assert_eq!(f.entries.get("floatbar"), Some(&floatbar));
+        assert_eq!(f.entries.get("settings"), Some(&entry(7, 8)));
+    }
+
+    #[test]
+    fn import_clears_sizes_only_before_version_one() {
+        let floatbar = StoredGeometry {
+            x: 12,
+            y: 34,
+            width: Some(300),
+            height: Some(80),
+        };
+        let mut f = geo(0, &[("floatbar", floatbar), ("settings", entry(7, 8))]);
+        plan_import(&mut f, |_, _| Some(1.0));
+        assert_eq!(
+            f.entries.get("floatbar"),
+            Some(&StoredGeometry {
+                x: 12,
+                y: 34,
+                width: None,
+                height: None,
+            })
+        );
+        assert_eq!(f.entries.get("settings"), Some(&entry(7, 8)));
+        assert_eq!(f.version, GEOMETRY_VERSION);
+    }
+
+    #[test]
+    fn import_retries_flyout_after_an_unknown_display() {
+        let mut f = geo(1, &[("flyout", entry(150, 300))]);
+        assert_eq!(plan_import(&mut f, |_, _| None), Some(None));
+        assert!(!f.entries.contains_key(FLYOUT_KEY));
+        assert!(!f.entries.contains_key(IMPORT_MARKER));
+        assert_eq!(f.version, GEOMETRY_VERSION);
+        assert_eq!(plan_import(&mut f, |_, _| Some(1.5)), Some(None));
+        assert_eq!(f.entries.get(FLYOUT_KEY), Some(&entry(100, 200)));
+        assert!(f.entries.contains_key(IMPORT_MARKER));
+    }
+
     #[test]
     fn reanchor_keeps_the_tray_side_edge() {
-        // Grows upward: bottom stays at 800 (500 + 300).
-        assert_eq!(reanchored_y(500.0, 300.0, 400.0, true), 400.0);
+        // Grows upward: bottom stays at 800.
+        assert_eq!(reanchored_y(500.0, 800.0, 400.0, true), 400.0);
         // Shrinks upward: bottom stays at 800, so the top moves down to 600.
-        assert_eq!(reanchored_y(500.0, 300.0, 200.0, true), 600.0);
+        assert_eq!(reanchored_y(500.0, 800.0, 200.0, true), 600.0);
         // Opens below the tray: the top edge is the anchor, so it stays.
-        assert_eq!(reanchored_y(500.0, 300.0, 400.0, false), 500.0);
+        assert_eq!(reanchored_y(500.0, 800.0, 400.0, false), 500.0);
     }
 }

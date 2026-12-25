@@ -1,7 +1,7 @@
 //! PowerToys status pipe: the Tauri shell's `\\.\pipe\WinCodexBar.Status`
 //! JSON snapshot, written on each connection.
 
-use std::{sync::Mutex, time::Duration};
+use std::{collections::HashSet, sync::Mutex, time::Duration};
 
 use codexbar::local_usage_summary::{
     cached_provider_local_usage_summary, load_provider_local_usage_summary,
@@ -13,6 +13,10 @@ use tokio::{io::AsyncWriteExt, net::windows::named_pipe::ServerOptions};
 use crate::model::{Lane, Provider, RateWindow};
 
 const PIPE: &str = r"\\.\pipe\WinCodexBar.Status";
+/// How often every provider's local usage is scanned again.
+const RESCAN_EVERY: Duration = Duration::from_secs(300);
+/// How often the worker looks for providers it has not scanned yet.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
 static PROVIDERS: Mutex<Vec<Provider>> = Mutex::new(Vec::new());
 
 pub fn publish(p: &[Provider]) {
@@ -111,22 +115,31 @@ fn snapshot() -> Value {
     })
 }
 
+/// Runs `scan` for each provider that is not in `scanned` yet.
+fn scan_new(scanned: &mut HashSet<String>, providers: &[Provider], mut scan: impl FnMut(&str)) {
+    for p in providers {
+        if scanned.insert(p.id.clone()) {
+            scan(&p.id);
+        }
+    }
+}
+
 pub fn start() {
     if !codexbar::settings::Settings::load().powertoys_status_pipe_enabled {
         return;
     }
     std::thread::spawn(|| {
-        // The first fetch publishes the providers a few seconds after launch.
-        while current().is_empty() {
-            std::thread::sleep(Duration::from_secs(2));
-        }
         loop {
-            for p in current() {
-                if let Some(s) = load_provider_local_usage_summary(&p.id) {
-                    store_local_usage_summary(&p.id, Some(s));
-                }
+            // Providers show up one by one while the first refresh runs.
+            let mut scanned = HashSet::new();
+            for _ in 0..RESCAN_EVERY.as_secs() / LOOK_EVERY.as_secs() {
+                scan_new(&mut scanned, &current(), |id| {
+                    if let Some(s) = load_provider_local_usage_summary(id) {
+                        store_local_usage_summary(id, Some(s));
+                    }
+                });
+                std::thread::sleep(LOOK_EVERY);
             }
-            std::thread::sleep(Duration::from_secs(300));
         }
     });
     std::thread::spawn(|| {
@@ -203,6 +216,24 @@ mod tests {
             has_successful_claude_cli_quota: false,
             retained: false,
         }
+    }
+
+    #[test]
+    fn providers_that_arrive_later_are_scanned_once() {
+        let first = sample(None);
+        let mut second = sample(None);
+        second.id = "codex".into();
+        let mut scanned = HashSet::new();
+        let mut scans = Vec::new();
+        for list in [
+            vec![],
+            vec![first.clone()],
+            vec![first.clone(), second.clone()],
+            vec![first, second],
+        ] {
+            scan_new(&mut scanned, &list, |id| scans.push(id.to_string()));
+        }
+        assert_eq!(scans, ["claude", "codex"]);
     }
 
     #[test]

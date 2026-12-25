@@ -118,7 +118,7 @@ For Claude, browser cookies (the `sessionKey`) are preferred, because they match
 | Infini | API Key | Session, Weekly, Quota |
 | Perplexity | Cookies | Credits, Plan |
 | Abacus AI | Cookies | Credits |
-| Mistral | Cookies | Billing, Usage |
+| Mistral | API Key / Cookies | Billing, Usage |
 | OpenCode Go | Cookies | Usage, Zen Balance |
 | Kilo | API Key / CLI | Usage |
 | Codebuff | API Key / Local Config | Credits, Weekly |
@@ -224,7 +224,7 @@ Other `dev.ps1` options:
 
 ## Use the CLI
 
-The installer puts the console CLI in `codexbar-cli.exe`. `codexbar.exe` is the tray app, and `codexbar-desktop.exe` is a copy kept for older shortcuts and autostart entries. Start menu shortcuts start the tray app.
+The installer puts the console CLI in `codexbar-cli.exe`. `codexbar.exe` is the tray app, and `codexbar-desktop.exe` is an identical copy kept for older shortcuts and autostart entries. `codexbar-legacy.exe` is the previous version of the tray app, kept for one release. Quit CodexBar, then start "CodexBar (previous version)" from the Start menu to run it. The CodexBar Start menu shortcut starts the tray app.
 
 ```powershell
 codexbar-cli --help

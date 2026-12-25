@@ -228,20 +228,21 @@ Assert-True ($builderText -match '\[switch\]\$SkipVelopack') 'release build expo
 Assert-True ($builderText -match [regex]::Escape('$buildVelopack = -not ($WarmCacheOnly -or $SkipVelopack)')) 'release build gates Velopack on both skip switches'
 Assert-True ([regex]::Matches($builderText, 'if \(\$buildVelopack\) \{').Count -ge 2) 'both Velopack preflight and pack call are guarded'
 Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$vpk = Get-GlobalVpkPath') 'Velopack preflight runs only when enabled'
-Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$velopackOut = .*?& \$packer -GpuiExe \$gpuiExe -CliExe \$releaseExe -Version \$version') 'Velopack pack call is guarded and binds the GPUI, CLI and version inputs'
+Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$velopackOut = .*?& \$packer -GpuiExe \$desktopExe -CliExe \$releaseExe -Version \$version') 'Velopack pack call is guarded and binds the desktop, CLI and version inputs'
 $smokeText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'windows-smoke-install.ps1')
 $issText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\rust\installer\codexbar.iss')
-Assert-True ($builderText -match [regex]::Escape('Compress-Archive -Path $desktopExe, $gpuiExe -DestinationPath $portableZip')) 'portable zip holds both desktop exes'
+Assert-True ($builderText -match [regex]::Escape('Compress-Archive -Path $desktopExe, $tauriExe -DestinationPath $portableZip')) 'portable zip holds both desktop exes'
 Assert-True ($builderText -match [regex]::Escape('@($installerAsset, $portableExe, $portableZip, $cliZip)')) 'portable zip gets a sha256 sidecar'
-# Guards on behaviour this change must not move: the published set and the installer's GPUI entries.
+# Guards on behaviour this change must not move: the published set and the installer's legacy entries.
 Assert-True (@(Get-RequiredReleaseAssets '0.48.0').Count -eq 6) 'published asset set stays at six'
-Assert-True ($issText -match [regex]::Escape('{#TargetBinDir}\codexbar-gpui.exe')) 'installer ships the GPUI exe'
-Assert-True ($issText -match [regex]::Escape('{autoprograms}\CodexBar GPUI preview')) 'installer adds the GPUI shortcut'
-Assert-True ($issText -match [regex]::Escape('Filename: "{app}\codexbar-gpui.exe"; Parameters: "menubar"')) 'the GPUI shortcut opens the flyout even when start minimized is on'
-Assert-True ($smokeText -match '-GpuiExe \$gpuiExe') 'smoke verifies the installed GPUI exe'
+Assert-True ($issText -match [regex]::Escape('{#TargetBinDir}\codexbar-legacy.exe')) 'installer ships the legacy Tauri exe'
+Assert-True ($issText -match [regex]::Escape('{autoprograms}\CodexBar (previous version)')) 'installer adds the previous version shortcut'
+Assert-True ($issText -match [regex]::Escape('Type: files; Name: "{app}\codexbar-gpui.exe"')) 'installer deletes the GPUI exe on upgrade'
+Assert-True ($issText -match [regex]::Escape('Type: files; Name: "{autoprograms}\CodexBar GPUI preview.lnk"')) 'installer deletes the GPUI preview shortcut on upgrade'
+Assert-True ($smokeText -match '-TauriExe \$tauriExe') 'smoke verifies the installed legacy Tauri exe'
 Assert-True ($smokeText -match [regex]::Escape('$install.WaitForExit()') -and $smokeText -notmatch '\$installArgs -Wait') 'smoke waits on Setup only, not the app a silent install starts'
-Assert-True ($smokeText -match [regex]::Escape('CodexBar GPUI preview.lnk')) 'smoke checks the GPUI shortcut'
-Assert-True ($smokeText -match [regex]::Escape('$legacyDesktopExe, $gpuiExe, $gpuiShortcut)')) 'smoke checks GPUI removal on uninstall'
+Assert-True ($smokeText -match [regex]::Escape('CodexBar (previous version).lnk')) 'smoke checks the previous version shortcut'
+Assert-True ($smokeText -match [regex]::Escape('$legacyDesktopExe, $tauriExe, $previousShortcut)')) 'smoke checks legacy removal on uninstall'
 $circleBuildText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-release-build.ps1')
 Assert-True ($circleBuildText -match "'-SkipVelopack'") 'hosted release wrapper skips Velopack until publishing is decided'
 Assert-True ($prerequisiteText -match '(?s)if \(-not \$SkipVelopack\) \{\s+Refresh-PrerequisitePath\s+\$dotnet = ') 'prerequisites skip the .NET SDK and vpk check with -SkipVelopack'

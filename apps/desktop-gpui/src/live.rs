@@ -36,14 +36,19 @@ use codexbar::core::{
 use codexbar::providers::{
     account_lists_for, build_fetch_context, instantiate_provider, records_quota_burndown,
 };
+use codexbar::refresh_slots::run_with_slot;
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
+use futures::future::BoxFuture;
+use futures::stream::{FuturesUnordered, StreamExt};
 
 use crate::model::{self, Lane, Pace, Provider, RateWindow};
 
 const SESSION_FALLBACK_MINUTES: u32 = 300;
 const WEEKLY_FALLBACK_MINUTES: u32 = 10_080;
 /// Same bound as the Tauri refresh engine (MAX_CONCURRENT_PROVIDER_FETCHES).
-const MAX_CONCURRENT: usize = 4;
+const MAX_CONCURRENT: usize = 8;
+/// Codex account lanes fetched at once.
+const MAX_CONCURRENT_CODEX_LANES: usize = 4;
 /// Same bound as the Tauri refresh engine (DEFAULT_FETCH_TIMEOUT_SECONDS) for each Codex lane.
 const CODEX_LANE_TIMEOUT_SECONDS: u64 = 60;
 
@@ -425,17 +430,123 @@ pub struct FetchRound {
     pub stale: HashSet<String>,
 }
 
+/// Outcome of one provider fetch: the result, and the failure policy when it failed.
+pub(crate) type FetchOutcome = (
+    Result<ProviderFetchResult, (String, ProviderStateKind)>,
+    Option<(LastGoodFailurePolicy, FailureOwnership)>,
+);
+
+/// One enabled provider's fetch, run on the round's runtime by `settle_round`.
+pub(crate) struct ProviderFetch {
+    pub id: ProviderId,
+    pub account_id: Option<String>,
+    pub outcome: BoxFuture<'static, FetchOutcome>,
+}
+
+/// Runs the fetches on `rt`. Each provider settles as soon as its fetch ends, and
+/// `on_settled` sees it then, in completion order. The returned round keeps settings order.
+pub(crate) fn settle_round(
+    rt: &tokio::runtime::Runtime,
+    fetches: Vec<ProviderFetch>,
+    epochs: &HashMap<ProviderId, u64>,
+    work_days: Option<u8>,
+    now: DateTime<Utc>,
+    mut on_settled: impl FnMut(&Provider, &model::LiveDetail, bool),
+) -> FetchRound {
+    let handles: Vec<_> = fetches
+        .into_iter()
+        .enumerate()
+        .map(|(index, fetch)| (index, fetch.id, fetch.account_id, rt.spawn(fetch.outcome)))
+        .collect();
+    let mut settled = rt.block_on(async {
+        let mut pending: FuturesUnordered<_> =
+            handles
+                .into_iter()
+                .map(|(index, id, account_id, handle)| async move {
+                    (index, id, account_id, handle.await)
+                })
+                .collect();
+        let mut settled = Vec::with_capacity(pending.len());
+        while let Some((index, id, account_id, joined)) = pending.next().await {
+            let (fresh, failure) =
+                joined.unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None));
+            let started_epoch = epochs.get(&id).copied().unwrap_or(0);
+            let Some((mut p, detail, is_stale)) = settle(
+                id,
+                fresh,
+                failure,
+                account_id.as_deref(),
+                work_days,
+                now,
+                started_epoch,
+            ) else {
+                continue;
+            };
+            p.token_account_id = account_id;
+            p.retained = is_stale;
+            on_settled(&p, &detail, is_stale);
+            settled.push((index, id, p, detail, is_stale));
+        }
+        settled
+    });
+    settled.sort_by_key(|(index, ..)| *index);
+    let mut round = FetchRound::default();
+    for (_, id, p, detail, is_stale) in settled {
+        let name = id.cli_name().to_string();
+        if is_stale {
+            round.stale.insert(name.clone());
+        }
+        round.details.push((name, detail));
+        round.rows.push(p);
+    }
+    round
+}
+
+/// Runs one provider's fetch under the round's permits and timeout.
+async fn fetch_one(
+    id: ProviderId,
+    ctx: FetchContext,
+    permits: std::sync::Arc<tokio::sync::Semaphore>,
+    interaction: RefreshInteraction,
+) -> FetchOutcome {
+    run_with_slot(permits, move || async move {
+        let provider = instantiate_provider(id);
+        let fetch = scope_refresh_interaction(
+            interaction,
+            codexbar::browser::choice::scoped_for(id, provider.fetch_usage(&ctx)),
+        );
+        let outcome = tokio::time::timeout(fetch_timeout(id, &ctx), fetch)
+            .await
+            .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
+        match outcome {
+            Ok(result) => (Ok(result), None),
+            Err(e) => {
+                let policy = provider.last_good_failure_policy_for_error(&e);
+                let ownership = e.failure_ownership();
+                let message = codexbar::logging::safe_error_message(&e);
+                (Err((message, e.state_kind())), Some((policy, ownership)))
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None))
+}
+
 /// Fetch every enabled provider once. Blocking: run it off the UI thread.
 /// Each provider's fetch sees `interaction` as the current one.
-pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteraction) -> FetchRound {
+pub fn fetch_all(
+    epochs: &HashMap<ProviderId, u64>,
+    interaction: RefreshInteraction,
+    on_settled: impl FnMut(&Provider, &model::LiveDetail, bool),
+) -> FetchRound {
     let lane_round = model::next_codex_lane_round();
     let settings = Settings::load();
     let ids = settings.get_enabled_provider_ids();
     let cookies = ManualCookies::load();
     let keys = ApiKeys::load();
-    let accounts = codexbar::core::TokenAccountStore::new()
-        .load()
-        .unwrap_or_default();
+    let loaded = codexbar::core::TokenAccountStore::new().load();
+    let accounts_unreadable = loaded.is_err();
+    let accounts = loaded.unwrap_or_default();
     let work_days = settings.weekly_progress_work_days;
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(MAX_CONCURRENT)
@@ -454,65 +565,22 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
         })
         .collect();
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT));
-    let tasks: Vec<_> = ids
+    let fetches: Vec<ProviderFetch> = ids
         .iter()
-        .map(|&id| {
+        .enumerate()
+        .map(|(idx, &id)| {
             let account = settings.selected_token_account(id, accounts.get(&id));
-            let ctx = build_fetch_context(id, &settings, &cookies, &keys, account);
-            let permits = permits.clone();
-            rt.spawn(async move {
-                let _permit = permits.acquire_owned().await;
-                let provider = instantiate_provider(id);
-                let fetch = scope_refresh_interaction(
-                    interaction,
-                    codexbar::browser::choice::scoped_for(id, provider.fetch_usage(&ctx)),
-                );
-                let outcome = tokio::time::timeout(fetch_timeout(id, &ctx), fetch)
-                    .await
-                    .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
-                match outcome {
-                    Ok(result) => (Ok(result), None),
-                    Err(e) => {
-                        let policy = provider.last_good_failure_policy_for_error(&e);
-                        let ownership = e.failure_ownership();
-                        let message = codexbar::logging::safe_error_message(&e);
-                        (Err((message, e.state_kind())), Some((policy, ownership)))
-                    }
-                }
-            })
+            let mut ctx = build_fetch_context(id, &settings, &cookies, &keys, account);
+            codexbar::providers::admit_key_lane(id, &settings, !accounts_unreadable, &mut ctx);
+            ProviderFetch {
+                id,
+                account_id: account_ids[idx].clone(),
+                outcome: Box::pin(fetch_one(id, ctx, permits.clone(), interaction)),
+            }
         })
         .collect();
     let now = Utc::now();
-    let mut details = Vec::with_capacity(tasks.len());
-    let mut stale: HashSet<String> = HashSet::new();
-    let out = rt.block_on(async {
-        let mut out = Vec::with_capacity(tasks.len());
-        for (idx, (task, &id)) in tasks.into_iter().zip(&ids).enumerate() {
-            let (fresh, failure) = task
-                .await
-                .unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None));
-            let started_epoch = epochs.get(&id).copied().unwrap_or(0);
-            let Some((mut p, detail, is_stale)) = settle(
-                id,
-                fresh,
-                failure,
-                account_ids[idx].as_deref(),
-                work_days,
-                now,
-                started_epoch,
-            ) else {
-                continue;
-            };
-            p.token_account_id = account_ids[idx].clone();
-            p.retained = is_stale;
-            details.push((id.cli_name().to_string(), detail));
-            if is_stale {
-                stale.insert(id.cli_name().to_string());
-            }
-            out.push(p);
-        }
-        out
-    });
+    let round = settle_round(&rt, fetches, epochs, work_days, now, on_settled);
     // Codex lanes run after the provider fetch, as Tauri does. A failed account
     // load keeps the registry as it was.
     let lane_owner = ids
@@ -531,11 +599,7 @@ pub fn fetch_all(epochs: &HashMap<ProviderId, u64>, interaction: RefreshInteract
     // Drop cached snapshots for providers that are no longer enabled.
     let enabled: HashSet<String> = ids.iter().map(|id| id.cli_name().to_string()).collect();
     last_good().entries.retain(|name, _| enabled.contains(name));
-    FetchRound {
-        rows: out,
-        details,
-        stale,
-    }
+    round
 }
 
 /// Loads and reconciles the stored Codex account list, as the Tauri shell does.
@@ -557,7 +621,7 @@ fn fetch_codex_lanes(
     rt: &tokio::runtime::Runtime,
 ) -> Option<Vec<(String, model::LaneState<AccountUsageSnapshot>)>> {
     let accounts = load_codex_accounts().ok()?;
-    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT));
+    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CODEX_LANES));
     let outcomes = rt.block_on(async {
         let mut tasks = Vec::with_capacity(accounts.len());
         for account in accounts {
@@ -867,5 +931,118 @@ mod last_good_tests {
         assert!(!stale);
         assert!(provider.error.is_some());
         assert!(!last_good().entries.contains_key(id.cli_name()));
+    }
+}
+
+#[cfg(test)]
+mod settle_round_tests {
+    use super::*;
+    use futures::channel::oneshot;
+    use std::sync::mpsc;
+
+    const SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
+    const GATE_TIMEOUT: Duration = Duration::from_secs(5);
+
+    fn ok_result(used: f64) -> ProviderFetchResult {
+        ProviderFetchResult::new(UsageSnapshot::new(CoreWindow::new(used)), "test")
+    }
+
+    fn ready(id: ProviderId, used: f64) -> ProviderFetch {
+        ProviderFetch {
+            id,
+            account_id: None,
+            outcome: Box::pin(async move { (Ok(ok_result(used)), None) }),
+        }
+    }
+
+    /// Finishes once the settle callback opens `gate`. The timeout keeps a broken
+    /// settle from hanging the test.
+    fn gated(id: ProviderId, gate: oneshot::Receiver<()>, used: f64) -> ProviderFetch {
+        ProviderFetch {
+            id,
+            account_id: None,
+            outcome: Box::pin(async move {
+                match tokio::time::timeout(GATE_TIMEOUT, gate).await {
+                    Ok(Ok(())) => (Ok(ok_result(used)), None),
+                    _ => (
+                        Err(("gate never opened".to_string(), ProviderStateKind::Unknown)),
+                        None,
+                    ),
+                }
+            }),
+        }
+    }
+
+    /// Runs `settle_round` on its own thread so a hang fails as a timeout. `gates` maps
+    /// a provider id to the gate that its settle callback opens. Returns the callback
+    /// order and the round.
+    fn run_round(
+        fetches: Vec<ProviderFetch>,
+        mut gates: HashMap<String, oneshot::Sender<()>>,
+    ) -> (Vec<String>, FetchRound) {
+        // Tests that change credentials hold the same lock.
+        let _guard = crate::view_tests::save_lock();
+        let epochs = credential_epochs();
+        let (callback_tx, callback_rx) = mpsc::channel::<String>();
+        let (round_tx, round_rx) = mpsc::channel::<FetchRound>();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("test runtime");
+            let round = settle_round(&rt, fetches, &epochs, None, Utc::now(), |provider, _, _| {
+                callback_tx.send(provider.id.clone()).ok();
+                if let Some(gate) = gates.remove(&provider.id) {
+                    gate.send(()).ok();
+                }
+            });
+            round_tx.send(round).ok();
+        });
+        let round = round_rx
+            .recv_timeout(SETTLE_TIMEOUT)
+            .expect("settle_round finished in time");
+        let callbacks: Vec<String> = callback_rx.try_iter().collect();
+        (callbacks, round)
+    }
+
+    #[test]
+    fn a_fast_provider_settles_while_a_slow_one_is_still_pending() {
+        let (gate_tx, gate_rx) = oneshot::channel();
+        let (callbacks, round) = run_round(
+            vec![
+                gated(ProviderId::Ollama, gate_rx, 2.0),
+                ready(ProviderId::Kiro, 1.0),
+            ],
+            HashMap::from([("kiro".to_string(), gate_tx)]),
+        );
+        assert_eq!(callbacks, vec!["kiro", "ollama"]);
+        let ollama = round
+            .rows
+            .iter()
+            .find(|p| p.id == "ollama")
+            .expect("ollama row");
+        assert!(ollama.error.is_none());
+        assert!(matches!(ollama.error_state, ProviderStateKind::Ready));
+    }
+
+    #[test]
+    fn reversed_completion_keeps_settings_order() {
+        let (ollama_tx, ollama_rx) = oneshot::channel();
+        let (kiro_tx, kiro_rx) = oneshot::channel();
+        let (callbacks, round) = run_round(
+            vec![
+                gated(ProviderId::Ollama, ollama_rx, 1.0),
+                gated(ProviderId::Kiro, kiro_rx, 2.0),
+                ready(ProviderId::Perplexity, 3.0),
+            ],
+            HashMap::from([
+                ("perplexity".to_string(), kiro_tx),
+                ("kiro".to_string(), ollama_tx),
+            ]),
+        );
+        assert_eq!(callbacks, vec!["perplexity", "kiro", "ollama"]);
+        let names: Vec<&str> = round.rows.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(names, vec!["ollama", "kiro", "perplexity"]);
     }
 }

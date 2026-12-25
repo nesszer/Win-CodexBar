@@ -10,6 +10,7 @@ use codexbar::core::{
     HookUsageWindow, ProviderPlanObservation, RefreshInteraction, scope_refresh_interaction,
 };
 use codexbar::notifications::{LimitResetObservation, LimitResetSample, WarningScope};
+use codexbar::refresh_slots::run_with_slot;
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -342,13 +343,16 @@ struct ProviderRefreshInputs {
     manual_cookies: ManualCookies,
     api_keys: ApiKeys,
     token_accounts: HashMap<ProviderId, ProviderAccountData>,
+    token_accounts_unreadable: bool,
 }
 
 impl ProviderRefreshInputs {
     fn load(settings: Settings, enabled_ids: Vec<ProviderId>) -> Self {
         let manual_cookies = ManualCookies::load();
         let api_keys = ApiKeys::load();
-        let token_accounts = TokenAccountStore::new().load().unwrap_or_else(|e| {
+        let loaded = TokenAccountStore::new().load();
+        let token_accounts_unreadable = loaded.is_err();
+        let token_accounts = loaded.unwrap_or_else(|e| {
             tracing::warn!("failed to load token accounts for provider refresh: {e}");
             HashMap::new()
         });
@@ -359,6 +363,7 @@ impl ProviderRefreshInputs {
             manual_cookies,
             api_keys,
             token_accounts,
+            token_accounts_unreadable,
         }
     }
 }
@@ -385,12 +390,18 @@ fn spawn_provider_refreshes(
         let id = *id;
         let app_handle = app.clone();
         let fetch_permits = Arc::clone(&fetch_permits);
-        let ctx = build_fetch_context(
+        let mut ctx = build_fetch_context(
             id,
             &inputs.settings,
             &inputs.manual_cookies,
             &inputs.api_keys,
             &inputs.token_accounts,
+        );
+        codexbar::providers::admit_key_lane(
+            id,
+            &inputs.settings,
+            !inputs.token_accounts_unreadable,
+            &mut ctx,
         );
         // Resolved here rather than inside the fetch: forecast history is keyed by
         // account, and the managed-account id is the only discriminator Codex exposes.
@@ -407,25 +418,25 @@ fn spawn_provider_refreshes(
         };
 
         handles.push(tokio::spawn(async move {
-            let Ok(_permit) = fetch_permits.acquire_owned().await else {
-                return;
-            };
-            scope_refresh_interaction(
-                interaction,
-                refresh_provider(
-                    app_handle,
-                    id,
-                    ctx,
-                    stamp,
-                    ActiveTokenAccount {
-                        id: token_account_id,
-                        label: token_account_label,
-                    },
-                    hooks_enabled,
-                    pace_work_days,
-                ),
-            )
-            .await;
+            run_with_slot(fetch_permits, move || {
+                scope_refresh_interaction(
+                    interaction,
+                    refresh_provider(
+                        app_handle,
+                        id,
+                        ctx,
+                        stamp,
+                        ActiveTokenAccount {
+                            id: token_account_id,
+                            label: token_account_label,
+                        },
+                        hooks_enabled,
+                        pace_work_days,
+                    ),
+                )
+            })
+            .await
+            .ok();
         }));
     }
 

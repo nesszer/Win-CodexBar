@@ -55,6 +55,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use codexbar::core::{ProviderId, RefreshInteraction};
 use codexbar::locale::{LocaleKey, current_language, get_text};
+use futures::StreamExt;
 use gpui::{
     App, AssetSource, Bounds, BoxShadow, ClipboardItem, Context, Div, Entity, FocusHandle,
     FontWeight, Global, Hsla, InteractiveElement, KeyBinding, MouseButton, MouseDownEvent,
@@ -215,8 +216,10 @@ pub struct Store {
     pub spend: Option<Spend>,
     /// Overview account rows; None while "Show all accounts" is off.
     pub accounts: Option<accounts::Sources>,
-    /// The current fetch round; account sources from an older round are dropped.
+    /// Moves with each fetch and account change; account sources from an older round are dropped.
     pub round: u64,
+    /// The last fetch that started. Account changes move `round` but not this.
+    fetch_round: u64,
     /// Counts token-account edits that reloaded the account rows.
     pub token_account_edits: u64,
     pub refreshing: bool,
@@ -368,6 +371,7 @@ pub(crate) fn install_store(
         spend,
         accounts,
         round: 0,
+        fetch_round: 0,
         token_account_edits: 0,
         refreshing: false,
         rerun: None,
@@ -474,6 +478,7 @@ fn refresh_with(interaction: RefreshInteraction, cx: &mut App) {
     store.update(cx, |s, _| {
         s.refreshing = true;
         s.round = s.round.wrapping_add(1);
+        s.fetch_round = s.fetch_round.wrapping_add(1);
         #[cfg(test)]
         {
             s.refresh_starts.push(interaction);
@@ -485,16 +490,41 @@ fn refresh_with(interaction: RefreshInteraction, cx: &mut App) {
     }
 }
 
+/// How often a settled provider can reach the store mid-round; batches in between are coalesced.
+const PARTIAL_INTERVAL: Duration = Duration::from_millis(100);
+
 fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: &mut App) {
-    let round = store.read(cx).round;
+    let (round, fetch_round) = {
+        let s = store.read(cx);
+        (s.round, s.fetch_round)
+    };
     let epochs = live::credential_epochs();
     let epochs_for_fetch = epochs.clone();
+    let (settled_tx, mut settled_rx) =
+        futures::channel::mpsc::unbounded::<(Provider, model::LiveDetail, bool)>();
     let task = cx.background_executor().spawn(async move {
         let settings = codexbar::settings::Settings::load();
         let ids = settings.get_enabled_provider_ids();
-        let fetched = live::fetch_all(&epochs_for_fetch, interaction);
+        let fetched = live::fetch_all(&epochs_for_fetch, interaction, |provider, detail, stale| {
+            let _ = settled_tx.unbounded_send((provider.clone(), detail.clone(), stale));
+        });
         (ids, fetched)
     });
+    let listener_store = store.clone();
+    let listener_epochs = epochs.clone();
+    cx.spawn(async move |cx| {
+        while let Some(first) = settled_rx.next().await {
+            let mut batch = vec![first];
+            while let Ok(next) = settled_rx.try_recv() {
+                batch.push(next);
+            }
+            cx.update(|cx| {
+                apply_settled_batch(&listener_store, fetch_round, &listener_epochs, batch, cx)
+            });
+            cx.background_executor().timer(PARTIAL_INTERVAL).await;
+        }
+    })
+    .detach();
     cx.spawn(async move |cx| {
         let (ids, fetched) = task.await;
         let (rows_for_bg, edits) = cx.update(|cx| {
@@ -513,6 +543,37 @@ fn start_fetch_round(store: Entity<Store>, interaction: RefreshInteraction, cx: 
     })
     .detach();
     status_poller::spawn_poll(cx, false);
+}
+
+/// Puts the providers that settled so far in the store while the round still runs.
+/// Batches from a round that is no longer running are dropped; publish_round has the last word.
+/// An account change during the round drops only that provider's batch.
+fn apply_settled_batch(
+    store: &Entity<Store>,
+    fetch_round: u64,
+    epochs: &HashMap<ProviderId, u64>,
+    batch: Vec<(Provider, model::LiveDetail, bool)>,
+    cx: &mut App,
+) {
+    let enabled = codexbar::settings::Settings::load().get_enabled_provider_ids();
+    store.update(cx, |s, cx| {
+        if !s.refreshing || s.fetch_round != fetch_round {
+            return;
+        }
+        for (provider, detail, stale) in batch {
+            let Some(id) = ProviderId::from_cli_name(&provider.id) else {
+                continue;
+            };
+            if live::superseded(id, epochs) || !enabled.contains(&id) {
+                continue;
+            }
+            model::set_live_detail(&provider.id, detail);
+            model::set_stale_provider(&provider.id, stale);
+            replace_with_pending(&mut s.providers, provider, &enabled);
+        }
+        cx.notify();
+    });
+    tray::sync(cx);
 }
 
 /// Stores account sources from `round`, unless a newer round has started since.
@@ -938,6 +999,10 @@ fn content_height(
 }
 
 // ── View ──────────────────────────────────────────────────────────────
+/// A card's provider id and its place among that provider's cards. Unlike a
+/// card index, it survives rows inserted above it.
+type CardKey = (String, usize);
+
 pub(crate) struct Panel {
     providers: Vec<Provider>,
     accounts: Option<accounts::Sources>,
@@ -955,7 +1020,9 @@ pub(crate) struct Panel {
     system_accent: Option<u32>,
     focus: FocusHandle,
     /// The card whose error was just copied; it shows a checkmark.
-    copied: Option<usize>,
+    copied: Option<CardKey>,
+    /// Clears `copied`; a newer copy replaces it, which cancels the older timer.
+    copied_timer: Option<gpui::Task<()>>,
     /// Settings > Menu > "movable tray panel" was on when the flyout opened.
     movable: bool,
     /// When the flyout opened; moves within SETTLE of it are the opening, not the user.
@@ -965,6 +1032,9 @@ pub(crate) struct Panel {
     _bounds: Option<gpui::Subscription>,
     /// The flyout opens upward from the tray, so a height change keeps its bottom edge.
     grows_up: bool,
+    /// The bottom edge that height changes keep. Read from the window when unset (after a drag):
+    /// a resize reaches the window later, so two quick refits must not both read its old size.
+    bottom: Option<f32>,
     /// Where the last height refit moved the panel, so that move is not saved as a user drag.
     reanchored_to: Option<(f32, f32)>,
     /// The height last fitted. With "keep panel height" on the flyout never goes below it;
@@ -973,21 +1043,24 @@ pub(crate) struct Panel {
 }
 
 impl Panel {
+    fn card_key(&self, n: usize) -> Option<CardKey> {
+        let id = &self.entries.get(n)?.provider.id;
+        let before = self.entries[..n].iter();
+        Some((id.clone(), before.filter(|e| e.provider.id == *id).count()))
+    }
+
     fn copy_error(&mut self, n: usize, error: SharedString, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(error.to_string()));
-        self.copied = Some(n);
+        self.copied = self.card_key(n);
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.copied_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED_FOR).await;
             this.update(cx, |this, cx| {
-                if this.copied == Some(n) {
-                    this.copied = None;
-                    cx.notify();
-                }
+                this.copied = None;
+                cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     fn rebuild(&mut self) {
@@ -1029,8 +1102,16 @@ impl Panel {
         self.held_height = h;
         window.resize(size(px(PANEL_W), px(h)));
         let old_y = f32::from(old.origin.y);
-        let y = flyout_placement::reanchored_y(old_y, f32::from(old.size.height), h, self.grows_up);
-        if (y - old_y).abs() >= 0.5 && proof_origin().is_none() && !stays_open_on_blur() {
+        let bottom = *self
+            .bottom
+            .get_or_insert(old_y + f32::from(old.size.height));
+        let y = flyout_placement::reanchored_y(old_y, bottom, h, self.grows_up);
+        // An earlier refit's move may still be waiting, so compare with that one too.
+        let moves = (y - old_y).abs() >= 0.5
+            || self
+                .reanchored_to
+                .is_some_and(|(_, asked)| (y - asked).abs() >= 0.5);
+        if moves && proof_origin().is_none() && !stays_open_on_blur() {
             self.reanchored_to = Some((f32::from(old.origin.x), y));
             window_place::pin_origin(window, point(old.origin.x, px(y)), cx);
         }
@@ -1046,14 +1127,14 @@ impl Panel {
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let s = store(cx).read(cx);
+        // Rows can be inserted above the selected one while a refresh runs.
+        let selected = self.selected.and_then(|i| self.providers.get(i));
+        self.selected = selected.and_then(|old| s.providers.iter().position(|p| p.id == old.id));
         self.providers = s.providers.clone();
         self.accounts = s.accounts.clone();
         self.spend = s.spend.clone();
         self.now = now_secs();
         self.look = Look::load(&self.providers, self.now);
-        if self.selected.is_some_and(|i| i >= self.providers.len()) {
-            self.selected = None;
-        }
         self.fit_window(window, cx);
         cx.notify();
     }
@@ -1386,7 +1467,7 @@ impl Panel {
         let subtitle = match &p.error {
             Some(e) => {
                 let error = SharedString::from(e.clone());
-                let icon = if self.copied == Some(n) {
+                let icon = if self.copied.is_some() && self.copied == self.card_key(n) {
                     "icons/check.svg"
                 } else {
                     "icons/copy.svg"
@@ -1759,7 +1840,7 @@ fn flyout_origin(
             };
             (x, y)
         }
-        None => (right - PANEL_W - gap, bottom - height - 48.0 - gap),
+        None => (right - PANEL_W - gap, bottom - height - gap),
     };
     point(
         px(x.clamp(left, right - PANEL_W)),
@@ -1837,7 +1918,16 @@ impl Panel {
         {
             return;
         }
+        // A drag right after opening is not saved, but later height changes must follow it.
+        let dragging = cx
+            .default_global::<Flyout>()
+            .gesture_began
+            .filter(|began| *began >= self.opened_at);
+        if flyout_placement::gesture_guard_active(dragging, Instant::now()) {
+            self.bottom = None;
+        }
         if let Some(ticket) = self.tracker.moved(origin, self.opened_at.elapsed()) {
+            self.bottom = None;
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
                     .timer(flyout_placement::SAVE_DEBOUNCE)
@@ -2031,11 +2121,13 @@ pub(crate) fn build_panel(
         look,
         focus,
         copied: None,
+        copied_timer: None,
         movable,
         opened_at: Instant::now(),
         tracker: Default::default(),
         _bounds: bounds_sub,
         grows_up,
+        bottom: None,
         reanchored_to: None,
         held_height: content_height,
         sessions,
@@ -2060,6 +2152,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
         flyout_origin(anchor, height, &settings, cx),
         size(px(PANEL_W), px(height)),
     );
+    let opened_bottom = f32::from(bounds.origin.y) + height;
     let blur_dismiss = !seed_mode() && std::env::var_os("CODEXBAR_PROOF_MODE").is_none();
     if std::mem::replace(&mut cx.default_global::<Flyout>().opening, true) {
         return;
@@ -2076,6 +2169,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     cx,
                 );
                 panel.system_accent = system_accent;
+                panel.bottom = Some(opened_bottom);
                 panel
             });
             let s = window.scale_factor();
@@ -2139,6 +2233,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     cx,
                 );
                 panel.system_accent = system_accent;
+                panel.bottom = Some(opened_bottom);
                 panel
             })
         },
@@ -2278,6 +2373,8 @@ fn main() {
         .then(|| std::thread::spawn(|| (load_providers(), load_spend(), load_seed_accounts())));
     launch_mark("platform start");
     application().with_assets(Assets).run(move |cx: &mut App| {
+        #[cfg(windows)]
+        flyout_placement::import_tauri();
         launch_mark("app ready");
         // A tray app lives on with no windows open; only Quit ends it.
         cx.set_quit_mode(gpui::QuitMode::Explicit);
@@ -2451,8 +2548,11 @@ fn main() {
                             if auto_resume::watcher_interval(&codexbar::settings::Settings::load())
                                 .is_some()
                             {
-                                let fetched =
-                                    live::fetch_all(&epochs, RefreshInteraction::Background);
+                                let fetched = live::fetch_all(
+                                    &epochs,
+                                    RefreshInteraction::Background,
+                                    |_, _, _| {},
+                                );
                                 let rows: Vec<Provider> = fetched
                                     .rows
                                     .into_iter()
@@ -2684,5 +2784,302 @@ mod error_reporting_tests {
         );
         assert!(codexbar::error_reporting::init(&config).is_none());
         assert!(!codexbar::error_reporting::is_active());
+    }
+}
+
+#[cfg(test)]
+mod apply_settled_batch_tests {
+    use super::*;
+    use crate::view_tests::{save_lock, test_cx};
+    use gpui::TestAppContext;
+
+    fn provider(id: ProviderId) -> Provider {
+        Provider {
+            id: id.cli_name().to_string(),
+            name: id.display_name().to_string(),
+            plan: None,
+            email: None,
+            updated_at: None,
+            error: None,
+            pace_authoritative: true,
+            windows: Vec::new(),
+            hidden_windows: Vec::new(),
+            source_label: String::new(),
+            cost: None,
+            error_state: codexbar::core::ProviderStateKind::Ready,
+            token_account_id: None,
+            organization: None,
+            account_identity: None,
+            balance_text: None,
+            balance_label: None,
+            has_successful_claude_cli_quota: false,
+            retained: false,
+        }
+    }
+
+    fn save_enabled(ids: &[ProviderId]) {
+        codexbar::settings::Settings {
+            enabled_providers: ids.iter().map(|id| id.cli_name().to_string()).collect(),
+            ..codexbar::settings::Settings::default()
+        }
+        .save()
+        .expect("settings saved");
+    }
+
+    fn clear_model(id: ProviderId) {
+        model::remove_live_detail(id.cli_name());
+        model::remove_stale_provider(id.cli_name());
+    }
+
+    fn install(cx: &mut TestAppContext, providers: Vec<Provider>) {
+        cx.update(|app| crate::install_store(providers, None, None, app));
+    }
+
+    fn set_round(cx: &mut TestAppContext, refreshing: bool, round: u64) {
+        cx.update(|app| {
+            store(app).update(app, |s, _| {
+                s.refreshing = refreshing;
+                s.round = round;
+                s.fetch_round = round;
+            });
+        });
+    }
+
+    fn rows(cx: &mut TestAppContext) -> Vec<Provider> {
+        cx.update(|app| store(app).read(app).providers.clone())
+    }
+
+    fn apply(
+        cx: &mut TestAppContext,
+        round: u64,
+        epochs: &HashMap<ProviderId, u64>,
+        batch: Vec<(Provider, model::LiveDetail, bool)>,
+    ) {
+        cx.update(|app| {
+            let handle = store(app);
+            apply_settled_batch(&handle, round, epochs, batch, app);
+        });
+    }
+
+    fn publish(
+        cx: &mut TestAppContext,
+        rows: Vec<Provider>,
+        epochs: &HashMap<ProviderId, u64>,
+        ids: &[ProviderId],
+    ) {
+        cx.update(|app| {
+            publish_round(
+                live::FetchRound {
+                    rows,
+                    ..Default::default()
+                },
+                epochs,
+                ids,
+                app,
+            );
+        });
+    }
+
+    fn settled(id: ProviderId, plan: &str, stale: bool) -> (Provider, model::LiveDetail, bool) {
+        let mut row = provider(id);
+        row.plan = Some(plan.to_string());
+        (row, model::LiveDetail::default(), stale)
+    }
+
+    fn row(rows: &[Provider], id: ProviderId) -> &Provider {
+        rows.iter()
+            .find(|p| p.id == id.cli_name())
+            .expect("provider row")
+    }
+
+    #[test]
+    fn settled_provider_lands_while_the_round_is_still_running() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        save_enabled(&[ProviderId::Mistral, ProviderId::Kiro]);
+        clear_model(ProviderId::Mistral);
+        install(
+            &mut cx,
+            vec![
+                live::pending_provider(ProviderId::Mistral),
+                live::pending_provider(ProviderId::Kiro),
+            ],
+        );
+        set_round(&mut cx, true, 7);
+        apply(
+            &mut cx,
+            7,
+            &live::credential_epochs(),
+            vec![settled(ProviderId::Mistral, "settled", false)],
+        );
+        let after = rows(&mut cx);
+        assert!(!live::is_pending(row(&after, ProviderId::Mistral)));
+        assert_eq!(
+            row(&after, ProviderId::Mistral).plan.as_deref(),
+            Some("settled")
+        );
+        assert!(live::is_pending(row(&after, ProviderId::Kiro)));
+        assert!(cx.update(|app| store(app).read(app).refreshing));
+        assert!(model::live_detail("mistral").is_some());
+    }
+
+    #[test]
+    fn batch_after_the_round_ended_changes_nothing() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        save_enabled(&[ProviderId::Mistral]);
+        clear_model(ProviderId::Mistral);
+        install(&mut cx, vec![provider(ProviderId::Mistral)]);
+        set_round(&mut cx, false, 7);
+        let before = format!("{:?}", rows(&mut cx));
+        apply(
+            &mut cx,
+            7,
+            &live::credential_epochs(),
+            vec![settled(ProviderId::Mistral, "from batch", true)],
+        );
+        assert_eq!(format!("{:?}", rows(&mut cx)), before);
+        assert!(!model::is_stale("mistral"));
+        assert!(model::live_detail("mistral").is_none());
+    }
+
+    #[test]
+    fn batch_for_a_disabled_provider_changes_nothing() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        save_enabled(&[ProviderId::Kiro]);
+        clear_model(ProviderId::Mistral);
+        install(&mut cx, vec![provider(ProviderId::Kiro)]);
+        set_round(&mut cx, true, 7);
+        let before = format!("{:?}", rows(&mut cx));
+        apply(
+            &mut cx,
+            7,
+            &live::credential_epochs(),
+            vec![settled(ProviderId::Mistral, "disabled", true)],
+        );
+        assert_eq!(format!("{:?}", rows(&mut cx)), before);
+        assert!(!model::is_stale("mistral"));
+        assert!(model::live_detail("mistral").is_none());
+    }
+
+    #[test]
+    fn batch_with_a_superseded_epoch_changes_nothing() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        save_enabled(&[ProviderId::Mistral, ProviderId::Kiro]);
+        clear_model(ProviderId::Mistral);
+        install(&mut cx, vec![provider(ProviderId::Mistral)]);
+        set_round(&mut cx, true, 7);
+        let old_epochs = live::credential_epochs();
+        live::forget_credentials(ProviderId::Mistral);
+        let before = format!("{:?}", rows(&mut cx));
+        apply(
+            &mut cx,
+            7,
+            &old_epochs,
+            vec![settled(ProviderId::Mistral, "superseded", false)],
+        );
+        assert_eq!(format!("{:?}", rows(&mut cx)), before);
+        assert!(model::live_detail("mistral").is_none());
+    }
+
+    #[test]
+    fn applying_every_provider_then_publishing_matches_publishing_alone() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        let enabled = [ProviderId::Mistral, ProviderId::Kiro];
+        save_enabled(&enabled);
+        clear_model(ProviderId::Mistral);
+        clear_model(ProviderId::Kiro);
+        let epochs = live::credential_epochs();
+        let fetched = vec![
+            {
+                let mut r = provider(ProviderId::Mistral);
+                r.plan = Some("a".to_string());
+                r
+            },
+            {
+                let mut r = provider(ProviderId::Kiro);
+                r.plan = Some("b".to_string());
+                r
+            },
+        ];
+
+        install(&mut cx, Vec::new());
+        set_round(&mut cx, true, 7);
+        publish(&mut cx, fetched.clone(), &epochs, &enabled);
+        let publish_alone = format!("{:?}", rows(&mut cx));
+
+        install(&mut cx, Vec::new());
+        set_round(&mut cx, true, 7);
+        let batch = fetched
+            .iter()
+            .map(|p| (p.clone(), model::LiveDetail::default(), false))
+            .collect();
+        apply(&mut cx, 7, &epochs, batch);
+        publish(&mut cx, fetched.clone(), &epochs, &enabled);
+        let batch_then_publish = format!("{:?}", rows(&mut cx));
+
+        assert_eq!(batch_then_publish, publish_alone);
+    }
+
+    #[test]
+    fn batches_in_completion_order_land_in_settings_order() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        let saved = [ProviderId::Mistral, ProviderId::Kiro, ProviderId::Ollama];
+        save_enabled(&saved);
+        for id in saved {
+            clear_model(id);
+        }
+        let enabled = codexbar::settings::Settings::load().get_enabled_provider_ids();
+        install(&mut cx, Vec::new());
+        set_round(&mut cx, true, 7);
+        let batch = enabled
+            .iter()
+            .rev()
+            .map(|id| settled(*id, "completion", false))
+            .collect();
+        apply(&mut cx, 7, &live::credential_epochs(), batch);
+        let landed: Vec<String> = rows(&mut cx).into_iter().map(|p| p.id).collect();
+        let expected: Vec<String> = enabled.iter().map(|id| id.cli_name().to_string()).collect();
+        assert_eq!(landed, expected);
+    }
+
+    #[test]
+    fn a_token_switch_drops_only_that_providers_batch() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        save_enabled(&[ProviderId::Mistral, ProviderId::Kiro]);
+        clear_model(ProviderId::Mistral);
+        clear_model(ProviderId::Kiro);
+        install(
+            &mut cx,
+            vec![
+                provider(ProviderId::Mistral),
+                live::pending_provider(ProviderId::Kiro),
+            ],
+        );
+        set_round(&mut cx, true, 7);
+        let old_epochs = live::credential_epochs();
+        cx.update(|app| account_changed(app, ProviderId::Mistral));
+        apply(
+            &mut cx,
+            7,
+            &old_epochs,
+            vec![
+                settled(ProviderId::Mistral, "old account", false),
+                settled(ProviderId::Kiro, "settled", false),
+            ],
+        );
+        let after = rows(&mut cx);
+        assert!(live::is_pending(row(&after, ProviderId::Mistral)));
+        assert!(model::live_detail("mistral").is_none());
+        assert_eq!(
+            row(&after, ProviderId::Kiro).plan.as_deref(),
+            Some("settled")
+        );
+        assert!(cx.update(|app| store(app).read(app).refreshing));
     }
 }

@@ -56,6 +56,13 @@ describe("usage source policy", () => {
     ]);
     expect(shouldShowCookieSource("sakana", "oauth")).toBe(false);
     expect(shouldShowCookieSource("sakana", "auto")).toBe(true);
+    expect(usageSourcePolicy("mistral")?.options.map((option) => option.value)).toEqual([
+      "auto",
+      "oauth",
+      "web",
+    ]);
+    expect(shouldShowCookieSource("mistral", "oauth")).toBe(false);
+    expect(shouldShowCookieSource("mistral", "auto")).toBe(true);
     expect(usageSourcePolicy("zed")?.options[0].description).toContain("editor credential");
     expect(usageSourcePolicy("antigravity")?.options[0].description).toContain(
       "skips agy reports without account identity",

@@ -438,11 +438,13 @@ pub fn apply_update(installer_path: &PathBuf) -> Result<(), String> {
 #[cfg(target_os = "windows")]
 fn windows_update_relaunch_path(current_exe: &Path) -> PathBuf {
     let file_name = current_exe.file_name().and_then(|name| name.to_str());
-    if file_name.is_some_and(|name| name.eq_ignore_ascii_case("codexbar-desktop.exe"))
-        && let Some(primary_desktop_exe) = current_exe
-            .parent()
-            .map(|dir| dir.join("codexbar.exe"))
-            .filter(|path| path.exists())
+    if file_name.is_some_and(|name| {
+        name.eq_ignore_ascii_case("codexbar-desktop.exe")
+            || name.eq_ignore_ascii_case("codexbar-legacy.exe")
+    }) && let Some(primary_desktop_exe) = current_exe
+        .parent()
+        .map(|dir| dir.join("codexbar.exe"))
+        .filter(|path| path.exists())
     {
         return primary_desktop_exe;
     }
@@ -786,6 +788,18 @@ mod tests {
             windows_update_relaunch_path(&legacy_desktop_path),
             desktop_path
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_update_relaunch_path_prefers_primary_desktop_exe_from_legacy_rollback() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let desktop_path = temp.path().join("codexbar.exe");
+        let legacy_path = temp.path().join("codexbar-legacy.exe");
+        std::fs::write(&desktop_path, b"desktop").expect("write desktop");
+        std::fs::write(&legacy_path, b"legacy").expect("write legacy");
+
+        assert_eq!(windows_update_relaunch_path(&legacy_path), desktop_path);
     }
 
     #[cfg(target_os = "windows")]

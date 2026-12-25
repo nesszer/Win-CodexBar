@@ -245,7 +245,7 @@ pnpm --dir apps/desktop-tauri run tauri:build
 
 ## GPUI shell proof
 
-The GPUI shell is `apps/desktop-gpui`: crate `codexbar-desktop-gpui`, exe `codexbar-desktop-gpui.exe`. It has no webview, so CDP and `pnpm proof:check` don't apply to it. The Tauri shell stays in the repo until migration stage 6 (`apps/desktop-gpui/MIGRATION.md`). The GPUI proof has five parts.
+The GPUI shell is `apps/desktop-gpui`: crate `codexbar-desktop-gpui`, built exe `codexbar-desktop-gpui.exe` (installed as `codexbar.exe`). It has no webview, so CDP and `pnpm proof:check` don't apply to it. The Tauri shell is installed as `codexbar-legacy.exe` and stays in the repo until migration stage 6 (`apps/desktop-gpui/MIGRATION.md`). The GPUI proof has five parts.
 
 ### 1. View tests
 

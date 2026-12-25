@@ -9,12 +9,14 @@ mod a11y_b;
 mod a11y_c;
 mod a11y_d;
 mod error_report_prompt;
+mod flyout_selection;
 mod focus;
 mod keep_height;
 mod keyboard;
 mod panes_a;
 mod panes_b;
 mod press;
+mod sessions_list;
 mod settings_changes;
 mod spend_keys;
 
