@@ -32,20 +32,30 @@ fn codex_source_row_plan(
     cache: &CostUsageCache,
     path: &Path,
     scan_range: &CostUsageDayRange,
+    narrow_source_rows: Option<(i64, Vec<CodexSourceUsageRow>)>,
 ) -> Option<CodexSourceRowPlan> {
-    let usage_safe = cache
-        .files
-        .get(&path.to_string_lossy().to_string())
-        .is_some_and(|usage| {
-            usage.codex_forked_from_id.is_none()
-                && !usage.codex_lineage.uses_parent_baseline()
-                && !usage.codex_unresolved_fork_parent
-        });
-    if !usage_safe {
+    let usage = cache.files.get(&path.to_string_lossy().to_string())?;
+    if usage.codex_forked_from_id.is_some()
+        || usage.codex_lineage.uses_parent_baseline()
+        || usage.codex_unresolved_fork_parent
+    {
         return None;
     }
     let (source_path, metadata) = codex_rollout_source(path)?;
-    let source_rows = read_source_rows(path, scan_range).ok()?;
+    let source_rows = match narrow_source_rows {
+        // The entry's modified time and identity were read before the narrow parse.
+        // A file that grew or was rewritten since then is read again.
+        Some((covered_bytes, rows))
+            if covered_bytes == file_len_i64(&metadata)
+                && usage.mtime_unix_ms == system_time_to_unix_ms(metadata.modified().ok())
+                && usage.codex_file_identity.is_some()
+                && usage.codex_file_identity
+                    == JsonlScanner::codex_file_identity(&source_path, &metadata) =>
+        {
+            rows
+        }
+        _ => read_source_rows(path, scan_range).ok()?,
+    };
     let recoverable_cache = cache
         .codex_source_rows
         .get(&path.to_string_lossy().to_string())
@@ -688,7 +698,9 @@ pub(super) fn scan_codex_detailed_with_cache(
         if !outcome.is_complete || has_unconsumed_tail {
             incomplete_processed.push(key);
             stats.files_deferred = stats.files_deferred.saturating_add(1);
-        } else if let Some(plan) = codex_source_row_plan(&cache, &candidate.path, scan_range) {
+        } else if let Some(plan) =
+            codex_source_row_plan(&cache, &candidate.path, scan_range, outcome.source_rows)
+        {
             apply_codex_source_row_plan(&mut cache, &key, plan, scan_range);
         }
     }
@@ -982,5 +994,303 @@ mod summary_view_tests {
         let cache = CostUsageCache::default();
         assert!(matches!(summary_view(&cache, false), Cow::Borrowed(_)));
         assert!(matches!(summary_view(&cache, true), Cow::Owned(_)));
+    }
+}
+
+#[cfg(test)]
+mod narrow_source_row_tests {
+    use super::*;
+    use crate::core::{CostUsageDayRange, read_source_rows};
+    use chrono::{Duration, TimeZone, Utc};
+
+    /// One token_count line whose event falls at local noon on `day`.
+    fn event_line(day: NaiveDate, input_tokens: i64) -> String {
+        let at = Local
+            .from_local_datetime(&day.and_hms_opt(12, 0, 0).unwrap())
+            .unwrap()
+            .with_timezone(&Utc)
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ");
+        format!(
+            r#"{{"timestamp":"{at}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-5","total_token_usage":{{"input_tokens":{input_tokens},"cached_input_tokens":0,"output_tokens":5}}}}}}}}
+"#
+        )
+    }
+
+    fn fork_meta_line(parent_id: &str) -> String {
+        let at = Utc::now().to_rfc3339();
+        format!(
+            "{{\"type\":\"session_meta\",\"timestamp\":\"{at}\",\"payload\":{{\"session_id\":\"child-session\",\"forked_from_id\":\"{parent_id}\"}}}}\n"
+        )
+    }
+
+    /// Parses `before`, replaces the file with `after`, then plans its source rows.
+    /// `mtime_shift` moves the new modified time relative to the parsed one.
+    /// Returns the planned rows and a fresh read.
+    fn plan_after_rewrite(
+        before: &str,
+        after: &str,
+        mtime_shift: std::time::Duration,
+    ) -> (Vec<CodexSourceUsageRow>, Vec<CodexSourceUsageRow>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        std::fs::write(&path, before).unwrap();
+        let parsed_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let today = Local::now().date_naive();
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(
+            &CostScanner::new(30),
+            &path,
+            &range,
+            &mut cache,
+            None,
+            &mut stats,
+        );
+        assert!(
+            outcome.source_rows.is_some(),
+            "the narrow parse must offer rows"
+        );
+
+        std::fs::write(&path, after).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(parsed_mtime + mtime_shift)
+            .unwrap();
+        let plan = codex_source_row_plan(&cache, &path, &range, outcome.source_rows)
+            .expect("plan for a complete root file");
+        (plan.source_rows, read_source_rows(&path, &range).unwrap())
+    }
+
+    fn parse_outcome(
+        scanner: &CostScanner,
+        path: &Path,
+        range: &CostUsageDayRange,
+        cache: &mut CostUsageCache,
+        max_bytes_to_read: Option<i64>,
+        stats: &mut CostScanStats,
+    ) -> CodexFileScanOutcome {
+        let mut summary = CostSummary::default();
+        let planner = CodexLineagePlanner::new(cache);
+        scanner.parse_codex_file_bounded(
+            path,
+            range,
+            &mut summary,
+            cache,
+            None,
+            stats,
+            max_bytes_to_read,
+            None,
+            &planner,
+        )
+    }
+
+    #[test]
+    fn source_rows_reread_when_the_file_grew_after_the_narrow_parse() {
+        let today = Local::now().date_naive();
+        let before = event_line(today, 10);
+        let after = format!("{before}{}", event_line(today, 25));
+        // The modified time is put back, so only the length shows the change.
+        let (planned, fresh) = plan_after_rewrite(&before, &after, std::time::Duration::ZERO);
+        assert_eq!(fresh.len(), 2);
+        assert_eq!(planned, fresh);
+    }
+
+    #[test]
+    fn source_rows_reread_when_the_file_was_rewritten_at_the_same_length() {
+        let today = Local::now().date_naive();
+        let (planned, fresh) = plan_after_rewrite(
+            &event_line(today, 10),
+            &event_line(today, 90),
+            std::time::Duration::from_secs(5),
+        );
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(planned, fresh);
+    }
+
+    #[test]
+    fn margin_event_outside_the_narrow_range_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        std::fs::write(
+            &path,
+            format!(
+                "{}{}",
+                event_line(today - Duration::days(7), 10),
+                event_line(today, 25)
+            ),
+        )
+        .unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(6), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &path, &range, &mut cache, None, &mut stats);
+        assert!(outcome.is_complete);
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn resumed_file_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        let first = event_line(today, 10);
+        std::fs::write(&path, format!("{first}{}", event_line(today, 25))).unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let partial = parse_outcome(
+            &scanner,
+            &path,
+            &range,
+            &mut cache,
+            Some(i64::try_from(first.len()).unwrap()),
+            &mut stats,
+        );
+        assert!(!partial.is_complete);
+
+        let mut resume_stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &path, &range, &mut cache, None, &mut resume_stats);
+        assert_eq!(resume_stats.files_resumed, 1);
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn archived_zst_rollout_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        let body = format!("{}{}", event_line(today, 10), event_line(today, 25));
+        let zst = ruzstd::encoding::compress_to_vec(
+            body.as_bytes(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        std::fs::write(dir.path().join("rollout.jsonl.zst"), zst).unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &plain, &range, &mut cache, None, &mut stats);
+        assert!(outcome.is_complete);
+        assert!(outcome.bytes_read > 0, "the archive must decode");
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn resolved_fork_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("parent.jsonl");
+        let child = dir.path().join("child.jsonl");
+        let today = Local::now().date_naive();
+        let yesterday = today - Duration::days(1);
+        std::fs::write(
+            &parent,
+            format!(
+                "{}{}",
+                r#"{"type":"session_meta","payload":{"session_id":"parent-session"}}
+"#,
+                event_line(yesterday, 10)
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &child,
+            format!(
+                "{}{}",
+                fork_meta_line("parent-session"),
+                event_line(today + Duration::days(1), 25)
+            ),
+        )
+        .unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today + Duration::days(1));
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        // The first look at the child, before its parent is known, records the fork.
+        let waiting = parse_outcome(&scanner, &child, &range, &mut cache, None, &mut stats);
+        assert!(!waiting.is_complete);
+        let parsed = parse_outcome(&scanner, &parent, &range, &mut cache, None, &mut stats);
+        assert!(parsed.source_rows.is_some());
+
+        let outcome = parse_outcome(&scanner, &child, &range, &mut cache, None, &mut stats);
+        assert!(outcome.is_complete, "the parent must resolve");
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn auto_review_rows_reread_when_the_creator_flag_is_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let meta = |creator: &str| {
+            format!(
+                r#"{{"type":"session_meta","payload":{{"session_id":"s1","creator_account_id":"{creator}"}}}}
+"#
+            )
+        };
+        let review = event_line(today, 10).replace("gpt-5", "codex-auto-review");
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let scan_with_flag_from = |prepared: &str| {
+            std::fs::write(&path, prepared).unwrap();
+            let candidate = CodexPreparedCandidate {
+                path: path.clone(),
+                session_metadata: JsonlScanner::read_codex_session_metadata(&path).unwrap(),
+                lineage_gate: CodexLineageGate::Eligible,
+                parent_owner_expected: false,
+            };
+            // The file is replaced after its metadata was read, before the parse.
+            std::fs::write(&path, format!("{}{review}", meta(""))).unwrap();
+            let mut cache = CostUsageCache::default();
+            let planner = CodexLineagePlanner::new(&cache);
+            scanner.parse_codex_file_bounded(
+                &path,
+                &range,
+                &mut CostSummary::default(),
+                &mut cache,
+                None,
+                &mut CostScanStats::default(),
+                None,
+                Some(&candidate),
+                &planner,
+            )
+        };
+
+        let stale = scan_with_flag_from(&meta("account-1"));
+        assert!(stale.is_complete);
+        assert!(stale.source_rows.is_none());
+
+        let current = scan_with_flag_from(&meta(""));
+        let (_, rows) = current.source_rows.expect("a current flag offers rows");
+        assert_eq!(rows, read_source_rows(&path, &range).unwrap());
+        assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn unresolved_fork_offers_no_source_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        let body = format!(
+            "{}{}{}",
+            fork_meta_line("parent-session"),
+            event_line(today, 10),
+            event_line(today, 25)
+        );
+        std::fs::write(&path, body).unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &path, &range, &mut cache, None, &mut stats);
+        let key = path.to_string_lossy().to_string();
+        assert!(cache.files[&key].codex_forked_from_id.is_some());
+        assert!(!outcome.is_complete);
+        assert!(outcome.source_rows.is_none());
     }
 }

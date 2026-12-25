@@ -49,6 +49,8 @@ pub(super) struct CodexParserState {
     fork_parse_baseline: Option<CodexTotals>,
     /// Owned typed-request accounting; `None` keeps fork parses legacy-only.
     pub(super) request_ledger: Option<CodexRequestLedgerState>,
+    /// Lowest and highest scan-window day keys tested against the narrow range.
+    pub(super) scan_day_bounds: Option<(String, String)>,
 }
 
 pub(crate) enum CodexParseMode {
@@ -244,6 +246,24 @@ fn totals_delta(last: &CodexTotals, total: &CodexTotals) -> CodexTotals {
 }
 
 impl CodexParserState {
+    /// Track the day keys the narrow range would filter but the scan window keeps,
+    /// so the caller can tell whether the narrow and wide parses can differ.
+    fn note_scan_day(&mut self, range: &CostUsageDayRange, day_key: &str) {
+        if day_key < range.scan_since_key.as_str() || day_key > range.scan_until_key.as_str() {
+            return;
+        }
+        if let Some((low, high)) = self.scan_day_bounds.as_mut() {
+            if day_key < low.as_str() {
+                *low = day_key.to_string();
+            }
+            if day_key > high.as_str() {
+                *high = day_key.to_string();
+            }
+        } else {
+            self.scan_day_bounds = Some((day_key.to_string(), day_key.to_string()));
+        }
+    }
+
     pub(super) fn from_mode(mut mode: CodexParseMode) -> Self {
         let fork_parse_baseline = match &mode {
             CodexParseMode::ParentBaseline { baseline, .. } => Some(baseline.clone()),
@@ -351,6 +371,7 @@ impl CodexParserState {
             fork_baseline_inference,
             fork_parse_baseline,
             request_ledger,
+            scan_day_bounds: None,
         }
     }
 
@@ -513,9 +534,11 @@ impl CodexParserState {
                 // including usage records outside the requested day window.
                 self.observe_token_timestamp(timestamp, parsed_timestamp.as_ref());
             }
-            let day_key = parsed_timestamp
-                .as_ref()
-                .map(ParsedCodexTimestamp::day_key)
+            let raw_day_key = parsed_timestamp.as_ref().map(ParsedCodexTimestamp::day_key);
+            if let Some(raw_day_key) = &raw_day_key {
+                self.note_scan_day(range, raw_day_key);
+            }
+            let day_key = raw_day_key
                 .filter(|day_key| {
                     CostUsageDayRange::is_in_range(day_key, &range.since_key, &range.until_key)
                 })
@@ -590,13 +613,13 @@ impl CodexParserState {
             // range filter so a cached prefix remains safe to extend.
             self.observe_token_timestamp(timestamp, parsed_timestamp.as_ref());
         }
-        let Some(day_key) = parsed_timestamp
-            .as_ref()
-            .map(ParsedCodexTimestamp::day_key)
-            .filter(|day_key| {
-                CostUsageDayRange::is_in_range(day_key, &range.since_key, &range.until_key)
-            })
-        else {
+        let raw_day_key = parsed_timestamp.as_ref().map(ParsedCodexTimestamp::day_key);
+        if let Some(raw_day_key) = &raw_day_key {
+            self.note_scan_day(range, raw_day_key);
+        }
+        let Some(day_key) = raw_day_key.filter(|day_key| {
+            CostUsageDayRange::is_in_range(day_key, &range.since_key, &range.until_key)
+        }) else {
             return;
         };
         if obj.get("type").and_then(|v| v.as_str()) == Some("turn_context") {
@@ -649,6 +672,7 @@ impl CodexParserState {
                     return;
                 };
                 let day_key = parsed_timestamp.day_key();
+                self.note_scan_day(range, &day_key);
                 if !CostUsageDayRange::is_in_range(&day_key, &range.since_key, &range.until_key) {
                     return;
                 }
@@ -864,6 +888,7 @@ impl CodexParserState {
         turn_id: Option<String>,
         source_end_offset: i64,
     ) -> bool {
+        self.note_scan_day(range, &day_key);
         if !CostUsageDayRange::is_in_range(&day_key, &range.since_key, &range.until_key) {
             return false;
         }
@@ -952,6 +977,7 @@ impl CodexParserState {
             return;
         };
         let day_key = timestamp.day_key();
+        self.note_scan_day(range, &day_key);
         if !CostUsageDayRange::is_in_range(&day_key, &range.since_key, &range.until_key) {
             return;
         }
