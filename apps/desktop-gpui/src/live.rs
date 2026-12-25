@@ -509,13 +509,15 @@ async fn fetch_one(
     permits: std::sync::Arc<tokio::sync::Semaphore>,
     interaction: RefreshInteraction,
 ) -> FetchOutcome {
-    let provider = instantiate_provider(id);
-    let release = if provider.spawns_cli_child() {
+    let release = if instantiate_provider(id).spawns_cli_child() {
         SlotRelease::Never
     } else {
         SlotRelease::AfterHold
     };
     run_with_slot(permits, release, move || async move {
+        // Built only once the slot is held: the web client reads the proxy
+        // setting when it is built, and that setting can change while waiting.
+        let provider = instantiate_provider(id);
         let fetch = scope_refresh_interaction(
             interaction,
             codexbar::browser::choice::scoped_for(id, provider.fetch_usage(&ctx)),
