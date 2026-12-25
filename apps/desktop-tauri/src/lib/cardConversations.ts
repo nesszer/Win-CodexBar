@@ -1,6 +1,7 @@
 import type { LocaleKey } from "../i18n/keys";
 import type { CodexWorkspacesSessionUsage, UsageSpendSummary } from "../types/bridge";
 import { costPeriodShortLabel } from "./costPeriod";
+import { fill, intlLocale } from "./localeText";
 import { formatCompactTokens } from "./usageSpendDashboard";
 
 type Translate = (key: LocaleKey) => string;
@@ -28,10 +29,6 @@ export interface CardConversations {
   /** Every conversation in the window, not only the listed rows. */
   count: number;
   rows: CardConversationRow[];
-}
-
-function fill(template: string, value: string): string {
-  return template.replace("{}", value);
 }
 
 /** Mirrors `codex_workspaces::short_session_id`: ids over 12 characters keep the first 4 and last 8. */
@@ -81,11 +78,6 @@ function activityLabel(session: CodexWorkspacesSessionUsage, locale: string | un
     hour: "numeric",
     minute: "2-digit",
   }).format(new Date(ms));
-}
-
-function intlLocale(t: Translate): string | undefined {
-  const locale = t("IntlLocale");
-  return /^[a-z]{2}-[A-Z]{2}$/.test(locale) ? locale : undefined;
 }
 
 /**
