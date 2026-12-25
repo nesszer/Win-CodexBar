@@ -107,6 +107,12 @@ impl ParsedLines {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Files opened by this thread, so a test can tell whether a walk opened one.
+    static OPENS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// The parsed state of one transcript file.
 #[derive(Debug, Default)]
 pub(super) struct CachedTranscript {
@@ -142,6 +148,9 @@ impl CachedTranscript {
         cancel: Option<&AtomicBool>,
     ) -> io::Result<()> {
         self.unterminated = ParsedLines::default();
+        if self.unchanged_since_full_read(path, now) {
+            return Ok(());
+        }
         let (mut file, before, can_resume) = match self.open(path, now) {
             Ok(opened) => opened,
             Err(error) => {
@@ -186,8 +195,33 @@ impl CachedTranscript {
         Ok(())
     }
 
+    /// Whether the file still looks exactly as it did at the last full read and
+    /// every cached line is already parsed, so the rows stand without opening
+    /// the file. A missing file or any other difference takes the full path.
+    fn unchanged_since_full_read(&self, path: &Path, now: SystemTime) -> bool {
+        let recently_read = self.full_read_at.is_some_and(|read_at| {
+            now.duration_since(read_at)
+                .is_ok_and(|age| age < FULL_READ_INTERVAL)
+        });
+        if !recently_read || self.parsed_len != self.len {
+            return false;
+        }
+        let Ok(metadata) = std::fs::metadata(path) else {
+            return false;
+        };
+        let modified = metadata.modified().ok();
+        metadata.len() == self.len
+            && metadata.created().ok() == self.created
+            && modified.is_some()
+            && modified == self.modified
+    }
+
     /// Open the file and tell whether the cached lines can be resumed.
     fn open(&self, path: &Path, now: SystemTime) -> io::Result<(File, Metadata, bool)> {
+        #[cfg(test)]
+        {
+            OPENS.with(|opens| opens.set(opens.get() + 1));
+        }
         let mut file = File::open(path)?;
         let metadata = file.metadata()?;
         let can_resume = self.can_resume(&mut file, &metadata, now)?;
