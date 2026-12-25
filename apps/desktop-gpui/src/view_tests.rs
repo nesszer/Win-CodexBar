@@ -18,6 +18,7 @@ mod press;
 mod sessions_list;
 mod settings_changes;
 mod spend_keys;
+mod waits;
 
 use std::sync::{Mutex, MutexGuard, Once};
 
