@@ -714,6 +714,31 @@ pub(super) fn take_queue_wait() -> Duration {
     QUEUE_WAIT.with(|total| total.replace(Duration::ZERO))
 }
 
+/// Waits until a read-ahead worker has parsed `path` into the cache. The lock
+/// is taken only after that worker's read ends, so the cache holds the file's
+/// contents as read so far.
+#[cfg(test)]
+pub(super) fn wait_until_read(path: &Path) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let transcript = cached_transcript(path);
+        let read = transcript
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .bytes_read
+            > 0;
+        if read {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{} was not read ahead within 10 s",
+            path.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/claude_transcript_cache.rs"]
 mod tests;

@@ -35,7 +35,7 @@ fn save_keep(on: bool) {
     s.save().expect("settings save");
 }
 
-fn open_flyout() -> (WindowHandle<Panel>, TestAppContext) {
+pub(super) fn open_flyout() -> (WindowHandle<Panel>, TestAppContext) {
     open_flyout_growing(false)
 }
 

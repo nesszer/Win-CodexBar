@@ -640,6 +640,23 @@ impl WindowsWindow {
             unsafe { SetWindowPlacement(hwnd, &placement)? };
             codexbar_trace("SetWindowPlacement end");
         } else {
+            // CodexBar patch: CW_USEDEFAULT makes a WS_POPUP window 0x0, so the forced
+            // draw below would lay out at 1x1 and squeeze icons to nothing.
+            if params.kind == WindowKind::PopUp {
+                let rect = placement.rcNormalPosition;
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        None,
+                        0,
+                        0,
+                        rect.right - rect.left,
+                        rect.bottom - rect.top,
+                        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    )
+                }
+                .log_err();
+            }
             this.state.initial_placement.set(Some(WindowOpenStatus {
                 placement,
                 state: WindowOpenState::Windowed,

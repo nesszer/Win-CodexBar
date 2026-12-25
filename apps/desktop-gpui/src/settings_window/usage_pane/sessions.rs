@@ -1354,6 +1354,22 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub(crate) fn set_sessions_sort_for_test(
+        &mut self,
+        sort: &str,
+        ascending: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.spend.sessions.sort = match sort {
+            "activity" => SessionSort::Activity,
+            "tokens" => SessionSort::Tokens,
+            "cost" => SessionSort::Cost,
+            other => panic!("unknown session sort {other}"),
+        };
+        self.spend.sessions.ascending = ascending;
+        cx.notify();
+    }
+
     /// Scrolls the page to `fraction` of its height.
     pub(crate) fn scroll_page_for_test(&self, fraction: f32) {
         let max = self.content_scroll.max_offset();
@@ -1393,6 +1409,17 @@ impl SettingsView {
             .filter(|&position| {
                 let top = self.session_row_point_for_test(position).y - px(10.0);
                 top + px(ROW_H) > page.top() && top < page.bottom()
+            })
+            .collect()
+    }
+
+    /// Positions of the rows whose click point is inside the viewport.
+    pub(crate) fn sessions_clickable_for_test(&self, count: usize) -> Vec<usize> {
+        let page = self.content_scroll.bounds();
+        (0..count)
+            .filter(|&position| {
+                let y = self.session_row_point_for_test(position).y;
+                y > page.top() && y < page.bottom()
             })
             .collect()
     }

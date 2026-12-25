@@ -6,6 +6,7 @@ use super::*;
 use crate::cost_scanner::claude_incomplete::ClaudeIncompleteTracker;
 use crate::cost_scanner::claude_pricing::ClaudeScanPricingResolver;
 use crate::cost_scanner::claude_read_ahead::replay_in_order;
+use crate::cost_scanner::claude_transcript_cache::wait_until_read;
 use chrono::{DateTime, TimeZone, Utc};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,13 +73,27 @@ fn scan_paths(
     workers: usize,
     cancel: Option<&AtomicBool>,
 ) -> (Vec<String>, Vec<ClaudeFileScanResult>) {
+    scan_paths_with(paths, workers, cancel, || {})
+}
+
+/// Like `scan_paths`, and runs `before_first` once, just before the first file is replayed.
+fn scan_paths_with(
+    paths: &[PathBuf],
+    workers: usize,
+    cancel: Option<&AtomicBool>,
+    mut before_first: impl FnMut(),
+) -> (Vec<String>, Vec<ClaudeFileScanResult>) {
     let cutoff = cutoff();
     let mut seen = HashSet::new();
     let mut pricing = ClaudeScanPricingResolver::default();
     let mut incomplete = ClaudeIncompleteTracker::default();
     let mut records = Vec::new();
     let mut results = Vec::new();
+    let mut first = true;
     replay_in_order(paths, workers, cancel, |path| {
+        if std::mem::take(&mut first) {
+            before_first();
+        }
         let result = scan_claude_file_with_pricing(
             path,
             &cutoff,
@@ -146,4 +161,69 @@ fn two_parallel_scans_at_once_match_serial() {
 
     assert_eq!(first, expected);
     assert_eq!(second, expected);
+}
+
+/// A file that grows after read-ahead started.
+fn grow_file(paths: &[PathBuf]) {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&paths[3])
+        .unwrap();
+    writeln!(file, "{}", completed(70)).unwrap();
+}
+
+/// A file that shrinks after read-ahead started.
+fn shrink_file(paths: &[PathBuf]) {
+    std::fs::write(&paths[5], format!("{}\n", completed(15))).unwrap();
+}
+
+/// A file that disappears after read-ahead started.
+fn delete_file(paths: &[PathBuf]) {
+    std::fs::remove_file(&paths[6]).unwrap();
+}
+
+/// Applies `change` to the live tree while the parallel replay is running.
+/// With `Some(index)`, the change waits until a read-ahead worker has parsed
+/// that file, so the cache holds old contents when the ordered pass reaches it.
+/// `None` applies the change before the ordered pass reads anything. The totals
+/// must equal a serial scan of the changed tree, never a mix of old and new.
+fn assert_live_change_matches_serial(change: fn(&[PathBuf]), cached_index: Option<usize>) {
+    let live_dir = tempfile::tempdir().unwrap();
+    let old_dir = tempfile::tempdir().unwrap();
+    let new_dir = tempfile::tempdir().unwrap();
+    let live_paths = write_tree(live_dir.path());
+    let old_paths = write_tree(old_dir.path());
+    let new_paths = write_tree(new_dir.path());
+    change(&new_paths);
+
+    let old = scan_paths(&old_paths, 1, None);
+    let expected = scan_paths(&new_paths, 1, None);
+    assert_ne!(old, expected, "the change must alter the scan");
+
+    let live = scan_paths_with(&live_paths, 4, None, || {
+        if let Some(index) = cached_index {
+            wait_until_read(&live_paths[index]);
+        }
+        change(&live_paths);
+    });
+    assert_eq!(live, expected);
+}
+
+#[test]
+fn grown_file_during_read_ahead_matches_serial_scan() {
+    assert_live_change_matches_serial(grow_file, None);
+    assert_live_change_matches_serial(grow_file, Some(3));
+}
+
+#[test]
+fn shrunk_file_during_read_ahead_matches_serial_scan() {
+    assert_live_change_matches_serial(shrink_file, None);
+    assert_live_change_matches_serial(shrink_file, Some(5));
+}
+
+#[test]
+fn deleted_file_during_read_ahead_matches_serial_scan() {
+    assert_live_change_matches_serial(delete_file, None);
+    assert_live_change_matches_serial(delete_file, Some(6));
 }
