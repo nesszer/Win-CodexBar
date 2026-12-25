@@ -37,6 +37,16 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# View tests redraw whole windows many times; unoptimised gpui and taffy code took most of their time.
+# Suite on a Windows machine: 87-96 s before; 30.8 s at opt-level 1, 26.0 s at opt-level 2 (kept).
+# serde_json at 2 gave 24.4 s, only 6% more, so it is not set. First run after the change took 93-117 s wall, compile included.
+# Dev and test builds only; release profiles are unchanged.
+[profile.dev.package.gpui]
+opt-level = 2
+
+[profile.dev.package.taffy]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = true
