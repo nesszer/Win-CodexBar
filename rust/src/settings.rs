@@ -631,22 +631,33 @@ pub struct Settings {
 /// decrypt failure, a truncated write, a hand edit) still holds the user's
 /// API keys, cookies and accounts. The app runs on in-memory defaults then,
 /// and [`Settings::save`] refuses to replace the file until a later load
-/// reads it successfully. The field is private so only the loader can set
-/// the blocked state.
+/// reads it successfully. The fields are private so only the loader can set
+/// them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SettingsLoadState {
     unreadable_file: bool,
+    missing_file: bool,
 }
 
 impl SettingsLoadState {
     pub(crate) const UNREADABLE_FILE: Self = Self {
         unreadable_file: true,
+        missing_file: false,
+    };
+    pub(crate) const MISSING_FILE: Self = Self {
+        unreadable_file: false,
+        missing_file: true,
     };
 
     /// True when the settings file exists but could not be loaded, so saving
     /// these defaults would destroy it.
     pub fn is_unreadable_file(self) -> bool {
         self.unreadable_file
+    }
+
+    /// True when the loader found no settings file and returned defaults, which may be saved.
+    pub fn is_missing_file(self) -> bool {
+        self.missing_file
     }
 }
 
