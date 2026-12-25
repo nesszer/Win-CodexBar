@@ -4,7 +4,9 @@
 //! Stats dialog (see `share`). Sizes are the dark values measured over CDP
 //! from the Tauri proof build.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use codexbar::core::ProviderId;
@@ -13,8 +15,8 @@ use codexbar::currency::CURRENCIES;
 use codexbar::locale::{LocaleKey as K, format_locale, get_text};
 use codexbar::settings::normalize_spend_dashboard_hidden_source_ids;
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, FontWeight, Hsla, Role, SharedString, Toggled, div,
-    prelude::*, px, rgb, svg,
+    AnyElement, ClipboardItem, Context, Div, FontWeight, Hsla, Role, SharedString, Toggled, Window,
+    div, prelude::*, px, rgb, svg,
 };
 use serde_json::Value;
 
@@ -73,6 +75,8 @@ pub struct SpendState {
     pub activity: activity::ActivityState,
     #[allow(dead_code)]
     pub share: share::ShareState,
+    /// The visible summary, rebuilt when the summary or the hidden sources change.
+    visible: RefCell<Option<(Vec<String>, Rc<Value>)>>,
 }
 
 impl Default for SpendState {
@@ -89,6 +93,7 @@ impl Default for SpendState {
             requested: false,
             breakdown: Default::default(),
             sessions: Default::default(),
+            visible: RefCell::default(),
             trend: Default::default(),
             activity: Default::default(),
             share: Default::default(),
@@ -381,6 +386,7 @@ impl SettingsView {
                 match result {
                     Ok(v) => {
                         this.spend.summary = Some(v);
+                        this.spend.visible.replace(None);
                         this.spend.error = None;
                         this.sync_session_detail(cx);
                     }
@@ -422,16 +428,21 @@ impl SettingsView {
         self.load_spend(false, cx);
     }
 
-    fn visible(&self) -> Option<Value> {
-        self.spend
-            .summary
-            .as_ref()
-            .map(|s| visible_summary(s, &self.settings.spend_dashboard_hidden_source_ids))
+    fn visible(&self) -> Option<Rc<Value>> {
+        let summary = self.spend.summary.as_ref()?;
+        let hidden = &self.settings.spend_dashboard_hidden_source_ids;
+        let mut cache = self.spend.visible.borrow_mut();
+        if let Some((_, visible)) = cache.as_ref().filter(|(cached, _)| cached == hidden) {
+            return Some(visible.clone());
+        }
+        let visible = Rc::new(visible_summary(summary, hidden));
+        *cache = Some((hidden.clone(), visible.clone()));
+        Some(visible)
     }
 
     /// Copy and Export payload: the visible summary without tokenActivity.
     fn export_payload(&self) -> Option<String> {
-        let mut v = self.visible()?;
+        let mut v = self.visible()?.as_ref().clone();
         if let Some(o) = v.as_object_mut() {
             o.remove("tokenActivity");
         }
@@ -468,7 +479,7 @@ impl SettingsView {
     }
 
     // ── Pane ──────────────────────────────────────────────────────────
-    pub(super) fn usage_spend(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn usage_spend(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let pal = self.pal;
         let lang = self.lang();
         let t = |k| -> SharedString { get_text(lang, k).into() };
@@ -520,7 +531,7 @@ impl SettingsView {
                 .mt(px(16.0)),
             );
         } else if let Some(summary) = self.visible() {
-            pane = pane.child(self.spend_body(&summary, cx));
+            pane = pane.child(self.spend_body(&summary, window, cx));
         } else if self.spend.loading {
             pane = pane.child(Self::caption_in(pal, t(K::UsageSpendLoading)).mt(px(20.0)));
         }
@@ -641,7 +652,7 @@ impl SettingsView {
         row
     }
 
-    fn spend_body(&self, summary: &Value, cx: &mut Context<Self>) -> Div {
+    fn spend_body(&self, summary: &Rc<Value>, window: &Window, cx: &mut Context<Self>) -> Div {
         let pal = self.pal;
         let lang = self.lang();
         let t = |k| -> SharedString { get_text(lang, k).into() };
@@ -709,7 +720,7 @@ impl SettingsView {
         if let Some(line) = self.coverage_line(contract) {
             body = body.child(Self::caption_in(pal, line).mt(px(16.0)));
         }
-        body = body.child(self.spend_card(summary, contract, cx));
+        body = body.child(self.spend_card(summary, contract, window, cx));
         if !array(contract, "daily").is_empty() {
             body = body.child(self.trend_panel(contract, cx));
         }
@@ -782,7 +793,13 @@ impl SettingsView {
         Some(parts.join(" · "))
     }
 
-    fn spend_card(&self, summary: &Value, contract: &Value, cx: &mut Context<Self>) -> Div {
+    fn spend_card(
+        &self,
+        summary: &Rc<Value>,
+        contract: &Value,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let pal = self.pal;
         let lang = self.lang();
         let t = |k| -> SharedString { get_text(lang, k).into() };
@@ -842,7 +859,7 @@ impl SettingsView {
             SpendView::Providers => self.provider_groups(summary, contract, cx),
             SpendView::Models => self.models_view(summary, cx),
             SpendView::Projects => self.projects_view(contract, cx),
-            SpendView::Sessions => self.sessions_view(contract, cx),
+            SpendView::Sessions => self.sessions_view(summary, window, cx),
         };
         div()
             .mt(px(28.0))
@@ -1334,6 +1351,7 @@ impl SettingsView {
         self.spend.loading = false;
         self.spend.error = None;
         self.spend.summary = Some(summary);
+        self.spend.visible.replace(None);
         self.sync_session_detail(cx);
         cx.notify();
     }

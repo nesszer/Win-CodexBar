@@ -4,14 +4,17 @@
 //! same `codexbar::codex_workspaces` calls the Tauri commands make.
 
 use crate::KeyboardFocus;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::rc::{Rc, Weak};
 
 use chrono::{DateTime, Local};
 use codexbar::codex_workspaces::{
     CodexSessionToolActivity, CodexWorkspacesIndex, SessionDetailCheckpoint,
 };
-use gpui::{ElementId, KeyDownEvent, Role, Stateful};
+use gpui::{ElementId, FocusHandle, KeyDownEvent, Role, Stateful, canvas};
 
 use super::breakdown::small_button;
 use super::*;
@@ -19,6 +22,14 @@ use super::*;
 /// TOOL_INITIAL_ROWS / TOOL_ROWS_STEP.
 const TOOL_INITIAL_ROWS: usize = 8;
 const TOOL_ROWS_STEP: usize = 20;
+/// A session row and the gap under it.
+const ROW_H: f32 = 39.0;
+const ROW_GAP: f32 = 4.0;
+/// Rows built past each edge of the viewport and around the focused row, so
+/// scrolling and Tab always have a next row.
+const OVERSCAN: usize = 10;
+/// Rows built before the first layout reports where the list is.
+const FIRST_DRAW_ROWS: usize = 40;
 /// `calc(2.5ch + 10px)` at the 11px caption size.
 const TOOL_INDENT: f32 = 27.3;
 /// `--service-status-minor` (dark).
@@ -88,6 +99,83 @@ pub struct SessionsState {
     turns_open: HashSet<String>,
     /// Keyed `insp:<id>` (inspector) or `proj:<id>` (Projects conversation row).
     tools: HashMap<String, ToolState>,
+    order: RefCell<Option<OrderCache>>,
+    /// Top of the list below the top of the unscrolled page viewport, from the last layout.
+    list_top: Rc<Cell<Option<f32>>>,
+    /// Focus of the rows built by the last draw, by session id.
+    row_focus: RefCell<HashMap<String, FocusHandle>>,
+}
+
+/// The filtered, sorted rows for one summary and toolbar state.
+struct OrderCache {
+    data: Weak<Value>,
+    query: String,
+    sort: SessionSort,
+    ascending: bool,
+    rows: Rc<[usize]>,
+}
+
+impl SessionsState {
+    /// `inspect` over `summary`, reused until the summary or the toolbar changes.
+    fn ordered(&self, summary: &Rc<Value>, sessions: &[Value]) -> Rc<[usize]> {
+        let mut cache = self.order.borrow_mut();
+        if let Some(c) = cache.as_ref().filter(|c| {
+            std::ptr::eq(c.data.as_ptr(), Rc::as_ptr(summary))
+                && c.query == self.query
+                && c.sort == self.sort
+                && c.ascending == self.ascending
+        }) {
+            return c.rows.clone();
+        }
+        let rows: Rc<[usize]> = inspect(sessions, &self.query, self.sort, self.ascending).into();
+        *cache = Some(OrderCache {
+            data: Rc::downgrade(summary),
+            query: self.query.clone(),
+            sort: self.sort,
+            ascending: self.ascending,
+            rows: rows.clone(),
+        });
+        rows
+    }
+}
+
+/// Rows that touch the viewport. `list_top` and `viewport_top` share one origin.
+fn visible_range(
+    list_top: f32,
+    viewport_top: f32,
+    viewport_height: f32,
+    row_count: usize,
+) -> Range<usize> {
+    let pitch = ROW_H + ROW_GAP;
+    let from = viewport_top - list_top;
+    let to = from + viewport_height;
+    // Row `i` covers `i * pitch .. i * pitch + ROW_H`; casts clamp negatives to 0.
+    let start = (((from - ROW_H) / pitch).floor() + 1.0).max(0.0) as usize;
+    let end = (to / pitch).ceil().max(0.0) as usize;
+    let end = end.min(row_count);
+    start.min(end)..end
+}
+
+/// The rows to build, as sorted ranges that don't touch: around the viewport,
+/// around the focused row, and both ends, where Tab enters the list.
+fn built_ranges(visible: Range<usize>, focused: Option<usize>, count: usize) -> Vec<Range<usize>> {
+    let around = |r: Range<usize>| r.start.saturating_sub(OVERSCAN)..(r.end + OVERSCAN).min(count);
+    let mut ranges = vec![
+        0..count.min(1),
+        around(visible),
+        count.saturating_sub(1)..count,
+    ];
+    ranges.extend(focused.map(|i| around(i..i + 1)));
+    ranges.retain(|r| r.start < r.end);
+    ranges.sort_by_key(|r| r.start);
+    let mut merged: Vec<Range<usize>> = Vec::new();
+    for range in ranges {
+        match merged.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => merged.push(range),
+        }
+    }
+    merged
 }
 
 // ── lib/sessionInspector.ts ───────────────────────────────────────────
@@ -133,28 +221,28 @@ fn compare_known(left: Option<f64>, right: Option<f64>, ascending: bool) -> Orde
 }
 
 /// Filter by `query`, then order; ties fall back to latest activity, then id.
-pub fn inspect<'a>(
-    sessions: &'a [Value],
-    query: &str,
-    sort: SessionSort,
-    ascending: bool,
-) -> Vec<&'a Value> {
-    let mut rows: Vec<&Value> = sessions.iter().filter(|s| matches(s, query)).collect();
+/// Returns indices into `sessions`.
+fn inspect(sessions: &[Value], query: &str, sort: SessionSort, ascending: bool) -> Vec<usize> {
+    let mut rows: Vec<_> = sessions
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| matches(s, query))
+        .map(|(index, s)| {
+            let activity = activity_time(s);
+            let primary = match sort {
+                SessionSort::Tokens => s.get("totals").and_then(|t| num(t, "totalTokens")),
+                SessionSort::Cost => session_cost(s),
+                SessionSort::Activity => activity,
+            };
+            (primary, activity, string(s, "id"), index)
+        })
+        .collect();
     rows.sort_by(|l, r| {
-        let primary = match sort {
-            SessionSort::Tokens => compare_known(
-                l.get("totals").and_then(|t| num(t, "totalTokens")),
-                r.get("totals").and_then(|t| num(t, "totalTokens")),
-                ascending,
-            ),
-            SessionSort::Cost => compare_known(session_cost(l), session_cost(r), ascending),
-            SessionSort::Activity => compare_known(activity_time(l), activity_time(r), ascending),
-        };
-        primary
-            .then_with(|| compare_known(activity_time(l), activity_time(r), false))
-            .then_with(|| string(l, "id").cmp(string(r, "id")))
+        compare_known(l.0, r.0, ascending)
+            .then_with(|| compare_known(l.1, r.1, false))
+            .then_with(|| l.2.cmp(r.2))
     });
-    rows
+    rows.into_iter().map(|row| row.3).collect()
 }
 
 /// Sub-dollar amounts keep up to six decimals, as upstream does.
@@ -457,15 +545,22 @@ impl SettingsView {
     // ── Rendering ─────────────────────────────────────────────────────
 
     /// The Sessions view: toolbar, session list and detail pane.
-    pub(super) fn sessions_view(&self, contract: &Value, cx: &mut Context<Self>) -> Div {
+    pub(super) fn sessions_view(
+        &self,
+        summary: &Rc<Value>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let lang = self.lang();
         let t = |k| get_text(lang, k);
-        let conversations = array(contract, "conversations");
+        let conversations = summary
+            .get("contract")
+            .map_or(&[][..], |c| array(c, "conversations"));
         if conversations.is_empty() {
             return Self::caption(t(K::UsageSpendNoSessions));
         }
         let state = &self.spend.sessions;
-        let rows = inspect(conversations, &state.query, state.sort, state.ascending);
+        let rows = state.ordered(summary, conversations);
 
         let sort_options = [
             (SessionSort::Activity, K::UsageSpendRecentActivity),
@@ -525,65 +620,32 @@ impl SettingsView {
                 })),
             );
 
-        let mut list = div().flex().flex_col().gap(px(4.0));
+        let mut list = div().relative().flex().flex_col().gap(px(ROW_GAP));
         if rows.is_empty() {
             list = list.child(Self::caption(t(K::UsageSpendNoMatchingSessions)));
         }
-        for session in &rows {
-            let id = string(session, "id").to_string();
-            let mut meta = format!(
-                "{} {}",
-                format_compact(session.get("totals").and_then(|v| num(v, "totalTokens"))),
-                t(K::UsageSpendTokens)
-            );
-            if session.get("latestActivity").is_some_and(Value::is_string) {
-                meta.push_str(&format!(" · {}", local_time(session.get("latestActivity"))));
+        let ranges = self.session_ranges(conversations, &rows, window);
+        let mut focus = state.row_focus.borrow_mut();
+        let mut kept = HashMap::new();
+        let mut next = 0;
+        for range in &ranges {
+            list = list.children(Self::skipped_rows(range.start - next));
+            next = range.end;
+            for &index in &rows[range.clone()] {
+                let session = &conversations[index];
+                let id = string(session, "id");
+                let handle = focus
+                    .remove(id)
+                    .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+                list = list.child(self.session_row(session, &handle, cx));
+                kept.insert(id.to_string(), handle);
             }
-            let key = id.clone();
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!("spend-session-{id}")))
-                    .focus_ring(crate::theme::current().accent)
-                    .role(Role::Button)
-                    .aria_label(string(session, "displayTitle").to_string())
-                    .flex_none()
-                    .h(px(39.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .text_size(px(13.33))
-                    .cursor_pointer()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .pb(px(8.0))
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .h(px(16.0))
-                                    .line_height(px(16.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .truncate()
-                                    .child(string(session, "displayTitle").to_string()),
-                            )
-                            .child(
-                                div()
-                                    .h(px(15.4))
-                                    .line_height(px(15.4))
-                                    .text_size(px(11.0))
-                                    .text_color(caption_color())
-                                    .truncate()
-                                    .child(meta),
-                            ),
-                    )
-                    .child(div().flex_none().child(summary_cost_text(session)))
-                    .on_press(
-                        cx.listener(move |this, _, _, cx| this.select_session(key.clone(), cx)),
-                    ),
-            );
         }
+        list = list
+            .children(Self::skipped_rows(rows.len() - next))
+            .child(self.list_probe(rows.len(), ranges));
+        *focus = kept;
+        drop(focus);
 
         let selected = state.selected.as_ref().and_then(|id| {
             conversations
@@ -617,6 +679,131 @@ impl SettingsView {
                     .child(list_col)
                     .child(pane),
             )
+    }
+
+    /// The rows this draw builds. A screen reader gets every row.
+    fn session_ranges(
+        &self,
+        conversations: &[Value],
+        rows: &[usize],
+        window: &Window,
+    ) -> Vec<Range<usize>> {
+        if window.is_a11y_active() {
+            return built_ranges(0..rows.len(), None, rows.len());
+        }
+        let state = &self.spend.sessions;
+        let visible = match state.list_top.get() {
+            Some(top) => visible_range(
+                top,
+                -f32::from(self.content_scroll.offset().y),
+                f32::from(self.content_scroll.bounds().size.height),
+                rows.len(),
+            ),
+            None => 0..rows.len().min(FIRST_DRAW_ROWS),
+        };
+        let focused = state
+            .row_focus
+            .borrow()
+            .iter()
+            .find(|(_, handle)| handle.is_focused(window))
+            .and_then(|(id, _)| {
+                rows.iter()
+                    .position(|&i| string(&conversations[i], "id") == id)
+            });
+        built_ranges(visible, focused, rows.len())
+    }
+
+    /// Empty space as tall as `count` rows that aren't built.
+    fn skipped_rows(count: usize) -> Option<Div> {
+        (count > 0).then(|| {
+            div()
+                .flex_none()
+                .h(px(count as f32 * (ROW_H + ROW_GAP) - ROW_GAP))
+        })
+    }
+
+    /// Records where layout put the list, and asks for another frame when the
+    /// viewport shows a row that wasn't built.
+    fn list_probe(&self, count: usize, built: Vec<Range<usize>>) -> impl IntoElement {
+        let list_top = self.spend.sessions.list_top.clone();
+        let scroll = self.content_scroll.clone();
+        canvas(
+            move |bounds, window, _| {
+                let page = scroll.bounds();
+                let offset = f32::from(scroll.offset().y);
+                let top = f32::from(bounds.origin.y - page.origin.y) - offset;
+                list_top.set(Some(top));
+                let visible = visible_range(top, -offset, f32::from(page.size.height), count);
+                let covered = |r: &Range<usize>| r.start <= visible.start && visible.end <= r.end;
+                if !visible.is_empty() && !built.iter().any(covered) {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    fn session_row(
+        &self,
+        session: &Value,
+        focus: &FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let t = |k| get_text(self.lang(), k);
+        let id = string(session, "id").to_string();
+        let mut meta = format!(
+            "{} {}",
+            format_compact(session.get("totals").and_then(|v| num(v, "totalTokens"))),
+            t(K::UsageSpendTokens)
+        );
+        if session.get("latestActivity").is_some_and(Value::is_string) {
+            meta.push_str(&format!(" · {}", local_time(session.get("latestActivity"))));
+        }
+        let key = id.clone();
+        div()
+            .id(SharedString::from(format!("spend-session-{id}")))
+            .track_focus(focus)
+            .focus_ring(crate::theme::current().accent)
+            .role(Role::Button)
+            .aria_label(string(session, "displayTitle").to_string())
+            .flex_none()
+            .h(px(ROW_H))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .text_size(px(13.33))
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .pb(px(8.0))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .h(px(16.0))
+                            .line_height(px(16.0))
+                            .font_weight(FontWeight::BOLD)
+                            .truncate()
+                            .child(string(session, "displayTitle").to_string()),
+                    )
+                    .child(
+                        div()
+                            .h(px(15.4))
+                            .line_height(px(15.4))
+                            .text_size(px(11.0))
+                            .text_color(caption_color())
+                            .truncate()
+                            .child(meta),
+                    ),
+            )
+            .child(div().flex_none().child(summary_cost_text(session)))
+            .on_press(cx.listener(move |this, _, _, cx| this.select_session(key.clone(), cx)))
     }
 
     /// `provider-detail-field__input` with type-to-filter keys, like the
@@ -1160,6 +1347,60 @@ impl SettingsView {
 }
 
 #[cfg(test)]
+impl SettingsView {
+    pub(crate) fn show_sessions_for_test(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.spend.view = SpendView::Sessions;
+        self.spend.sessions.query = query.to_string();
+        cx.notify();
+    }
+
+    /// Scrolls the page to `fraction` of its height.
+    pub(crate) fn scroll_page_for_test(&self, fraction: f32) {
+        let max = self.content_scroll.max_offset();
+        self.content_scroll
+            .set_offset(gpui::point(px(0.0), -max.y * fraction));
+    }
+
+    pub(crate) fn page_height_for_test(&self) -> f32 {
+        f32::from(self.content_scroll.max_offset().y)
+    }
+
+    /// Ids of the rows the last draw built.
+    pub(crate) fn built_sessions_for_test(&self) -> HashSet<String> {
+        self.spend
+            .sessions
+            .row_focus
+            .borrow()
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn focused_session_for_test(&self, window: &Window) -> Option<String> {
+        let rows = self.spend.sessions.row_focus.borrow();
+        let row = rows.iter().find(|(_, handle)| handle.is_focused(window));
+        row.map(|(id, _)| id.clone())
+    }
+
+    pub(crate) fn selected_session_for_test(&self) -> Option<String> {
+        self.spend.sessions.selected.clone()
+    }
+
+    /// Window position inside the row at `position` in the sorted list.
+    pub(crate) fn session_row_point_for_test(&self, position: usize) -> gpui::Point<gpui::Pixels> {
+        let page = self.content_scroll.bounds();
+        let top = self
+            .spend
+            .sessions
+            .list_top
+            .get()
+            .expect("the list was drawn");
+        let y = top + position as f32 * (ROW_H + ROW_GAP) + 10.0;
+        page.origin + gpui::point(px(60.0), px(y) + self.content_scroll.offset().y)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -1179,8 +1420,16 @@ mod tests {
         })
     }
 
-    fn ids(rows: Vec<&Value>) -> Vec<&str> {
-        rows.into_iter().map(|s| string(s, "id")).collect()
+    fn sorted_ids<'a>(
+        list: &'a [Value],
+        query: &str,
+        sort: SessionSort,
+        ascending: bool,
+    ) -> Vec<&'a str> {
+        inspect(list, query, sort, ascending)
+            .into_iter()
+            .map(|i| string(&list[i], "id"))
+            .collect()
     }
 
     #[test]
@@ -1205,29 +1454,114 @@ mod tests {
             session("c-003", "Index rollouts", None, 20.0, 0.0, 50.0),
         ];
         assert_eq!(
-            ids(inspect(&list, "PARSER", SessionSort::Activity, false)),
+            sorted_ids(&list, "PARSER", SessionSort::Activity, false),
             ["b-002"]
         );
         assert_eq!(
-            ids(inspect(&list, "001", SessionSort::Activity, false)),
+            sorted_ids(&list, "001", SessionSort::Activity, false),
             ["a-001"]
         );
         assert_eq!(
-            ids(inspect(&list, "", SessionSort::Activity, false)),
+            sorted_ids(&list, "", SessionSort::Activity, false),
             ["b-002", "a-001", "c-003"]
         );
         assert_eq!(
-            ids(inspect(&list, "", SessionSort::Activity, true)),
+            sorted_ids(&list, "", SessionSort::Activity, true),
             ["a-001", "b-002", "c-003"]
         );
         // c-003 has only unknown tokens: no cost, so last both ways.
         assert_eq!(
-            ids(inspect(&list, "", SessionSort::Cost, true)),
+            sorted_ids(&list, "", SessionSort::Cost, true),
             ["a-001", "b-002", "c-003"]
         );
         assert_eq!(
-            ids(inspect(&list, "", SessionSort::Tokens, false)),
+            sorted_ids(&list, "", SessionSort::Tokens, false),
             ["b-002", "c-003", "a-001"]
+        );
+    }
+
+    #[test]
+    fn cached_order_follows_the_toolbar_and_new_data() {
+        let at = |h| format!("2026-12-17T{h:02}:00:00Z");
+        let summary = |shift: u32| {
+            let list: Vec<Value> = (0..24)
+                .map(|i| {
+                    let time = (i % 5 != 0).then(|| at((i + shift) % 3));
+                    let unknown = if i % 4 == 0 { 9.0 } else { 0.0 };
+                    let usd = if i % 4 == 0 { 0.0 } else { f64::from(i % 3) };
+                    let title = if i % 2 == 0 { "Even" } else { "Odd" };
+                    let tokens = f64::from((i + shift) % 4);
+                    session(
+                        &format!("s-{i:02}"),
+                        title,
+                        time.as_deref(),
+                        tokens,
+                        usd,
+                        unknown,
+                    )
+                })
+                .collect();
+            Rc::new(json!({ "list": list }))
+        };
+        let mut state = SessionsState::default();
+        for data in [summary(0), summary(1)] {
+            let list = array(&data, "list");
+            for sort in [
+                SessionSort::Activity,
+                SessionSort::Tokens,
+                SessionSort::Cost,
+            ] {
+                for ascending in [false, true] {
+                    for query in ["", "even", "s-1", "nothing"] {
+                        state.query = query.to_string();
+                        (state.sort, state.ascending) = (sort, ascending);
+                        let first = state.ordered(&data, list);
+                        assert_eq!(first[..], inspect(list, query, sort, ascending)[..]);
+                        assert!(Rc::ptr_eq(&first, &state.ordered(&data, list)));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn visible_range_covers_only_rows_on_screen() {
+        // Rows sit at 100, 143, 186, ... and are 39 px tall.
+        for (top, height, count, expected) in [
+            (0.0, 600.0, 0, 0..0),
+            (0.0, 600.0, 1, 0..1),
+            (0.0, 100.0, 9, 0..0),
+            (0.0, 101.0, 9, 0..1),
+            (138.0, 5.0, 9, 0..1),
+            (139.0, 4.0, 9, 1..1),
+            (139.0, 5.0, 9, 1..2),
+            (150.0, 100.0, 9, 1..4),
+            (440.0, 60.0, 9, 8..9),
+            (483.0, 600.0, 9, 9..9),
+            (5000.0, 600.0, 9, 9..9),
+            (0.0, 5000.0, 9, 0..9),
+        ] {
+            assert_eq!(
+                visible_range(100.0, top, height, count),
+                expected,
+                "top {top}, height {height}, {count} rows"
+            );
+        }
+    }
+
+    #[test]
+    fn built_ranges_keep_the_ends_and_the_focused_row() {
+        assert!(built_ranges(0..0, None, 0).is_empty());
+        assert_eq!(built_ranges(0..1, Some(0), 1), vec![0..1]);
+        assert_eq!(built_ranges(0..15, None, 1000), [0..25, 999..1000]);
+        assert_eq!(built_ranges(980..995, None, 1000), [0..1, 970..1000]);
+        assert_eq!(
+            built_ranges(500..515, Some(30), 1000),
+            [0..1, 20..41, 490..525, 999..1000]
+        );
+        assert_eq!(
+            built_ranges(500..515, Some(530), 1000),
+            [0..1, 490..541, 999..1000]
         );
     }
 
