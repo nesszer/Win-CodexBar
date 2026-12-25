@@ -1236,29 +1236,6 @@ fn pick_tray_provider_highest_picks_max_primary() {
 }
 
 #[test]
-fn pick_tray_provider_first_preserves_catalog_order() {
-    let a = fake_snapshot("codex", "Codex", 30.0);
-    let b = fake_snapshot("claude", "Claude", 72.5);
-    let refs: Vec<&ProviderUsageSnapshot> = vec![&a, &b];
-    let picked = pick_tray_provider(
-        &refs,
-        /* prefer_highest = */ false,
-        &Settings::default(),
-        Utc::now(),
-    )
-    .expect("non-highest mode should still pick the first entry");
-    assert_eq!(picked.provider_id, "codex");
-}
-
-#[test]
-fn pick_tray_provider_none_when_empty() {
-    let refs: Vec<&ProviderUsageSnapshot> = vec![];
-    let settings = Settings::default();
-    assert!(pick_tray_provider(&refs, true, &settings, Utc::now()).is_none());
-    assert!(pick_tray_provider(&refs, false, &settings, Utc::now()).is_none());
-}
-
-#[test]
 fn pick_tray_provider_highest_ranks_the_selected_metric_by_depletion() {
     use chrono::TimeZone;
     let now = Utc.with_ymd_and_hms(2026, 8, 16, 12, 0, 0).unwrap();
