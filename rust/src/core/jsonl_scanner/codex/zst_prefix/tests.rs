@@ -298,3 +298,15 @@ fn dictionary_and_reserved_bits_fall_back() {
     let reserved = manual_frame(&[raw_block(false, &meta), block_header(true, 3, 0).to_vec()]);
     assert!(assert_matches_streaming(&reserved).is_none());
 }
+
+#[test]
+fn frames_with_too_many_blocks_fall_back() {
+    let frame = |count: usize| {
+        let mut blocks = vec![raw_block(false, &meta_line("thread-a", 0))];
+        blocks.extend((2..count).map(|_| raw_block(false, b"\n")));
+        blocks.push(raw_block(true, b"\n"));
+        manual_frame(&blocks)
+    };
+    assert!(assert_matches_streaming(&frame(MAX_WALKED_BLOCKS)).is_some());
+    assert!(assert_matches_streaming(&frame(MAX_WALKED_BLOCKS + 1)).is_none());
+}

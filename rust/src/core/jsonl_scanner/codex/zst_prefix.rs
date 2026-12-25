@@ -21,6 +21,9 @@ const BLOCK_TYPE_RLE: u32 = 1;
 const BLOCK_TYPE_RESERVED: u32 = 3;
 const MAX_BLOCK_BYTES: u64 = 128 * 1024;
 const MAX_PREFIX_BLOCKS: usize = 64;
+/// Block headers read before the streaming reader takes over. At the usual
+/// 128 KiB a block this covers 8 GiB, so only a file of tiny blocks reaches it.
+const MAX_WALKED_BLOCKS: usize = 65_536;
 
 #[derive(Clone, Copy)]
 struct BlockSpan {
@@ -29,7 +32,9 @@ struct BlockSpan {
 }
 
 /// Spans of the first `MAX_PREFIX_BLOCKS` blocks, or `None` unless the file is
-/// exactly one well-formed frame with no dictionary and no reserved bits.
+/// exactly one well-formed frame with no dictionary, no reserved bits and at
+/// most `MAX_WALKED_BLOCKS` blocks. Damage inside a later block isn't seen
+/// here; reading the usage rows reports it.
 fn frame_blocks(file: &mut File, file_len: u64) -> Option<Vec<BlockSpan>> {
     if file_len < 5 {
         return None;
@@ -54,7 +59,7 @@ fn frame_blocks(file: &mut File, file_len: u64) -> Option<Vec<BlockSpan>> {
     let window_len = u64::from(!single_segment);
     let mut at = 5 + window_len + fcs_len;
     let mut blocks = Vec::new();
-    loop {
+    for _ in 0..MAX_WALKED_BLOCKS {
         if at.checked_add(3)? > file_len {
             return None;
         }
@@ -89,6 +94,7 @@ fn frame_blocks(file: &mut File, file_len: u64) -> Option<Vec<BlockSpan>> {
         }
         at = end;
     }
+    None
 }
 
 /// Records whether the reader asked for bytes after the prefix ran out.
