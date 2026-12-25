@@ -11,6 +11,9 @@ pub(super) fn iso_ms(iso: &str) -> i64 {
 
 pub(super) fn open_db(path: &Path, with_part_table: bool) -> Connection {
     let conn = Connection::open(path).unwrap();
+    // Throwaway fixture: skip disk flushes so the row writes stay cheap.
+    conn.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;")
+        .unwrap();
     conn.execute_batch(
         "CREATE TABLE message (id TEXT PRIMARY KEY, data TEXT, time_created INTEGER);",
     )
