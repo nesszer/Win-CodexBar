@@ -256,6 +256,30 @@ impl CodexLineageGraph {
         }
     }
 
+    /// Whether two files claim a parent this node's baseline comes from. The
+    /// walk ends at a parent without a plain file: `resolve_parent` treats that
+    /// one as absent, so nothing above it reaches this node.
+    fn parent_chain_is_ambiguous(&self, node_index: usize) -> bool {
+        let mut visited = HashSet::new();
+        let mut current = node_index;
+        while visited.insert(current) {
+            let Some(parent_id) = self.nodes[current].parent_id.as_deref() else {
+                return false;
+            };
+            current = match self.unique_owner(parent_id) {
+                Err(()) => return true,
+                Ok(None) => return false,
+                Ok(Some(parent)) => parent,
+            };
+            if codex_rollout_presence(Path::new(&self.nodes[current].path))
+                != CodexRolloutPresence::Plain
+            {
+                return false;
+            }
+        }
+        false
+    }
+
     fn apply_candidate_plan(
         &self,
         candidates: &mut Vec<CodexPreparedCandidate>,
@@ -324,9 +348,14 @@ impl CodexLineageGraph {
                             .as_deref()
                             .is_none_or(|parent| !self.session_owners.contains_key(parent)))
                     // Upstream keeps archived rows; their parent may be gone. A
-                    // state that cannot be told keeps them too: an archived
-                    // child's days cannot be rebuilt from its `.zst`.
-                    && codex_archive_state(Path::new(&node.path)) == CodexArchiveState::NotArchived
+                    // state that cannot be told keeps them too. An archived
+                    // child whose parent chain is claimed by two files is
+                    // dropped and decoded again, like a plain one.
+                    && match codex_archive_state(Path::new(&node.path)) {
+                        CodexArchiveState::NotArchived => true,
+                        CodexArchiveState::Archived => self.parent_chain_is_ambiguous(*index),
+                        CodexArchiveState::Unknown => false,
+                    }
             })
             .map(|(_, (node, _))| node.path.clone())
             .collect()
