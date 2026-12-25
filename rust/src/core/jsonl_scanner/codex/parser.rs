@@ -534,13 +534,11 @@ impl CodexParserState {
                 // including usage records outside the requested day window.
                 self.observe_token_timestamp(timestamp, parsed_timestamp.as_ref());
             }
-            if let Some(raw_day_key) = parsed_timestamp.as_ref().map(ParsedCodexTimestamp::day_key)
-            {
-                self.note_scan_day(range, &raw_day_key);
+            let raw_day_key = parsed_timestamp.as_ref().map(ParsedCodexTimestamp::day_key);
+            if let Some(raw_day_key) = &raw_day_key {
+                self.note_scan_day(range, raw_day_key);
             }
-            let day_key = parsed_timestamp
-                .as_ref()
-                .map(ParsedCodexTimestamp::day_key)
+            let day_key = raw_day_key
                 .filter(|day_key| {
                     CostUsageDayRange::is_in_range(day_key, &range.since_key, &range.until_key)
                 })
@@ -615,16 +613,13 @@ impl CodexParserState {
             // range filter so a cached prefix remains safe to extend.
             self.observe_token_timestamp(timestamp, parsed_timestamp.as_ref());
         }
-        if let Some(raw_day_key) = parsed_timestamp.as_ref().map(ParsedCodexTimestamp::day_key) {
-            self.note_scan_day(range, &raw_day_key);
+        let raw_day_key = parsed_timestamp.as_ref().map(ParsedCodexTimestamp::day_key);
+        if let Some(raw_day_key) = &raw_day_key {
+            self.note_scan_day(range, raw_day_key);
         }
-        let Some(day_key) = parsed_timestamp
-            .as_ref()
-            .map(ParsedCodexTimestamp::day_key)
-            .filter(|day_key| {
-                CostUsageDayRange::is_in_range(day_key, &range.since_key, &range.until_key)
-            })
-        else {
+        let Some(day_key) = raw_day_key.filter(|day_key| {
+            CostUsageDayRange::is_in_range(day_key, &range.since_key, &range.until_key)
+        }) else {
             return;
         };
         if obj.get("type").and_then(|v| v.as_str()) == Some("turn_context") {
