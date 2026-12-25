@@ -16,7 +16,9 @@ use crate::browser::detection::BrowserDetector;
 use crate::browser::leveldb::local_storage::{
     LocalStorageEntry, local_storage_dir, read_local_storage_entries_with_budget,
 };
-use crate::browser::leveldb::{LevelDbError, MAX_FILE_BYTES, MAX_TOTAL_SCAN_BYTES};
+use crate::browser::leveldb::{
+    LevelDbError, MAX_DIRECTORY_ENTRIES, MAX_FILE_BYTES, MAX_TOTAL_SCAN_BYTES,
+};
 use crate::codex_accounts::api::jwt_payload;
 
 const ACCESS_TOKEN_KEY: &str = "access_token";
@@ -44,6 +46,8 @@ struct DatabaseFile {
     name: OsString,
     len: u64,
     modified: SystemTime,
+    /// Differs when another file took this name. `None` where the file system does not keep it.
+    created: Option<SystemTime>,
 }
 
 /// Current Kimi web access tokens stored by Chromium browsers for `region`, in browser and
@@ -149,10 +153,14 @@ fn access_token_entries(
     Ok((entries, scanned_bytes))
 }
 
-/// The LevelDB log and table files of `dir`, or `None` when any of them cannot be checked.
+/// The LevelDB log and table files of `dir`, or `None` when any of them cannot be opened or the
+/// directory has more entries than the reader accepts.
 fn database_files(dir: &Path) -> Option<Vec<DatabaseFile>> {
     let mut files = Vec::new();
-    for entry in std::fs::read_dir(dir).ok()? {
+    for (count, entry) in std::fs::read_dir(dir).ok()?.enumerate() {
+        if count == MAX_DIRECTORY_ENTRIES {
+            return None;
+        }
         let path = entry.ok()?.path();
         let is_database_file = path.extension().is_some_and(|extension| {
             ["log", "ldb", "sst"]
@@ -162,13 +170,14 @@ fn database_files(dir: &Path) -> Option<Vec<DatabaseFile>> {
         if !is_database_file {
             continue;
         }
-        // Not `DirEntry::metadata`: Windows directory listings can show an old size for a file
-        // the browser still has open.
-        let metadata = std::fs::metadata(&path).ok()?;
+        // Opened, so an earlier scan is not reused for a file that can no longer be read. Windows
+        // directory listings can also show an old size for a file the browser still has open.
+        let metadata = std::fs::File::open(&path).ok()?.metadata().ok()?;
         files.push(DatabaseFile {
             name: path.file_name()?.to_os_string(),
             len: metadata.len(),
             modified: metadata.modified().ok()?,
+            created: metadata.created().ok(),
         });
     }
     files.sort();

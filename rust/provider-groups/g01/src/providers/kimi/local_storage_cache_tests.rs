@@ -221,6 +221,78 @@ fn partial_scan_is_not_remembered() {
 }
 
 #[test]
+fn too_many_directory_entries_stop_a_reused_scan() {
+    let origin = KimiRegion::International.web_base_url();
+    let profile = profile_with_token(origin, TOKEN_A);
+    let dir = local_storage_dir(profile.path());
+    let mut scans = Scans::new();
+    assert!(access_token_entries(&mut scans, &dir, origin, MAX_TOTAL_SCAN_BYTES).is_ok());
+
+    // None of these is a database file, but the reader counts every entry.
+    for index in 0..MAX_DIRECTORY_ENTRIES {
+        std::fs::write(dir.join(format!("{index}.tmp")), b"").unwrap();
+    }
+    assert!(matches!(
+        access_token_entries(&mut scans, &dir, origin, MAX_TOTAL_SCAN_BYTES),
+        Err(LevelDbError::ResourceLimit)
+    ));
+    assert!(scans.is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn another_file_with_the_same_name_size_and_time_is_read() {
+    let origin = KimiRegion::International.web_base_url();
+    let profile = tempfile::tempdir().unwrap();
+    let profiles = [profile.path().to_path_buf()];
+    let path = write_log(profile.path(), &[record(origin, 1, Some(TOKEN_A))]);
+    let original = modified(&path);
+    let mut scans = Scans::new();
+    assert_eq!(
+        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        vec![TOKEN_A]
+    );
+
+    std::thread::sleep(Duration::from_millis(50));
+    let other = path.with_extension("new");
+    std::fs::write(&other, record(origin, 1, Some(TOKEN_B))).unwrap();
+    set_modified(&other, original);
+    std::fs::rename(&other, &path).unwrap();
+    assert_eq!(
+        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        vec![TOKEN_B]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn file_that_can_no_longer_be_opened_returns_no_old_token() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let origin = KimiRegion::International.web_base_url();
+    let profile = tempfile::tempdir().unwrap();
+    let profiles = [profile.path().to_path_buf()];
+    let path = write_log(profile.path(), &[record(origin, 1, Some(TOKEN_A))]);
+    let mut scans = Scans::new();
+    assert_eq!(
+        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        vec![TOKEN_A]
+    );
+
+    let locked = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    assert!(tokens_with_scans(&mut scans, &profiles, origin, NOW).is_empty());
+    drop(locked);
+    assert_eq!(
+        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        vec![TOKEN_A]
+    );
+}
+
+#[test]
 fn byte_budget_applies_to_new_and_reused_scans() {
     let origin = KimiRegion::International.web_base_url();
     let profile = profile_with_token(origin, TOKEN_A);

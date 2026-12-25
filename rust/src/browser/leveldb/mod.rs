@@ -41,7 +41,8 @@ pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_TOTAL_SCAN_BYTES: u64 = 256 * 1024 * 1024;
 /// Largest decompressed table block accepted.
 pub const MAX_BLOCK_BYTES: usize = 16 * 1024 * 1024;
-const MAX_DIRECTORY_ENTRIES: usize = 8192;
+/// Largest number of directory entries listed, database files or not.
+pub const MAX_DIRECTORY_ENTRIES: usize = 8192;
 const MAX_RECORDS_PER_DIRECTORY: usize = 250_000;
 const MAX_LIVE_ENTRIES: usize = 100_000;
 const MAX_LIVE_ENTRY_BYTES: usize = 64 * 1024 * 1024;
