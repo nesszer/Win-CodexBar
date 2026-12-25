@@ -144,6 +144,45 @@ try {
     Assert-AssetMatchesSidecar $asset
     [IO.File]::WriteAllText("$asset.sha256", ('0' * 64) + "  bad`n")
     Assert-Throws { Assert-AssetMatchesSidecar $asset } 'sidecar mismatch fails'
+    $partRoot = Join-Path $testRoot 'parts'
+    $partLogs = Join-Path $testRoot 'part-logs'
+    New-Item -ItemType Directory -Force -Path $partLogs | Out-Null
+    $partCommit = 'a1' * 20
+    foreach ($p in @('tauri', 'gpui', 'cli')) {
+        $exeSrc = Join-Path $testRoot "$p.exe"
+        [IO.File]::WriteAllText($exeSrc, "fake $p program")
+        [IO.File]::WriteAllText((Join-Path $partLogs "$p-build.log"), "log")
+        [IO.File]::WriteAllText((Join-Path $partLogs "$p-build.err.log"), "err")
+        Save-ReleasePart -Part $p -ExePath $exeSrc -Commit $partCommit -LogDir $partLogs -PartsDir $partRoot
+    }
+    $binOk = Join-Path $testRoot 'bin-ok'
+    Import-ReleaseParts -PartsDir $partRoot -Commit $partCommit -BinDir $binOk -LogDir $partLogs
+    Assert-True ((Test-Path (Join-Path $binOk 'codexbar.exe')) -and (Test-Path (Join-Path $binOk 'codexbar-desktop.exe')) -and (Test-Path (Join-Path $binOk 'codexbar-legacy.exe')) -and (Test-Path (Join-Path $binOk 'codexbar-cli.exe'))) 'three stored parts import as the four release exes'
+    # The CLI part is replaced right after its check: the checked program must be the one installed.
+    $realHash = ${function:Get-AssetSha256}
+    ${function:Get-AssetSha256} = {
+        param([string]$Path)
+        & $realHash $Path
+        if ($Path -like '*codexbar-cli.exe') { [IO.File]::WriteAllText((Join-Path $partRoot 'cli\codexbar-cli.exe'), 'swapped program') }
+    }
+    $binSwap = Join-Path $testRoot 'bin-swap'
+    try { Import-ReleaseParts -PartsDir $partRoot -Commit $partCommit -BinDir $binSwap -LogDir $partLogs } finally { ${function:Get-AssetSha256} = $realHash }
+    Assert-Equal ([IO.File]::ReadAllText((Join-Path $partRoot 'cli\codexbar-cli.exe'))) 'swapped program' 'the stored cli part was replaced during the import'
+    Assert-Equal ([IO.File]::ReadAllText((Join-Path $binSwap 'codexbar-cli.exe'))) 'fake cli program' 'a part replaced after its check is not installed'
+    Assert-True (-not (Test-Path -LiteralPath "$binSwap-parts")) 'the import removes its private copy'
+    Save-ReleasePart -Part 'cli' -ExePath (Join-Path $testRoot 'cli.exe') -Commit $partCommit -LogDir $partLogs -PartsDir $partRoot
+    $binBad = Join-Path $testRoot 'bin-bad'
+    Assert-Throws { Import-ReleaseParts -PartsDir $partRoot -Commit ('b2' * 20) -BinDir $binBad -LogDir $partLogs } 'parts from another commit are refused'
+    Assert-True (-not (Test-Path -LiteralPath $binBad)) 'refused commit leaves no bin folder'
+    $cliExe = Join-Path (Join-Path $partRoot 'cli') 'codexbar-cli.exe'
+    [IO.File]::WriteAllText($cliExe, 'changed cli program')
+    Assert-Throws { Import-ReleaseParts -PartsDir $partRoot -Commit $partCommit -BinDir $binBad -LogDir $partLogs } 'changed cli exe is refused'
+    Assert-True (-not (Test-Path -LiteralPath $binBad)) 'refused changed exe leaves no bin folder'
+    Save-ReleasePart -Part 'cli' -ExePath (Join-Path $testRoot 'cli.exe') -Commit $partCommit -LogDir $partLogs -PartsDir $partRoot
+    Remove-Item -LiteralPath (Join-Path (Join-Path $partRoot 'cli') 'part.json') -Force
+    Assert-Throws { Import-ReleaseParts -PartsDir $partRoot -Commit $partCommit -BinDir $binBad -LogDir $partLogs } 'removed cli part record is refused'
+    Assert-True (-not (Test-Path -LiteralPath $binBad)) 'refused missing record leaves no bin folder'
+    Save-ReleasePart -Part 'cli' -ExePath (Join-Path $testRoot 'cli.exe') -Commit $partCommit -LogDir $partLogs -PartsDir $partRoot
 } finally {
     if ([IO.Directory]::Exists($testRoot)) { [IO.Directory]::Delete($testRoot, $true) }
 }
@@ -202,6 +241,19 @@ Assert-True ($unsignedWorkflowText -notmatch 'gh release|git push|publish-github
 Assert-True ($unsignedWorkflowText -match [regex]::Escape('git merge-base --is-ancestor $sha origin/main')) 'unsigned build accepts only commits on main'
 Assert-True ($unsignedWorkflowText -match [regex]::Escape('git grep --quiet --fixed-strings $read[0] $sha -- $read[1]')) 'unsigned build with error reporting needs a commit that reads the Sentry values'
 Assert-True ($unsignedWorkflowText -match '(?s)actions/setup-node@v4\s+with:\s+node-version: 24\.22\.1') 'unsigned build pins Node 24 over the runner default'
+Assert-True ($unsignedWorkflowText -match [regex]::Escape('part: [tauri, gpui, cli]')) 'unsigned build runs the three programs as a matrix'
+Assert-True ($unsignedWorkflowText -match 'fail-fast: false') 'unsigned build keeps the other programs running when one fails'
+Assert-True ($unsignedWorkflowText -match 'needs: identity\r?\n') 'unsigned build programs wait for the commit check'
+Assert-True ($unsignedWorkflowText -match [regex]::Escape('needs: [identity, build]')) 'unsigned package job waits for all three programs'
+Assert-True ($unsignedWorkflowText -match [regex]::Escape('git grep --quiet --fixed-strings ''$BuildPart'' $sha -- $part')) 'unsigned build refuses a commit older than the split release build'
+$unsignedPackageMatch = [regex]::Match($unsignedWorkflowText, '(?m)^  package:')
+Assert-True ($unsignedPackageMatch.Success -and $unsignedWorkflowText.Substring($unsignedPackageMatch.Index) -notmatch 'SENTRY') 'unsigned package job has no Sentry values'
+Assert-True ($unsignedWorkflowText -notmatch 'actions/cache') 'unsigned build has no dependency cache'
+foreach ($unsignedStep in @('Release preflight', 'Verify error reporting configuration')) {
+    Assert-Equal ([regex]::Matches($unsignedWorkflowText, "(?m)^      - name: $unsignedStep\r?`$").Count) 1 "unsigned build runs the step '$unsignedStep' once"
+}
+Assert-True ($releaseWorkflowText -notmatch 'BuildPart') 'production workflow stays a one-job build'
+Assert-True ($testWorkflowText -notmatch 'BuildPart') 'SignPath test workflow stays a one-job build'
 
 $circleConfigText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\.circleci\config.yml')
 Assert-True ($circleConfigText -notmatch 'release-build|release-publish|release-approval') 'CircleCI has no tag release jobs'
@@ -225,6 +277,8 @@ $gpuiCargoText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\apps\d
 $gpuiVpkPin = [regex]::Match($gpuiCargoText, 'velopack\s*=\s*"=([^"]+)"').Groups[1].Value
 Assert-True ($gpuiVpkPin -and $ReleaseVpkVersion -eq $gpuiVpkPin) 'release vpk pin matches the velopack crate pin'
 Assert-True ($builderText -match '\[switch\]\$SkipVelopack') 'release build exposes the SkipVelopack switch'
+Assert-True ($builderText -match '\[string\]\$BuildPart = "All"') 'release build makes everything unless a part is named'
+Assert-True ($builderText -match '(?s)\r?\n    if \(\$buildTauri\) \{(?:(?!\r?\n    \}).)*Assert-NoWebviewSourceMaps -DistDir') 'the Tauri part runs the source-map guard'
 Assert-True ($builderText -match [regex]::Escape('$buildVelopack = -not ($WarmCacheOnly -or $SkipVelopack)')) 'release build gates Velopack on both skip switches'
 Assert-True ([regex]::Matches($builderText, 'if \(\$buildVelopack\) \{').Count -ge 2) 'both Velopack preflight and pack call are guarded'
 Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$vpk = Get-GlobalVpkPath') 'Velopack preflight runs only when enabled'
@@ -245,6 +299,7 @@ Assert-True ($smokeText -match [regex]::Escape('CodexBar (previous version).lnk'
 Assert-True ($smokeText -match [regex]::Escape('$legacyDesktopExe, $tauriExe, $previousShortcut)')) 'smoke checks legacy removal on uninstall'
 $circleBuildText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-release-build.ps1')
 Assert-True ($circleBuildText -match "'-SkipVelopack'") 'hosted release wrapper skips Velopack until publishing is decided'
+Assert-True ($circleBuildText -match "\[string\]\`$BuildPart = 'All'") 'hosted release wrapper makes everything unless a part is named'
 Assert-True ($prerequisiteText -match '(?s)if \(-not \$SkipVelopack\) \{\s+Refresh-PrerequisitePath\s+\$dotnet = ') 'prerequisites skip the .NET SDK and vpk check with -SkipVelopack'
 foreach ($workflowName in @('release.yml', 'signpath-test.yml', 'unsigned-release-build.yml')) {
     $workflowText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot "..\.github\workflows\$workflowName")

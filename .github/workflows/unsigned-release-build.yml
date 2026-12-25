@@ -3,6 +3,12 @@ name: Unsigned release build
 # Builds the six release files for an unsigned interim release and keeps them as
 # a workflow artifact. It has no write permission: a maintainer checks the files
 # and creates the GitHub release by hand (docs/release/ci-cd.md).
+#
+# The commit is checked first. Then the three programs (Tauri desktop, GPUI
+# desktop and CLI) build at the same time on separate runners. Last, one job
+# checks that each program came from the same commit and is unchanged, then
+# packages the six files. No dependency cache: a poisoned cache in a release
+# build is worse than a slow build.
 on:
   workflow_dispatch:
     inputs:
@@ -28,10 +34,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build unsigned release files
+  identity:
+    name: Check the commit
     runs-on: windows-latest
-    timeout-minutes: 240
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      sha: ${{ steps.release.outputs.sha }}
+      version: ${{ steps.release.outputs.version }}
 
     steps:
       - name: Checkout main history
@@ -57,6 +67,11 @@ jobs:
           if (-not ($sha -match '\A[0-9a-f]{40}\z')) { throw "A full 40-character commit SHA is required; received '$sha'." }
           git merge-base --is-ancestor $sha origin/main
           if ($LASTEXITCODE -ne 0) { throw "Commit $sha is not on main." }
+          foreach ($part in @('scripts/windows-release-build.ps1', 'scripts/circleci-release-build.ps1')) {
+            # Commits from before the split release build have no per-program switch, so they cannot build in parallel.
+            git grep --quiet --fixed-strings '$BuildPart' $sha -- $part
+            if ($LASTEXITCODE -ne 0) { throw "Commit $sha is older than the split release build. Choose a newer commit on main, or build it on a Windows machine with scripts\windows-release-build.ps1 -Ref $sha." }
+          }
           if ($env:ERROR_REPORTING -eq 'true') {
             # An older commit ignores the Sentry values but would still get the release artifact name.
             foreach ($read in @(
@@ -114,6 +129,23 @@ jobs:
           }
           Write-Host '[ok] error reporting is configured'
 
+  build:
+    name: Build ${{ matrix.part }} program
+    needs: identity
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tauri, gpui, cli]
+
+    steps:
+      - name: Checkout the immutable build commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.identity.outputs.sha }}
+
       - name: Pin Node 24 ahead of the runner default
         # windows-latest ships a newer Node major; the release build requires 24.x.
         uses: actions/setup-node@v4
@@ -130,33 +162,109 @@ jobs:
       - name: Build unsigned release files
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          RELEASE_SHA: ${{ steps.release.outputs.sha }}
-          CODEXBAR_SENTRY_DSN: ${{ inputs.error_reporting && vars.SENTRY_DSN_DESKTOP || '' }}
-          VITE_SENTRY_DSN: ${{ inputs.error_reporting && vars.SENTRY_DSN_FRONTEND || '' }}
-          SENTRY_AUTH_TOKEN: ${{ inputs.error_reporting && secrets.SENTRY_AUTH_TOKEN || '' }}
-          SENTRY_ORG: nesszer
-          SENTRY_PROJECT: win-codexbar-frontend
-          SENTRY_DESKTOP_PROJECT: win-codexbar-desktop
-          SENTRY_RELEASE: codexbar@${{ steps.release.outputs.version }}
+          BUILD_PART: ${{ matrix.part }}
+          RELEASE_TAG: ${{ needs.identity.outputs.tag }}
+          RELEASE_SHA: ${{ needs.identity.outputs.sha }}
+          CODEXBAR_SENTRY_DSN: ${{ inputs.error_reporting && matrix.part != 'cli' && vars.SENTRY_DSN_DESKTOP || '' }}
+          VITE_SENTRY_DSN: ${{ inputs.error_reporting && matrix.part == 'tauri' && vars.SENTRY_DSN_FRONTEND || '' }}
+          SENTRY_AUTH_TOKEN: ${{ inputs.error_reporting && matrix.part != 'cli' && secrets.SENTRY_AUTH_TOKEN || '' }}
+          SENTRY_ORG: ${{ inputs.error_reporting && matrix.part != 'cli' && 'nesszer' || '' }}
+          SENTRY_PROJECT: ${{ inputs.error_reporting && matrix.part == 'tauri' && 'win-codexbar-frontend' || '' }}
+          SENTRY_DESKTOP_PROJECT: ${{ inputs.error_reporting && matrix.part != 'cli' && 'win-codexbar-desktop' || '' }}
+          SENTRY_RELEASE: ${{ inputs.error_reporting && matrix.part == 'tauri' && format('codexbar@{0}', needs.identity.outputs.version) || '' }}
         run: |
           $ErrorActionPreference = 'Stop'
-          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/circleci-release-build.ps1 -Tag $env:RELEASE_TAG -Sha $env:RELEASE_SHA -RepoRoot . -OutputDir release-output
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/circleci-release-build.ps1 -Tag $env:RELEASE_TAG -Sha $env:RELEASE_SHA -RepoRoot . -OutputDir release-output -BuildPart $env:BUILD_PART -PartsDir release-parts
           if ($LASTEXITCODE -ne 0) { throw "release build failed: $LASTEXITCODE" }
 
-      - name: Retain unsigned release files
+      - name: Retain built program parts
         uses: actions/upload-artifact@v4
         with:
-          name: codexbar-unsigned-${{ steps.release.outputs.tag }}${{ !inputs.error_reporting && '-trial' || '' }}
-          path: release-output
+          name: codexbar-unsigned-part-${{ matrix.part }}
+          path: release-parts/${{ matrix.part }}
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
 
       - name: Retain logs of a failed build
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: codexbar-unsigned-failed-logs
+          name: codexbar-unsigned-failed-logs-${{ matrix.part }}
           path: release-output/*.log
           if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
+
+  package:
+    name: Package unsigned release files
+    needs: [identity, build]
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout the immutable build commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.identity.outputs.sha }}
+
+      - name: Pin Node 24 ahead of the runner default
+        # windows-latest ships a newer Node major; the release build requires 24.x.
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+
+      - name: Install release prerequisites
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/install-release-prerequisites.ps1 -RepoRoot . -SkipVelopack
+          if ($LASTEXITCODE -ne 0) { throw "install-release-prerequisites failed: $LASTEXITCODE" }
+
+      - name: Download the tauri program
+        uses: actions/download-artifact@v4
+        with:
+          name: codexbar-unsigned-part-tauri
+          path: release-parts/tauri
+
+      - name: Download the gpui program
+        uses: actions/download-artifact@v4
+        with:
+          name: codexbar-unsigned-part-gpui
+          path: release-parts/gpui
+
+      - name: Download the cli program
+        uses: actions/download-artifact@v4
+        with:
+          name: codexbar-unsigned-part-cli
+          path: release-parts/cli
+
+      - name: Package unsigned release files
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ needs.identity.outputs.tag }}
+          RELEASE_SHA: ${{ needs.identity.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/circleci-release-build.ps1 -Tag $env:RELEASE_TAG -Sha $env:RELEASE_SHA -RepoRoot . -BuildPart Package -PartsDir release-parts -OutputDir release-output
+          if ($LASTEXITCODE -ne 0) { throw "release packaging failed: $LASTEXITCODE" }
+
+      - name: Retain unsigned release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: codexbar-unsigned-${{ needs.identity.outputs.tag }}${{ !inputs.error_reporting && '-trial' || '' }}
+          path: release-output
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+      - name: Retain logs of a failed packaging
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codexbar-unsigned-failed-logs-package
+          path: release-output/*.log
+          if-no-files-found: ignore
+          overwrite: true
           retention-days: 14

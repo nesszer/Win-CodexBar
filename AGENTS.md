@@ -47,7 +47,7 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | `docs/` | Windows port docs and ADRs. Upstream macOS docs there are read-only reference. |
 | `.circleci/config.yml` | Primary hosted Windows PR and push gate |
 | `.github/workflows/frontend-check.yml` | Frontend slice on Blacksmith Linux, skipped when no frontend input changed |
-| `.github/workflows/unsigned-release-build.yml` | Manual GitHub-hosted Windows build of the six unsigned release files, kept as a workflow artifact; it can't publish |
+| `.github/workflows/unsigned-release-build.yml` | Manual GitHub-hosted Windows build of the six unsigned release files (three parallel builds, then one packaging job), kept as a workflow artifact; it can't publish |
 | `.github/workflows/virustotal.yml` | GitHub-hosted Ubuntu job, on release publish or manual dispatch for a tag; reads `VT_API_KEY` and appends VirusTotal report links to the release notes |
 
 ## Important files
