@@ -84,16 +84,16 @@ fn refresh_reads_only_appended_bytes() {
     std::fs::write(&path, &first).unwrap();
 
     let mut transcript = CachedTranscript::default();
-    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
     assert_eq!(transcript.bytes_read, first.len() as u64);
 
-    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
     assert_eq!(transcript.bytes_read, first.len() as u64);
     assert_eq!(outputs(&transcript), [1, 2]);
 
     let appended = format!("not json\n{}\r\n", usage_line("3", 2, 3));
     append(&path, &appended);
-    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
     assert_eq!(transcript.bytes_read, (first.len() + appended.len()) as u64);
     assert_eq!(outputs(&transcript), [1, 2, 3]);
     assert_eq!(transcript.malformed_lines(), 1);
@@ -109,20 +109,20 @@ fn unterminated_last_line_counts_once_while_it_grows() {
 
     let mut transcript = CachedTranscript::default();
     for _ in 0..2 {
-        transcript.refresh(&path, Instant::now(), None).unwrap();
+        transcript.refresh(&path, SystemTime::now(), None).unwrap();
         assert_eq!(outputs(&transcript), [1]);
         assert_eq!(transcript.malformed_lines(), 1);
     }
 
     append(&path, tail);
     for _ in 0..2 {
-        transcript.refresh(&path, Instant::now(), None).unwrap();
+        transcript.refresh(&path, SystemTime::now(), None).unwrap();
         assert_eq!(outputs(&transcript), [1, 2]);
         assert_eq!(transcript.malformed_lines(), 0);
     }
 
     append(&path, "\n");
-    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
     assert_eq!(outputs(&transcript), [1, 2]);
 }
 
@@ -142,12 +142,12 @@ fn rewritten_file_is_read_from_the_start() {
     for (minute, content) in (0_i64..).zip(contents) {
         std::fs::write(&path, lines(content)).unwrap();
         set_modified(&path, minute);
-        transcript.refresh(&path, Instant::now(), None).unwrap();
+        transcript.refresh(&path, SystemTime::now(), None).unwrap();
         assert_eq!(outputs(&transcript), content);
     }
 
     std::fs::remove_file(&path).unwrap();
-    assert!(transcript.refresh(&path, Instant::now(), None).is_err());
+    assert!(transcript.refresh(&path, SystemTime::now(), None).is_err());
     assert_eq!(transcript.rows().count(), 0);
 }
 
@@ -159,7 +159,7 @@ fn rows_that_cannot_be_checked_against_the_file_are_dropped() {
     let path = dir.path().join("a.jsonl");
     std::fs::write(&path, format!("{}\n", usage_line("1", 0, 1))).unwrap();
     let mut transcript = CachedTranscript::default();
-    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
 
     append(&path, &format!("{}\n", usage_line("2", 1, 2)));
     let locked = OpenOptions::new()
@@ -168,11 +168,11 @@ fn rows_that_cannot_be_checked_against_the_file_are_dropped() {
         .open(&path)
         .unwrap();
     locked.lock().unwrap();
-    assert!(transcript.refresh(&path, Instant::now(), None).is_err());
+    assert!(transcript.refresh(&path, SystemTime::now(), None).is_err());
     assert_eq!(transcript.rows().count(), 0);
 
     drop(locked);
-    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
     assert_eq!(outputs(&transcript), [1, 2]);
 }
 
@@ -183,7 +183,7 @@ fn edit_in_the_middle_with_an_append_is_seen_at_the_next_full_read() {
     let padding = format!(r#"{{"type":"user","text":"{}"}}"#, "x".repeat(5000));
     let original = format!("{}\n{padding}\n", usage_line("1", 0, 1));
     std::fs::write(&path, &original).unwrap();
-    let start = Instant::now();
+    let start = SystemTime::now();
     let mut transcript = CachedTranscript::default();
     transcript.refresh(&path, start, None).unwrap();
 
@@ -207,11 +207,11 @@ fn edit_next_to_the_resume_offset_with_an_append_is_seen_at_once() {
     let path = dir.path().join("a.jsonl");
     std::fs::write(&path, format!("{}\n", usage_line("1", 0, 1))).unwrap();
     let mut transcript = CachedTranscript::default();
-    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
 
     let edited = format!("{}\n{}\n", usage_line("1", 0, 9), usage_line("2", 1, 2));
     std::fs::write(&path, edited).unwrap();
-    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
     assert_eq!(outputs(&transcript), [9, 2]);
 }
 
@@ -221,11 +221,11 @@ fn file_with_a_new_creation_time_is_read_from_the_start() {
     let path = dir.path().join("a.jsonl");
     std::fs::write(&path, format!("{}\n", usage_line("1", 0, 1))).unwrap();
     let mut transcript = CachedTranscript::default();
-    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
     let first_read = transcript.full_read_at;
 
     transcript.created = Some(SystemTime::UNIX_EPOCH);
-    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
     assert_ne!(transcript.full_read_at, first_read);
     assert_eq!(outputs(&transcript), [1]);
 }
@@ -239,11 +239,11 @@ fn cancelled_refresh_resumes_where_it_stopped() {
 
     let mut transcript = CachedTranscript::default();
     transcript
-        .refresh(&path, Instant::now(), Some(&AtomicBool::new(true)))
+        .refresh(&path, SystemTime::now(), Some(&AtomicBool::new(true)))
         .unwrap();
     assert_eq!(transcript.rows().count(), 0);
 
-    transcript.refresh(&path, Instant::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
     assert_eq!(outputs(&transcript), [1, 2]);
     assert_eq!(transcript.bytes_read, content.len() as u64);
 }
@@ -288,6 +288,53 @@ fn cached_walk_matches_a_full_read_for_every_window() {
 }
 
 #[test]
+fn unchanged_file_is_not_read_again_after_a_full_read_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jsonl");
+    std::fs::write(&path, format!("{}\n", usage_line("a", 0, 1))).unwrap();
+    let start = SystemTime::now();
+    let mut transcript = CachedTranscript::default();
+    transcript.refresh(&path, start, None).unwrap();
+
+    transcript
+        .refresh(
+            &path,
+            start + FULL_READ_INTERVAL + Duration::from_secs(1),
+            None,
+        )
+        .unwrap();
+    assert_eq!(transcript.full_read_at, Some(start));
+    assert_eq!(outputs(&transcript), [1]);
+}
+
+#[test]
+fn appended_file_is_read_in_full_after_a_full_read_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jsonl");
+    std::fs::write(&path, format!("{}\n", usage_line("a", 0, 1))).unwrap();
+    let start = SystemTime::now();
+    let mut transcript = CachedTranscript::default();
+    transcript.refresh(&path, start, None).unwrap();
+
+    append(&path, &format!("{}\n", usage_line("b", 1, 2)));
+    transcript
+        .refresh(&path, start + Duration::from_secs(60), None)
+        .unwrap();
+    assert!(transcript.resumed);
+    assert_eq!(outputs(&transcript), [1, 2]);
+
+    transcript
+        .refresh(
+            &path,
+            start + FULL_READ_INTERVAL + Duration::from_secs(1),
+            None,
+        )
+        .unwrap();
+    assert!(!transcript.resumed);
+    assert_eq!(outputs(&transcript), [1, 2]);
+}
+
+#[test]
 fn unused_transcripts_are_dropped() {
     let start = Instant::now();
     let mut cache = TranscriptCache::default();
@@ -299,4 +346,72 @@ fn unused_transcripts_are_dropped() {
     cache.slot(Path::new("new"), start + UNUSED_TRANSCRIPT_TTL);
     assert!(cache.slots.contains_key(Path::new("kept")));
     assert!(!cache.slots.contains_key(Path::new("unused")));
+}
+
+#[test]
+fn unchanged_file_is_not_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jsonl");
+    std::fs::write(&path, format!("{}\n", usage_line("1", 0, 1))).unwrap();
+
+    let mut transcript = CachedTranscript::default();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
+    let opens = OPENS.with(|opens| opens.get());
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
+    assert_eq!(OPENS.with(|opens| opens.get()), opens);
+    assert_eq!(outputs(&transcript), [1]);
+}
+
+#[test]
+fn unchanged_file_is_not_opened_after_a_full_read_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jsonl");
+    std::fs::write(&path, format!("{}\n", usage_line("1", 0, 1))).unwrap();
+    let start = SystemTime::now();
+    let mut transcript = CachedTranscript::default();
+    transcript.refresh(&path, start, None).unwrap();
+
+    let later = start + FULL_READ_INTERVAL + Duration::from_secs(1);
+    let opens = OPENS.with(|opens| opens.get());
+    transcript.refresh(&path, later, None).unwrap();
+    assert_eq!(OPENS.with(|opens| opens.get()), opens);
+    assert_eq!(outputs(&transcript), [1]);
+
+    append(&path, &format!("{}\n", usage_line("2", 1, 2)));
+    transcript.refresh(&path, later, None).unwrap();
+    assert_eq!(outputs(&transcript), [1, 2]);
+    assert!(!transcript.resumed);
+}
+
+#[test]
+fn changed_files_are_read_again_at_the_next_walk() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jsonl");
+    std::fs::write(&path, format!("{}\n", usage_line("1", 0, 1))).unwrap();
+    let mut transcript = CachedTranscript::default();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
+
+    append(&path, &format!("{}\n", usage_line("2", 1, 2)));
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
+    assert_eq!(outputs(&transcript), [1, 2]);
+
+    append(&path, &usage_line("3", 2, 3)[..40]);
+    let opens = OPENS.with(|opens| opens.get());
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
+    assert!(OPENS.with(|opens| opens.get()) > opens);
+    assert_eq!(outputs(&transcript), [1, 2]);
+
+    std::fs::write(&path, format!("{}\n", usage_line("9", 3, 9))).unwrap();
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
+    assert_eq!(outputs(&transcript), [9]);
+
+    std::fs::write(&path, format!("{}\n", usage_line("8", 4, 8))).unwrap();
+    set_modified(&path, 5);
+    transcript.refresh(&path, SystemTime::now(), None).unwrap();
+    assert_eq!(outputs(&transcript), [8]);
+
+    std::fs::remove_file(&path).unwrap();
+    assert!(transcript.refresh(&path, SystemTime::now(), None).is_err());
+    assert!(outputs(&transcript).is_empty());
 }

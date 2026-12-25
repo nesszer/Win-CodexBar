@@ -41,6 +41,7 @@ mod claude_read_ahead;
 mod claude_roots;
 mod claude_scan;
 mod claude_transcript_cache;
+mod claude_transcript_store;
 mod claude_usage;
 mod codex;
 pub(crate) use codex::archived_only_cache as reduced_codex_cache;
@@ -64,6 +65,7 @@ use claude_scan::{
     finalize_claude_summary, quota_history_record_from_usage, scan_claude_file_with_pricing,
     zero_fill_uninitialized_claude_daily_costs,
 };
+use claude_transcript_cache::{TranscriptPersistence, prune_existing_store};
 use claude_usage::ClaudeUsageDedupKey;
 pub use daily_history::{
     ClaudeDailyAndHourlyCosts, DailyCostAndIncomplete, add_opencode_history_to_codex_daily,
@@ -404,6 +406,18 @@ pub struct CostScanner {
     codex_trace_database_override: Option<PathBuf>,
     claude_account_directory: ClaudeAccountDirectory,
     claude_desktop_app_data: ClaudeDesktopAppData,
+    /// Opt-in on-disk store for parsed Claude transcripts; None keeps the scan in memory.
+    claude_transcript_store: Option<PathBuf>,
+}
+
+/// Set once per process by an app's `main`. When on, Claude scans that have no
+/// explicit store path persist parsed transcripts under the cache root.
+static CLAUDE_TRANSCRIPT_STORE_ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Turn on the on-disk Claude transcript store for this process. Call once at
+/// startup in the CLI, GPUI and Tauri `main`; tests never call it.
+pub fn enable_claude_transcript_store() {
+    CLAUDE_TRANSCRIPT_STORE_ENABLED.store(true, Ordering::Relaxed);
 }
 
 /// Where a Claude scan learns the config directory mapped to the active token
@@ -468,6 +482,7 @@ impl CostScanner {
             codex_trace_database_override: None,
             claude_account_directory: ClaudeAccountDirectory::default(),
             claude_desktop_app_data: ClaudeDesktopAppData::default(),
+            claude_transcript_store: None,
         }
     }
 
@@ -486,6 +501,28 @@ impl CostScanner {
     pub fn with_cache_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.cache_root = Some(root.into());
         self
+    }
+
+    /// Persist parsed Claude transcripts to the SQLite store at `path`, so a later
+    /// process re-parses only the files that changed. Without it the scan stays in memory.
+    pub fn with_claude_transcript_store(mut self, path: impl Into<PathBuf>) -> Self {
+        self.claude_transcript_store = Some(path.into());
+        self
+    }
+
+    /// The store file for a Claude walk: the explicit path when set, else the default
+    /// under the cache root when the process switch is on, else none.
+    fn claude_transcript_store_path(&self, enabled: bool) -> Option<PathBuf> {
+        if let Some(path) = &self.claude_transcript_store {
+            return Some(path.clone());
+        }
+        if !enabled {
+            return None;
+        }
+        self.cache_root
+            .clone()
+            .or_else(JsonlScanner::default_cache_root)
+            .map(|root| root.join("cost-usage").join("claude-transcripts-v1.sqlite"))
     }
 
     /// Override Codex sessions roots (primarily for tests).
@@ -832,7 +869,12 @@ impl CostScanner {
             account_mapped: roots.account_mapped,
             ..ClaudeRecordWalk::default()
         };
+        let store_path = self
+            .claude_transcript_store_path(CLAUDE_TRANSCRIPT_STORE_ENABLED.load(Ordering::Relaxed));
         if !walk.roots_present {
+            if let Some(path) = &store_path {
+                prune_existing_store(path);
+            }
             return walk;
         }
         let mut pricing = ClaudeScanPricingResolver::default();
@@ -841,28 +883,39 @@ impl CostScanner {
             self.walk_claude_roots(&roots.paths, cutoff, cancel, &mut |path| {
                 paths.push(path.to_path_buf());
             });
-        replay_in_order(&paths, worker_count(), cancel, |path| {
-            let mut aggregation_failures = 0u32;
-            let mut file_result = scan_claude_file_with_pricing(
-                path,
-                cutoff,
-                &mut walk.completed_keys,
-                cancel,
-                &mut pricing,
-                &mut walk.incomplete,
-                |record| {
-                    if !on_record(record) || record.timestamp.is_none() {
-                        aggregation_failures = aggregation_failures.saturating_add(1);
-                    }
-                },
-            );
-            file_result.aggregation_failures = file_result
-                .aggregation_failures
-                .saturating_add(aggregation_failures);
-            if file_result.counted > 0 {
-                walk.files_with_usage += 1;
+        std::thread::scope(|scope| {
+            let mut persistence = TranscriptPersistence::open(scope, store_path.as_deref());
+            for path in &paths {
+                if is_cancelled(cancel) {
+                    break;
+                }
+                persistence.prepare(path);
             }
-            walk.scan.absorb(file_result);
+            replay_in_order(&paths, worker_count(), cancel, |path| {
+                let mut aggregation_failures = 0u32;
+                let mut file_result = scan_claude_file_with_pricing(
+                    path,
+                    cutoff,
+                    &mut walk.completed_keys,
+                    cancel,
+                    &mut pricing,
+                    &mut walk.incomplete,
+                    |record| {
+                        if !on_record(record) || record.timestamp.is_none() {
+                            aggregation_failures = aggregation_failures.saturating_add(1);
+                        }
+                    },
+                );
+                file_result.aggregation_failures = file_result
+                    .aggregation_failures
+                    .saturating_add(aggregation_failures);
+                if file_result.counted > 0 {
+                    walk.files_with_usage += 1;
+                }
+                walk.scan.absorb(file_result);
+                persistence.finish(path);
+            });
+            persistence.close();
         });
         walk.scan.read_failures = walk
             .scan

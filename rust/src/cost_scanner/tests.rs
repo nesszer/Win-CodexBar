@@ -29,6 +29,9 @@ mod claude_account;
 #[cfg(test)]
 #[path = "tests/claude_today.rs"]
 mod claude_today;
+#[cfg(test)]
+#[path = "tests/claude_transcript_persistence.rs"]
+mod claude_transcript_persistence;
 
 #[cfg(test)]
 #[path = "tests/claude_cowork.rs"]

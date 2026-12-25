@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use super::claude_transcript_cache::cached_transcript;
 use super::is_cancelled;
@@ -58,7 +58,7 @@ fn warm(path: &Path, cancel: Option<&AtomicBool>) {
     catch_unwind(AssertUnwindSafe(|| {
         let transcript = cached_transcript(path);
         let mut transcript = transcript.lock().unwrap_or_else(PoisonError::into_inner);
-        transcript.refresh(path, Instant::now(), cancel).ok();
+        transcript.refresh(path, SystemTime::now(), cancel).ok();
     }))
     .ok();
 }

@@ -309,6 +309,7 @@ fn main() {
     // its cached handle never blocks the CLI's rotation on Windows.
     // SAFETY: runs before any thread spawns; no concurrent env access exists.
     unsafe { std::env::set_var("CODEXBAR_PROCESS", "desktop") };
+    codexbar::cost_scanner::enable_claude_transcript_store();
     codexbar::logging::install_panic_hook();
     codexbar::logging::init_with_error_reporting(false, false)
         .expect("failed to initialize logging");
