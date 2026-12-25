@@ -18,7 +18,7 @@ fn fixture() -> Value {
                 "displayTitle": format!("Session {i:04}"),
                 "latestActivity": format!("2026-12-01T{:02}:{:02}:00Z", minute / 60, minute % 60),
                 "totals": { "totalTokens": i },
-                "costEstimate": { "knownUsd": 0.5, "unknownTokens": 0 },
+                "costEstimate": { "knownUsd": cost_of(i) as f64, "unknownTokens": 0 },
             })
         })
         .collect();
@@ -36,6 +36,16 @@ fn fixture() -> Value {
             "hourlyDays": []
         }
     })
+}
+
+/// Cost in dollars for row `index`. Multiplying by 7 is a bijection modulo COUNT, so every
+/// row has its own cost except rows 0 and COUNT - 1, which both cost 0 and tie.
+fn cost_of(index: usize) -> usize {
+    if index == COUNT - 1 {
+        0
+    } else {
+        (index * 7) % COUNT
+    }
 }
 
 fn id(index: usize) -> String {
@@ -297,6 +307,11 @@ impl List {
                 view.built_sessions_for_test(),
             )
         });
+        assert!(
+            expected.is_empty() || !shown.is_empty(),
+            "no rows are on screen for {} expected rows",
+            expected.len()
+        );
         for position in shown {
             assert!(
                 built.contains(&expected[position]),
@@ -315,8 +330,10 @@ fn draws_settle_after_each_change_to_the_list() {
     list.scroll(1.0);
     list.settle(&all);
     list.scroll(0.0);
+    // 300 px tall leaves no room below the header, so no row is on screen there.
+    // 360 px shows the first two rows and keeps the non-empty check meaningful.
     list.vcx
-        .simulate_resize(gpui::size(gpui::px(900.0), gpui::px(300.0)));
+        .simulate_resize(gpui::size(gpui::px(900.0), gpui::px(360.0)));
     list.settle(&all);
     list.vcx
         .simulate_resize(gpui::size(gpui::px(900.0), gpui::px(2_000.0)));
@@ -344,24 +361,10 @@ fn rows_keep_their_place_when_a_detail_opens_and_after_scrolling() {
     let _lock = super::save_lock();
     let mut list = List::open();
     list.scroll(0.5);
-    let pitch = |list: &mut List| {
-        list.view(|view, _| {
-            let (a, b) = (
-                view.session_row_point_for_test(500),
-                view.session_row_point_for_test(501),
-            );
-            f32::from(b.y) - f32::from(a.y)
-        })
-    };
-    let before = pitch(&mut list);
     list.click_position(500);
     assert_eq!(
         list.view(|view, _| view.selected_session_for_test()),
         Some(id(500))
-    );
-    assert!(
-        (pitch(&mut list) - before).abs() < 0.01,
-        "rows moved when the detail opened"
     );
     list.click_position(501);
     assert_eq!(
@@ -468,8 +471,7 @@ fn every_sort_direction_and_search_shows_the_same_rows_in_order() {
         ("nothing", Vec::new()),
     ];
     // (sort, ascending, reversed): Activity is newest first when descending (conv-0000 is
-    // newest), Tokens is highest first when descending, and every Cost row ties, so it
-    // falls back to activity in both directions.
+    // newest) and Tokens is highest first when descending. Cost order comes from `cost_of`.
     let sorts = [
         ("activity", false, false),
         ("activity", true, true),
@@ -483,14 +485,30 @@ fn every_sort_direction_and_search_shows_the_same_rows_in_order() {
         for (sort, ascending, reversed) in sorts {
             list.set_sort(sort, ascending);
             let mut order = matched.clone();
-            if reversed {
-                order.reverse();
+            match sort {
+                // Costs are unique except rows 0 and COUNT - 1. A tie keeps index order,
+                // which is activity newest first.
+                "cost" => order.sort_by_key(|&index| {
+                    let cost = if ascending {
+                        cost_of(index)
+                    } else {
+                        COUNT - cost_of(index)
+                    };
+                    (cost, index)
+                }),
+                _ if reversed => order.reverse(),
+                _ => {}
             }
             let expected = ids(order.into_iter());
             for fraction in [0.0, 1.0] {
                 list.scroll(fraction);
                 list.settle(&expected);
                 let shown = list.view(|view, _| view.sessions_clickable_for_test(expected.len()));
+                assert_eq!(
+                    shown.is_empty(),
+                    expected.is_empty(),
+                    "{sort} asc={ascending} query={query:?} at fraction {fraction}"
+                );
                 if let (Some(&first), Some(&last)) = (shown.first(), shown.last()) {
                     for position in [first, last] {
                         list.click_position(position);

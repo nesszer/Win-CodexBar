@@ -6,10 +6,10 @@ use super::*;
 use crate::cost_scanner::claude_incomplete::ClaudeIncompleteTracker;
 use crate::cost_scanner::claude_pricing::ClaudeScanPricingResolver;
 use crate::cost_scanner::claude_read_ahead::replay_in_order;
+use crate::cost_scanner::claude_transcript_cache::wait_until_read;
 use chrono::{DateTime, TimeZone, Utc};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 const TS: &str = "2026-12-20T10:00:00Z";
 
@@ -184,10 +184,11 @@ fn delete_file(paths: &[PathBuf]) {
 }
 
 /// Applies `change` to the live tree while the parallel replay is running.
-/// `delay_ms` lets the workers read ahead before the change, so the cache
-/// holds old contents when the ordered pass reaches the file. The totals must
-/// equal a serial scan of the changed tree, never a mix of old and new.
-fn assert_live_change_matches_serial(change: fn(&[PathBuf]), delay_ms: u64) {
+/// With `Some(index)`, the change waits until a read-ahead worker has parsed
+/// that file, so the cache holds old contents when the ordered pass reaches it.
+/// `None` applies the change before the ordered pass reads anything. The totals
+/// must equal a serial scan of the changed tree, never a mix of old and new.
+fn assert_live_change_matches_serial(change: fn(&[PathBuf]), cached_index: Option<usize>) {
     let live_dir = tempfile::tempdir().unwrap();
     let old_dir = tempfile::tempdir().unwrap();
     let new_dir = tempfile::tempdir().unwrap();
@@ -201,7 +202,9 @@ fn assert_live_change_matches_serial(change: fn(&[PathBuf]), delay_ms: u64) {
     assert_ne!(old, expected, "the change must alter the scan");
 
     let live = scan_paths_with(&live_paths, 4, None, || {
-        std::thread::sleep(Duration::from_millis(delay_ms));
+        if let Some(index) = cached_index {
+            wait_until_read(&live_paths[index]);
+        }
         change(&live_paths);
     });
     assert_eq!(live, expected);
@@ -209,18 +212,18 @@ fn assert_live_change_matches_serial(change: fn(&[PathBuf]), delay_ms: u64) {
 
 #[test]
 fn grown_file_during_read_ahead_matches_serial_scan() {
-    assert_live_change_matches_serial(grow_file, 0);
-    assert_live_change_matches_serial(grow_file, 100);
+    assert_live_change_matches_serial(grow_file, None);
+    assert_live_change_matches_serial(grow_file, Some(3));
 }
 
 #[test]
 fn shrunk_file_during_read_ahead_matches_serial_scan() {
-    assert_live_change_matches_serial(shrink_file, 0);
-    assert_live_change_matches_serial(shrink_file, 100);
+    assert_live_change_matches_serial(shrink_file, None);
+    assert_live_change_matches_serial(shrink_file, Some(5));
 }
 
 #[test]
 fn deleted_file_during_read_ahead_matches_serial_scan() {
-    assert_live_change_matches_serial(delete_file, 0);
-    assert_live_change_matches_serial(delete_file, 100);
+    assert_live_change_matches_serial(delete_file, None);
+    assert_live_change_matches_serial(delete_file, Some(6));
 }
