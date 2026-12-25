@@ -192,19 +192,11 @@ impl SettingsView {
     }
 
     pub(crate) fn providers_pane(&self, cx: &mut Context<Self>) -> Div {
-        // No provider picked yet: show the first one, as Tauri's Providers tab does.
+        // providers_ensure has picked one; None means there is no provider to show.
         let Some(id) = self
             .nav
             .provider
             .as_deref()
-            .or_else(|| {
-                std::env::var("CODEXBAR_PROOF_MODE")
-                    .ok()
-                    .and_then(|m| m.strip_prefix("settings:providers:").map(str::to_string))
-                    .and_then(|p| ProviderId::from_cli_name(&p))
-                    .map(|p| p.cli_name())
-            })
-            .or_else(|| self.providers.providers.first().map(|p| p.id.as_str()))
             .and_then(ProviderId::from_cli_name)
         else {
             return self.not_ported();
