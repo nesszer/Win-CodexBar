@@ -43,7 +43,8 @@
     packages everything here.
 
 .PARAMETER PartsDir
-    Folder for the stored programs. Needed with every BuildPart except All.
+    Folder for the stored programs, outside WorkRoot. Needed with every
+    BuildPart except All.
 
 
 .EXAMPLE
@@ -81,6 +82,11 @@ if ($BuildPart -ne "All") {
     if ($WarmCacheOnly) { throw "-WarmCacheOnly works only without -BuildPart." }
     if ($SmokeInstall -and $BuildPart -ne "Package") { throw "-SmokeInstall needs a run that packages the installer." }
     $PartsDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PartsDir)
+    # Builds clean folders inside WorkRoot, which would delete parts saved there.
+    $workPrefix = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkRoot).TrimEnd('\') + '\'
+    if (($PartsDir.TrimEnd('\') + '\').StartsWith($workPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "The parts folder must be outside the work folder ${WorkRoot}: $PartsDir"
+    }
 }
 $buildTauri = $BuildPart -in @("All", "Tauri")
 $buildGpui = $BuildPart -in @("All", "Gpui")

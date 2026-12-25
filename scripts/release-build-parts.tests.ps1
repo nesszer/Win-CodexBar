@@ -189,6 +189,9 @@ try {
     $noPart = Start-Run 'no-build-part' $builder @('-PartsDir', $parts)
     $unknown = Start-Run 'unknown-part' $builder @('-BuildPart', 'Bogus', '-PartsDir', $parts)
 
+    $insideRoot = Join-Path $work 'inside-root'
+    $inside = @('source', 'assets' | ForEach-Object { Start-Run "parts-in-$_" $builder @('-BuildPart', 'Cli', '-PartsDir', (Join-Path $insideRoot "$_\parts")) $insideRoot })
+
     # The builder waits in 30 second steps, so all builds run side by side.
     $plain = Start-Run 'plain' $builder @()
     $baseline = $null
@@ -198,11 +201,13 @@ try {
         $partRuns[$spec.Part] = Start-Run "part-$($spec.Part)" $builder @('-BuildPart', $spec.Part, '-PartsDir', $parts) '' ($spec.Part -ne 'Cli')
     }
 
-    foreach ($run in @($noDir, $noPart, $unknown)) {
+    foreach ($run in @($noDir, $noPart, $unknown) + $inside) {
         Assert-True ((Wait-Run $run) -ne 0) "$($run.Name) is refused"
         Assert-True (@(Get-Commands $run).Count -eq 0) "$($run.Name) runs no tool"
         Write-Pass "$($run.Name) is refused before any tool runs"
     }
+
+    foreach ($run in $inside) { Assert-True (@(Get-Content -LiteralPath $run.Out, $run.Err | Where-Object { $_ -match 'must be outside the work folder' }).Count -gt 0) "$($run.Name) names the reason" }
 
     if ($baseline) {
         Assert-Succeeded $baseline

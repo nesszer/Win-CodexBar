@@ -158,6 +158,19 @@ try {
     $binOk = Join-Path $testRoot 'bin-ok'
     Import-ReleaseParts -PartsDir $partRoot -Commit $partCommit -BinDir $binOk -LogDir $partLogs
     Assert-True ((Test-Path (Join-Path $binOk 'codexbar.exe')) -and (Test-Path (Join-Path $binOk 'codexbar-desktop.exe')) -and (Test-Path (Join-Path $binOk 'codexbar-legacy.exe')) -and (Test-Path (Join-Path $binOk 'codexbar-cli.exe'))) 'three stored parts import as the four release exes'
+    # The CLI part is replaced right after its check: the checked program must be the one installed.
+    $realHash = ${function:Get-AssetSha256}
+    ${function:Get-AssetSha256} = {
+        param([string]$Path)
+        & $realHash $Path
+        if ($Path -like '*codexbar-cli.exe') { [IO.File]::WriteAllText((Join-Path $partRoot 'cli\codexbar-cli.exe'), 'swapped program') }
+    }
+    $binSwap = Join-Path $testRoot 'bin-swap'
+    try { Import-ReleaseParts -PartsDir $partRoot -Commit $partCommit -BinDir $binSwap -LogDir $partLogs } finally { ${function:Get-AssetSha256} = $realHash }
+    Assert-Equal ([IO.File]::ReadAllText((Join-Path $partRoot 'cli\codexbar-cli.exe'))) 'swapped program' 'the stored cli part was replaced during the import'
+    Assert-Equal ([IO.File]::ReadAllText((Join-Path $binSwap 'codexbar-cli.exe'))) 'fake cli program' 'a part replaced after its check is not installed'
+    Assert-True (-not (Test-Path -LiteralPath "$binSwap-parts")) 'the import removes its private copy'
+    Save-ReleasePart -Part 'cli' -ExePath (Join-Path $testRoot 'cli.exe') -Commit $partCommit -LogDir $partLogs -PartsDir $partRoot
     $binBad = Join-Path $testRoot 'bin-bad'
     Assert-Throws { Import-ReleaseParts -PartsDir $partRoot -Commit ('b2' * 20) -BinDir $binBad -LogDir $partLogs } 'parts from another commit are refused'
     Assert-True (-not (Test-Path -LiteralPath $binBad)) 'refused commit leaves no bin folder'

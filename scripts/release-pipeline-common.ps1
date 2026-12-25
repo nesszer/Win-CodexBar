@@ -187,29 +187,40 @@ function Save-ReleasePart {
     Write-Host "[ok] stored release part $name ($($record.sha256))"
 }
 
-# Checks all three stored programs before it copies the first one, so a bad part never leaves a mix behind.
+# Works on a private copy, so a part replaced meanwhile can't slip in after its check. All three are checked
+# before the first one is installed, so a bad part never leaves a mix behind.
 function Import-ReleaseParts {
     param(
         [Parameter(Mandatory)][string]$PartsDir, [Parameter(Mandatory)][string]$Commit,
         [Parameter(Mandatory)][string]$BinDir, [Parameter(Mandatory)][string]$LogDir
     )
-    foreach ($name in $ReleaseParts.Keys) {
-        $folder = Join-Path $PartsDir $name
-        $recordPath = Join-Path $folder 'part.json'
-        $exePath = Join-Path $folder $ReleaseParts[$name]
-        if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { throw "Release part '$name' has no record: $recordPath" }
-        if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) { throw "Release part '$name' has no program: $exePath" }
-        $record = Get-Content -Raw -LiteralPath $recordPath | ConvertFrom-Json
-        if ($record.part -cne $name -or $record.exe -cne $ReleaseParts[$name]) { throw "Release part '$name' has the record of another part." }
-        if ($record.commit -cne $Commit) { throw "Release part '$name' was built from $($record.commit), not from $Commit." }
-        $actual = Get-AssetSha256 $exePath
-        if ($record.sha256 -cne $actual) { throw "Release part '$name' has SHA-256 $actual, but its build recorded $($record.sha256)." }
-    }
-    New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-    foreach ($name in $ReleaseParts.Keys) {
-        $folder = Join-Path $PartsDir $name
-        Copy-Item -LiteralPath (Join-Path $folder $ReleaseParts[$name]) -Destination $BinDir -Force
-        Get-ChildItem -LiteralPath $folder -Filter '*.log' -File | Copy-Item -Destination $LogDir -Force
+    $stage = "$BinDir-parts"
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    try {
+        foreach ($name in $ReleaseParts.Keys) {
+            $source = Join-Path $PartsDir $name
+            if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "Release part '$name' is missing: $source" }
+            Copy-Item -LiteralPath $source -Destination $stage -Recurse
+            $folder = Join-Path $stage $name
+            $recordPath = Join-Path $folder 'part.json'
+            $exePath = Join-Path $folder $ReleaseParts[$name]
+            if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { throw "Release part '$name' has no record: $(Join-Path $source 'part.json')" }
+            if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) { throw "Release part '$name' has no program: $(Join-Path $source $ReleaseParts[$name])" }
+            $record = Get-Content -Raw -LiteralPath $recordPath | ConvertFrom-Json
+            if ($record.part -cne $name -or $record.exe -cne $ReleaseParts[$name]) { throw "Release part '$name' has the record of another part." }
+            if ($record.commit -cne $Commit) { throw "Release part '$name' was built from $($record.commit), not from $Commit." }
+            $actual = Get-AssetSha256 $exePath
+            if ($record.sha256 -cne $actual) { throw "Release part '$name' has SHA-256 $actual, but its build recorded $($record.sha256)." }
+        }
+        New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+        foreach ($name in $ReleaseParts.Keys) {
+            $folder = Join-Path $stage $name
+            Copy-Item -LiteralPath (Join-Path $folder $ReleaseParts[$name]) -Destination $BinDir -Force
+            Get-ChildItem -LiteralPath $folder -Filter '*.log' -File | Copy-Item -Destination $LogDir -Force
+        }
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force
     }
     # The installer also ships the desktop program under its old name.
     Copy-Item -LiteralPath (Join-Path $BinDir 'codexbar.exe') -Destination (Join-Path $BinDir 'codexbar-desktop.exe') -Force
