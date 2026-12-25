@@ -39,7 +39,6 @@ mod claude_pricing;
 mod claude_roots;
 mod claude_scan;
 mod claude_transcript_cache;
-#[cfg(test)]
 mod claude_transcript_store;
 mod claude_usage;
 mod codex;
@@ -64,6 +63,7 @@ use claude_scan::{
     finalize_claude_summary, quota_history_record_from_usage, scan_claude_file_with_pricing,
     zero_fill_uninitialized_claude_daily_costs,
 };
+use claude_transcript_cache::TranscriptPersistence;
 use claude_usage::ClaudeUsageDedupKey;
 pub use daily_history::{
     ClaudeDailyAndHourlyCosts, DailyCostAndIncomplete, add_opencode_history_to_codex_daily,
@@ -404,6 +404,8 @@ pub struct CostScanner {
     codex_trace_database_override: Option<PathBuf>,
     claude_account_directory: ClaudeAccountDirectory,
     claude_desktop_app_data: ClaudeDesktopAppData,
+    /// Opt-in on-disk store for parsed Claude transcripts; None keeps the scan in memory.
+    claude_transcript_store: Option<PathBuf>,
 }
 
 /// Where a Claude scan learns the config directory mapped to the active token
@@ -468,6 +470,7 @@ impl CostScanner {
             codex_trace_database_override: None,
             claude_account_directory: ClaudeAccountDirectory::default(),
             claude_desktop_app_data: ClaudeDesktopAppData::default(),
+            claude_transcript_store: None,
         }
     }
 
@@ -485,6 +488,24 @@ impl CostScanner {
     /// Override on-disk cache root (`{root}/cost-usage/…`).
     pub fn with_cache_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.cache_root = Some(root.into());
+        self
+    }
+
+    /// Persist parsed Claude transcripts to the SQLite store at `path`, so a later
+    /// process re-parses only the files that changed. Without it the scan stays in memory.
+    pub fn with_claude_transcript_store(mut self, path: impl Into<PathBuf>) -> Self {
+        self.claude_transcript_store = Some(path.into());
+        self
+    }
+
+    /// Persist parsed Claude transcripts to `{cache root}/cost-usage/claude-transcripts-v1.sqlite`.
+    /// Resolves against the cache root set so far, so call it after `with_cache_root`.
+    pub fn with_default_claude_transcript_store(mut self) -> Self {
+        self.claude_transcript_store = self
+            .cache_root
+            .clone()
+            .or_else(JsonlScanner::default_cache_root)
+            .map(|root| root.join("cost-usage").join("claude-transcripts-v1.sqlite"));
         self
     }
 
@@ -836,9 +857,11 @@ impl CostScanner {
             return walk;
         }
         let mut pricing = ClaudeScanPricingResolver::default();
+        let mut persistence = TranscriptPersistence::open(self.claude_transcript_store.as_deref());
         let traversal_read_failures =
             self.walk_claude_roots(&roots.paths, cutoff, cancel, &mut |path| {
                 let mut aggregation_failures = 0u32;
+                let prepared = persistence.prepare(path);
                 let mut file_result = scan_claude_file_with_pricing(
                     path,
                     cutoff,
@@ -859,7 +882,9 @@ impl CostScanner {
                     walk.files_with_usage += 1;
                 }
                 walk.scan.absorb(file_result);
+                persistence.finish(prepared);
             });
+        persistence.flush();
         walk.scan.read_failures = walk
             .scan
             .read_failures

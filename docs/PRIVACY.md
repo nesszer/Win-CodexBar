@@ -76,6 +76,7 @@ Credential Manager through keyring helpers. Secrets are never written to logs.
 | Store | Contents |
 |-------|----------|
 | `cost-usage\` | Local token-cost scan cache parsed from your own provider CLI logs |
+| `cost-usage\claude-transcripts-v1.sqlite` | Parsed Claude transcript rows (model, ids, cwd, token counts, times; no prompt text), file mode 0600 |
 | `*-cookie.json` | Short-lived per-provider cookie snapshots |
 | `local-usage\codex-workspaces-v1.sqlite` | Codex Workspaces snapshot sidecar |
 | `openai-dashboard.json`, widget/tray snapshots | Last-rendered usage display state |

@@ -27,6 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 
+use super::claude_transcript_store::{StoreError, StoredTranscript, TranscriptStore, WRITE_CHUNK};
 use super::claude_usage::{ClaudeUsageDedupKey, ClaudeUsageRow, event_dedup_key, event_model};
 use super::{ClaudeEvent, is_cancelled, is_preliminary_claude_usage};
 
@@ -276,6 +277,65 @@ fn resume_fingerprint(file: &mut File, end: u64) -> io::Result<u64> {
         .fold(0u64, |hash, byte| (hash << 8) | u64::from(*byte)))
 }
 
+/// The file state that the store keeps beside a transcript's rows.
+#[derive(Debug, Clone, PartialEq)]
+struct TranscriptHeader {
+    full_read_at: Option<SystemTime>,
+    resumed: bool,
+    created: Option<SystemTime>,
+    len: u64,
+    modified: Option<SystemTime>,
+    parsed_len: u64,
+    fingerprint: Option<u64>,
+}
+
+impl CachedTranscript {
+    fn header(&self) -> TranscriptHeader {
+        TranscriptHeader {
+            full_read_at: self.full_read_at,
+            resumed: self.resumed,
+            created: self.created,
+            len: self.len,
+            modified: self.modified,
+            parsed_len: self.parsed_len,
+            fingerprint: self.fingerprint,
+        }
+    }
+
+    fn from_stored(stored: StoredTranscript) -> Self {
+        Self {
+            full_read_at: stored.full_read_at,
+            resumed: stored.resumed,
+            created: stored.created,
+            len: stored.len,
+            modified: stored.modified,
+            parsed_len: stored.parsed_len,
+            fingerprint: stored.fingerprint,
+            lines: ParsedLines {
+                rows: stored.rows,
+                malformed_lines: stored.malformed_lines,
+            },
+            ..Self::default()
+        }
+    }
+
+    /// The stored form keeps only the newline-terminated lines.
+    fn to_stored(&self, path: &Path) -> StoredTranscript {
+        StoredTranscript {
+            path: path.to_path_buf(),
+            created: self.created,
+            modified: self.modified,
+            len: self.len,
+            parsed_len: self.parsed_len,
+            fingerprint: self.fingerprint,
+            full_read_at: self.full_read_at,
+            resumed: self.resumed,
+            malformed_lines: self.lines.malformed_lines,
+            rows: self.lines.rows.clone(),
+        }
+    }
+}
+
 struct CacheSlot {
     transcript: Arc<Mutex<CachedTranscript>>,
     last_used: Instant,
@@ -314,14 +374,117 @@ impl TranscriptCache {
     }
 }
 
+static CACHE: LazyLock<Mutex<TranscriptCache>> = LazyLock::new(Mutex::default);
+
 /// The cached transcript for `path`. Its own lock lets concurrent walks wait
 /// for one read of the file instead of reading it twice.
 pub(super) fn cached_transcript(path: &Path) -> Arc<Mutex<CachedTranscript>> {
-    static CACHE: LazyLock<Mutex<TranscriptCache>> = LazyLock::new(Mutex::default);
     CACHE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .slot(path, Instant::now())
+}
+
+/// Drop every in-memory transcript, as a new process starts with none.
+#[cfg(test)]
+pub(super) fn forget_cached_transcripts() {
+    *CACHE.lock().unwrap_or_else(PoisonError::into_inner) = TranscriptCache::default();
+}
+
+/// Carries a walk's transcripts to the on-disk store. Without a store every
+/// call does nothing and the scan runs in memory as before.
+pub(super) struct TranscriptPersistence {
+    store: Option<TranscriptStore>,
+    dirty: Vec<StoredTranscript>,
+}
+
+/// One transcript taken for a walk, with its header from before the walk read it.
+pub(super) struct PreparedTranscript {
+    path: PathBuf,
+    slot: Arc<Mutex<CachedTranscript>>,
+    before: TranscriptHeader,
+}
+
+impl TranscriptPersistence {
+    /// Open the store at `path`. A store that cannot be opened or pruned is
+    /// logged and skipped for the walk.
+    pub(super) fn open(path: Option<&Path>) -> Self {
+        let mut persistence = Self {
+            store: None,
+            dirty: Vec::new(),
+        };
+        if let Some(path) = path {
+            let opened = TranscriptStore::open(path).and_then(|mut store| {
+                store.prune_missing_files(SystemTime::now())?;
+                Ok(store)
+            });
+            match opened {
+                Ok(store) => persistence.store = Some(store),
+                Err(error) => tracing::warn!(error = %error, "Claude transcript store unavailable"),
+            }
+        }
+        persistence
+    }
+
+    /// Take `path` for a walk. A transcript this process has not read yet is
+    /// loaded from the store first, so the refresh that follows decides whether
+    /// the stored rows still hold.
+    pub(super) fn prepare(&mut self, path: &Path) -> PreparedTranscript {
+        let slot = cached_transcript(path);
+        let before = {
+            let mut transcript = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            if transcript.full_read_at.is_none() {
+                let loaded = self.store.as_ref().map(|store| store.load(path));
+                match loaded {
+                    Some(Ok(Some(stored))) => *transcript = CachedTranscript::from_stored(stored),
+                    Some(Err(error)) => self.disable(&error),
+                    Some(Ok(None)) | None => {}
+                }
+            }
+            transcript.header()
+        };
+        PreparedTranscript {
+            path: path.to_path_buf(),
+            slot,
+            before,
+        }
+    }
+
+    /// Queue `prepared` for the store when the walk changed its state. The
+    /// queue is written every WRITE_CHUNK transcripts.
+    pub(super) fn finish(&mut self, prepared: PreparedTranscript) {
+        if self.store.is_none() {
+            return;
+        }
+        let changed = {
+            let transcript = prepared.slot.lock().unwrap_or_else(PoisonError::into_inner);
+            (transcript.header() != prepared.before).then(|| transcript.to_stored(&prepared.path))
+        };
+        if let Some(stored) = changed {
+            self.dirty.push(stored);
+            if self.dirty.len() >= WRITE_CHUNK {
+                self.flush();
+            }
+        }
+    }
+
+    /// Write the queued transcripts. Called at the end of a walk, including one
+    /// that was cancelled.
+    pub(super) fn flush(&mut self) {
+        if let Some(store) = self.store.as_mut() {
+            let result = store.save(&self.dirty);
+            self.dirty.clear();
+            if let Err(error) = result {
+                self.disable(&error);
+            }
+        }
+    }
+
+    fn disable(&mut self, error: &StoreError) {
+        tracing::warn!(error = %error, "Claude transcript store disabled for this scan");
+        self.store = None;
+        self.dirty.clear();
+    }
 }
 
 #[cfg(test)]

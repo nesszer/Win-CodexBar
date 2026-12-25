@@ -24,7 +24,7 @@ use crate::core::DEFAULT_SQLITE_BUSY_TIMEOUT;
 /// Schema version, kept in the database's user_version.
 const STORE_VERSION: u32 = 1;
 /// Transcripts written per transaction.
-const WRITE_CHUNK: usize = 256;
+pub(super) const WRITE_CHUNK: usize = 256;
 /// Least time between two prunes of rows for deleted files.
 const PRUNE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const BLOB_MAGIC: &[u8] = b"CTR1";
@@ -293,7 +293,7 @@ fn stored_from_row(
         modified,
         len,
         parsed_len,
-        fingerprint: fingerprint.map(|value| value as u64),
+        fingerprint: fingerprint.map(i64::cast_unsigned),
         full_read_at,
         resumed,
         malformed_lines,
@@ -321,7 +321,7 @@ fn encode(transcript: &StoredTranscript) -> Option<EncodedTranscript> {
         modified: optional_nanos(transcript.modified)?,
         len: i64::try_from(transcript.len).ok()?,
         parsed_len: i64::try_from(transcript.parsed_len).ok()?,
-        fingerprint: transcript.fingerprint.map(|value| value as i64),
+        fingerprint: transcript.fingerprint.map(u64::cast_signed),
         full_read_at: optional_nanos(transcript.full_read_at)?,
         resumed: transcript.resumed,
         malformed_lines: i64::from(transcript.malformed_lines),

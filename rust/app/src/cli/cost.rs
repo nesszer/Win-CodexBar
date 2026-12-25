@@ -171,7 +171,9 @@ async fn run_with_settings(
     // owns its mirrored Codex/Claude events. A single native-provider request
     // keeps the historical inclusive behavior unless explicitly narrowed.
     scan_options.include_pi_sessions = !args.provider_native_only && !pi_selected;
-    let scanner = CostScanner::for_period(period).with_options(scan_options);
+    let scanner = CostScanner::for_period(period)
+        .with_options(scan_options)
+        .with_default_claude_transcript_store();
 
     tracing::debug!(
         "Running cost command: providers={:?}, format={:?}, period={}, days={}",
