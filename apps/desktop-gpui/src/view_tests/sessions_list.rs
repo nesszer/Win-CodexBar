@@ -115,6 +115,35 @@ impl List {
 }
 
 #[test]
+fn every_row_on_screen_is_built_at_any_height_and_scroll_position() {
+    let _lock = super::save_lock();
+    let mut list = List::open();
+    for height in [300.0, 700.0, 2_000.0] {
+        list.vcx
+            .simulate_resize(gpui::size(gpui::px(900.0), gpui::px(height)));
+        for step in 0..=20 {
+            list.scroll(step as f32 / 20.0);
+            let (shown, built) = list.view(|view, _| {
+                (
+                    view.sessions_on_screen_for_test(COUNT),
+                    view.built_sessions_for_test(),
+                )
+            });
+            assert!(
+                !(5..=15).contains(&step) || !shown.is_empty(),
+                "no rows at step {step}"
+            );
+            for position in shown {
+                assert!(
+                    built.contains(&id(position)),
+                    "row {position} is blank at height {height}, step {step}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_long_list_builds_few_rows_at_the_same_page_height() {
     let _lock = super::save_lock();
     let mut list = List::open();

@@ -1386,6 +1386,17 @@ impl SettingsView {
         self.spend.sessions.selected.clone()
     }
 
+    /// Positions of the rows at least partly inside the viewport.
+    pub(crate) fn sessions_on_screen_for_test(&self, count: usize) -> Vec<usize> {
+        let page = self.content_scroll.bounds();
+        (0..count)
+            .filter(|&position| {
+                let top = self.session_row_point_for_test(position).y - px(10.0);
+                top + px(ROW_H) > page.top() && top < page.bottom()
+            })
+            .collect()
+    }
+
     /// Window position inside the row at `position` in the sorted list.
     pub(crate) fn session_row_point_for_test(&self, position: usize) -> gpui::Point<gpui::Pixels> {
         let page = self.content_scroll.bounds();
