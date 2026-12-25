@@ -1245,6 +1245,14 @@ fn pick_tray_provider_highest_picks_max_primary() {
 }
 
 #[test]
+fn pick_tray_provider_none_when_empty() {
+    let refs: Vec<&ProviderUsageSnapshot> = vec![];
+    let settings = Settings::default();
+    assert!(pick_tray_provider(&refs, true, &settings, Utc::now()).is_none());
+    assert!(pick_tray_provider(&refs, false, &settings, Utc::now()).is_none());
+}
+
+#[test]
 fn pick_tray_provider_highest_ranks_the_selected_metric_by_depletion() {
     use chrono::TimeZone;
     let now = Utc.with_ymd_and_hms(2026, 8, 16, 12, 0, 0).unwrap();
