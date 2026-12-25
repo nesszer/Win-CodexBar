@@ -386,6 +386,42 @@ where
     Err(map_browser_cookie_error(scan.exhaustion_error()))
 }
 
+/// Trims a setting and strips one matched quote pair. Empty text gives None.
+pub fn clean_setting(raw: &str) -> Option<String> {
+    let mut value = raw.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if value.len() >= 2
+        && ((value.starts_with('"') && value.ends_with('"'))
+            || (value.starts_with('\'') && value.ends_with('\'')))
+    {
+        value = value[1..value.len() - 1].trim();
+    }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// Trims an API key and strips one quote pair and a Bearer prefix. Empty text gives None.
+pub fn clean_api_key(raw: &str) -> Option<String> {
+    let mut value = raw.trim().to_string();
+    if (value.starts_with('"') && value.ends_with('"'))
+        || (value.starts_with('\'') && value.ends_with('\''))
+    {
+        value = value[1..value.len() - 1].trim().to_string();
+    }
+    if let Some(stripped) = value
+        .strip_prefix("Bearer ")
+        .or_else(|| value.strip_prefix("bearer "))
+    {
+        value = stripped.trim().to_string();
+    }
+    (!value.is_empty()).then_some(value)
+}
+
 pub fn resolve_api_key(
     explicit: Option<&str>,
     credential_target: &str,
