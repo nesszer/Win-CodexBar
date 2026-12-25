@@ -46,8 +46,8 @@ struct DatabaseFile {
     name: OsString,
     len: u64,
     modified: SystemTime,
-    /// Differs when another file took this name. `None` where the file system does not keep it.
-    created: Option<SystemTime>,
+    /// Differs when another file took this name.
+    created: SystemTime,
 }
 
 /// Current Kimi web access tokens stored by Chromium browsers for `region`, in browser and
@@ -71,8 +71,11 @@ fn chromium_profile_dirs() -> Vec<PathBuf> {
 }
 
 fn tokens_from_profiles(profiles: &[PathBuf], origin: &str, now_unix: f64) -> Vec<String> {
-    let mut scans = SCANS.lock().unwrap_or_else(PoisonError::into_inner);
-    tokens_with_scans(&mut scans, profiles, origin, now_unix)
+    // Taken out, not held, so a slow disk never makes another lookup wait: that one scans by itself.
+    let mut scans = std::mem::take(&mut *SCANS.lock().unwrap_or_else(PoisonError::into_inner));
+    let tokens = tokens_with_scans(&mut scans, profiles, origin, now_unix);
+    *SCANS.lock().unwrap_or_else(PoisonError::into_inner) = scans;
+    tokens
 }
 
 fn tokens_with_scans(
@@ -153,8 +156,8 @@ fn access_token_entries(
     Ok((entries, scanned_bytes))
 }
 
-/// The LevelDB log and table files of `dir`, or `None` when any of them cannot be opened or the
-/// directory has more entries than the reader accepts.
+/// The LevelDB log and table files of `dir`, or `None` when any of them cannot be opened, the
+/// file system keeps no creation times or the directory has more entries than the reader accepts.
 fn database_files(dir: &Path) -> Option<Vec<DatabaseFile>> {
     let mut files = Vec::new();
     for (count, entry) in std::fs::read_dir(dir).ok()?.enumerate() {
@@ -177,7 +180,7 @@ fn database_files(dir: &Path) -> Option<Vec<DatabaseFile>> {
             name: path.file_name()?.to_os_string(),
             len: metadata.len(),
             modified: metadata.modified().ok()?,
-            created: metadata.created().ok(),
+            created: metadata.created().ok()?,
         });
     }
     files.sort();
