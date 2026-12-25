@@ -1,8 +1,11 @@
 use super::*;
-use crate::core::codex_included_pricing::mark_included_records;
+use crate::core::codex_included_pricing::{
+    is_included_model_key, is_included_request, mark_included_records,
+};
 use crate::core::{
     CodexForkAccountingState, CodexParseMode, CodexRequestLedgerState, CodexSessionLineage,
-    CodexSessionMetadata, CodexUnresolvedDecode, codex_listing_rollout_path, codex_rollout_source,
+    CodexSessionMetadata, CodexUnresolvedDecode, CodexUsageRecord, codex_listing_rollout_path,
+    codex_rollout_source,
 };
 
 mod cache_days;
@@ -353,6 +356,26 @@ mod scan_window_tests {
 struct CodexScanCandidate {
     path: PathBuf,
     mtime_unix_ms: i64,
+}
+
+/// Whether `records` were marked with the creator flag `path` has now. The flag is
+/// read while candidates are prepared, before the file's time and identity are
+/// sampled, so the file can be replaced in between. Only Auto-review requests
+/// depend on it; every other rollout skips the read.
+fn creator_flag_is_current(
+    path: &Path,
+    records: &[(CodexUsageRecord, i64)],
+    has_creator_account: bool,
+) -> bool {
+    let depends_on_creator = records.iter().any(|(record, _)| {
+        is_included_model_key(&record.model)
+            || is_included_request(&record.model, record.timestamp, true)
+    });
+    !depends_on_creator
+        || JsonlScanner::read_codex_session_metadata(path)
+            .unwrap_or_default()
+            .has_creator_account
+            == has_creator_account
 }
 
 struct CodexPreparedCandidate {
@@ -1428,13 +1451,14 @@ impl CostScanner {
             && !resumed
             && archived_source.is_none()
             && parse_result.is_complete
-            && margin_free)
-            .then(|| {
-                (
-                    parse_result.parsed_bytes,
-                    crate::core::rows_from_records(&parse_result.records),
-                )
-            });
+            && margin_free
+            && creator_flag_is_current(path, &parse_result.records, has_creator_account))
+        .then(|| {
+            (
+                parse_result.parsed_bytes,
+                crate::core::rows_from_records(&parse_result.records),
+            )
+        });
         let outcome = charge_replay(CodexFileScanOutcome {
             bytes_read: parse_result.bytes_read,
             is_complete: parse_result.is_complete || terminal_archive_truncation,

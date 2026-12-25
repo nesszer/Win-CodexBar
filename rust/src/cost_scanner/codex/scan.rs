@@ -1002,7 +1002,6 @@ mod narrow_source_row_tests {
     use super::*;
     use crate::core::{CostUsageDayRange, read_source_rows};
     use chrono::{Duration, TimeZone, Utc};
-    use std::collections::HashMap;
 
     /// One token_count line whose event falls at local noon on `day`.
     fn event_line(day: NaiveDate, input_tokens: i64) -> String {
@@ -1221,6 +1220,55 @@ mod narrow_source_row_tests {
         let outcome = parse_outcome(&scanner, &child, &range, &mut cache, None, &mut stats);
         assert!(outcome.is_complete, "the parent must resolve");
         assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn auto_review_rows_reread_when_the_creator_flag_is_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let meta = |creator: &str| {
+            format!(
+                r#"{{"type":"session_meta","payload":{{"session_id":"s1","creator_account_id":"{creator}"}}}}
+"#
+            )
+        };
+        let review = event_line(today, 10).replace("gpt-5", "codex-auto-review");
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let scan_with_flag_from = |prepared: &str| {
+            std::fs::write(&path, prepared).unwrap();
+            let candidate = CodexPreparedCandidate {
+                path: path.clone(),
+                session_metadata: JsonlScanner::read_codex_session_metadata(&path).unwrap(),
+                lineage_gate: CodexLineageGate::Eligible,
+                parent_owner_expected: false,
+            };
+            // The file is replaced after its metadata was read, before the parse.
+            std::fs::write(&path, format!("{}{review}", meta(""))).unwrap();
+            let mut cache = CostUsageCache::default();
+            let planner = CodexLineagePlanner::new(&cache);
+            scanner.parse_codex_file_bounded(
+                &path,
+                &range,
+                &mut CostSummary::default(),
+                &mut cache,
+                None,
+                &mut CostScanStats::default(),
+                None,
+                Some(&candidate),
+                &planner,
+            )
+        };
+
+        let stale = scan_with_flag_from(&meta("account-1"));
+        assert!(stale.is_complete);
+        assert!(stale.source_rows.is_none());
+
+        let current = scan_with_flag_from(&meta(""));
+        let (_, rows) = current.source_rows.expect("a current flag offers rows");
+        assert_eq!(rows, read_source_rows(&path, &range).unwrap());
+        assert_eq!(rows.len(), 1);
     }
 
     #[test]
