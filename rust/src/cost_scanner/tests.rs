@@ -110,6 +110,9 @@ mod codex_fork;
 #[path = "tests/codex_cache.rs"]
 mod codex_cache;
 
+#[path = "tests/codex_source_row_reuse.rs"]
+mod codex_source_row_reuse;
+
 #[path = "tests/codex_bounded.rs"]
 mod codex_bounded;
 

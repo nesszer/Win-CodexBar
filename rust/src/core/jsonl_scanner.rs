@@ -648,6 +648,8 @@ pub struct CodexParseResult {
     pub fork_resume_state: Option<CodexForkResumeState>,
     /// Typed-request state after this parse; `None` when it was disabled.
     pub request_ledger: Option<CodexRequestLedgerState>,
+    /// Lowest and highest scan-window day keys the narrow range filtered; `None` when none.
+    pub scan_day_bounds: Option<(String, String)>,
 }
 
 /// A billable Codex token-count delta.

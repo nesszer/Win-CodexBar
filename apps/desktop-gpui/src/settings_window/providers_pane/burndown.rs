@@ -174,6 +174,7 @@ impl SettingsView {
         let capture_age = crate::model::relative_updated(
             Some(last.captured_at.timestamp() as f64),
             Utc::now().timestamp() as f64,
+            self.lang(),
         );
         let caption_one = format!(
             "{}% {}",

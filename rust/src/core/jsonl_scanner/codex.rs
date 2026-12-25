@@ -868,6 +868,7 @@ impl JsonlScanner {
         };
         let request_ledger = parser.finish_request_ledger();
         Ok(CodexParseResult {
+            scan_day_bounds: parser.scan_day_bounds,
             records: parser.records,
             full_request_inputs: parser.full_request_inputs,
             retracted_records: parser.retracted,

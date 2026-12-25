@@ -26,7 +26,7 @@ use codexbar::core::ProviderId;
 use codexbar::cost_reporting_period::CostReportingPeriod;
 use codexbar::local_usage_summary::{ProviderLocalUsageSummary, load_provider_local_usage_summary};
 use codexbar::locale::{LocaleKey, current_language, format_locale, get_text};
-use codexbar::settings::Settings;
+use codexbar::settings::{Language, Settings};
 
 use crate::model::{Lane, Provider, RateWindow, SESSION_MINUTES, WEEK_MINUTES};
 
@@ -260,7 +260,7 @@ fn cost_pills(
             if let Some(period) = summary.period_cost {
                 items.push(format!(
                     "{} {}",
-                    period_label(&summary.reporting_period),
+                    period_label(&summary.reporting_period, current_language()),
                     cost_money(period, summary.period_cost_is_lower_bound())
                 ));
             }
@@ -276,7 +276,6 @@ fn cost_pills(
         .collect()
 }
 
-/// The period's name for the cost pill.
 /// The cost pill's hover text (FloatBar.tsx): "{name}: {items joined ' / '} ({estimate})".
 fn cost_tooltip(name: &str, items: &[String], estimate: &str) -> String {
     format!("{name}: {} ({estimate})", items.join(" / "))
@@ -302,24 +301,24 @@ impl Render for CostTooltip {
     }
 }
 
-/// The short period name for the cost pill (costPeriodShortLabel in FloatBar.tsx).
-fn period_label(raw: &str) -> String {
-    let key = match raw {
-        "month" => LocaleKey::CostPeriodShortMonthToDate,
-        _ => match CostReportingPeriod::parse(raw) {
-            Some(CostReportingPeriod::MonthToDate) => LocaleKey::CostPeriodShortMonthToDate,
-            Some(CostReportingPeriod::AllAvailable) => LocaleKey::CostPeriodShortAll,
-            Some(CostReportingPeriod::Rolling(n)) => {
-                return format_locale(
-                    current_language(),
-                    LocaleKey::CostPeriodShortDays,
-                    &[&n.to_string()],
-                );
-            }
-            None => return raw.to_string(),
-        },
+/// The short period name (costPeriodShortLabel in FloatBar.tsx) for a reporting
+/// period; "month" and "30d" are the seeded spellings.
+pub(crate) fn period_label(raw: &str, lang: Language) -> String {
+    let days = |n: &str| format_locale(lang, LocaleKey::CostPeriodShortDays, &[n]);
+    let key = match (raw, CostReportingPeriod::parse(raw)) {
+        ("month", _) | (_, Some(CostReportingPeriod::MonthToDate)) => {
+            LocaleKey::CostPeriodShortMonthToDate
+        }
+        (_, Some(CostReportingPeriod::AllAvailable)) => LocaleKey::CostPeriodShortAll,
+        (_, Some(CostReportingPeriod::Rolling(n))) => return days(&n.to_string()),
+        (_, None) => {
+            return match raw.strip_suffix('d') {
+                Some(n) if n.parse::<u32>().is_ok() => days(n),
+                _ => raw.to_string(),
+            };
+        }
     };
-    get_text(current_language(), key)
+    get_text(lang, key)
 }
 
 /// A USD amount from a partial scan or unpriced requests is a floor, so it
