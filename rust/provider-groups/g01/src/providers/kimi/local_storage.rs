@@ -5,8 +5,10 @@
 //! current three-segment ASCII JWTs. It never reads or refreshes refresh tokens, and it runs after
 //! cookie discovery, so a manual credential or a cookie session always takes precedence.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::KimiRegion;
@@ -14,13 +16,35 @@ use crate::browser::detection::BrowserDetector;
 use crate::browser::leveldb::local_storage::{
     LocalStorageEntry, local_storage_dir, read_local_storage_entries_with_budget,
 };
-use crate::browser::leveldb::{LevelDbError, MAX_TOTAL_SCAN_BYTES};
+use crate::browser::leveldb::{LevelDbError, MAX_FILE_BYTES, MAX_TOTAL_SCAN_BYTES};
 use crate::codex_accounts::api::jwt_payload;
 
 const ACCESS_TOKEN_KEY: &str = "access_token";
 const MAX_PROFILE_DIRECTORIES: usize = 128;
 const MAX_STORED_TOKEN_BYTES: usize = 32 * 1024;
 const MAX_JWT_BYTES: usize = 16 * 1024;
+
+/// Earlier scans by `Local Storage/leveldb` directory. Holds tokens, so it stays in memory and
+/// is never logged.
+type Scans = BTreeMap<PathBuf, Scan>;
+
+static SCANS: Mutex<Scans> = Mutex::new(Scans::new());
+
+/// One complete scan of a directory, reused while its database files are unchanged.
+struct Scan {
+    origin: String,
+    files: Vec<DatabaseFile>,
+    /// `access_token` items only. Expiry is checked on every use, not here.
+    entries: Vec<LocalStorageEntry>,
+    scanned_bytes: u64,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct DatabaseFile {
+    name: OsString,
+    len: u64,
+    modified: SystemTime,
+}
 
 /// Current Kimi web access tokens stored by Chromium browsers for `region`, in browser and
 /// profile detection order, without duplicates.
@@ -43,15 +67,29 @@ fn chromium_profile_dirs() -> Vec<PathBuf> {
 }
 
 fn tokens_from_profiles(profiles: &[PathBuf], origin: &str, now_unix: f64) -> Vec<String> {
+    let mut scans = SCANS.lock().unwrap_or_else(PoisonError::into_inner);
+    tokens_with_scans(&mut scans, profiles, origin, now_unix)
+}
+
+fn tokens_with_scans(
+    scans: &mut Scans,
+    profiles: &[PathBuf],
+    origin: &str,
+    now_unix: f64,
+) -> Vec<String> {
+    let dirs: Vec<PathBuf> = profiles
+        .iter()
+        .take(MAX_PROFILE_DIRECTORIES)
+        .map(|profile| local_storage_dir(profile))
+        .filter(|dir| dir.is_dir())
+        .collect();
+    scans.retain(|dir, _| dirs.contains(dir));
+
     let mut seen = HashSet::new();
     let mut tokens = Vec::new();
     let mut remaining_bytes = MAX_TOTAL_SCAN_BYTES;
-    for profile in profiles.iter().take(MAX_PROFILE_DIRECTORIES) {
-        let dir = local_storage_dir(profile);
-        if !dir.is_dir() {
-            continue;
-        }
-        match read_local_storage_entries_with_budget(&dir, origin, remaining_bytes) {
+    for dir in &dirs {
+        match access_token_entries(scans, dir, origin, remaining_bytes) {
             Ok((entries, scanned_bytes)) => {
                 remaining_bytes = remaining_bytes.saturating_sub(scanned_bytes);
                 for token in access_tokens(&entries, now_unix) {
@@ -68,6 +106,81 @@ fn tokens_from_profiles(profiles: &[PathBuf], origin: &str, now_unix: f64) -> Ve
         }
     }
     tokens
+}
+
+/// The `access_token` items of `dir` for `origin` and the bytes a full scan reads, from the last
+/// scan when no database file changed since.
+fn access_token_entries(
+    scans: &mut Scans,
+    dir: &Path,
+    origin: &str,
+    remaining_bytes: u64,
+) -> Result<(Vec<LocalStorageEntry>, u64), LevelDbError> {
+    // Listed before the scan: a write during the scan makes the next listing differ.
+    let files = database_files(dir);
+    if let Some(scan) = scans.get(dir)
+        && scan.origin == origin
+        && files.as_ref() == Some(&scan.files)
+    {
+        if scan.scanned_bytes > remaining_bytes {
+            return Err(LevelDbError::ResourceLimit);
+        }
+        return Ok((scan.entries.clone(), scan.scanned_bytes));
+    }
+
+    scans.remove(dir);
+    let (mut entries, scanned_bytes) =
+        read_local_storage_entries_with_budget(dir, origin, remaining_bytes)?;
+    entries.retain(|entry| entry.key == ACCESS_TOKEN_KEY);
+    // The reader skips files it cannot open. Such a partial scan must run again next time.
+    if let Some(files) = files
+        && scanned_bytes == expected_scan_bytes(&files)
+    {
+        scans.insert(
+            dir.to_path_buf(),
+            Scan {
+                origin: origin.to_string(),
+                files,
+                entries: entries.clone(),
+                scanned_bytes,
+            },
+        );
+    }
+    Ok((entries, scanned_bytes))
+}
+
+/// The LevelDB log and table files of `dir`, or `None` when any of them cannot be checked.
+fn database_files(dir: &Path) -> Option<Vec<DatabaseFile>> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        let is_database_file = path.extension().is_some_and(|extension| {
+            ["log", "ldb", "sst"]
+                .iter()
+                .any(|kind| extension.eq_ignore_ascii_case(kind))
+        });
+        if !is_database_file {
+            continue;
+        }
+        // Not `DirEntry::metadata`: Windows directory listings can show an old size for a file
+        // the browser still has open.
+        let metadata = std::fs::metadata(&path).ok()?;
+        files.push(DatabaseFile {
+            name: path.file_name()?.to_os_string(),
+            len: metadata.len(),
+            modified: metadata.modified().ok()?,
+        });
+    }
+    files.sort();
+    Some(files)
+}
+
+fn expected_scan_bytes(files: &[DatabaseFile]) -> u64 {
+    files
+        .iter()
+        .map(|file| file.len)
+        .filter(|&len| len <= MAX_FILE_BYTES)
+        .sum()
 }
 
 fn access_tokens(entries: &[LocalStorageEntry], now_unix: f64) -> impl Iterator<Item = String> {
@@ -94,6 +207,10 @@ fn is_current_jwt(token: &str, now_unix: f64) -> bool {
             .and_then(|payload| payload.get("exp").and_then(serde_json::Value::as_f64))
             .is_some_and(|exp| exp.is_finite() && exp > now_unix)
 }
+
+#[cfg(test)]
+#[path = "local_storage_cache_tests.rs"]
+mod cache_tests;
 
 #[cfg(test)]
 mod tests {
