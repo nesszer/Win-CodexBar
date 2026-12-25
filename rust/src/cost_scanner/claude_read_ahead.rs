@@ -114,10 +114,13 @@ pub(super) fn replay_in_order(
     let shared = ReadAhead::default();
     let window = 2 * workers;
     thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| read_ahead_worker(paths, &shared, window, cancel));
-        }
         let _stop = StopOnDrop(&shared);
+        for _ in 0..workers {
+            // A thread that fails to start only means less read-ahead.
+            thread::Builder::new()
+                .spawn_scoped(scope, || read_ahead_worker(paths, &shared, window, cancel))
+                .ok();
+        }
         for (index, path) in paths.iter().enumerate() {
             if is_cancelled(cancel) {
                 break;
