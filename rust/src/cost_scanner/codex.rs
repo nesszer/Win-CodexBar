@@ -1030,10 +1030,6 @@ impl CostScanner {
             return charge_replay(skip_fresh_codex_file(summary, stats, entry, range));
         }
 
-        stats.codex_history_read_paths.push(path_key.clone());
-        stats.codex_read_receipt.history_reads =
-            stats.codex_read_receipt.history_reads.saturating_add(1);
-
         // An archived subagent whose parent is still archived gets the same
         // rejected baseline on every refresh. Skip the decode while the file,
         // its lineage and the scan inputs that shaped that decode are unchanged.
@@ -1068,6 +1064,10 @@ impl CostScanner {
             }
             return charge_replay(outcome);
         }
+
+        stats.codex_history_read_paths.push(path_key.clone());
+        stats.codex_read_receipt.history_reads =
+            stats.codex_read_receipt.history_reads.saturating_add(1);
 
         // Resume only for the same physical file. A restored replacement at
         // the same path can be larger than the cached entry, so the size check

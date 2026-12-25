@@ -2685,7 +2685,7 @@ fn an_unchanged_archived_subagent_with_an_inferred_baseline_is_not_decoded_again
         .collect::<Vec<_>>()
         .join("\n")
         + "\n";
-    write_zst_only(
+    let plain = write_zst_only(
         &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
         "rollout-archived-subagent.jsonl",
         &body,
@@ -2693,10 +2693,16 @@ fn an_unchanged_archived_subagent_with_an_inferred_baseline_is_not_decoded_again
     let decodes = || crate::cost_scanner::codex::ARCHIVE_DECODES.with(std::cell::Cell::get);
     crate::cost_scanner::codex::ARCHIVE_DECODES.with(|count| count.set(0));
 
-    let _ = all_available_scan(&codex.dirs(), &codex.cache_root);
+    let (_, first_stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
     assert_eq!(decodes(), 1);
-    let _ = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert!(first_stats.codex_history_read_paths.contains(&key(&plain)));
+    let (_, stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
     assert_eq!(decodes(), 1, "an unchanged archive was decoded again");
+    assert!(
+        stats.codex_history_read_paths.is_empty(),
+        "a skipped archive was reported as read"
+    );
+    assert_eq!(stats.codex_read_receipt.history_reads, 0);
 }
 
 /// Rewriting an archived subagent whose fork baseline was inferred makes the
