@@ -55,7 +55,7 @@ fn words(lang: Language, key: LocaleKey) -> SharedString {
 }
 
 /// Height of `text` wrapped to `width`, shaped the way the card draws it.
-fn text_height(
+pub(crate) fn text_height(
     cx: &App,
     text: SharedString,
     size: f32,

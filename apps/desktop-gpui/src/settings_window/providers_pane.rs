@@ -217,8 +217,6 @@ impl SettingsView {
             .filter(|e| !e.is_empty());
 
         // Subtitle, as Tauri buildSubtitle: source label, then updated time or not-fetched.
-        // TODO: prefix the time with the DetailUpdatedPrefix locale text; add the
-        // ProviderUsageNotFetchedYet locale key for the fallback.
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs_f64())
@@ -230,9 +228,12 @@ impl SettingsView {
             parts.push(p.source_label.clone());
         }
         if updated.is_some() {
-            parts.push(crate::model::relative_updated(updated, now));
+            parts.push(crate::model::relative_updated(updated, now, self.lang()));
         } else {
-            parts.push("Not fetched yet".to_string());
+            parts.push(
+                self.t(codexbar::locale::LocaleKey::ProviderNotFetchedYetTitle)
+                    .to_string(),
+            );
         }
         let subtitle = parts.join(" \u{2022} ");
 

@@ -83,7 +83,7 @@ impl SettingsView {
             }
             if let Some(updated) = entry.updated_at {
                 let now = chrono::Utc::now().timestamp() as f64;
-                let text = relative_updated(Some(updated), now);
+                let text = relative_updated(Some(updated), now, self.lang());
                 rows.push(SettingsView::field_in(
                     pal,
                     self.t(K::Updated),

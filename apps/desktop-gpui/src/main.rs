@@ -54,7 +54,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use codexbar::core::{ProviderId, RefreshInteraction};
-use codexbar::locale::{LocaleKey, current_language, get_text};
+use codexbar::locale::{LocaleKey, current_language, format_locale, get_text};
+use codexbar::settings::Language;
 use futures::StreamExt;
 use gpui::{
     App, AssetSource, Bounds, BoxShadow, ClipboardItem, Context, Div, Entity, FocusHandle,
@@ -814,7 +815,8 @@ fn load_spend() -> Option<Spend> {
 // ── Layout heights (useTrayPanelLayout sizes the window to content) ───
 const GRID_H: f32 = 46.0;
 const GRID_DIVIDER_H: f32 = 13.0; // 7 + 1 + 5
-const SPEND_H: f32 = 75.0;
+/// The spend section without its last line, which can wrap.
+const SPEND_H: f32 = 62.0;
 const CARD_SEP_H: f32 = 15.0; // 7 + 1 + 7
 const FOOTER_H: f32 = 101.0;
 const UPDATE_ROW_H: f32 = 22.0;
@@ -887,8 +889,14 @@ fn rows_of(p: &Provider, look: &Look) -> Vec<Row> {
 const EXHAUSTED_H: f32 = 13.0;
 const LINE_H: f32 = 13.0;
 
+/// Height of 10 px text wrapped to `width`.
+fn small_height(text: &str, width: f32, cx: &App) -> f32 {
+    let text = SharedString::from(text.to_string());
+    error_report_prompt::text_height(cx, text, 10.0, FontWeight::NORMAL, LINE_H, width).max(LINE_H)
+}
+
 /// CardMetricRow heights: 6 px gaps between title, bar and text lines.
-fn row_height(r: &Row, classic: bool) -> f32 {
+fn row_height(r: &Row, classic: bool, cx: &App) -> f32 {
     let line = 6.0 + LINE_H;
     match r.kind {
         RowKind::Blocked | RowKind::Info { .. } => 16.0 + line,
@@ -897,7 +905,9 @@ fn row_height(r: &Row, classic: bool) -> f32 {
             if !classic && (r.percent_text.is_some() || r.reset_text.is_some()) {
                 h += line;
             }
-            h += line * (r.meta_text.is_some() as u8 + r.detail_text.is_some() as u8) as f32;
+            for text in r.meta_text.iter().chain(&r.detail_text) {
+                h += 6.0 + small_height(text, CONTENT_W, cx);
+            }
             if r.exhausted {
                 h += 6.0 + EXHAUSTED_H;
             }
@@ -906,12 +916,27 @@ fn row_height(r: &Row, classic: bool) -> f32 {
     }
 }
 
-/// Tauri clamps an error to 4 lines of 13 px footnote text, wrapped to the
-/// card width; about 50 characters fit on a line.
-fn error_lines(p: &Provider) -> usize {
-    p.error
-        .as_ref()
-        .map_or(1, |e| e.chars().count().div_ceil(50).clamp(1, 4))
+/// The error as shown. The pending card's stored text stays English because
+/// `live::is_pending` reads it.
+fn error_text(p: &Provider, lang: Language) -> Option<String> {
+    let error = p.error.as_ref()?;
+    Some(if lang != Language::English && live::is_pending(p) {
+        get_text(lang, LocaleKey::UsageSpendRefreshing)
+    } else {
+        error.clone()
+    })
+}
+
+/// "2 of 3 providers have spend · local/provider estimates".
+fn spend_coverage(spend: &Spend, lang: Language) -> String {
+    let counts = [spend.included.to_string(), spend.considered.to_string()];
+    let coverage = format_locale(
+        lang,
+        LocaleKey::OverviewSpendProviderCoverage,
+        &[&counts[0], &counts[1]],
+    );
+    let estimate = get_text(lang, LocaleKey::OverviewSpendEstimate);
+    format!("{coverage} · {estimate}")
 }
 
 /// An error hides the details (describeCard): the card is its header only.
@@ -919,16 +944,18 @@ fn header_only(p: &Provider, rows: &[Row]) -> bool {
     p.error.is_some() || rows.is_empty()
 }
 
-fn card_height(p: &Provider, look: &Look) -> f32 {
+fn card_height(p: &Provider, look: &Look, cx: &App) -> f32 {
     let rows = rows_of(p, look);
-    if p.error.is_some() {
-        // The error line sits beside the 18 px copy button.
-        return 6.0 + 16.0 + 4.0 + (13.0 * error_lines(p) as f32).max(COPY_BUTTON) + 6.0;
+    if let Some(error) = error_text(p, look.display.lang) {
+        // The error sits beside the 18 px copy button and is clamped to 4 lines.
+        let width = CONTENT_W - COPY_BUTTON - 8.0;
+        let text = small_height(&error, width, cx).min(4.0 * LINE_H);
+        return 6.0 + 16.0 + 4.0 + text.max(COPY_BUTTON) + 6.0;
     }
     if rows.is_empty() {
         return HEADER_ONLY_H;
     }
-    rows_height(&rows, look.display.classic)
+    rows_height(&rows, look.display.classic, cx)
 }
 
 /// 6 px padding, the 33 px header, 6 px padding.
@@ -938,8 +965,8 @@ const COPY_BUTTON: f32 = 18.0;
 /// The copy button shows its checkmark this long (CardHeader.tsx).
 const COPIED_FOR: Duration = Duration::from_millis(900);
 
-fn rows_height(rows: &[Row], classic: bool) -> f32 {
-    let metrics: f32 = rows.iter().map(|r| row_height(r, classic)).sum::<f32>()
+fn rows_height(rows: &[Row], classic: bool, cx: &App) -> f32 {
+    let metrics: f32 = rows.iter().map(|r| row_height(r, classic, cx)).sum::<f32>()
         + 12.0 * rows.len().saturating_sub(1) as f32;
     6.0 + 33.0 + 6.0 + 1.0 + 16.0 + metrics + 6.0
 }
@@ -969,7 +996,7 @@ fn content_height(
     spend: Option<&Spend>,
     selected: Option<usize>,
     look: &Look,
-    update_notice: bool,
+    cx: &App,
 ) -> f32 {
     let look = Look {
         overview: selected.is_none(),
@@ -977,15 +1004,17 @@ fn content_height(
     };
     let cards: f32 = entries
         .iter()
-        .map(|e| card_height(&e.provider, &look))
+        .map(|e| card_height(&e.provider, &look, cx))
         .sum();
     let seps = CARD_SEP_H * entries.len().saturating_sub(1) as f32;
-    let spend = if selected.is_none() && spend.is_some() {
-        SPEND_H
+    let spend = spend.filter(|_| selected.is_none()).map_or(0.0, |spend| {
+        SPEND_H + small_height(&spend_coverage(spend, look.display.lang), CONTENT_W, cx)
+    });
+    let update = if cx.try_global::<UpdateNotice>().is_some() {
+        UPDATE_ROW_H
     } else {
         0.0
     };
-    let update = if update_notice { UPDATE_ROW_H } else { 0.0 };
     SURFACE_PAD
         + GRID_H
         + GRID_DIVIDER_H
@@ -1084,7 +1113,7 @@ impl Panel {
             self.spend.as_ref(),
             self.selected,
             &self.look,
-            cx.try_global::<UpdateNotice>().is_some(),
+            cx,
         ) + self.sessions_height(cx)
             + self.look.prompt_height(cx);
         let content = if self.look.keep_height {
@@ -1247,7 +1276,7 @@ impl Panel {
         row
     }
 
-    fn spend_section(pal: crate::theme::Palette, spend: &Spend) -> Div {
+    fn spend_section(pal: crate::theme::Palette, spend: &Spend, lang: Language) -> Div {
         let total = match spend.total {
             Some(t) => {
                 let prefix = if spend.lower_bound {
@@ -1271,12 +1300,12 @@ impl Panel {
                     .text_size(px(13.0))
                     .line_height(px(16.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Usage & Spend")
+                    .child(get_text(lang, LocaleKey::UsageSpendTitle))
                     .child(
                         div()
                             .ml(px(3.5))
                             .text_color(rgb(pal.text_2))
-                            .child(format!("· {}", spend.period)),
+                            .child(format!("· {}", floatbar::period_label(&spend.period, lang))),
                     ),
             )
             .child(
@@ -1291,14 +1320,10 @@ impl Panel {
             .child(
                 div()
                     .mt(px(2.0))
-                    .h(px(13.0))
                     .text_size(px(10.0))
-                    .line_height(px(13.0))
+                    .line_height(px(LINE_H))
                     .text_color(rgb(pal.text_2))
-                    .child(format!(
-                        "{} of {} providers have spend · local/provider estimates",
-                        spend.included, spend.considered
-                    )),
+                    .child(spend_coverage(spend, lang)),
             )
     }
 
@@ -1370,9 +1395,14 @@ impl Panel {
         bar
     }
 
+    /// One 10 px line; text that does not fit ends in "…".
     fn small(pal: crate::theme::Palette, text: String) -> Div {
+        Self::wrapped(pal, text).h(px(LINE_H)).truncate()
+    }
+
+    /// 10 px text that may take several lines; `small_height` measures it.
+    fn wrapped(pal: crate::theme::Palette, text: String) -> Div {
         div()
-            .h(px(LINE_H))
             .text_size(px(10.0))
             .line_height(px(LINE_H))
             .text_color(rgb(pal.text_2))
@@ -1385,17 +1415,25 @@ impl Panel {
             .text_size(px(13.0))
             .line_height(px(16.0))
             .font_weight(FontWeight::MEDIUM)
+            .truncate()
             .child(text)
     }
 
     /// CardMetricRow: blocked status, informational, then classic or modern.
-    fn metric(pal: crate::theme::Palette, r: &Row, color: u32, classic: bool) -> Div {
+    fn metric(
+        pal: crate::theme::Palette,
+        r: &Row,
+        color: u32,
+        classic: bool,
+        lang: Language,
+    ) -> Div {
         let col = div().flex().flex_col().gap(px(6.0));
         match &r.kind {
             RowKind::Blocked => {
-                return col
-                    .child(Self::title(r.label.clone()))
-                    .child(Self::small(pal, "Blocked by monthly limit".into()));
+                return col.child(Self::title(r.label.clone())).child(Self::small(
+                    pal,
+                    get_text(lang, LocaleKey::PanelBlockedByMonthlyLimit),
+                ));
             }
             RowKind::Info { primary, secondary } => {
                 return col.child(Self::title(r.label.clone())).child(
@@ -1438,7 +1476,7 @@ impl Panel {
                     .children(
                         r.percent_text
                             .clone()
-                            .map(|p| Self::small(pal, p).text_color(rgb(pal.text))),
+                            .map(|p| Self::small(pal, p).flex_none().text_color(rgb(pal.text))),
                     )
                     .children(r.reset_text.clone().map(|t| Self::small(pal, t)))
             });
@@ -1446,8 +1484,8 @@ impl Panel {
                 .child(Self::bar(pal, r, color, 8.0))
                 .children(head)
         };
-        col.children(r.meta_text.clone().map(|t| Self::small(pal, t)))
-            .children(r.detail_text.clone().map(|t| Self::small(pal, t)))
+        col.children(r.meta_text.clone().map(|t| Self::wrapped(pal, t)))
+            .children(r.detail_text.clone().map(|t| Self::wrapped(pal, t)))
             .children(r.exhausted.then(|| {
                 div()
                     .h(px(EXHAUSTED_H))
@@ -1455,7 +1493,7 @@ impl Panel {
                     .line_height(px(EXHAUSTED_H))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(pal.error))
-                    .child("Exhausted")
+                    .child(get_text(lang, LocaleKey::DetailWindowExhausted))
             }))
     }
 
@@ -1474,15 +1512,16 @@ impl Panel {
         };
         let rows = rows_of(p, &look);
         let classic = look.display.classic;
+        let lang = look.display.lang;
         // Retained (last-good) readings dim to neutral, like Tauri's `retained` bars.
         let color = if model::is_stale(&p.id) {
             pal.text_2
         } else {
             accent(&p.id)
         };
-        let subtitle = match &p.error {
+        let subtitle = match error_text(p, lang) {
             Some(e) => {
-                let error = SharedString::from(e.clone());
+                let error = SharedString::from(e);
                 let icon = if self.copied.is_some() && self.copied == self.card_key(n) {
                     "icons/check.svg"
                 } else {
@@ -1526,11 +1565,11 @@ impl Panel {
                     .into_any_element()
             }
             None => {
-                let when = model::relative_updated(p.updated_at, self.now);
+                let when = model::relative_updated(p.updated_at, self.now, lang);
                 let text = if model::is_stale(&p.id) {
                     format!(
                         "{when} · {}",
-                        get_text(current_language(), LocaleKey::ProviderStatusStale)
+                        get_text(lang, LocaleKey::ProviderStatusStale)
                     )
                 } else {
                     when
@@ -1576,12 +1615,10 @@ impl Panel {
             .when(!header_only(p, &rows), |card| {
                 card.child(div().mt(px(6.0)).h(px(1.0)).bg(pal.tint(0.12)))
                     .child(
-                        div()
-                            .mt(px(16.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.0))
-                            .children(rows.iter().map(|r| Self::metric(pal, r, color, classic))),
+                        div().mt(px(16.0)).flex().flex_col().gap(px(12.0)).children(
+                            rows.iter()
+                                .map(|r| Self::metric(pal, r, color, classic, lang)),
+                        ),
                     )
             })
     }
@@ -1644,21 +1681,30 @@ impl Panel {
 
     fn footer(&self, cx: &mut Context<Self>) -> Div {
         let pal = self.pal;
+        let lang = self.look.display.lang;
+        let text = |key| SharedString::from(get_text(lang, key));
         let mut footer = div()
             .mt(px(1.0))
             .flex()
             .flex_col()
             .child(div().mx(px(14.0)).mt(px(5.0)).h(px(1.0)).bg(pal.tint(0.08)))
             .child(
-                Self::footer_row(pal, "refresh", "Refresh".into(), None, Some("Ctrl+R"), 24.0)
-                    .mt(px(5.0))
-                    .on_press(|_, _, cx| refresh_all(cx)),
+                Self::footer_row(
+                    pal,
+                    "refresh",
+                    text(LocaleKey::TrayProviderRefresh),
+                    None,
+                    Some("Ctrl+R"),
+                    24.0,
+                )
+                .mt(px(5.0))
+                .on_press(|_, _, cx| refresh_all(cx)),
             )
             .child(
                 Self::footer_row(
                     pal,
                     "settings",
-                    "Settings...".into(),
+                    text(LocaleKey::TraySettings),
                     Some("icons/settings.svg"),
                     Some("Ctrl+,"),
                     22.0,
@@ -1666,7 +1712,7 @@ impl Panel {
                 .on_press(|_, _, cx| settings_window::open(settings_window::Pane::General, cx)),
             );
         if let Some(version) = cx.try_global::<UpdateNotice>().map(|n| n.0.clone()) {
-            let prefix = get_text(current_language(), LocaleKey::BannerUpdateAvailablePrefix);
+            let prefix = get_text(lang, LocaleKey::BannerUpdateAvailablePrefix);
             footer = footer.child(
                 Self::footer_row(
                     pal,
@@ -1686,7 +1732,12 @@ impl Panel {
                 Self::footer_row(
                     pal,
                     "about",
-                    format!("About CodexBar (v{})", settings_window::app_version()).into(),
+                    format_locale(
+                        lang,
+                        LocaleKey::MenuAboutVersion,
+                        &[settings_window::app_version()],
+                    )
+                    .into(),
                     Some("icons/about.svg"),
                     None,
                     22.0,
@@ -1697,7 +1748,7 @@ impl Panel {
                 Self::footer_row(
                     pal,
                     "quit",
-                    "Quit".into(),
+                    text(LocaleKey::MenuQuit),
                     Some("icons/quit.svg"),
                     Some("Ctrl+Q"),
                     22.0,
@@ -1727,7 +1778,7 @@ impl Render for Panel {
             .spend
             .as_ref()
             .filter(|_| self.selected.is_none())
-            .map(|s| Self::spend_section(pal, s));
+            .map(|s| Self::spend_section(pal, s, self.look.display.lang));
         let strip = self.movable.then(|| self.move_strip(pal, cx));
         let prompt = self
             .look
@@ -2046,13 +2097,8 @@ fn flyout_parts(cx: &mut App, settings: &codexbar::settings::Settings) -> Flyout
         .agent_sessions_enabled
         .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(settings, cx)));
     let sessions_h = sessions.as_ref().map_or(0.0, |s| s.read(cx).height());
-    let height = content_height(
-        &shown,
-        spend.as_ref(),
-        None,
-        &look,
-        cx.try_global::<UpdateNotice>().is_some(),
-    ) + sessions_h
+    let height = content_height(&shown, spend.as_ref(), None, &look, cx)
+        + sessions_h
         + look.prompt_height(cx);
     FlyoutParts {
         providers,

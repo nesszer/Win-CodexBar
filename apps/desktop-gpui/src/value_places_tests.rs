@@ -224,3 +224,36 @@ fn a_visible_text_headline_gets_a_balance_row_only_when_it_lacks_the_amount() {
     // A longer amount that starts with the balance is a different amount.
     assert_eq!(labels("$12.345 monthly grant"), ["Top-up credits"]);
 }
+
+/// The panel texts built in main.rs: the spend line, its period and a pending account.
+#[test]
+fn panel_only_texts_follow_the_language() {
+    let spend = Spend {
+        period: "30d".into(),
+        total: None,
+        included: 2,
+        considered: 3,
+        lower_bound: false,
+    };
+    let pending = crate::live::pending_provider(ProviderId::Codex);
+    let texts = |lang| {
+        [
+            spend_coverage(&spend, lang),
+            error_text(&pending, lang).unwrap(),
+        ]
+    };
+    let [coverage, error] = texts(Language::English);
+    assert_eq!(
+        coverage,
+        "2 of 3 providers have spend · local/provider estimates"
+    );
+    assert_eq!(Some(error.as_str()), pending.error.as_deref());
+    for lang in Language::all() {
+        if *lang != Language::English {
+            let [a, b] = texts(*lang);
+            assert!(a != coverage && b != error, "{lang:?}");
+        }
+    }
+    assert_eq!(floatbar::period_label("30d", Language::Chinese), "30 天");
+    assert_eq!(floatbar::period_label("30d", Language::English), "30d");
+}
