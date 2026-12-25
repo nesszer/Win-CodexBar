@@ -1089,3 +1089,108 @@ fn ultrafast_without_a_published_multiplier_is_unpriced() {
         None
     );
 }
+
+const CODEX_SUFFIX_CASES: &[&str] = &[
+    "gpt-5.5",
+    "gpt-5.5-2026-12-25",
+    "gpt-5.5-2026-12-2",
+    "gpt-5.5-2026-12-255",
+    "gpt-5.5-2026-12-25-2026-12-25",
+    "gpt-5.5-2026-12-25-2026-12-2",
+    "",
+    "-",
+    "-2026-12-25",
+    "é-2026-12-25",
+    "gpt-é-2026-12-25",
+    "日本-2026-12-25",
+    "gpt-5.5-2026-12-25é",
+    "gpt-5.5-2026-12-25日",
+    "gpt-5.5-２０２６-12-25",
+    "gpt-5.5-2026-12-2５",
+    "gpt-5.5-2026-12-25\n",
+    "gpt-5.5-2026-12-25 ",
+    "gpt-5.5-2026-12-25\u{0301}",
+    "gpt-5.5-2026-12-25-",
+    "gpt-2026-12-25-5.5",
+    "gpt-5.5-20261225",
+    "gpt-5.5-2026-12-2x",
+    "gpt-5.5_2026-12-25",
+    "gpt-5.5-2026--25",
+    "gpt-5.5-0000-00-00",
+    "gpt-5.5-2026-12-25-codex",
+];
+
+#[test]
+fn codex_date_suffix_matches_old_regex() {
+    let old = regex_lite::Regex::new(r"-\d{4}-\d{2}-\d{2}$").unwrap();
+    for &name in CODEX_SUFFIX_CASES {
+        let expected = old.find(name).map(|mat| &name[..mat.start()]);
+        assert_eq!(
+            CostUsagePricing::strip_codex_date_suffix(name),
+            expected,
+            "{name:?}"
+        );
+    }
+}
+
+/// The pre-change normalize_codex_model, kept to pin the new helpers to it.
+fn old_normalize_codex_model(raw: &str) -> String {
+    let mut trimmed = raw.trim().to_string();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("unknown")
+        || trimmed.eq_ignore_ascii_case("unpriced")
+    {
+        return CostUsagePricing::CODEX_UNATTRIBUTED_MODEL.to_string();
+    }
+    if let Some((prefix, rest)) = trimmed.split_once('/')
+        && prefix.eq_ignore_ascii_case("openai")
+    {
+        trimmed = rest.to_string();
+    }
+    match trimmed.as_str() {
+        "gpt-daybreak-blue-latest" => return "gpt-5.6-sol".to_string(),
+        "gpt-daybreak-red-latest" => return "gpt-5.6-cyber".to_string(),
+        _ => {}
+    }
+    if trimmed.eq_ignore_ascii_case("gpt-reserve") {
+        return "gpt-5.6-luna".to_string();
+    }
+    if let Some(idx) = trimmed.find("-codex") {
+        let base = &trimmed[..idx];
+        if CODEX_PRICING.contains_key(base) || base == "gpt-5.6" {
+            trimmed = base.to_string();
+        }
+    }
+    let date_pattern = regex_lite::Regex::new(r"-\d{4}-\d{2}-\d{2}$").unwrap();
+    if let Some(mat) = date_pattern.find(&trimmed) {
+        let base = &trimmed[..mat.start()];
+        if CODEX_PRICING.contains_key(base) || base == "gpt-5.6" {
+            trimmed = base.to_string();
+        }
+    }
+    if trimmed == "gpt-5.6" {
+        return "gpt-5.6-sol".to_string();
+    }
+    trimmed
+}
+
+#[test]
+fn normalize_codex_model_matches_old_regex_path() {
+    let extra = [
+        "openai/gpt-5.5-2026-12-25",
+        "OpenAI/gpt-5.6-2026-12-25",
+        "gpt-5.6-2026-12-25",
+        "gpt-5.6-codex-2026-12-25",
+        "gpt-5.5-codex-2026-12-25",
+        "GPT-5.5-2026-12-25",
+        "gpt-daybreak-blue-latest",
+        "gpt-reserve",
+    ];
+    for name in CODEX_SUFFIX_CASES.iter().copied().chain(extra) {
+        assert_eq!(
+            CostUsagePricing::normalize_codex_model(name),
+            old_normalize_codex_model(name),
+            "{name:?}"
+        );
+    }
+}

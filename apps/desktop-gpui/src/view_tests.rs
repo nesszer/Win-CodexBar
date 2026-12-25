@@ -16,6 +16,7 @@ mod keyboard;
 mod panes_a;
 mod panes_b;
 mod press;
+mod sessions_list;
 mod settings_changes;
 mod spend_keys;
 

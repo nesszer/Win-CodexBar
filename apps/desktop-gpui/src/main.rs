@@ -1032,6 +1032,9 @@ pub(crate) struct Panel {
     _bounds: Option<gpui::Subscription>,
     /// The flyout opens upward from the tray, so a height change keeps its bottom edge.
     grows_up: bool,
+    /// The bottom edge that height changes keep. Read from the window when unset (after a drag):
+    /// a resize reaches the window later, so two quick refits must not both read its old size.
+    bottom: Option<f32>,
     /// Where the last height refit moved the panel, so that move is not saved as a user drag.
     reanchored_to: Option<(f32, f32)>,
     /// The height last fitted. With "keep panel height" on the flyout never goes below it;
@@ -1099,8 +1102,16 @@ impl Panel {
         self.held_height = h;
         window.resize(size(px(PANEL_W), px(h)));
         let old_y = f32::from(old.origin.y);
-        let y = flyout_placement::reanchored_y(old_y, f32::from(old.size.height), h, self.grows_up);
-        if (y - old_y).abs() >= 0.5 && proof_origin().is_none() && !stays_open_on_blur() {
+        let bottom = *self
+            .bottom
+            .get_or_insert(old_y + f32::from(old.size.height));
+        let y = flyout_placement::reanchored_y(old_y, bottom, h, self.grows_up);
+        // An earlier refit's move may still be waiting, so compare with that one too.
+        let moves = (y - old_y).abs() >= 0.5
+            || self
+                .reanchored_to
+                .is_some_and(|(_, asked)| (y - asked).abs() >= 0.5);
+        if moves && proof_origin().is_none() && !stays_open_on_blur() {
             self.reanchored_to = Some((f32::from(old.origin.x), y));
             window_place::pin_origin(window, point(old.origin.x, px(y)), cx);
         }
@@ -1829,7 +1840,7 @@ fn flyout_origin(
             };
             (x, y)
         }
-        None => (right - PANEL_W - gap, bottom - height - 48.0 - gap),
+        None => (right - PANEL_W - gap, bottom - height - gap),
     };
     point(
         px(x.clamp(left, right - PANEL_W)),
@@ -1907,7 +1918,16 @@ impl Panel {
         {
             return;
         }
+        // A drag right after opening is not saved, but later height changes must follow it.
+        let dragging = cx
+            .default_global::<Flyout>()
+            .gesture_began
+            .filter(|began| *began >= self.opened_at);
+        if flyout_placement::gesture_guard_active(dragging, Instant::now()) {
+            self.bottom = None;
+        }
         if let Some(ticket) = self.tracker.moved(origin, self.opened_at.elapsed()) {
+            self.bottom = None;
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
                     .timer(flyout_placement::SAVE_DEBOUNCE)
@@ -2107,6 +2127,7 @@ pub(crate) fn build_panel(
         tracker: Default::default(),
         _bounds: bounds_sub,
         grows_up,
+        bottom: None,
         reanchored_to: None,
         held_height: content_height,
         sessions,
@@ -2131,6 +2152,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
         flyout_origin(anchor, height, &settings, cx),
         size(px(PANEL_W), px(height)),
     );
+    let opened_bottom = f32::from(bounds.origin.y) + height;
     let blur_dismiss = !seed_mode() && std::env::var_os("CODEXBAR_PROOF_MODE").is_none();
     if std::mem::replace(&mut cx.default_global::<Flyout>().opening, true) {
         return;
@@ -2147,6 +2169,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     cx,
                 );
                 panel.system_accent = system_accent;
+                panel.bottom = Some(opened_bottom);
                 panel
             });
             let s = window.scale_factor();
@@ -2210,6 +2233,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     cx,
                 );
                 panel.system_accent = system_accent;
+                panel.bottom = Some(opened_bottom);
                 panel
             })
         },
