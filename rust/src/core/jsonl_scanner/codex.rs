@@ -7,6 +7,7 @@ mod parser;
 pub(crate) mod priority;
 mod request_ledger;
 pub(crate) mod source_rows;
+mod zst_prefix;
 
 use self::codex_zst::{CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexZstReader, codex_zst_twin_path};
 pub(crate) use self::codex_zst::{
@@ -434,8 +435,11 @@ impl JsonlScanner {
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl")) =>
             {
-                let mut reader =
-                    CodexZstReader::open(&codex_zst_twin_path(file_path)).map_err(|_| error)?;
+                let twin = codex_zst_twin_path(file_path);
+                if let Some(metadata) = zst_prefix::read_session_metadata(&twin, lineage_path) {
+                    return Ok(metadata);
+                }
+                let mut reader = CodexZstReader::open(&twin).map_err(|_| error)?;
                 Self::read_codex_session_metadata_prefix(&mut reader, lineage_path)
             }
             Err(error) => Err(error),
