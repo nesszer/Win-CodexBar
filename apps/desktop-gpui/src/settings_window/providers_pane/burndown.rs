@@ -1,23 +1,14 @@
 //! Tauri: components/QuotaBurndownChart.tsx. Draws the ideal line, the
 //! sampled remaining-percent line and a dot at the latest sample, with the
 //! start and reset times and a two-line caption underneath.
+use super::pace_chart::{
+    CHART_HEIGHT, Frac, PAD_X, PAD_Y, dashed_segments, dot_path, stroke_polyline,
+};
 use super::*;
 use chrono::{DateTime, Local, Utc};
-use gpui::{Bounds, Hsla, Path, PathBuilder, Pixels, Point, canvas, point, px, rgb};
+use gpui::{Hsla, Path, canvas, px, rgb};
 
-// Same geometry as the Tauri chart: a 300 x 76 box with 4 px padding.
-const CHART_WIDTH: f32 = 300.0;
-const CHART_HEIGHT: f32 = 76.0;
-const CHART_PADDING: f32 = 4.0;
-const PAD_X: f32 = CHART_PADDING / CHART_WIDTH;
-const PAD_Y: f32 = CHART_PADDING / CHART_HEIGHT;
-const IDEAL_DASHES: usize = 12;
 const DAY_SECS: i64 = 86_400;
-const DOT_RADIUS: f32 = 3.0;
-const DOT_SIDES: usize = 12;
-
-/// A point as fractions of the chart box: (x from left, y from top).
-type Frac = (f32, f32);
 
 /// Tauri `xFor`: time to a horizontal fraction of the box, clamped to the span.
 fn x_fraction(t: DateTime<Utc>, start: DateTime<Utc>, end: DateTime<Utc>) -> f32 {
@@ -47,46 +38,6 @@ fn format_boundary(at: DateTime<Utc>, span_secs: i64) -> String {
     }
 }
 
-fn lerp(a: Frac, b: Frac, t: f32) -> Frac {
-    (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
-}
-
-fn to_point(bounds: Bounds<Pixels>, (fx, fy): Frac) -> Point<Pixels> {
-    point(
-        bounds.origin.x + bounds.size.width * fx,
-        bounds.origin.y + bounds.size.height * fy,
-    )
-}
-
-fn stroke_polyline(bounds: Bounds<Pixels>, points: &[Frac], width: Pixels) -> Option<Path> {
-    let (first, rest) = points.split_first()?;
-    let mut builder = PathBuilder::stroke(width);
-    builder.move_to(to_point(bounds, *first));
-    for p in rest {
-        builder.line_to(to_point(bounds, *p));
-    }
-    builder.build().ok()
-}
-
-fn dot_path(bounds: Bounds<Pixels>, center: Frac) -> Option<Path> {
-    let c = to_point(bounds, center);
-    let mut builder = PathBuilder::fill();
-    for i in 0..DOT_SIDES {
-        let angle = std::f32::consts::TAU * i as f32 / DOT_SIDES as f32;
-        let p = point(
-            c.x + px(DOT_RADIUS * angle.cos()),
-            c.y + px(DOT_RADIUS * angle.sin()),
-        );
-        if i == 0 {
-            builder.move_to(p);
-        } else {
-            builder.line_to(p);
-        }
-    }
-    builder.close();
-    builder.build().ok()
-}
-
 impl SettingsView {
     pub(crate) fn prov_burndown(&self, id: ProviderId, _cx: &mut Context<Self>) -> Div {
         let Some(burndown) = crate::model::provider_detail(id.cli_name()).and_then(|d| d.burndown)
@@ -113,15 +64,7 @@ impl SettingsView {
             x_fraction(model.ideal[1].captured_at, start, reset),
             y_fraction(model.ideal[1].remaining_percent),
         );
-        let dash_segments: Vec<[Frac; 2]> = (0..IDEAL_DASHES)
-            .map(|i| {
-                let n = IDEAL_DASHES as f32;
-                [
-                    lerp(ideal_from, ideal_to, i as f32 / n),
-                    lerp(ideal_from, ideal_to, (i as f32 + 0.5) / n),
-                ]
-            })
-            .collect();
+        let dash_segments = dashed_segments([ideal_from, ideal_to]);
         let samples: Vec<Frac> = model
             .samples
             .iter()
