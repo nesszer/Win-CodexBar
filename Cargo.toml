@@ -63,6 +63,17 @@ strip = "none"
 inherits = "release"
 opt-level = "z"
 
+# The log scan's hot crates run at opt-level 3: a cold Codex scan is 1.6x faster
+# for about 4 MiB of exe. Dropping any one of the three costs 14% or more.
+[profile.release-gpui.package.codexbar-base]
+opt-level = 3
+
+[profile.release-gpui.package.memchr]
+opt-level = 3
+
+[profile.release-gpui.package.ruzstd]
+opt-level = 3
+
 [workspace.lints.clippy]
 allow_attributes_without_reason = "deny"
 let_underscore_must_use = "deny"
