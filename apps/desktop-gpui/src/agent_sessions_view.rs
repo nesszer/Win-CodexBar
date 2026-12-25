@@ -52,6 +52,12 @@ impl AgentSessions {
         cx.notify();
     }
 
+    /// The language the list is written in, for tests.
+    #[cfg(test)]
+    pub(crate) fn lang_for_test(&self) -> Language {
+        self.lang
+    }
+
     /// Height of the section in px, so the flyout window can fit it.
     pub(crate) fn height(&self) -> f32 {
         let body = match &self.result {

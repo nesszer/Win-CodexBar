@@ -3239,6 +3239,60 @@ mod panel_sync_tests {
         assert_eq!(lang, Language::Chinese);
         original.save().expect("settings restore");
     }
+
+    /// Puts the shared settings back when a test ends, also after a failed assert.
+    struct Restore(Settings);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Err(e) = self.0.save() {
+                eprintln!("restore settings: {e:#}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_settings_change_updates_the_sessions_list_language() {
+        let _guard = crate::view_tests::save_lock();
+        let _restore = Restore(Settings::load());
+        let mut s = Settings::load();
+        s.cost_usage_enabled = false;
+        s.agent_sessions_enabled = false;
+        s.ui_language_follows_system = false;
+        s.ui_language = Language::English;
+        s.save().expect("settings save");
+        let mut cx = crate::view_tests::test_cx();
+        cx.update(|app| crate::install_store(model::load_providers_from("[]"), None, None, app));
+        let window = cx.add_window(|window, cx| {
+            let settings = Settings::load();
+            let mut parts = flyout_parts(cx, &settings);
+            parts.sessions =
+                Some(cx.new(|cx| agent_sessions_view::AgentSessions::new(&settings, cx)));
+            let mode = FlyoutMode::Live {
+                blur_dismiss: false,
+            };
+            build_panel(parts, false, mode, window, cx)
+        });
+        cx.run_until_parked();
+        let lang = window
+            .update(&mut cx, |panel, _, cx| {
+                panel.sessions.as_ref().map(|s| s.read(cx).lang_for_test())
+            })
+            .expect("the flyout stays open");
+        assert_eq!(lang, Some(Language::English));
+        let mut s = Settings::load();
+        s.ui_language_follows_system = false;
+        s.ui_language = Language::Chinese;
+        s.save().expect("settings save");
+        cx.update(settings_changed);
+        cx.run_until_parked();
+        let lang = window
+            .update(&mut cx, |panel, _, cx| {
+                panel.sessions.as_ref().map(|s| s.read(cx).lang_for_test())
+            })
+            .expect("the flyout stays open");
+        assert_eq!(lang, Some(Language::Chinese));
+    }
 }
 
 #[cfg(test)]

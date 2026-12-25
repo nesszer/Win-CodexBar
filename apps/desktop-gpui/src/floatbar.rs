@@ -1244,4 +1244,28 @@ mod tests {
         cx.run_until_parked();
         assert!(view.read_with(&cx, |this, _| this.local_usage.is_empty()));
     }
+
+    #[test]
+    fn a_running_usage_scan_does_not_hold_back_a_settings_change() {
+        let _guard = crate::view_tests::save_lock();
+        let mut cx = crate::view_tests::test_cx();
+        let _restore = save_cost_bar();
+        let view = view_with(&mut cx, 3);
+        view.update(&mut cx, |this, cx| {
+            this.usage_loading = true;
+            save_scale(150);
+            this.reload(cx);
+        });
+        cx.run_until_parked();
+        let (scale, loads, again) = view.read_with(&cx, |this, _| {
+            (
+                this.settings.float_bar_scale,
+                this.usage_loads,
+                this.usage_changed_again,
+            )
+        });
+        assert_eq!(scale, 150, "the settings change is applied during a scan");
+        assert_eq!(loads, 0, "no new usage scan starts during a running one");
+        assert!(again, "the change waits for the running scan");
+    }
 }
