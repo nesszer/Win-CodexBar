@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::Connection;
 
-use super::cookies::{CookieError, CookieExtractor, domain_matches};
+use super::cookies::{CookieError, CookieExtractor};
 
 /// Longest time a recorded host list is trusted. Windows can delay a file's
 /// modified time, and Firefox writes go to a WAL first, so a stamp can match
@@ -39,7 +39,8 @@ struct Stamp {
 struct Entry {
     stamp: Stamp,
     built_at: Instant,
-    hosts: HashSet<String>,
+    /// Each normalized host and every parent suffix of it, so a lookup is one set probe.
+    names: HashSet<String>,
 }
 
 impl Entry {
@@ -48,7 +49,7 @@ impl Entry {
     }
 
     fn holds_domain(&self, domain: &str) -> bool {
-        self.hosts.iter().any(|host| domain_matches(host, domain))
+        self.names.contains(&normalize_domain(domain))
     }
 }
 
@@ -89,10 +90,10 @@ pub(super) fn read_rows<T>(
     *guard = None;
     let temp = CookieExtractor::copy_to_temp(db)?;
     let value = rows(temp.as_ref())?;
-    *guard = read_hosts(temp.as_ref(), hosts_sql).map(|hosts| Entry {
+    *guard = read_names(temp.as_ref(), hosts_sql).map(|names| Entry {
         stamp,
         built_at: now,
-        hosts,
+        names,
     });
     Ok(Some(value))
 }
@@ -120,20 +121,49 @@ fn read_stamp(db: &Path) -> Option<Stamp> {
     })
 }
 
-fn read_hosts(db: &Path, hosts_sql: &str) -> Option<HashSet<String>> {
+/// A database with more distinct hosts than this is not recorded.
+const MAX_HOSTS: usize = 20_000;
+
+/// Reads the distinct hosts on the copy and returns their names, or `None` when
+/// the query fails or the database has more than `MAX_HOSTS` hosts.
+fn read_names(db: &Path, hosts_sql: &str) -> Option<HashSet<String>> {
     let conn = Connection::open(db).ok()?;
     let mut stmt = conn.prepare(hosts_sql).ok()?;
-    let hosts = stmt
-        .query_map([], |row| Ok(normalize_host(&row.get::<_, String>(0)?)))
-        .ok()?
-        .collect::<Result<HashSet<_>, _>>()
-        .ok()?;
-    Some(hosts)
+    let mut rows = stmt.query([]).ok()?;
+    let mut hosts = HashSet::new();
+    while let Some(row) = rows.next().ok()? {
+        hosts.insert(normalize_host(&row.get::<_, String>(0).ok()?));
+        if hosts.len() > MAX_HOSTS {
+            return None;
+        }
+    }
+    let mut names = HashSet::with_capacity(hosts.len() * 2);
+    for host in &hosts {
+        add_with_parents(&mut names, host);
+    }
+    Some(names)
+}
+
+/// Adds `host` and each parent suffix: `a.b.c` adds `a.b.c`, `b.c` and `c`.
+fn add_with_parents(names: &mut HashSet<String>, host: &str) {
+    names.insert(host.to_string());
+    for (index, _) in host.match_indices('.') {
+        names.insert(host[index + 1..].to_string());
+    }
 }
 
 /// The same normalization `domain_matches` applies to a host.
 fn normalize_host(host: &str) -> String {
     host.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// The same normalization `domain_matches` applies to the domain.
+fn normalize_domain(domain: &str) -> String {
+    domain
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
 }
 
 fn slot_for(db: &Path) -> Slot {
@@ -198,7 +228,7 @@ fn forget_all() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::browser::cookies::Cookie;
+    use crate::browser::cookies::{Cookie, domain_matches};
     use crate::browser::detection::{BrowserProfile, BrowserType, DetectedBrowser};
 
     const FIREFOX_HOSTS: &str = "SELECT DISTINCT host FROM moz_cookies";
@@ -249,6 +279,11 @@ mod tests {
     }
 
     fn write_chromium_db(path: &Path, hosts: impl Iterator<Item = String>) {
+        write_chromium_rows(path, hosts.map(|host| (host, "name".to_string(), 100)));
+    }
+
+    /// One row per (host, name, blob length), with Chromium's unique index.
+    fn write_chromium_rows(path: &Path, rows: impl Iterator<Item = (String, String, usize)>) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut conn = Connection::open(path).unwrap();
         conn.execute_batch(
@@ -259,12 +294,19 @@ mod tests {
         let tx = conn.transaction().unwrap();
         {
             let mut stmt = tx
-                .prepare("INSERT INTO cookies VALUES (?1, 'name', zeroblob(100), '/', 0, 0, 0)")
+                .prepare("INSERT INTO cookies VALUES (?1, ?2, zeroblob(?3), '/', 0, 0, 0)")
                 .unwrap();
-            for host in hosts {
-                stmt.execute([host]).unwrap();
+            for (host, name, blob_bytes) in rows {
+                stmt.execute(rusqlite::params![
+                    host,
+                    name,
+                    i64::try_from(blob_bytes).expect("blob size fits i64")
+                ])
+                .unwrap();
             }
         }
+        tx.execute_batch("CREATE UNIQUE INDEX cookies_unique ON cookies (host_key, name, path);")
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -457,37 +499,196 @@ mod tests {
         assert_eq!(copies_of(&db), 1);
     }
 
-    /// Prints ms for the same cold workload with the index off, then on.
-    #[cfg(windows)]
     #[test]
-    #[ignore = "timing run; prints milliseconds"]
-    fn timing_index_off_then_on() {
+    fn holds_domain_agrees_with_domain_matches() {
+        let hosts = [
+            "example.com",
+            ".example.com",
+            "..example.com",
+            "sub.a.example.com",
+            "a.example.com",
+            "EXAMPLE.com",
+            " example.com ",
+            "example.com.",
+            "notexample.com",
+            "badexample.com",
+            "example.co",
+            "com",
+            "localhost",
+            "a..b",
+            ".b",
+            "x.a..b",
+            "",
+            ".",
+            "sub.example.org",
+        ];
+        let extra = [
+            "",
+            ".",
+            "..",
+            "org",
+            "example.org",
+            "ample.com",
+            "example",
+            "b",
+        ];
+        let domains: Vec<&str> = hosts.iter().copied().chain(extra).collect();
+        for host in hosts {
+            let mut names = HashSet::new();
+            add_with_parents(&mut names, &normalize_host(host));
+            let entry = Entry {
+                stamp: Stamp {
+                    len: 0,
+                    modified: SystemTime::UNIX_EPOCH,
+                    change_counter: [0; 4],
+                    version_valid_for: [0; 4],
+                },
+                built_at: Instant::now(),
+                names,
+            };
+            for domain in &domains {
+                assert_eq!(
+                    entry.holds_domain(domain),
+                    domain_matches(host, domain),
+                    "host {host:?}, domain {domain:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn database_over_host_cap_is_not_recorded() {
+        let dir = Scratch::new();
+        let db = dir.0.join("Cookies");
+        write_chromium_db(&db, (0..=MAX_HOSTS).map(|i| format!("h{i}.example.org")));
+        assert!(read_names(&db, CHROMIUM_HOSTS).is_none());
+        let read = |at: Instant| {
+            read_rows(&db, "absent.test", CHROMIUM_HOSTS, at, |path| {
+                count_rows(path, "cookies")
+            })
+            .unwrap()
+        };
+        let rows = i64::try_from(MAX_HOSTS + 1).expect("row count fits i64");
+        assert_eq!(read(Instant::now()), Some(rows));
+        assert_eq!(read(Instant::now()), Some(rows));
+        assert_eq!(copies_of(&db), 2);
+    }
+
+    #[test]
+    fn database_at_host_cap_is_recorded() {
+        let dir = Scratch::new();
+        let db = dir.0.join("Cookies");
+        write_chromium_db(&db, (0..MAX_HOSTS).map(|i| format!("h{i}.example.org")));
+        let read = |at: Instant| {
+            read_rows(&db, "absent.test", CHROMIUM_HOSTS, at, |path| {
+                count_rows(path, "cookies")
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            read(Instant::now()),
+            Some(i64::try_from(MAX_HOSTS).expect("host cap fits i64"))
+        );
+        assert_eq!(read(Instant::now()), None);
+        assert_eq!(copies_of(&db), 1);
+    }
+
+    /// Encrypted value bytes per cookie row (the blob stands in for a real encrypted value).
+    #[cfg(windows)]
+    #[derive(Clone, Copy)]
+    struct Shape {
+        hosts: u32,
+        cookies_per_host: u32,
+        blob_bytes: usize,
+    }
+
+    #[cfg(windows)]
+    const SMALL: Shape = Shape {
+        hosts: 1_000,
+        cookies_per_host: 4,
+        blob_bytes: 1_600,
+    }; // 4,000 cookies, about 6 MB
+    #[cfg(windows)]
+    const LARGE: Shape = Shape {
+        hosts: 3_000,
+        cookies_per_host: 4,
+        blob_bytes: 1_600,
+    }; // 12,000 cookies, about 20 MB
+    #[cfg(windows)]
+    const WORST: Shape = Shape {
+        hosts: 400_000,
+        cookies_per_host: 1,
+        blob_bytes: 100,
+    }; // worst case, not recorded
+
+    /// Profile 0 and every even profile are small; the rest are large.
+    #[cfg(windows)]
+    fn profile_shape(worst: bool, profile: u32) -> Shape {
+        if worst {
+            WORST
+        } else if profile % 2 == 0 {
+            SMALL
+        } else {
+            LARGE
+        }
+    }
+
+    #[cfg(windows)]
+    struct Round {
+        cold_ms: f64,
+        cold_copies: usize,
+        ten_ms: f64,
+        ten_copies: usize,
+    }
+
+    #[cfg(windows)]
+    fn timing_local_state() -> String {
         use base64::Engine;
-
-        const SMALL_ROWS: u32 = 40_000; // about 6 MB
-        const LARGE_ROWS: u32 = 400_000; // about 64 MB
-
-        let root = Scratch::new();
         let mut encrypted_key = b"DPAPI".to_vec();
         encrypted_key.extend(CookieExtractor::dpapi_protect_for_tests(&[7u8; 32]));
-        let local_state = serde_json::json!({
+        serde_json::json!({
             "os_crypt": {
                 "encrypted_key": base64::engine::general_purpose::STANDARD.encode(encrypted_key)
             }
-        });
+        })
+        .to_string()
+    }
 
-        let browsers: Vec<DetectedBrowser> = (0..3)
+    #[cfg(windows)]
+    fn write_timing_db(path: &Path, shape: Shape) {
+        let rows = (0..shape.hosts).flat_map(move |host| {
+            (0..shape.cookies_per_host).map(move |cookie| {
+                (
+                    format!("site{host}.example.org"),
+                    format!("c{cookie}"),
+                    shape.blob_bytes,
+                )
+            })
+        });
+        write_chromium_rows(path, rows);
+    }
+
+    /// Creates `browser_count` browsers with `profile_count` profiles each under `root`.
+    #[cfg(windows)]
+    fn timing_layout(
+        root: &Path,
+        label: &str,
+        browser_count: u32,
+        profile_count: u32,
+        worst: bool,
+    ) -> Vec<DetectedBrowser> {
+        let local_state = timing_local_state();
+        (0..browser_count)
             .map(|b| {
-                let user_data_dir = root.0.join(format!("browser{b}"));
+                let user_data_dir = root.join(format!("{label}-browser{b}"));
                 std::fs::create_dir_all(&user_data_dir).unwrap();
-                std::fs::write(user_data_dir.join("Local State"), local_state.to_string()).unwrap();
-                let profiles = (0..4)
+                std::fs::write(user_data_dir.join("Local State"), &local_state).unwrap();
+                let profiles = (0..profile_count)
                     .map(|p| {
                         let path = user_data_dir.join(format!("Profile {p}"));
-                        let rows = if p % 2 == 0 { SMALL_ROWS } else { LARGE_ROWS };
-                        write_chromium_db(
+                        write_timing_db(
                             &path.join("Network").join("Cookies"),
-                            (0..rows).map(|i| format!("site{i}.example.org")),
+                            profile_shape(worst, p),
                         );
                         BrowserProfile {
                             name: format!("Profile {p}"),
@@ -502,20 +703,226 @@ mod tests {
                     profiles,
                 }
             })
-            .collect();
+            .collect()
+    }
 
-        let domains: Vec<String> = (0..10).map(|d| format!("absent-{d}.test")).collect();
-        for (label, index_on) in [("index off", false), ("index on", true)] {
-            set_disabled(!index_on);
-            for round in 0..5 {
-                forget_all();
+    #[cfg(windows)]
+    fn db_paths(browsers: &[DetectedBrowser]) -> Vec<PathBuf> {
+        browsers
+            .iter()
+            .flat_map(|browser| browser.profiles.iter())
+            .map(|profile| profile.path.join("Network").join("Cookies"))
+            .collect()
+    }
+
+    #[cfg(windows)]
+    fn total_copies(dbs: &[PathBuf]) -> usize {
+        dbs.iter().map(|db| copies_of(db)).sum()
+    }
+
+    #[cfg(windows)]
+    fn lookup_all(browsers: &[DetectedBrowser], domain: &str) {
+        for browser in browsers {
+            assert!(lookup(browser, domain).is_empty());
+        }
+    }
+
+    /// One cold lookup, then ten lookups of different absent domains, from an empty index.
+    #[cfg(windows)]
+    fn one_round(browsers: &[DetectedBrowser], index_on: bool) -> Round {
+        let dbs = db_paths(browsers);
+        set_disabled(!index_on);
+
+        forget_all();
+        let copies = total_copies(&dbs);
+        let start = Instant::now();
+        lookup_all(browsers, "absent-cold.test");
+        let cold_ms = start.elapsed().as_secs_f64() * 1_000.0;
+        let cold_copies = total_copies(&dbs) - copies;
+
+        forget_all();
+        let copies = total_copies(&dbs);
+        let start = Instant::now();
+        for d in 0..10 {
+            lookup_all(browsers, &format!("absent-{d}.test"));
+        }
+        let ten_ms = start.elapsed().as_secs_f64() * 1_000.0;
+        let ten_copies = total_copies(&dbs) - copies;
+
+        Round {
+            cold_ms,
+            cold_copies,
+            ten_ms,
+            ten_copies,
+        }
+    }
+
+    #[cfg(windows)]
+    fn summarize(mut values: Vec<f64>) -> (f64, f64, f64) {
+        values.sort_by(f64::total_cmp);
+        (
+            values[values.len() / 2],
+            values[0],
+            values[values.len() - 1],
+        )
+    }
+
+    /// Prints one mode's medians, min, max and copy counts; returns the medians (cold, ten).
+    #[cfg(windows)]
+    fn print_mode(label: &str, rounds: &[Round]) -> (f64, f64) {
+        let (cold, cold_min, cold_max) = summarize(rounds.iter().map(|r| r.cold_ms).collect());
+        let (ten, ten_min, ten_max) = summarize(rounds.iter().map(|r| r.ten_ms).collect());
+        println!(
+            "  {label:<10} cold {cold:>9.1} ms (min {cold_min:.1}, max {cold_max:.1}) copies {:>3} | ten {ten:>9.1} ms (min {ten_min:.1}, max {ten_max:.1}) copies {:>3}",
+            rounds[0].cold_copies, rounds[0].ten_copies
+        );
+        (cold, ten)
+    }
+
+    #[cfg(windows)]
+    fn verdict(pass: bool) -> &'static str {
+        if pass { "PASS" } else { "FAIL" }
+    }
+
+    #[cfg(windows)]
+    fn avg_us(reps: u32, mut work: impl FnMut()) -> f64 {
+        let start = Instant::now();
+        for _ in 0..reps {
+            work();
+        }
+        start.elapsed().as_secs_f64() * 1_000_000.0 / f64::from(reps)
+    }
+
+    /// The row query as `query_chromium_rows` runs it, with an absent domain.
+    #[cfg(windows)]
+    fn count_timing_rows(db: &Path, domain: &str) -> usize {
+        let conn = Connection::open(db).unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT name, encrypted_value, host_key, path, expires_utc, is_secure, is_httponly
+                      FROM cookies WHERE host_key LIKE ?1 OR host_key LIKE ?2",
+            )
+            .unwrap();
+        let mut rows = stmt
+            .query([format!("%{domain}"), format!(".{domain}")])
+            .unwrap();
+        let mut count = 0;
+        while rows.next().unwrap().is_some() {
+            count += 1;
+        }
+        count
+    }
+
+    /// Separate costs for one copy, one row query, one distinct-hosts read, one stamp read
+    /// and one holds_domain call, on the database at `db`.
+    #[cfg(windows)]
+    fn step_timings(label: &str, db: &Path, reps: u32) {
+        let copy_us = avg_us(reps, || drop(CookieExtractor::copy_to_temp(db).unwrap()));
+        let temp = CookieExtractor::copy_to_temp(db).unwrap();
+        let row_us = avg_us(reps, || {
+            std::hint::black_box(count_timing_rows(temp.as_ref(), "absent-0.test"));
+        });
+        let names_us = avg_us(reps, || {
+            std::hint::black_box(read_names(temp.as_ref(), CHROMIUM_HOSTS));
+        });
+        let stamp_us = avg_us(reps, || {
+            std::hint::black_box(read_stamp(db));
+        });
+        println!("  step {label}: one copy {copy_us:.0} us (includes removing the temp file)");
+        println!("  step {label}: one row query {row_us:.0} us");
+        println!("  step {label}: one distinct-hosts read {names_us:.0} us");
+        println!("  step {label}: one stamp read {stamp_us:.0} us");
+        match read_names(temp.as_ref(), CHROMIUM_HOSTS) {
+            Some(names) => {
+                let entry = Entry {
+                    stamp: read_stamp(db).unwrap(),
+                    built_at: Instant::now(),
+                    names,
+                };
+                let calls = 200_000;
                 let start = Instant::now();
-                for domain in &domains {
-                    for browser in &browsers {
-                        assert!(lookup(browser, domain).is_empty());
+                for _ in 0..calls {
+                    std::hint::black_box(entry.holds_domain(std::hint::black_box("absent-0.test")));
+                }
+                let ns = start.elapsed().as_nanos() as f64 / f64::from(calls);
+                println!("  step {label}: one holds_domain call {ns:.1} ns");
+            }
+            None => println!("  step {label}: holds_domain n/a (database not recorded)"),
+        }
+    }
+
+    /// Prints ms for the same cold workload with the index off and on, per layout.
+    /// Prints STOP RULE lines as PASS or FAIL; it asserts only the copy counts.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "timing run; prints milliseconds"]
+    fn timing_index_off_then_on() {
+        let root = Scratch::new();
+        // label, browsers, profiles per browser, worst case, rounds
+        let layouts: [(&str, u32, u32, bool, usize); 4] = [
+            ("1x1-std", 1, 1, false, 7),
+            ("1x4-std", 1, 4, false, 7),
+            ("3x4-std", 3, 4, false, 7),
+            ("1x1-worst400k", 1, 1, true, 3),
+        ];
+        for (label, browser_count, profile_count, worst, rounds) in layouts {
+            println!(
+                "layout {label}: {browser_count}x{profile_count}, worst={worst}, rounds={rounds}"
+            );
+            let browsers = timing_layout(&root.0, label, browser_count, profile_count, worst);
+            let dbs = db_paths(&browsers);
+            let mut off = Vec::new();
+            let mut on = Vec::new();
+            for round in 0..rounds {
+                let order = if round % 2 == 0 {
+                    [false, true]
+                } else {
+                    [true, false]
+                };
+                for index_on in order {
+                    let result = one_round(&browsers, index_on);
+                    if index_on {
+                        on.push(result);
+                    } else {
+                        off.push(result);
                     }
                 }
-                println!("{label} round {round}: {} ms", start.elapsed().as_millis());
+            }
+            let n = dbs.len();
+            for r in &off {
+                assert_eq!(
+                    (r.cold_copies, r.ten_copies),
+                    (n, 10 * n),
+                    "index off copies"
+                );
+            }
+            let on_ten = if worst { 10 * n } else { n };
+            for r in &on {
+                assert_eq!(
+                    (r.cold_copies, r.ten_copies),
+                    (n, on_ten),
+                    "index on copies"
+                );
+            }
+            let (off_cold, off_ten) = print_mode("index off", &off);
+            let (on_cold, on_ten_ms) = print_mode("index on", &on);
+            let cold_ratio = on_cold / off_cold;
+            println!(
+                "STOP RULE {label}: cold on/off {cold_ratio:.2} {} (limit 1.10)",
+                verdict(cold_ratio <= 1.10)
+            );
+            if label == "1x4-std" {
+                let speedup = off_ten / on_ten_ms;
+                println!(
+                    "STOP RULE {label}: ten lookups off/on {speedup:.2}x {} (need 3.00x)",
+                    verdict(speedup >= 3.0)
+                );
+            }
+            match label {
+                "1x1-std" => step_timings("small", &dbs[0], 5),
+                "1x4-std" => step_timings("large", &dbs[1], 5),
+                "1x1-worst400k" => step_timings("worst", &dbs[0], 3),
+                _ => {}
             }
         }
         set_disabled(false);
