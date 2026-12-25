@@ -96,111 +96,40 @@ mod locale_tests {
     use super::*;
 
     #[test]
-    fn locale_strings_roundtrip_english() {
-        let bundle = locale_strings_for(Language::English);
-        assert_eq!(bundle.language, "english");
+    fn locale_strings_carry_each_language() {
+        for (language, label, general) in [
+            (Language::English, "english", "General"),
+            (Language::Chinese, "chinese", "通用"),
+            (Language::ChineseTraditional, "chinesetraditional", "一般"),
+            (Language::Japanese, "japanese", "一般"),
+            (Language::Korean, "korean", "일반"),
+            (Language::Turkish, "turkish", "Genel"),
+            (Language::Ukrainian, "ukrainian", "Загальні"),
+            (Language::Czech, "czech", "Obecné"),
+            (Language::PortugueseBrazil, "portuguesebrazil", "Geral"),
+        ] {
+            let bundle = locale_strings_for(language);
+            assert_eq!(bundle.language, label);
+            assert_eq!(
+                bundle.entries.get("TabGeneral").map(String::as_str),
+                Some(general),
+                "{label}"
+            );
+            assert_eq!(
+                bundle.entries.len(),
+                locale::LocaleKey::ALL.len(),
+                "{label}"
+            );
+        }
+        let english = locale_strings_for(Language::English);
         assert_eq!(
-            bundle.entries.get("TabGeneral").map(String::as_str),
-            Some("General"),
-            "TabGeneral should resolve to English"
-        );
-        assert_eq!(
-            bundle
+            english
                 .entries
                 .get("SettingsSidebarSearch")
                 .map(String::as_str),
             Some("Search settings"),
             "SettingsSidebarSearch should resolve instead of leaking the key"
         );
-        assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
-    }
-
-    #[test]
-    fn locale_strings_roundtrip_chinese() {
-        let bundle = locale_strings_for(Language::Chinese);
-        assert_eq!(bundle.language, "chinese");
-        assert_eq!(
-            bundle.entries.get("TabGeneral").map(String::as_str),
-            Some("通用")
-        );
-        assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
-    }
-
-    #[test]
-    fn locale_strings_roundtrip_traditional_chinese() {
-        let bundle = locale_strings_for(Language::ChineseTraditional);
-        assert_eq!(bundle.language, "chinesetraditional");
-        assert_eq!(
-            bundle.entries.get("TabGeneral").map(String::as_str),
-            Some("一般")
-        );
-        assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
-    }
-
-    #[test]
-    fn locale_strings_roundtrip_japanese() {
-        let bundle = locale_strings_for(Language::Japanese);
-        assert_eq!(bundle.language, "japanese");
-        assert_eq!(
-            bundle.entries.get("TabGeneral").map(String::as_str),
-            Some("一般")
-        );
-        assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
-    }
-
-    #[test]
-    fn locale_strings_roundtrip_korean() {
-        let bundle = locale_strings_for(Language::Korean);
-        assert_eq!(bundle.language, "korean");
-        assert_eq!(
-            bundle.entries.get("TabGeneral").map(String::as_str),
-            Some("일반")
-        );
-        assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
-    }
-
-    #[test]
-    fn locale_strings_roundtrip_turkish() {
-        let bundle = locale_strings_for(Language::Turkish);
-        assert_eq!(bundle.language, "turkish");
-        assert_eq!(
-            bundle.entries.get("TabGeneral").map(String::as_str),
-            Some("Genel")
-        );
-        assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
-    }
-
-    #[test]
-    fn locale_strings_roundtrip_ukrainian() {
-        let bundle = locale_strings_for(Language::Ukrainian);
-        assert_eq!(bundle.language, "ukrainian");
-        assert_eq!(
-            bundle.entries.get("TabGeneral").map(String::as_str),
-            Some("Загальні")
-        );
-        assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
-    }
-
-    #[test]
-    fn locale_strings_roundtrip_czech() {
-        let bundle = locale_strings_for(Language::Czech);
-        assert_eq!(bundle.language, "czech");
-        assert_eq!(
-            bundle.entries.get("TabGeneral").map(String::as_str),
-            Some("Obecné")
-        );
-        assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
-    }
-
-    #[test]
-    fn locale_strings_roundtrip_brazilian_portuguese() {
-        let bundle = locale_strings_for(Language::PortugueseBrazil);
-        assert_eq!(bundle.language, "portuguesebrazil");
-        assert_eq!(
-            bundle.entries.get("TabGeneral").map(String::as_str),
-            Some("Geral")
-        );
-        assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
     }
 
     #[test]

@@ -353,43 +353,59 @@ fn display_settings_that_affect_tray_trigger_presentation_refresh() {
 }
 
 #[test]
-fn apply_display_settings_updates_tray_pace_color() {
-    let mut settings = Settings::default();
-    assert!(!settings.menu_bar_color_pace);
-
-    SettingsUpdate {
-        menu_bar_color_pace: Some(true),
-        ..Default::default()
+fn apply_display_settings_writes_each_off_by_default_switch() {
+    type Patch = fn(bool) -> SettingsUpdate;
+    type Read = fn(&Settings) -> bool;
+    let switches: [(&str, Patch, Read); 5] = [
+        (
+            "menu_bar_color_pace",
+            |on| SettingsUpdate {
+                menu_bar_color_pace: Some(on),
+                ..Default::default()
+            },
+            |s| s.menu_bar_color_pace,
+        ),
+        (
+            "menu_bar_color_by_provider",
+            |on| SettingsUpdate {
+                menu_bar_color_by_provider: Some(on),
+                ..Default::default()
+            },
+            |s| s.menu_bar_color_by_provider,
+        ),
+        (
+            "tray_panel_movable",
+            |on| SettingsUpdate {
+                tray_panel_movable: Some(on),
+                ..Default::default()
+            },
+            |s| s.tray_panel_movable,
+        ),
+        (
+            "tray_panel_keep_height",
+            |on| SettingsUpdate {
+                tray_panel_keep_height: Some(on),
+                ..Default::default()
+            },
+            |s| s.tray_panel_keep_height,
+        ),
+        (
+            "tray_panel_always_on_top",
+            |on| SettingsUpdate {
+                tray_panel_always_on_top: Some(on),
+                ..Default::default()
+            },
+            |s| s.tray_panel_always_on_top,
+        ),
+    ];
+    for (name, patch, read) in switches {
+        let mut settings = Settings::default();
+        assert!(!read(&settings), "{name} default");
+        patch(true).apply_display_settings(&mut settings);
+        assert!(read(&settings), "{name} on");
+        patch(false).apply_display_settings(&mut settings);
+        assert!(!read(&settings), "{name} off");
     }
-    .apply_display_settings(&mut settings);
-    assert!(settings.menu_bar_color_pace);
-
-    SettingsUpdate {
-        menu_bar_color_pace: Some(false),
-        ..Default::default()
-    }
-    .apply_display_settings(&mut settings);
-    assert!(!settings.menu_bar_color_pace);
-}
-
-#[test]
-fn apply_display_settings_updates_color_by_provider() {
-    let mut settings = Settings::default();
-    assert!(!settings.menu_bar_color_by_provider);
-
-    SettingsUpdate {
-        menu_bar_color_by_provider: Some(true),
-        ..Default::default()
-    }
-    .apply_display_settings(&mut settings);
-    assert!(settings.menu_bar_color_by_provider);
-
-    SettingsUpdate {
-        menu_bar_color_by_provider: Some(false),
-        ..Default::default()
-    }
-    .apply_display_settings(&mut settings);
-    assert!(!settings.menu_bar_color_by_provider);
 }
 
 #[test]
@@ -629,46 +645,6 @@ fn apply_display_settings_clamps_tray_scale_percent() {
 }
 
 #[test]
-fn apply_display_settings_updates_tray_panel_movable() {
-    let mut settings = Settings::default();
-    assert!(!settings.tray_panel_movable);
-
-    SettingsUpdate {
-        tray_panel_movable: Some(true),
-        ..Default::default()
-    }
-    .apply_display_settings(&mut settings);
-    assert!(settings.tray_panel_movable);
-
-    SettingsUpdate {
-        tray_panel_movable: Some(false),
-        ..Default::default()
-    }
-    .apply_display_settings(&mut settings);
-    assert!(!settings.tray_panel_movable);
-}
-
-#[test]
-fn apply_display_settings_updates_tray_panel_keep_height() {
-    let mut settings = Settings::default();
-    assert!(!settings.tray_panel_keep_height);
-
-    SettingsUpdate {
-        tray_panel_keep_height: Some(true),
-        ..Default::default()
-    }
-    .apply_display_settings(&mut settings);
-    assert!(settings.tray_panel_keep_height);
-
-    SettingsUpdate {
-        tray_panel_keep_height: Some(false),
-        ..Default::default()
-    }
-    .apply_display_settings(&mut settings);
-    assert!(!settings.tray_panel_keep_height);
-}
-
-#[test]
 fn apply_display_settings_sets_tray_panel_look() {
     let mut settings = Settings::default();
 
@@ -689,26 +665,6 @@ fn apply_display_settings_sets_tray_panel_look() {
     .apply_display_settings(&mut settings);
     assert_eq!(settings.tray_panel_style, "modern");
     assert_eq!(settings.tray_panel_width, 560);
-}
-
-#[test]
-fn apply_display_settings_updates_tray_panel_always_on_top() {
-    let mut settings = Settings::default();
-    assert!(!settings.tray_panel_always_on_top);
-
-    SettingsUpdate {
-        tray_panel_always_on_top: Some(true),
-        ..Default::default()
-    }
-    .apply_display_settings(&mut settings);
-    assert!(settings.tray_panel_always_on_top);
-
-    SettingsUpdate {
-        tray_panel_always_on_top: Some(false),
-        ..Default::default()
-    }
-    .apply_display_settings(&mut settings);
-    assert!(!settings.tray_panel_always_on_top);
 }
 
 #[test]

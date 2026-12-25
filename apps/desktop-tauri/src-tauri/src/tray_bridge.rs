@@ -1497,14 +1497,13 @@ mod properties {
         ]
     }
 
-    /// A string of at most `cap` UTF-16 units cut from random chars at a char
-    /// boundary, the same rule `take_utf16` applies.
-    fn capped_text_strategy() -> impl Strategy<Value = String> {
-        (
-            prop::collection::vec(mixed_char_strategy(), 0..=160),
-            0usize..=200,
-        )
-            .prop_map(|(chars, cap)| take_utf16(&chars.into_iter().collect::<String>(), cap))
+    /// Cuts consecutive lines of at most `cap` UTF-16 units each out of one pool of random chars, starting over when the pool ends. One pool per tooltip keeps the long case cheap.
+    fn lines_from_pool(chars: &[char], caps: &[usize]) -> String {
+        let mut pool = chars.iter().copied().cycle();
+        caps.iter()
+            .map(|&cap| take_utf16(&pool.by_ref().take(cap).collect::<String>(), cap))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// Random tooltips: short ones whose UTF-16 length lands around the
@@ -1519,8 +1518,11 @@ mod properties {
                 .prop_map(|(units, chars)| {
                     take_utf16(&chars.into_iter().collect::<String>(), units)
                 }),
-            1 => prop::collection::vec(capped_text_strategy(), 0..=30)
-                .prop_map(|lines| lines.join("\n")),
+            1 => (
+                prop::collection::vec(mixed_char_strategy(), 0..=320),
+                prop::collection::vec(0usize..=200, 0..=30),
+            )
+                .prop_map(|(chars, caps)| lines_from_pool(&chars, &caps)),
         ]
     }
 
