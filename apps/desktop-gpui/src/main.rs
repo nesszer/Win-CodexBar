@@ -870,7 +870,15 @@ impl Look {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Counts `rows_of` calls, so a test can tell whether a redraw rebuilt the rows.
+    static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn rows_of(p: &Provider, look: &Look) -> Vec<Row> {
+    #[cfg(test)]
+    ROWS_BUILT.with(|built| built.set(built.get() + 1));
     p.windows
         .iter()
         .map(|(label, w, lane)| {
@@ -947,8 +955,19 @@ fn header_only(p: &Provider, rows: &[Row]) -> bool {
     p.error.is_some() || rows.is_empty()
 }
 
-fn card_height(p: &Provider, look: &Look, cx: &App) -> f32 {
-    let rows = rows_of(p, look);
+/// Each entry's rows, in step with `entries`. Built when the data, settings or tab change.
+fn card_rows(entries: &[accounts::Entry], selected: Option<usize>, look: &Look) -> Vec<Vec<Row>> {
+    let look = Look {
+        overview: selected.is_none(),
+        ..look.clone()
+    };
+    entries
+        .iter()
+        .map(|e| rows_of(&e.provider, &look))
+        .collect()
+}
+
+fn card_height(p: &Provider, rows: &[Row], look: &Look, cx: &App) -> f32 {
     if let Some(error) = error_text(p, look.display.lang) {
         // The error sits beside the 18 px copy button and the plan, and is
         // clamped to 4 lines.
@@ -965,7 +984,7 @@ fn card_height(p: &Provider, look: &Look, cx: &App) -> f32 {
     if rows.is_empty() {
         return HEADER_ONLY_H;
     }
-    rows_height(&rows, look.display.classic, cx)
+    rows_height(rows, look.display.classic, cx)
 }
 
 /// 6 px padding, the 33 px header, 6 px padding.
@@ -1005,18 +1024,16 @@ fn entries(
 
 fn content_height(
     entries: &[accounts::Entry],
+    rows: &[Vec<Row>],
     spend: Option<&Spend>,
     selected: Option<usize>,
     look: &Look,
     cx: &App,
 ) -> f32 {
-    let look = Look {
-        overview: selected.is_none(),
-        ..look.clone()
-    };
     let cards: f32 = entries
         .iter()
-        .map(|e| card_height(&e.provider, &look, cx))
+        .zip(rows)
+        .map(|(e, rows)| card_height(&e.provider, rows, look, cx))
         .sum();
     let seps = CARD_SEP_H * entries.len().saturating_sub(1) as f32;
     let spend = spend.filter(|_| selected.is_none()).map_or(0.0, |spend| {
@@ -1049,6 +1066,8 @@ pub(crate) struct Panel {
     accounts: Option<accounts::Sources>,
     /// The cards on screen, rebuilt when the data, settings or selection change.
     entries: Vec<accounts::Entry>,
+    /// Each card's rows, in step with `entries`.
+    rows: Vec<Vec<Row>>,
     spend: Option<Spend>,
     /// The agent sessions list, when the setting is on.
     sessions: Option<Entity<agent_sessions_view::AgentSessions>>,
@@ -1113,6 +1132,7 @@ impl Panel {
             self.selected,
             &self.look,
         );
+        self.rows = card_rows(&self.entries, self.selected, &self.look);
     }
 
     fn sessions_height(&self, cx: &App) -> f32 {
@@ -1124,6 +1144,7 @@ impl Panel {
         let old = window.bounds();
         let content = content_height(
             &self.entries,
+            &self.rows,
             self.spend.as_ref(),
             self.selected,
             &self.look,
@@ -1532,13 +1553,9 @@ impl Panel {
             .email
             .clone()
             .filter(|_| entry.account || !self.look.hide_personal_info);
-        let look = Look {
-            overview: self.selected.is_none(),
-            ..self.look.clone()
-        };
-        let rows = rows_of(p, &look);
-        let classic = look.display.classic;
-        let lang = look.display.lang;
+        let rows = self.rows.get(n).map_or(&[][..], Vec::as_slice);
+        let classic = self.look.display.classic;
+        let lang = self.look.display.lang;
         // Retained (last-good) readings dim to neutral, like Tauri's `retained` bars.
         let color = if model::is_stale(&p.id) {
             pal.text_2
@@ -1641,7 +1658,7 @@ impl Panel {
                             .when(p.error.is_some(), |plan| plan.max_w(px(ERROR_PLAN_MAX)))
                     })),
             )
-            .when(!header_only(p, &rows), |card| {
+            .when(!header_only(p, rows), |card| {
                 card.child(div().mt(px(6.0)).h(px(1.0)).bg(pal.tint(0.12)))
                     .child(
                         div().mt(px(16.0)).flex().flex_col().gap(px(12.0)).children(
@@ -2102,6 +2119,7 @@ pub(crate) struct FlyoutParts {
     providers: Vec<Provider>,
     accounts: Option<accounts::Sources>,
     entries: Vec<accounts::Entry>,
+    rows: Vec<Vec<Row>>,
     spend: Option<Spend>,
     look: Look,
     sessions: Option<Entity<agent_sessions_view::AgentSessions>>,
@@ -2122,17 +2140,19 @@ fn flyout_parts(cx: &mut App, settings: &codexbar::settings::Settings) -> Flyout
     };
     let look = Look::from_settings(settings, &providers, now_secs());
     let shown = entries(&providers, accounts.as_ref(), None, &look);
+    let rows = card_rows(&shown, None, &look);
     let sessions = settings
         .agent_sessions_enabled
         .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(settings, cx)));
     let sessions_h = sessions.as_ref().map_or(0.0, |s| s.read(cx).height());
-    let height = content_height(&shown, spend.as_ref(), None, &look, cx)
+    let height = content_height(&shown, &rows, spend.as_ref(), None, &look, cx)
         + sessions_h
         + look.prompt_height(cx);
     FlyoutParts {
         providers,
         accounts,
         entries: shown,
+        rows,
         spend,
         look,
         sessions,
@@ -2161,6 +2181,7 @@ pub(crate) fn build_panel(
         providers,
         accounts,
         entries,
+        rows,
         spend,
         look,
         sessions,
@@ -2209,6 +2230,7 @@ pub(crate) fn build_panel(
         providers,
         accounts,
         entries,
+        rows,
         spend,
         selected: None,
         now: now_secs(),
@@ -3216,5 +3238,133 @@ mod panel_sync_tests {
         assert_eq!(lang, Settings::load().ui_language);
         assert_eq!(lang, Language::Chinese);
         original.save().expect("settings restore");
+    }
+}
+
+#[cfg(test)]
+mod card_rows_tests {
+    use super::*;
+    use codexbar::settings::Settings;
+    use gpui::{TestAppContext, WindowHandle};
+
+    /// Two providers, so Overview has two cards.
+    const SEED: &str = r#"[
+        { "providerId": "codex",
+          "primary": { "usedPercent": 42.0, "windowMinutes": 300 },
+          "secondary": { "usedPercent": 10.0, "windowMinutes": 10080 } },
+        { "providerId": "claude",
+          "primary": { "usedPercent": 20.0, "windowMinutes": 300 } }
+    ]"#;
+
+    /// Puts the shared settings back when a test ends, also after a failed assert.
+    struct Restore(Settings);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Err(e) = self.0.save() {
+                eprintln!("restore settings: {e:#}");
+            }
+        }
+    }
+
+    /// Opens an Overview flyout on `providers`, with the usage log scan off.
+    fn open_flyout(providers: &str) -> (WindowHandle<Panel>, TestAppContext) {
+        let mut s = Settings::load();
+        s.cost_usage_enabled = false;
+        s.save().expect("settings save");
+        let mut cx = crate::view_tests::test_cx();
+        let providers = model::load_providers_from(providers);
+        cx.update(|app| crate::install_store(providers, None, None, app));
+        let window = cx.add_window(|window, cx| {
+            let parts = flyout_parts(cx, &Settings::load());
+            let mode = FlyoutMode::Live {
+                blur_dismiss: false,
+            };
+            build_panel(parts, false, mode, window, cx)
+        });
+        cx.run_until_parked();
+        (window, cx)
+    }
+
+    #[test]
+    fn redraws_reuse_the_rows() {
+        let _guard = crate::view_tests::save_lock();
+        let _restore = Restore(Settings::load());
+        let (window, mut cx) = open_flyout(SEED);
+        ROWS_BUILT.with(|built| built.set(0));
+        for _ in 0..10 {
+            window
+                .update(&mut cx, |_, window, _| window.refresh())
+                .expect("the flyout stays open");
+            cx.run_until_parked();
+        }
+        assert_eq!(ROWS_BUILT.with(|built| built.get()), 0);
+    }
+
+    /// The stored rows equal rows built fresh for the same cards and tab.
+    fn assert_rows_fresh(window: WindowHandle<Panel>, cx: &mut TestAppContext, step: &str) {
+        window
+            .update(cx, |panel, _, _| {
+                assert_eq!(
+                    panel.rows.len(),
+                    panel.entries.len(),
+                    "{step}: one row list per card"
+                );
+                let look = Look {
+                    overview: panel.selected.is_none(),
+                    ..panel.look.clone()
+                };
+                let fresh: Vec<Vec<Row>> = panel
+                    .entries
+                    .iter()
+                    .map(|e| rows_of(&e.provider, &look))
+                    .collect();
+                assert_eq!(panel.rows, fresh, "{step}: the rows are stale");
+            })
+            .expect("the flyout stays open");
+    }
+
+    #[test]
+    fn rows_follow_tab_settings_and_data() {
+        let _guard = crate::view_tests::save_lock();
+        let _restore = Restore(Settings::load());
+        let (window, mut cx) = open_flyout(SEED);
+        assert_rows_fresh(window, &mut cx, "open");
+
+        window
+            .update(&mut cx, |panel, window, cx| {
+                panel.select(Some(0), window, cx)
+            })
+            .expect("the flyout stays open");
+        assert_rows_fresh(window, &mut cx, "tab");
+
+        window
+            .update(&mut cx, |panel, window, cx| panel.select(None, window, cx))
+            .expect("the flyout stays open");
+        assert_rows_fresh(window, &mut cx, "overview");
+
+        let mut s = Settings::load();
+        s.show_as_used = !s.show_as_used;
+        s.save().expect("settings save");
+        cx.update(settings_changed);
+        cx.run_until_parked();
+        assert_rows_fresh(window, &mut cx, "settings");
+
+        let extra = model::load_providers_from(
+            r#"[{ "providerId": "ollama",
+                  "primary": { "usedPercent": 5.0, "windowMinutes": 300 } }]"#,
+        )
+        .remove(0);
+        cx.update(|app| {
+            store(app).update(app, |store, cx| {
+                store.providers.insert(0, extra);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |panel, _, _| assert_eq!(panel.entries.len(), 3))
+            .expect("the flyout stays open");
+        assert_rows_fresh(window, &mut cx, "data");
     }
 }
