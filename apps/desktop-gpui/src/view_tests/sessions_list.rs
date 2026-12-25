@@ -216,3 +216,296 @@ fn shift_tab_enters_the_list_at_the_last_row() {
     list.press("shift-tab");
     assert_eq!(list.focused(), Some(id(COUNT - 2)));
 }
+
+fn truncated(count: usize) -> Value {
+    let mut summary = fixture();
+    summary["contract"]["conversations"]
+        .as_array_mut()
+        .expect("the fixture has conversations")
+        .truncate(count);
+    summary
+}
+
+fn without(index: usize) -> Value {
+    let mut summary = fixture();
+    summary["contract"]["conversations"]
+        .as_array_mut()
+        .expect("the fixture has conversations")
+        .retain(|session| session["id"].as_str() != Some(id(index).as_str()));
+    summary
+}
+
+fn ids(indexes: impl Iterator<Item = usize>) -> Vec<String> {
+    indexes.map(id).collect()
+}
+
+fn aria_labels(json: &str) -> Vec<String> {
+    let tree: Value = serde_json::from_str(json).expect("the accessibility tree is JSON");
+    tree["nodes"]
+        .as_object()
+        .into_iter()
+        .flat_map(|nodes| nodes.values())
+        .filter_map(|node| node["aria"]["label"].as_str().map(str::to_string))
+        .collect()
+}
+
+impl List {
+    fn install(&mut self, summary: Value) {
+        self.window
+            .update(&mut self.vcx, |view, _, cx| {
+                view.set_spend_summary_for_test(summary, cx)
+            })
+            .expect("settings window should stay open");
+    }
+
+    fn set_query(&mut self, query: &str) {
+        self.window
+            .update(&mut self.vcx, |view, _, cx| {
+                view.show_sessions_for_test(query, cx)
+            })
+            .expect("settings window should stay open");
+    }
+
+    fn set_sort(&mut self, sort: &str, ascending: bool) {
+        self.window
+            .update(&mut self.vcx, |view, _, cx| {
+                view.set_sessions_sort_for_test(sort, ascending, cx)
+            })
+            .expect("settings window should stay open");
+    }
+
+    fn click_position(&mut self, position: usize) {
+        let point = self.view(|view, _| view.session_row_point_for_test(position));
+        self.vcx.simulate_click(point, Modifiers::default());
+    }
+
+    /// Draws until the built rows stop changing, then checks that every row on screen is built.
+    fn settle(&mut self, expected: &[String]) {
+        let mut before = self.view(|view, _| view.built_sessions_for_test());
+        for _ in 0..6 {
+            self.draw();
+            let after = self.view(|view, _| view.built_sessions_for_test());
+            let stable = after == before;
+            before = after;
+            if stable {
+                break;
+            }
+        }
+        let (shown, built) = self.view(|view, _| {
+            (
+                view.sessions_on_screen_for_test(expected.len()),
+                view.built_sessions_for_test(),
+            )
+        });
+        for position in shown {
+            assert!(
+                built.contains(&expected[position]),
+                "row {position} is blank after settling"
+            );
+        }
+    }
+}
+
+#[test]
+fn draws_settle_after_each_change_to_the_list() {
+    let _lock = super::save_lock();
+    let mut list = List::open();
+    let all = ids(0..COUNT);
+    list.settle(&all);
+    list.scroll(1.0);
+    list.settle(&all);
+    list.scroll(0.0);
+    list.vcx
+        .simulate_resize(gpui::size(gpui::px(900.0), gpui::px(300.0)));
+    list.settle(&all);
+    list.vcx
+        .simulate_resize(gpui::size(gpui::px(900.0), gpui::px(2_000.0)));
+    list.settle(&all);
+    list.set_query("nothing");
+    list.settle(&[]);
+    list.set_query("");
+    list.settle(&all);
+    list.scroll(1.0);
+    list.install(truncated(100));
+    list.settle(&ids(0..100));
+    list.install(fixture());
+    list.scroll(0.0);
+    list.settle(&all);
+    list.click_position(0);
+    assert_eq!(
+        list.view(|view, _| view.selected_session_for_test()),
+        Some(id(0))
+    );
+    list.settle(&all);
+}
+
+#[test]
+fn rows_keep_their_place_when_a_detail_opens_and_after_scrolling() {
+    let _lock = super::save_lock();
+    let mut list = List::open();
+    list.scroll(0.5);
+    let pitch = |list: &mut List| {
+        list.view(|view, _| {
+            let (a, b) = (
+                view.session_row_point_for_test(500),
+                view.session_row_point_for_test(501),
+            );
+            f32::from(b.y) - f32::from(a.y)
+        })
+    };
+    let before = pitch(&mut list);
+    list.click_position(500);
+    assert_eq!(
+        list.view(|view, _| view.selected_session_for_test()),
+        Some(id(500))
+    );
+    assert!(
+        (pitch(&mut list) - before).abs() < 0.01,
+        "rows moved when the detail opened"
+    );
+    list.click_position(501);
+    assert_eq!(
+        list.view(|view, _| view.selected_session_for_test()),
+        Some(id(501))
+    );
+    list.scroll(1.0);
+    list.click_position(COUNT - 2);
+    assert_eq!(
+        list.view(|view, _| view.selected_session_for_test()),
+        Some(id(COUNT - 2))
+    );
+}
+
+#[test]
+fn keys_for_the_list_keep_focus_on_a_built_row() {
+    let _lock = super::save_lock();
+    let mut list = List::open();
+    assert_eq!(list.press_until_a_row_has_focus("tab"), id(0));
+    for key in ["pagedown", "end", "pageup", "home"] {
+        list.press(key);
+        let focused = list.focused().expect("a row keeps focus");
+        let built = list.view(|view, _| view.built_sessions_for_test());
+        assert!(
+            built.contains(&focused),
+            "{key} left an unbuilt row focused"
+        );
+    }
+}
+
+#[test]
+#[ignore = "known gap: focus is dropped when the focused row scrolls out of the built range"]
+fn focus_survives_scrolling_the_focused_row_out_of_view() {
+    let _lock = super::save_lock();
+    let mut list = List::open();
+    assert_eq!(list.press_until_a_row_has_focus("tab"), id(0));
+    list.scroll(1.0);
+    assert_eq!(
+        list.focused(),
+        Some(id(0)),
+        "scrolling dropped the focused row"
+    );
+}
+
+#[test]
+fn focus_survives_a_refresh_and_a_new_sort() {
+    let _lock = super::save_lock();
+    let mut list = List::open();
+    assert_eq!(list.press_until_a_row_has_focus("tab"), id(0));
+    for _ in 1..=5 {
+        list.press("tab");
+    }
+    assert_eq!(list.focused(), Some(id(5)));
+    list.install(fixture());
+    list.settle(&ids(0..COUNT));
+    assert_eq!(list.focused(), Some(id(5)), "a refresh moved focus");
+    list.set_sort("tokens", false);
+    list.settle(&ids((0..COUNT).rev()));
+    assert_eq!(list.focused(), Some(id(5)), "a new sort moved focus");
+}
+
+#[test]
+#[ignore = "known gap: focus is dropped when the focused row is removed"]
+fn focus_leaves_a_removed_row_for_a_row_that_exists() {
+    let _lock = super::save_lock();
+    let mut list = List::open();
+    assert_eq!(list.press_until_a_row_has_focus("tab"), id(0));
+    for _ in 1..=5 {
+        list.press("tab");
+    }
+    list.install(without(5));
+    assert_ne!(list.focused(), Some(id(5)));
+    let next = list.press_until_a_row_has_focus("tab");
+    assert_ne!(next, id(5));
+    let index: usize = next
+        .trim_start_matches("conv-")
+        .parse()
+        .expect("a session id ends in its index");
+    assert!(list.built(index));
+}
+
+#[test]
+fn every_sort_direction_and_search_shows_the_same_rows_in_order() {
+    let _lock = super::save_lock();
+    let mut list = List::open();
+    let queries: [(&str, Vec<usize>); 4] = [
+        ("", (0..COUNT).collect()),
+        ("session 07", (700..800).collect()),
+        ("CONV-01", (100..200).collect()),
+        ("nothing", Vec::new()),
+    ];
+    // (sort, ascending, reversed): Activity is newest first when descending (conv-0000 is
+    // newest), Tokens is highest first when descending, and every Cost row ties, so it
+    // falls back to activity in both directions.
+    let sorts = [
+        ("activity", false, false),
+        ("activity", true, true),
+        ("tokens", false, true),
+        ("tokens", true, false),
+        ("cost", false, false),
+        ("cost", true, false),
+    ];
+    for (query, matched) in queries {
+        list.set_query(query);
+        for (sort, ascending, reversed) in sorts {
+            list.set_sort(sort, ascending);
+            let mut order = matched.clone();
+            if reversed {
+                order.reverse();
+            }
+            let expected = ids(order.into_iter());
+            for fraction in [0.0, 1.0] {
+                list.scroll(fraction);
+                list.settle(&expected);
+                let shown = list.view(|view, _| view.sessions_clickable_for_test(expected.len()));
+                if let (Some(&first), Some(&last)) = (shown.first(), shown.last()) {
+                    for position in [first, last] {
+                        list.click_position(position);
+                        assert_eq!(
+                            list.view(|view, _| view.selected_session_for_test()),
+                            Some(expected[position].clone()),
+                            "{sort} asc={ascending} query={query:?} at position {position}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_row_and_the_search_box_have_a_screen_reader_label() {
+    let _lock = super::save_lock();
+    let mut list = List::open();
+    let json = super::a11y::tree_json(&mut list.vcx);
+    assert!(
+        super::a11y::unlabeled_controls(&json).is_empty(),
+        "a named control has no label"
+    );
+    let labels = aria_labels(&json);
+    let shown = list.view(|view, _| view.sessions_on_screen_for_test(COUNT));
+    assert!(!shown.is_empty(), "no rows are on screen");
+    for position in shown {
+        let label = format!("Session {position:04}");
+        assert!(labels.contains(&label), "row {position} has no label");
+    }
+}
