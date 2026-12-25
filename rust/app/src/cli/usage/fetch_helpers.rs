@@ -221,18 +221,19 @@ pub(super) fn usage_fetch_context(
     // the saved manual cookie.
     let saved_cookie_allowed =
         !account_projected && command.account.is_none() && !command.all_accounts;
-    // One read, so the header and the no-browser step agree.
-    let saved_cookies = std::cell::LazyCell::new(saved_cookies);
+    // One read, so the header and the no-browser step agree. A saved cookie
+    // this fetch may not use counts as none in both.
+    let saved_cookies = std::cell::LazyCell::new(|| {
+        if saved_cookie_allowed {
+            saved_cookies()
+        } else {
+            ManualCookies::default()
+        }
+    });
     populate_saved_cookie(
         provider_id,
         settings,
-        || {
-            if saved_cookie_allowed {
-                ManualCookies::clone(&saved_cookies)
-            } else {
-                ManualCookies::default()
-            }
-        },
+        || ManualCookies::clone(&saved_cookies),
         &mut ctx,
     );
     let account_selected = account_ref.is_some()

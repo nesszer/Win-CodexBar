@@ -480,7 +480,7 @@ impl ClaudeOAuthFetcher {
     #[cfg(test)]
     pub(super) fn for_test_server(api_base: impl Into<String>) -> Self {
         Self {
-            client: Client::new(),
+            client: Client::builder().no_proxy().build().unwrap(),
             api_base: api_base.into(),
             usage_gate: Box::leak(Box::new(Mutex::new(usage_gate::UsageGate::new(None)))),
             version_source: ClaudeVersionSource::Fixed(Some(TEST_CLAUDE_CODE_VERSION)),

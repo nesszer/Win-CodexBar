@@ -690,7 +690,10 @@ fn usage_claude_auto_without_a_saved_cookie_reads_no_browser() {
         (Some("manual"), auto, Some("  "), None, None, false, true),
         (None, auto, None, None, None, true, true),
         (None, auto, pasted, None, None, false, false),
-        (None, auto, pasted, None, None, true, false),
+        // `--all-accounts` never sends the pasted cookie, so it counts as none.
+        (None, auto, pasted, None, None, true, true),
+        (Some("auto"), auto, pasted, None, None, true, false),
+        (None, auto, pasted, Some(&cookie_account), None, true, false),
         (Some("auto"), auto, None, None, None, false, false),
         (Some("off"), auto, None, None, None, false, false),
         (None, SourceMode::OAuth, None, None, None, false, false),
