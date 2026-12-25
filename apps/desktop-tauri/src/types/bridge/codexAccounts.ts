@@ -1,9 +1,6 @@
 import type { ClaudeAccountState } from "../generated/ClaudeAccountState";
 import type { ClaudeSwapHistoricalUsageDto } from "../generated/ClaudeSwapHistoricalUsageDto";
-import type { ClaudeSwapScopedWindowDto } from "../generated/ClaudeSwapScopedWindowDto";
 import type { ClaudeSwapSpendWindowDto } from "../generated/ClaudeSwapSpendWindowDto";
-import type { ClaudeSwapUsageWindowDto } from "../generated/ClaudeSwapUsageWindowDto";
-import type { CreditsBalanceSnapshot } from "../generated/CreditsBalanceSnapshot";
 import type { GrokAccountUsage } from "../generated/GrokAccountUsage";
 import type { GrokUsageStatus } from "../generated/GrokUsageStatus";
 import type { UsageWindowSnapshot } from "../generated/UsageWindowSnapshot";
@@ -33,8 +30,6 @@ export type { HooksConfigSnapshot } from "../generated/HooksConfigSnapshot";
 
 export type CodexUsageWindow = UsageWindowSnapshot;
 
-export type CodexCreditsBalance = CreditsBalanceSnapshot;
-
 export type ClaudeAccount = ClaudeAccountState;
 
 /** Grok usage as the UI holds it: `"loading"` is set locally while a fetch runs, never sent by Rust. */
@@ -42,18 +37,10 @@ export type GrokAccountUsageState = Omit<GrokAccountUsage, "status"> & {
   status: GrokUsageStatus | "loading";
 };
 
-/** One source-issued usage window from the external claude-swap adapter. */
-export type ClaudeSwapUsageWindow = ClaudeSwapUsageWindowDto;
-
-export type ClaudeSwapScopedWindow = ClaudeSwapScopedWindowDto;
-
 export type ClaudeSwapSpendWindow = ClaudeSwapSpendWindowDto;
 
 /** Source-reported historical usage. It never drives current provider state. */
 export type ClaudeSwapHistoricalUsage = ClaudeSwapHistoricalUsageDto;
-
-/** Values Rust sends in `ClaudeSwapHistoricalUsage.provenance` (`HISTORICAL_USAGE_PROVENANCE`). */
-export type ClaudeSwapHistoricalProvenance = "source_reported_last_good";
 
 // ── Hooks (Settings > Hooks; Rust `commands/hooks.rs`) ────────────────
 
@@ -68,4 +55,3 @@ export const HOOK_EVENT_TYPES = [
   "refresh_failed",
 ] as const;
 
-export type HookEventType = (typeof HOOK_EVENT_TYPES)[number];
