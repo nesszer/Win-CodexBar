@@ -410,6 +410,16 @@ pub struct CostScanner {
     claude_transcript_store: Option<PathBuf>,
 }
 
+/// Set once per process by an app's `main`. When on, Claude scans that have no
+/// explicit store path persist parsed transcripts under the cache root.
+static CLAUDE_TRANSCRIPT_STORE_ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Turn on the on-disk Claude transcript store for this process. Call once at
+/// startup in the CLI, GPUI and Tauri `main`; tests never call it.
+pub fn enable_claude_transcript_store() {
+    CLAUDE_TRANSCRIPT_STORE_ENABLED.store(true, Ordering::Relaxed);
+}
+
 /// Where a Claude scan learns the config directory mapped to the active token
 /// account (upstream 0.77.0 #4556).
 #[derive(Debug, Clone)]
@@ -500,15 +510,19 @@ impl CostScanner {
         self
     }
 
-    /// Persist parsed Claude transcripts to `{cache root}/cost-usage/claude-transcripts-v1.sqlite`.
-    /// Resolves against the cache root set so far, so call it after `with_cache_root`.
-    pub fn with_default_claude_transcript_store(mut self) -> Self {
-        self.claude_transcript_store = self
-            .cache_root
+    /// The store file for a Claude walk: the explicit path when set, else the default
+    /// under the cache root when the process switch is on, else none.
+    fn claude_transcript_store_path(&self, enabled: bool) -> Option<PathBuf> {
+        if let Some(path) = &self.claude_transcript_store {
+            return Some(path.clone());
+        }
+        if !enabled {
+            return None;
+        }
+        self.cache_root
             .clone()
             .or_else(JsonlScanner::default_cache_root)
-            .map(|root| root.join("cost-usage").join("claude-transcripts-v1.sqlite"));
-        self
+            .map(|root| root.join("cost-usage").join("claude-transcripts-v1.sqlite"))
     }
 
     /// Override Codex sessions roots (primarily for tests).
@@ -864,7 +878,9 @@ impl CostScanner {
             self.walk_claude_roots(&roots.paths, cutoff, cancel, &mut |path| {
                 paths.push(path.to_path_buf());
             });
-        let mut persistence = TranscriptPersistence::open(self.claude_transcript_store.as_deref());
+        let store_path = self
+            .claude_transcript_store_path(CLAUDE_TRANSCRIPT_STORE_ENABLED.load(Ordering::Relaxed));
+        let mut persistence = TranscriptPersistence::open(store_path.as_deref());
         let mut prepared = paths
             .iter()
             .map(|path| persistence.prepare(path))

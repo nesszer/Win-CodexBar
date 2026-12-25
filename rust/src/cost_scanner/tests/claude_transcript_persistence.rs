@@ -283,3 +283,39 @@ fn corrupt_store_file_falls_back_to_a_full_scan() {
         &fresh_scan_without_store(&config),
     );
 }
+
+#[test]
+fn default_store_path_is_under_the_cache_root_only_when_enabled() {
+    let root = tempfile::tempdir().unwrap();
+    let scanner = CostScanner::new(30).with_cache_root(root.path());
+    assert_eq!(
+        scanner.claude_transcript_store_path(true),
+        Some(
+            root.path()
+                .join("cost-usage")
+                .join("claude-transcripts-v1.sqlite")
+        )
+    );
+    assert_eq!(scanner.claude_transcript_store_path(false), None);
+}
+
+#[test]
+fn scan_without_the_process_switch_creates_no_store_file() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let now = Utc::now().to_rfc3339();
+    write_rows(&transcript_path(&config, "one"), &[row(&now, "a", 100)]);
+    forget_cached_transcripts();
+    let summary = CostScanner::new(30)
+        .with_claude_account_config_dir(Some(config))
+        .with_cache_root(root.path())
+        .scan_claude();
+    assert!(summary.input_tokens > 0);
+    assert!(
+        !root
+            .path()
+            .join("cost-usage")
+            .join("claude-transcripts-v1.sqlite")
+            .exists()
+    );
+}

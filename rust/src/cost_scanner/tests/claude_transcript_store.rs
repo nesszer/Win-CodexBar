@@ -165,7 +165,7 @@ fn corrupt_database_file_is_recreated() {
 }
 
 #[test]
-fn schema_version_mismatch_drops_stored_rows() {
+fn older_schema_version_drops_stored_rows() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("store.sqlite");
     let path = dir.path().join("one.jsonl");
@@ -175,7 +175,7 @@ fn schema_version_mismatch_drops_stored_rows() {
 
     Connection::open(&db)
         .unwrap()
-        .pragma_update(None, "user_version", 99)
+        .pragma_update(None, "user_version", STORE_VERSION - 1)
         .unwrap();
     let store = TranscriptStore::open(&db).unwrap();
     assert!(store.load(&path).unwrap().is_none());
@@ -184,6 +184,27 @@ fn schema_version_mismatch_drops_stored_rows() {
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
     assert_eq!(version, STORE_VERSION);
+}
+
+#[test]
+fn newer_schema_version_is_left_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("store.sqlite");
+    let path = dir.path().join("one.jsonl");
+    let mut store = TranscriptStore::open(&db).unwrap();
+    store.save(&[stored(&path, sample_rows())]).unwrap();
+    drop(store);
+    Connection::open(&db)
+        .unwrap()
+        .pragma_update(None, "user_version", STORE_VERSION + 1)
+        .unwrap();
+    let before = fs::read(&db).unwrap();
+
+    assert!(matches!(
+        TranscriptStore::open(&db),
+        Err(StoreError::NewerVersion(version)) if version == STORE_VERSION + 1
+    ));
+    assert_eq!(fs::read(&db).unwrap(), before);
 }
 
 #[test]

@@ -2330,6 +2330,7 @@ fn error_reporting_config(enabled: bool) -> codexbar::error_reporting::ErrorRepo
 fn main() {
     // SAFETY: first statement in main; no other thread exists yet.
     unsafe { std::env::set_var("CODEXBAR_PROCESS", "desktop") };
+    codexbar::cost_scanner::enable_claude_transcript_store();
     // Velopack runs the exe with --veloapp-* hook arguments during install,
     // update and uninstall; this answers them and exits before any UI starts.
     // A fresh install also retires the Inno-installed Tauri app (owner 2026-12-21).

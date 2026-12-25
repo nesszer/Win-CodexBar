@@ -64,6 +64,8 @@ pub(super) enum StoreError {
     Io(#[from] io::Error),
     #[error(transparent)]
     Database(#[from] rusqlite::Error),
+    #[error("store version {0} is newer than this app reads")]
+    NewerVersion(u32),
 }
 
 /// One transcript as stored: its file state as of the last read, and its rows.
@@ -106,9 +108,12 @@ impl TranscriptStore {
         create_private_file(path)?;
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(DEFAULT_SQLITE_BUSY_TIMEOUT)?;
+        let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version > STORE_VERSION {
+            return Err(StoreError::NewerVersion(version));
+        }
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version != STORE_VERSION {
             reset_schema(&mut conn)?;
         }
