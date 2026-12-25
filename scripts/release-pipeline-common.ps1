@@ -227,6 +227,58 @@ function Import-ReleaseParts {
     Write-Host "[ok] all three release parts match commit $Commit and their recorded SHA-256"
 }
 
+# Where a path really is on disk, with every junction, symbolic link, mapped folder and short name in it
+# followed. The part that doesn't exist yet is kept as written. For comparing paths only: it starts with \\?\.
+function Resolve-FinalPath {
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not ('CodexBarRelease.FinalPath' -as [type])) {
+        Add-Type -Namespace CodexBarRelease -Name FinalPath -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+private static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, System.Text.StringBuilder path, uint size, uint flags);
+public static string Get(string path) {
+    // No access rights, shared with everyone, existing only, folders allowed.
+    using (var file = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+        if (file.IsInvalid) throw new System.ComponentModel.Win32Exception();
+        var text = new System.Text.StringBuilder(32768);
+        uint length = GetFinalPathNameByHandle(file, text, (uint)text.Capacity, 0);
+        if (length == 0 || length >= text.Capacity) throw new System.ComponentModel.Win32Exception();
+        return text.ToString();
+    }
+}
+'@
+    }
+    $existing = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+    $missing = ''
+    while (-not (Test-Path -LiteralPath $existing)) {
+        $parent = [IO.Path]::GetDirectoryName($existing)
+        if (-not $parent) { throw "No existing folder above $Path" }
+        $missing = '\' + [IO.Path]::GetFileName($existing) + $missing
+        $existing = $parent
+    }
+    return [CodexBarRelease.FinalPath]::Get($existing).TrimEnd('\') + $missing
+}
+
+# Whether a path is the folder itself or leads into or through it. Every step of the path counts: a link
+# that sits inside the folder is lost when the folder is cleaned, even if its target is elsewhere.
+function Test-PathInside {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Folder)
+
+    $prefix = (Resolve-FinalPath $Folder).TrimEnd('\') + '\'
+    $step = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)).TrimEnd('\')
+    $place = Resolve-FinalPath $Path
+    while ($true) {
+        if (($place.TrimEnd('\') + '\').StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        $parent = [IO.Path]::GetDirectoryName($step)
+        if (-not $parent) { return $false }
+        # Where this step itself sits, before following it.
+        $place = (Resolve-FinalPath $parent).TrimEnd('\') + '\' + [IO.Path]::GetFileName($step)
+        $step = $parent
+    }
+}
+
 function Get-SidecarSha256 {
     param([Parameter(Mandatory)][string]$AssetPath)
 

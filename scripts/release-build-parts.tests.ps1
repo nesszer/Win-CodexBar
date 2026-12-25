@@ -14,7 +14,7 @@ $builder = Join-Path $PSScriptRoot 'windows-release-build.ps1'
 $wrapper = Join-Path $PSScriptRoot 'circleci-release-build.ps1'
 $sha = 'a1' * 20
 $otherSha = 'b2' * 20
-$work = Join-Path ([IO.Path]::GetTempPath()) ('relparts-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$work = Join-Path ([IO.Path]::GetTempPath()) ('relparts with space-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $bin = Join-Path $work 'bin'
 $fakes = Join-Path $work 'fakes'
 $script:started = @()
@@ -113,10 +113,12 @@ function Start-Run([string]$Name, [string]$Script, [string[]]$Arguments, [string
         Copy-Item -LiteralPath $csc -Destination (Join-Path $deps 'MicrosoftEdgeWebview2Setup.exe') -Force
         $Arguments = @('-Ref', $sha, '-WorkRoot', $WorkRoot, '-SkipVelopack') + $Arguments
     }
+    # Start-Process joins its arguments with spaces and adds no quotes itself.
+    $commandLine = @(@('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script) + $Arguments | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } })
     $saved = @{}
     foreach ($key in $values.Keys) { $saved[$key] = [Environment]::GetEnvironmentVariable($key); [Environment]::SetEnvironmentVariable($key, $values[$key]) }
     try {
-        $run.Process = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoNewWindow -PassThru -WorkingDirectory $work -RedirectStandardOutput $run.Out -RedirectStandardError $run.Err -ArgumentList (@('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script) + $Arguments)
+        $run.Process = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoNewWindow -PassThru -WorkingDirectory $work -RedirectStandardOutput $run.Out -RedirectStandardError $run.Err -ArgumentList $commandLine
         $null = $run.Process.Handle
     } finally {
         foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
@@ -191,6 +193,21 @@ try {
 
     $insideRoot = Join-Path $work 'inside-root'
     $inside = @('source', 'assets' | ForEach-Object { Start-Run "parts-in-$_" $builder @('-BuildPart', 'Cli', '-PartsDir', (Join-Path $insideRoot "$_\parts")) $insideRoot })
+    # The same through a junction, once on the parts side and once on the work folder side.
+    $partsLink = Join-Path $work 'parts-link'
+    $rootLink = Join-Path $work 'root-link'
+    New-Item -ItemType Directory -Force -Path (Join-Path $insideRoot 'source') | Out-Null
+    New-Item -ItemType Junction -Path $partsLink -Target (Join-Path $insideRoot 'source') | Out-Null
+    New-Item -ItemType Junction -Path $rootLink -Target $insideRoot | Out-Null
+    $inside += Start-Run 'parts-behind-junction' $builder @('-BuildPart', 'Cli', '-PartsDir', (Join-Path $partsLink 'parts')) $insideRoot
+    $inside += Start-Run 'work-folder-behind-junction' $builder @('-BuildPart', 'Cli', '-PartsDir', (Join-Path $insideRoot 'source\parts')) $rootLink
+    # The source folder is itself a junction to a checkout elsewhere: the parts path through it, and the same place directly.
+    $linkedRoot = Join-Path $work 'linked-root'
+    $checkout = Join-Path $work 'checkout'
+    New-Item -ItemType Directory -Force -Path $linkedRoot, $checkout | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $linkedRoot 'source') -Target $checkout | Out-Null
+    $inside += Start-Run 'parts-through-linked-source' $builder @('-BuildPart', 'Cli', '-PartsDir', (Join-Path $linkedRoot 'source\parts')) $linkedRoot
+    $inside += Start-Run 'parts-in-linked-checkout' $builder @('-BuildPart', 'Cli', '-PartsDir', (Join-Path $checkout 'parts')) $linkedRoot
 
     # The builder waits in 30 second steps, so all builds run side by side.
     $plain = Start-Run 'plain' $builder @()
@@ -279,6 +296,21 @@ try {
     $nestedOut = Join-Path $work 'nested-out'
     Copy-Item -LiteralPath $parts -Destination (Join-Path (New-Item -ItemType Directory -Path $nestedOut).FullName 'parts') -Recurse
     $nested = Start-Run 'wrapper-nested' $wrapper @('-Tag', 'v1.2.3', '-Sha', $sha, '-RepoRoot', $fakeRepo, '-OutputDir', $nestedOut, '-BuildPart', 'Package', '-PartsDir', (Join-Path $nestedOut 'parts'))
+    # The parts folder in the output folder is a junction, named directly and through a second junction.
+    $storedParts = Join-Path $work 'stored-parts'
+    Copy-Item -LiteralPath $parts -Destination $storedParts -Recurse
+    $linkedOut = Join-Path $work 'linked-out'
+    $outLink = Join-Path $work 'out-link'
+    New-Item -ItemType Directory -Path $linkedOut | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $linkedOut 'parts') -Target $storedParts | Out-Null
+    New-Item -ItemType Junction -Path $outLink -Target $linkedOut | Out-Null
+    $linked = @($linkedOut, $outLink | ForEach-Object { Start-Run "wrapper-$(Split-Path -Leaf $_)" $wrapper @('-Tag', 'v1.2.3', '-Sha', $sha, '-RepoRoot', $fakeRepo, '-OutputDir', $linkedOut, '-BuildPart', 'Package', '-PartsDir', (Join-Path $_ 'parts')) })
+
+    # The wrapper's own work folder is cb\release in the profile, and its cleanup deletes assets there.
+    $managedParts = Join-Path $work 'wrapper-managed\profile\cb\release\assets\parts'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $managedParts) | Out-Null
+    Copy-Item -LiteralPath $parts -Destination $managedParts -Recurse
+    $managed = Start-Run 'wrapper-managed' $wrapper @('-Tag', 'v1.2.3', '-Sha', $sha, '-RepoRoot', $fakeRepo, '-OutputDir', (Join-Path $work 'managed-out'), '-BuildPart', 'Package', '-PartsDir', $managedParts)
 
     Assert-Succeeded $package
     Assert-True ((Get-CommandCount $package "$tauriBuild|$gpuiBuild|$cliBuild|$upload|$install") -eq 0) 'packaging builds, installs and uploads nothing'
@@ -311,10 +343,13 @@ try {
     Assert-True (Test-Path -LiteralPath (Join-Path $work 'wrapper-out-Cli\cli-build.log')) 'a failed part keeps its build log'
     Write-Pass 'the wrapper passes the part switches, and a failed part keeps its log'
 
-    Assert-True ((Wait-Run $nested) -ne 0) 'a parts folder inside the output folder is refused'
-    foreach ($spec in $partSpecs) { Assert-True (Test-Path -LiteralPath (Join-Path $nestedOut "parts\$($spec.Part)\$($spec.Exe)")) 'the refused run leaves the parts alone' }
-    Assert-True (-not (Test-Path -LiteralPath $nested.Log)) 'the refused wrapper run starts nothing'
-    Write-Pass 'the wrapper refuses a parts folder inside its output folder'
+    foreach ($case in @(@($nested, (Join-Path $nestedOut 'parts'), 'output'), @($linked[0], (Join-Path $linkedOut 'parts'), 'output (junction)'), @($linked[1], (Join-Path $linkedOut 'parts'), 'output (two junctions)'), @($managed, $managedParts, 'work'))) {
+        $run, $kept, $folder = $case
+        Assert-True ((Wait-Run $run) -ne 0) "a parts folder inside the $folder folder is refused"
+        foreach ($spec in $partSpecs) { Assert-True (Test-Path -LiteralPath (Join-Path $kept "$($spec.Part)\$($spec.Exe)")) "the run refused for its $folder folder leaves the parts alone" }
+        Assert-True (-not (Test-Path -LiteralPath $run.Log)) "the run refused for its $folder folder starts nothing"
+        Write-Pass "the wrapper refuses a parts folder inside its $folder folder"
+    }
 } catch {
     $failed = $true
     Write-Host "FAIL $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"

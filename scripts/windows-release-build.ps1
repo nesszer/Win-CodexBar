@@ -75,6 +75,8 @@ trap {
     [Environment]::Exit(1)
 }
 
+. (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
+
 if (($BuildPart -eq "All") -ne [string]::IsNullOrWhiteSpace($PartsDir)) {
     throw "-BuildPart Tauri, Gpui, Cli or Package needs -PartsDir, and -PartsDir needs one of them."
 }
@@ -82,10 +84,11 @@ if ($BuildPart -ne "All") {
     if ($WarmCacheOnly) { throw "-WarmCacheOnly works only without -BuildPart." }
     if ($SmokeInstall -and $BuildPart -ne "Package") { throw "-SmokeInstall needs a run that packages the installer." }
     $PartsDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PartsDir)
-    # Builds clean folders inside WorkRoot, which would delete parts saved there.
-    $workPrefix = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkRoot).TrimEnd('\') + '\'
-    if (($PartsDir.TrimEnd('\') + '\').StartsWith($workPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "The parts folder must be outside the work folder ${WorkRoot}: $PartsDir"
+    # Builds clean folders inside WorkRoot, which would delete parts saved there. Those folders can be links too.
+    foreach ($folder in @($WorkRoot, (Join-Path $WorkRoot "source"), (Join-Path $WorkRoot "cache"), (Join-Path $WorkRoot "assets"))) {
+        if (Test-PathInside $PartsDir $folder) {
+            throw "The parts folder must be outside the work folder ${WorkRoot}: $PartsDir"
+        }
     }
 }
 $buildTauri = $BuildPart -in @("All", "Tauri")
@@ -287,7 +290,6 @@ function Get-ObjdumpImportsWebView2Loader {
     return [bool]($output | Select-String -Pattern "DLL Name: WebView2Loader.dll" -Quiet)
 }
 
-. (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
 $buildVelopack = -not ($WarmCacheOnly -or $SkipVelopack)
 if ($buildVelopack) {
     $vpk = Get-GlobalVpkPath
