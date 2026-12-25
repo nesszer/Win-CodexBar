@@ -397,6 +397,19 @@ fn focus_survives_scrolling_the_focused_row_out_of_view() {
     let _lock = super::save_lock();
     let mut list = List::open();
     assert_eq!(list.press_until_a_row_has_focus("tab"), id(0));
+    list.scroll(1.0);
+    assert_eq!(
+        list.focused(),
+        Some(id(0)),
+        "scrolling dropped the focused row"
+    );
+}
+
+#[test]
+fn focus_survives_scrolling_a_later_row_out_of_view() {
+    let _lock = super::save_lock();
+    let mut list = List::open();
+    assert_eq!(list.press_until_a_row_has_focus("tab"), id(0));
     for _ in 1..=25 {
         list.press("tab");
     }
