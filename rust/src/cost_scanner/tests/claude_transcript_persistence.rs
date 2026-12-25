@@ -403,7 +403,7 @@ fn concurrent_walks_load_and_save_each_transcript_once() {
         .unwrap();
     assert_eq!(
         stored_rows,
-        names.len() as i64,
+        i64::try_from(names.len()).unwrap(),
         "every transcript is committed once"
     );
     assert_eq!(first_run.len(), names.len(), "every transcript is loaded");
