@@ -371,6 +371,10 @@ impl Provider for AlibabaTokenPlanProvider {
         ProviderId::AlibabaTokenPlan
     }
 
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         let (first, fallback) = match ctx.source_mode {
             SourceMode::Auto if ctx.auto_prefer_web => ("web", Some("cli")),

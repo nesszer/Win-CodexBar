@@ -214,6 +214,10 @@ impl Default for AmpProvider {
 
 #[async_trait]
 impl Provider for AmpProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::Amp
     }

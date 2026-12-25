@@ -10,7 +10,7 @@ use codexbar::core::{
     HookUsageWindow, ProviderPlanObservation, RefreshInteraction, scope_refresh_interaction,
 };
 use codexbar::notifications::{LimitResetObservation, LimitResetSample, WarningScope};
-use codexbar::refresh_slots::run_with_slot;
+use codexbar::refresh_slots::{SlotRelease, run_with_slot};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -417,8 +417,13 @@ fn spawn_provider_refreshes(
             credential_epoch: credential_epochs.get(&id).copied().unwrap_or(0),
         };
 
+        let release = if instantiate_provider(id).spawns_cli_child() {
+            SlotRelease::Never
+        } else {
+            SlotRelease::AfterHold
+        };
         handles.push(tokio::spawn(async move {
-            run_with_slot(fetch_permits, move || {
+            run_with_slot(fetch_permits, release, move || {
                 scope_refresh_interaction(
                     interaction,
                     refresh_provider(

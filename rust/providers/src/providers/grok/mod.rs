@@ -862,6 +862,10 @@ impl Default for GrokProvider {
 
 #[async_trait]
 impl Provider for GrokProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::Grok
     }

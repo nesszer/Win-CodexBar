@@ -728,8 +728,20 @@ impl Default for DoubaoProvider {
     }
 }
 
+/// Runs the arkcli subprocess on the blocking pool; it polls for up to 15 s and must not
+/// hold an async worker thread.
+async fn fetch_arkcli_usage_off_thread() -> Result<UsageSnapshot, ProviderError> {
+    tokio::task::spawn_blocking(fetch_arkcli_usage)
+        .await
+        .map_err(|err| ProviderError::Other(err.to_string()))?
+}
+
 #[async_trait]
 impl Provider for DoubaoProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::Doubao
     }
@@ -761,7 +773,7 @@ impl Provider for DoubaoProvider {
                 // Prefer arkcli when available so Agent Plan / team quotas surface
                 // without signed API credentials (upstream 0.45).
                 if resolve_arkcli_binary().is_some() {
-                    match fetch_arkcli_usage() {
+                    match fetch_arkcli_usage_off_thread().await {
                         Ok(snap) => return Ok(ProviderFetchResult::new(snap, "arkcli")),
                         Err(ProviderError::AuthRequired) => {
                             return Err(ProviderError::AuthRequired);
@@ -779,7 +791,7 @@ impl Provider for DoubaoProvider {
                 ))
             }
             SourceMode::Cli => {
-                let snap = fetch_arkcli_usage()?;
+                let snap = fetch_arkcli_usage_off_thread().await?;
                 Ok(ProviderFetchResult::new(snap, "arkcli"))
             }
             SourceMode::Web => Err(ProviderError::UnsupportedSource(ctx.source_mode)),

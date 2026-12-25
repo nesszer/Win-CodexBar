@@ -36,7 +36,7 @@ use codexbar::core::{
 use codexbar::providers::{
     account_lists_for, build_fetch_context, instantiate_provider, records_quota_burndown,
 };
-use codexbar::refresh_slots::run_with_slot;
+use codexbar::refresh_slots::{SlotRelease, run_with_slot};
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
 use futures::future::BoxFuture;
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -509,7 +509,12 @@ async fn fetch_one(
     permits: std::sync::Arc<tokio::sync::Semaphore>,
     interaction: RefreshInteraction,
 ) -> FetchOutcome {
-    run_with_slot(permits, move || async move {
+    let release = if instantiate_provider(id).spawns_cli_child() {
+        SlotRelease::Never
+    } else {
+        SlotRelease::AfterHold
+    };
+    run_with_slot(permits, release, move || async move {
         let provider = instantiate_provider(id);
         let fetch = scope_refresh_interaction(
             interaction,

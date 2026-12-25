@@ -298,6 +298,10 @@ fn parse_access_token_response(body: &[u8]) -> Result<String, ProviderError> {
 
 #[async_trait]
 impl Provider for VertexAIProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::VertexAI
     }

@@ -208,6 +208,10 @@ impl Default for CodexProvider {
 
 #[async_trait]
 impl Provider for CodexProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn automatic_metric_prioritizes_exhausted_window(&self) -> bool {
         false
     }
@@ -241,7 +245,16 @@ impl Provider for CodexProvider {
         }
 
         if ctx.source_mode == SourceMode::Auto && self.api.has_pat_credentials() {
-            let version = detect_codex_version();
+            let version = match tokio::task::spawn_blocking(detect_codex_version).await {
+                Ok(version) => version,
+                Err(error) => {
+                    tracing::warn!(
+                        panicked = error.is_panic(),
+                        "Codex version probe task did not finish"
+                    );
+                    None
+                }
+            };
             match self.api.fetch_usage_pat(version.as_deref()).await {
                 Ok((usage, cost, account_identity)) => {
                     return Ok(fetch_result(usage, cost, "pat", account_identity, None));

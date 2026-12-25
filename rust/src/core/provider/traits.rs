@@ -116,6 +116,12 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Whether a fetch starts a CLI child process. Such fetches keep their refresh slot
+    /// until they finish instead of releasing it after `SLOT_HOLD`.
+    fn spawns_cli_child(&self) -> bool {
+        false
+    }
+
     /// Whether an explicitly selected manual cookie outranks a token-account override.
     fn manual_cookie_precedes_token_account(&self) -> bool {
         false
