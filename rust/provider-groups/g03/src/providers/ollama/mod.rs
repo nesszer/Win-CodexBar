@@ -350,25 +350,6 @@ fn parse_balance_until(value: &serde_json::Value) -> Option<DateTime<Utc>> {
         .map(|date| date.with_timezone(&Utc))
 }
 
-/// Pure decision helper for the Ollama session reuse path (unit-tested).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OllamaSessionAction {
-    UseCached,
-    ReimportBrowser,
-}
-
-fn ollama_session_action(
-    has_cached_validated: bool,
-    auth_failed: bool,
-    force_reimport: bool,
-) -> OllamaSessionAction {
-    if force_reimport || auth_failed || !has_cached_validated {
-        OllamaSessionAction::ReimportBrowser
-    } else {
-        OllamaSessionAction::UseCached
-    }
-}
-
 impl OllamaProvider {
     /// Parse the settings page into the usage snapshot plus the wallet cost
     /// (the same balance-only cost the API path reports).
@@ -1417,26 +1398,6 @@ mod tests {
         assert_eq!(session.reset_description.as_deref(), Some("resets in 2h"));
         assert_eq!(weekly.used_percent, 84.0);
         assert!(weekly.resets_at.is_some());
-    }
-
-    #[test]
-    fn session_action_reuses_cached_until_auth_fails() {
-        assert_eq!(
-            ollama_session_action(true, false, false),
-            OllamaSessionAction::UseCached
-        );
-        assert_eq!(
-            ollama_session_action(true, true, false),
-            OllamaSessionAction::ReimportBrowser
-        );
-        assert_eq!(
-            ollama_session_action(false, false, false),
-            OllamaSessionAction::ReimportBrowser
-        );
-        assert_eq!(
-            ollama_session_action(true, false, true),
-            OllamaSessionAction::ReimportBrowser
-        );
     }
 
     /// Synthetic current settings-page wallet (upstream #4370 `OllamaCreditWalletTests.wallet`);
