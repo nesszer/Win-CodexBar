@@ -81,6 +81,44 @@ fn test_start_at_login_repairs_legacy_desktop_command_after_update() {
 }
 
 #[test]
+fn test_start_at_login_leaves_legacy_rollback_command_alone() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let cli_path = temp.path().join("codexbar-cli.exe");
+    let legacy_path = temp.path().join("codexbar-legacy.exe");
+    std::fs::write(&cli_path, b"cli").expect("write cli");
+    std::fs::write(&legacy_path, b"legacy").expect("write legacy");
+    let command = format!("\"{}\"", legacy_path.display());
+
+    assert!(!Settings::start_at_login_command_needs_repair(
+        &command, &cli_path
+    ));
+    // A CLI downloaded on its own runs from another folder.
+    let other_cli = temp.path().join("cli").join("codexbar-cli.exe");
+    assert!(!Settings::start_at_login_command_needs_repair(
+        &command, &other_cli
+    ));
+    std::fs::remove_file(&legacy_path).expect("remove legacy");
+    assert!(Settings::start_at_login_command_needs_repair(
+        &command, &cli_path
+    ));
+}
+
+#[test]
+fn test_start_at_login_repairs_desktop_command_pointing_at_legacy_rollback() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let desktop_path = temp.path().join("codexbar.exe");
+    let legacy_path = temp.path().join("codexbar-legacy.exe");
+    std::fs::write(&desktop_path, b"desktop").expect("write desktop");
+    std::fs::write(&legacy_path, b"legacy").expect("write legacy");
+    let command = format!("\"{}\"", legacy_path.display());
+
+    assert!(Settings::start_at_login_command_needs_repair(
+        &command,
+        &desktop_path
+    ));
+}
+
+#[test]
 fn test_start_at_login_never_registers_the_gpui_preview() {
     let temp = tempfile::tempdir().expect("temp dir");
     let preview = temp.path().join("codexbar-gpui.exe");

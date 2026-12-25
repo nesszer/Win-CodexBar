@@ -117,7 +117,7 @@ pnpm run tauri:build
 ```
 
 - A raw `cargo build --release` of the Tauri crate can embed the **dev URL** instead of the built frontend. Build with `pnpm run tauri:build`, `tauri:build:debug` or `scripts/dev.ps1`.
-- Cargo builds `codexbar.exe` (CLI) and `codexbar-desktop-tauri.exe` (desktop). Release builds rename them: the installer ships `codexbar.exe` (desktop), `codexbar-cli.exe` (CLI) and `codexbar-desktop.exe` (compatibility alias). See [docs/BUILDING.md](docs/BUILDING.md#where-the-binaries-land).
+- Cargo builds `codexbar.exe` (CLI), `codexbar-desktop-tauri.exe` (Tauri desktop) and `codexbar-desktop-gpui.exe` (GPUI desktop). Release builds rename them: the installer ships `codexbar.exe` (GPUI), `codexbar-desktop.exe` (identical GPUI copy for old pins and Run values), `codexbar-legacy.exe` (Tauri, the previous version, kept for one release) and `codexbar-cli.exe` (CLI). Setup deletes the old `codexbar-gpui.exe` and `CodexBar GPUI preview` shortcut. See [docs/BUILDING.md](docs/BUILDING.md#where-the-binaries-land).
 - When Rust changed, run `cargo fmt --all` before handoff and clippy on both manifests with `-D warnings`. If you skip one, say why.
 
 ### Working from a Mac

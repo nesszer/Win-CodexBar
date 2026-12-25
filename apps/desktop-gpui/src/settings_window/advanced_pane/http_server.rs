@@ -35,12 +35,15 @@ struct Runtime {
     status: ServerStatus,
     /// Dropping this sender stops the running server.
     stop: Option<oneshot::Sender<()>>,
+    /// The last server's thread. The next one waits for it, so the port is free.
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 static RUNTIME: Mutex<Runtime> = Mutex::new(Runtime {
     generation: 0,
     status: ServerStatus::Stopped,
     stop: None,
+    thread: None,
 });
 
 fn state() -> MutexGuard<'static, Runtime> {
@@ -62,30 +65,34 @@ pub(crate) fn stop() {
     runtime.status = ServerStatus::Stopped;
 }
 
-/// Starts the server on its own thread. `notify` gets one message per
-/// finished or failed start.
+/// Starts the server on its own thread. `notify` gets one message when it runs and
+/// one when it ends or fails to start.
 pub(crate) fn start(config: &HttpServerConfig, notify: mpsc::UnboundedSender<()>) {
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
-    let generation = {
+    let (generation, previous) = {
         let mut runtime = state();
         runtime.generation += 1;
         runtime.stop = Some(stop_tx);
         runtime.status = ServerStatus::Stopped;
-        runtime.generation
+        (runtime.generation, runtime.thread.take())
     };
     let config = config.clone();
     let spawned = std::thread::Builder::new()
         .name("codexbar-http-server".to_string())
         .spawn(move || {
-            let outcome = serve(config, generation, stop_rx);
+            if let Some(previous) = previous {
+                let _ = previous.join();
+            }
+            let outcome = serve(config, generation, stop_rx, &notify);
             set_if_current(generation, outcome);
             let _ = notify.unbounded_send(());
         });
-    if spawned.is_err() {
-        set_if_current(
+    match spawned {
+        Ok(thread) => state().thread = Some(thread),
+        Err(_) => set_if_current(
             generation,
             ServerStatus::Failed(K::HttpServerStatusStartFailed),
-        );
+        ),
     }
 }
 
@@ -101,6 +108,7 @@ fn serve(
     config: HttpServerConfig,
     generation: u64,
     stop_rx: oneshot::Receiver<()>,
+    notify: &mpsc::UnboundedSender<()>,
 ) -> ServerStatus {
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -108,17 +116,21 @@ fn serve(
     else {
         return ServerStatus::Failed(K::HttpServerStatusStartFailed);
     };
-    runtime.block_on(async move {
+    let outcome = runtime.block_on(async move {
         let bound = match codexbar::cli::serve::bind(config.serve_args()).await {
             Ok(bound) => bound,
             Err(_) => return ServerStatus::Failed(K::HttpServerStatusStartFailed),
         };
         set_if_current(generation, ServerStatus::Running(config.url()));
+        let _ = notify.unbounded_send(());
         match futures::future::select(Box::pin(bound.serve()), stop_rx).await {
             futures::future::Either::Left(_) => ServerStatus::Failed(K::HttpServerStatusExited),
             futures::future::Either::Right(_) => ServerStatus::Stopped,
         }
-    })
+    });
+    // The listener is closed. Don't wait for a usage fetch that still runs.
+    runtime.shutdown_background();
+    outcome
 }
 
 /// The copy of the server config the pane edits, and where it is saved. The text
@@ -243,6 +255,8 @@ impl HttpServerUi {
             self.config.enabled = false;
         }
         if self.file_unreadable() {
+            // As in Tauri: no server runs on settings that can no longer be read.
+            stop();
             self.notice = Some(K::HttpServerLoadError);
             return None;
         }
@@ -366,6 +380,8 @@ impl SettingsView {
         let http = &mut self.advanced.http;
         http.notice = None;
         if !overwrite && http.file_unreadable() {
+            // As in Tauri: no server runs on settings that can no longer be read.
+            stop();
             http.confirm_overwrite = true;
             cx.notify();
             return;
@@ -376,16 +392,23 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        stop();
+        let saved_file_exists =
+            |http: &HttpServerUi| http.config_path.as_ref().is_some_and(|path| path.exists());
+        let had_file = saved_file_exists(http);
         let saved = http
             .config_path
             .as_ref()
             .is_some_and(|path| candidate.save_to(path).is_ok());
         if !saved {
+            // The running server keeps running while its saved file is still there.
+            if had_file && !saved_file_exists(http) {
+                stop();
+            }
             http.notice = Some(K::HttpServerApplyFailed);
             cx.notify();
             return;
         }
+        stop();
         http.config = candidate.clone();
         http.load_failed = false;
         http.confirm_overwrite = false;
@@ -663,6 +686,64 @@ mod tests {
         }
         // A server that is off may still save an incomplete draft.
         assert_eq!(apply_error(&HttpServerConfig::default()), None);
+    }
+
+    /// Applies the pane's draft against `path` while a server runs. True when it still runs.
+    fn server_survives_apply(path: PathBuf) -> bool {
+        let mut cx = crate::view_tests::test_cx();
+        cx.update(|app| crate::install_store(Vec::new(), None, None, app));
+        let window = cx.add_window(|window, cx| SettingsView::new(Pane::Advanced, window, cx));
+        let (stop_tx, _stop_rx) = oneshot::channel::<()>();
+        {
+            let mut runtime = state();
+            runtime.stop = Some(stop_tx);
+            runtime.status = ServerStatus::Running("http://127.0.0.1:8080/".to_string());
+        }
+        window
+            .update(&mut cx, |view, _, cx| {
+                view.advanced.http.config_path = Some(path);
+                view.advanced.http.load_failed = false;
+                view.advanced_http_apply(cx);
+            })
+            .expect("settings window should stay open");
+        let runs = matches!(current_status(), ServerStatus::Running(_));
+        stop();
+        runs
+    }
+
+    #[test]
+    fn a_restart_on_the_same_port_waits_for_the_old_listener() {
+        let _lock = crate::view_tests::save_lock();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("free port")
+            .port();
+        let config = HttpServerConfig {
+            enabled: true,
+            port: u32::from(port),
+            ..ready_config()
+        };
+        for _ in 0..10 {
+            let (notify, mut changes) = mpsc::unbounded::<()>();
+            start(&config, notify);
+            // The first message is what redraws the pane.
+            assert_eq!(futures::executor::block_on(changes.next()), Some(()));
+            assert_eq!(current_status(), ServerStatus::Running(config.url()));
+        }
+        stop();
+    }
+
+    #[test]
+    fn apply_stops_the_server_only_when_the_saved_file_is_unreadable() {
+        let _lock = crate::view_tests::save_lock();
+        let dir = std::env::temp_dir().join(format!("codexbar-http-ui-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("http_server.json");
+        std::fs::write(&file, "not json").expect("write");
+        assert!(!server_survives_apply(file.clone()));
+        // The parent is a file, so the save fails while the old settings still hold.
+        assert!(server_survives_apply(file.join("http_server.json")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

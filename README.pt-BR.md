@@ -168,7 +168,7 @@ codexbar-cli usage -p all
 codexbar-cli cost -p codex
 ```
 
-As compilações do instalador incluem `codexbar.exe` como aplicativo da bandeja e `codexbar-cli.exe` como CLI de console. Os atalhos do menu Iniciar executam o aplicativo desktop; os comandos do terminal usam `codexbar-cli.exe`. O `codexbar-desktop.exe` ainda é instalado como um alias de compatibilidade para atalhos antigos e entradas de inicialização automática.
+As compilações do instalador incluem a CLI de console em `codexbar-cli.exe`. O `codexbar.exe` é o aplicativo da bandeja e o `codexbar-desktop.exe` é uma cópia idêntica mantida para atalhos antigos e entradas de inicialização automática. O `codexbar-legacy.exe` é a versão anterior do aplicativo da bandeja, mantida por uma versão. Para executá-lo, feche o CodexBar e depois inicie "CodexBar (previous version)" no menu Iniciar. O atalho do CodexBar no menu Iniciar executa o aplicativo da bandeja.
 
 ## Compilações de lançamento
 

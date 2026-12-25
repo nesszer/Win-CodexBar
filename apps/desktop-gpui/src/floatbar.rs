@@ -759,9 +759,10 @@ fn load_saved() -> Option<(f32, f32)> {
     parse_saved(&std::fs::read_to_string(saved_path()?).ok()?)
 }
 
-pub(crate) fn save_saved(x: f32, y: f32) {
+/// False when the position could not be written.
+pub(crate) fn save_saved(x: f32, y: f32) -> bool {
     let Some(path) = saved_path() else {
-        return;
+        return false;
     };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -769,7 +770,9 @@ pub(crate) fn save_saved(x: f32, y: f32) {
     let body = serde_json::json!({ "x": x, "y": y }).to_string();
     if let Err(e) = codexbar::atomic_file::write_atomic(&path, body.as_bytes()) {
         eprintln!("floatbar: save position: {e:#}");
+        return false;
     }
+    true
 }
 
 /// True when the top-left corner is on a display, so a spot saved on an

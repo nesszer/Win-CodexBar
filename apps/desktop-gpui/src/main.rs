@@ -2278,6 +2278,8 @@ fn main() {
         .then(|| std::thread::spawn(|| (load_providers(), load_spend(), load_seed_accounts())));
     launch_mark("platform start");
     application().with_assets(Assets).run(move |cx: &mut App| {
+        #[cfg(windows)]
+        flyout_placement::import_tauri();
         launch_mark("app ready");
         // A tray app lives on with no windows open; only Quit ends it.
         cx.set_quit_mode(gpui::QuitMode::Explicit);

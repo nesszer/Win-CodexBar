@@ -48,26 +48,32 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Source: "{#TargetBinDir}\codexbar.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#TargetBinDir}\codexbar-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#TargetBinDir}\codexbar-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#TargetBinDir}\codexbar-gpui.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#TargetBinDir}\codexbar-legacy.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\icons\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#WebView2BootstrapperPath}"; Flags: dontcopy
 
 [Icons]
 Name: "{autoprograms}\CodexBar"; Filename: "{app}\codexbar.exe"; Parameters: "menubar"; WorkingDir: "{app}"; IconFilename: "{app}\icon.ico"
 Name: "{autodesktop}\CodexBar"; Filename: "{app}\codexbar.exe"; Parameters: "menubar"; WorkingDir: "{app}"; Tasks: desktopicon; IconFilename: "{app}\icon.ico"
-Name: "{autoprograms}\CodexBar GPUI preview"; Filename: "{app}\codexbar-gpui.exe"; Parameters: "menubar"; WorkingDir: "{app}"; IconFilename: "{app}\icon.ico"
+Name: "{autoprograms}\CodexBar (previous version)"; Filename: "{app}\codexbar-legacy.exe"; Parameters: "menubar"; WorkingDir: "{app}"; IconFilename: "{app}\icon.ico"
+
+[InstallDelete]
+Type: files; Name: "{app}\codexbar-gpui.exe"
+Type: files; Name: "{autoprograms}\CodexBar GPUI preview.lnk"
 
 [Run]
 ; Interactive installs: optional checkbox on the finish page.
 Filename: "{app}\codexbar.exe"; Parameters: "menubar"; Description: "Launch CodexBar"; Flags: nowait postinstall skipifsilent; Check: CanLaunchCodexBar
-; Silent upgrades (winget / in-app updater): always relaunch so the tray icon
-; returns after CloseApplications kills the previous process. Single-instance
-; handles a second launch from the updater helper if both fire.
-Filename: "{app}\codexbar.exe"; Parameters: "menubar"; Flags: nowait postinstall skipifnotsilent; Check: CanLaunchCodexBar
+; Silent upgrades (winget): relaunch so the tray icon returns after
+; CloseApplications kills the previous process. The in-app updater relaunches
+; an installed CodexBar itself. Its helper waits for Setup and everything Setup started, so
+; a launch from here would keep it waiting and reopen CodexBar when the user quits.
+Filename: "{app}\codexbar.exe"; Parameters: "menubar"; Flags: nowait postinstall skipifnotsilent; Check: CanLaunchAfterSilentSetup
 
 [Code]
 var
   NeedsWebView2Restart: Boolean;
+  WasInstalled: Boolean;
 
 function WebView2InstalledInView(RootKey: Integer): Boolean;
 var
@@ -130,6 +136,7 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then begin
+    WasInstalled := FileExists(ExpandConstant('{app}\codexbar.exe'));
     EnsureWebView2Installed();
   end;
 end;
@@ -142,4 +149,24 @@ end;
 function CanLaunchCodexBar(): Boolean;
 begin
   Result := not NeedsWebView2Restart;
+end;
+
+function HasSetupSwitch(const Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), Name) = 0 then
+      Result := True;
+end;
+
+// The in-app updater runs Setup with /SILENT and /CLOSEAPPLICATIONS
+// (rust/src/updater.rs). winget passes /SILENT or /VERYSILENT without
+// /CLOSEAPPLICATIONS. An update started from the portable app reopens that old
+// file, so a first install still launches the new app.
+function CanLaunchAfterSilentSetup(): Boolean;
+begin
+  Result := CanLaunchCodexBar() and
+    not (WasInstalled and HasSetupSwitch('/SILENT') and HasSetupSwitch('/CLOSEAPPLICATIONS'));
 end;

@@ -8,7 +8,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$LegacyDesktopExe,
 
-    [string]$GpuiExe,
+    [Parameter(Mandatory = $true)]
+    [string]$TauriExe,
 
     [switch]$CheckCliStdout
 )
@@ -74,6 +75,10 @@ $legacyDesktopSubsystem = Get-PeSubsystem $legacyDesktop
 if ($desktopSubsystem -ne 2) {
     throw "codexbar.exe must be a Windows GUI-subsystem desktop binary; got subsystem $desktopSubsystem."
 }
+$desktopVersion = (Get-Item -LiteralPath $desktop).VersionInfo
+if ([string]::IsNullOrWhiteSpace($desktopVersion.ProductVersion)) {
+    throw "codexbar.exe has no version resource (apps/desktop-gpui/build.rs)."
+}
 if ($legacyDesktopSubsystem -ne 2) {
     throw "codexbar-desktop.exe must be a Windows GUI-subsystem desktop binary; got subsystem $legacyDesktopSubsystem."
 }
@@ -81,28 +86,19 @@ if ($cliSubsystem -ne 3) {
     throw "codexbar-cli.exe must be a Windows console-subsystem CLI binary; got subsystem $cliSubsystem."
 }
 
-if ($GpuiExe) {
-    $gpui = Resolve-RequiredPath -Path $GpuiExe -Label "GPUI executable"
-    $gpuiHash = Get-Sha256 $gpui
-    if ($gpuiHash -eq $desktopHash -or $gpuiHash -eq $cliHash) {
-        throw "codexbar-gpui.exe must not be byte-identical to codexbar.exe or codexbar-cli.exe."
-    }
-    $gpuiVersion = (Get-Item -LiteralPath $gpui).VersionInfo
-    if ([string]::IsNullOrWhiteSpace($gpuiVersion.ProductVersion)) {
-        throw "codexbar-gpui.exe has no version resource (apps/desktop-gpui/build.rs)."
-    }
-    $gpuiSubsystem = Get-PeSubsystem $gpui
-    if ($gpuiSubsystem -ne 2) {
-        throw "codexbar-gpui.exe must be a Windows GUI-subsystem desktop binary; got subsystem $gpuiSubsystem."
-    }
+$tauri = Resolve-RequiredPath -Path $TauriExe -Label "Tauri executable"
+$tauriHash = Get-Sha256 $tauri
+if ($tauriHash -eq $desktopHash -or $tauriHash -eq $cliHash) {
+    throw "codexbar-legacy.exe must not be byte-identical to codexbar.exe or codexbar-cli.exe."
+}
+$tauriSubsystem = Get-PeSubsystem $tauri
+if ($tauriSubsystem -ne 2) {
+    throw "codexbar-legacy.exe must be a Windows GUI-subsystem desktop binary; got subsystem $tauriSubsystem."
 }
 
 # Release builds link the C runtime statically (+crt-static), so both
 # binaries start on a PC without the Visual C++ Redistributable.
-$staticCrtBinaries = @(@{ Path = $desktop; Name = "codexbar.exe" }, @{ Path = $cli; Name = "codexbar-cli.exe" })
-if ($GpuiExe) {
-    $staticCrtBinaries += @{ Path = $gpui; Name = "codexbar-gpui.exe" }
-}
+$staticCrtBinaries = @(@{ Path = $desktop; Name = "codexbar.exe" }, @{ Path = $cli; Name = "codexbar-cli.exe" }, @{ Path = $tauri; Name = "codexbar-legacy.exe" })
 foreach ($binary in $staticCrtBinaries) {
     $dynamicCrt = @(Get-DynamicCrtImports (Get-PeImportedDllNames $binary.Path))
     if ($dynamicCrt.Count -gt 0) {
