@@ -32,7 +32,7 @@ fn codex_source_row_plan(
     cache: &CostUsageCache,
     path: &Path,
     scan_range: &CostUsageDayRange,
-    narrow_source_rows: Option<Vec<CodexSourceUsageRow>>,
+    narrow_source_rows: Option<(i64, Vec<CodexSourceUsageRow>)>,
 ) -> Option<CodexSourceRowPlan> {
     let usage_safe = cache
         .files
@@ -47,8 +47,10 @@ fn codex_source_row_plan(
     }
     let (source_path, metadata) = codex_rollout_source(path)?;
     let source_rows = match narrow_source_rows {
-        Some(rows) => rows,
-        None => read_source_rows(path, scan_range).ok()?,
+        // The narrow parse covered exactly the bytes the file has now. A file that
+        // grew after the parse has rows the parse never saw, so it is read again.
+        Some((covered_bytes, rows)) if covered_bytes == file_len_i64(&metadata) => rows,
+        _ => read_source_rows(path, scan_range).ok()?,
     };
     let recoverable_cache = cache
         .codex_source_rows
@@ -988,5 +990,174 @@ mod summary_view_tests {
         let cache = CostUsageCache::default();
         assert!(matches!(summary_view(&cache, false), Cow::Borrowed(_)));
         assert!(matches!(summary_view(&cache, true), Cow::Owned(_)));
+    }
+}
+
+#[cfg(test)]
+mod narrow_source_row_tests {
+    use super::*;
+    use crate::core::test_fixtures::test_file_usage;
+    use crate::core::{CostUsageDayRange, read_source_rows};
+    use chrono::{Duration, TimeZone, Utc};
+    use std::collections::HashMap;
+
+    /// One token_count line whose event falls at local noon on `day`.
+    fn event_line(day: NaiveDate, input_tokens: i64) -> String {
+        let at = Local
+            .from_local_datetime(&day.and_hms_opt(12, 0, 0).unwrap())
+            .unwrap()
+            .with_timezone(&Utc)
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ");
+        format!(
+            r#"{{"timestamp":"{at}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-5","total_token_usage":{{"input_tokens":{input_tokens},"cached_input_tokens":0,"output_tokens":5}}}}}}}}
+"#
+        )
+    }
+
+    fn fork_meta_line(parent_id: &str) -> String {
+        let at = Utc::now().to_rfc3339();
+        format!(
+            "{{\"type\":\"session_meta\",\"timestamp\":\"{at}\",\"payload\":{{\"session_id\":\"child-session\",\"forked_from_id\":\"{parent_id}\"}}}}\n"
+        )
+    }
+
+    fn parse_outcome(
+        scanner: &CostScanner,
+        path: &Path,
+        range: &CostUsageDayRange,
+        cache: &mut CostUsageCache,
+        max_bytes_to_read: Option<i64>,
+        stats: &mut CostScanStats,
+    ) -> CodexFileScanOutcome {
+        let mut summary = CostSummary::default();
+        let planner = CodexLineagePlanner::new(cache);
+        scanner.parse_codex_file_bounded(
+            path,
+            range,
+            &mut summary,
+            cache,
+            None,
+            stats,
+            max_bytes_to_read,
+            None,
+            &planner,
+        )
+    }
+
+    #[test]
+    fn source_rows_reread_when_the_file_grew_after_the_narrow_parse() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        std::fs::write(&path, event_line(today, 10)).unwrap();
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let old_size = i64::try_from(std::fs::metadata(&path).unwrap().len()).unwrap();
+        let narrow_rows = read_source_rows(&path, &range).unwrap();
+
+        let mut body = std::fs::read_to_string(&path).unwrap();
+        body.push_str(&event_line(today, 25));
+        std::fs::write(&path, body).unwrap();
+
+        let mut cache = CostUsageCache::default();
+        cache.files.insert(
+            path.to_string_lossy().to_string(),
+            test_file_usage(old_size, HashMap::new()),
+        );
+        let plan = codex_source_row_plan(&cache, &path, &range, Some((old_size, narrow_rows)))
+            .expect("plan for a complete root file");
+        let fresh = read_source_rows(&path, &range).unwrap();
+        assert_eq!(fresh.len(), 2);
+        assert_eq!(plan.source_rows, fresh);
+    }
+
+    #[test]
+    fn margin_event_outside_the_narrow_range_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        std::fs::write(
+            &path,
+            format!(
+                "{}{}",
+                event_line(today - Duration::days(7), 10),
+                event_line(today, 25)
+            ),
+        )
+        .unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(6), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &path, &range, &mut cache, None, &mut stats);
+        assert!(outcome.is_complete);
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn resumed_file_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        let first = event_line(today, 10);
+        std::fs::write(&path, format!("{first}{}", event_line(today, 25))).unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let partial = parse_outcome(
+            &scanner,
+            &path,
+            &range,
+            &mut cache,
+            Some(i64::try_from(first.len()).unwrap()),
+            &mut stats,
+        );
+        assert!(!partial.is_complete);
+
+        let mut resume_stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &path, &range, &mut cache, None, &mut resume_stats);
+        assert_eq!(resume_stats.files_resumed, 1);
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn archived_zst_rollout_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        let body = format!("{}{}", event_line(today, 10), event_line(today, 25));
+        let zst = ruzstd::encoding::compress_to_vec(
+            body.as_bytes(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        std::fs::write(dir.path().join("rollout.jsonl.zst"), zst).unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &plain, &range, &mut cache, None, &mut stats);
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn forked_rollout_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        let body = format!(
+            "{}{}{}",
+            fork_meta_line("parent-session"),
+            event_line(today, 10),
+            event_line(today, 25)
+        );
+        std::fs::write(&path, body).unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &path, &range, &mut cache, None, &mut stats);
+        let key = path.to_string_lossy().to_string();
+        assert!(cache.files[&key].codex_forked_from_id.is_some());
+        assert!(outcome.source_rows.is_none());
     }
 }

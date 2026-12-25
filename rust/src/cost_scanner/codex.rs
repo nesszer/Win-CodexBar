@@ -369,9 +369,11 @@ struct CodexFileScanOutcome {
     /// Part of `bytes_read` spent checking a fork's replay before any parse.
     /// It is charged to the byte budget but is not scan progress.
     replay_bytes: i64,
-    /// Complete narrow-range records as source rows. Set only for a cold, non-fork,
-    /// non-archived pass whose scan window adds no event outside the narrow range.
-    source_rows: Option<Vec<crate::core::CodexSourceUsageRow>>,
+    /// Complete narrow-range records as source rows, with the bytes the parse
+    /// covered. Set only for a cold, non-fork, non-archived pass whose scan window
+    /// adds no event outside the narrow range. The rows are reused only while the
+    /// file still has exactly those bytes.
+    source_rows: Option<(i64, Vec<crate::core::CodexSourceUsageRow>)>,
     /// A fork's archived-parent baseline was accepted and saved. That is
     /// progress even when no byte was left to parse.
     baseline_established: bool,
@@ -1427,7 +1429,12 @@ impl CostScanner {
             && archived_source.is_none()
             && parse_result.is_complete
             && margin_free)
-            .then(|| crate::core::rows_from_records(&parse_result.records));
+            .then(|| {
+                (
+                    parse_result.parsed_bytes,
+                    crate::core::rows_from_records(&parse_result.records),
+                )
+            });
         let outcome = charge_replay(CodexFileScanOutcome {
             bytes_read: parse_result.bytes_read,
             is_complete: parse_result.is_complete || terminal_archive_truncation,
