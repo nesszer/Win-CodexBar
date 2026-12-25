@@ -441,10 +441,12 @@ pub(super) fn cached_transcript(path: &Path) -> Arc<Mutex<CachedTranscript>> {
         .slot(path, Instant::now())
 }
 
-/// Drop every in-memory transcript, as a new process starts with none.
+/// Drop the in-memory transcripts under `root`, as a new process starts with
+/// none. Other tests share the cache, so theirs stay.
 #[cfg(test)]
-pub(super) fn forget_cached_transcripts() {
-    *CACHE.lock().unwrap_or_else(PoisonError::into_inner) = TranscriptCache::default();
+pub(super) fn forget_cached_transcripts(root: &Path) {
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.slots.retain(|path, _| !path.starts_with(root));
 }
 
 /// Chunks that may wait in the queue between a walk and its writer. A full

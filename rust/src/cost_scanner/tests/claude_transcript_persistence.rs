@@ -35,27 +35,27 @@ fn scan_with_store(config_dir: &Path, store: Option<&Path>) -> CostSummary {
     scanner.scan_claude()
 }
 
-/// Serializes the tests that reset the process-wide transcript cache, so a reset
-/// cannot land in the middle of the walks the counting test checks.
+/// Serializes the tests that take the process-wide load and save counts, so one
+/// test cannot take the counts another one checks.
 static CACHE_RESET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn reset_cache() -> std::sync::MutexGuard<'static, ()> {
+fn reset_cache(config_dir: &Path) -> std::sync::MutexGuard<'static, ()> {
     let guard = CACHE_RESET_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    forget_cached_transcripts();
+    forget_cached_transcripts(config_dir);
     guard
 }
 
 /// The answer key: a scan in a new process with no store.
 fn fresh_scan_without_store(config_dir: &Path) -> CostSummary {
-    let _reset = reset_cache();
+    let _reset = reset_cache(config_dir);
     scan_with_store(config_dir, None)
 }
 
 /// A scan in a new process that reuses the store file.
 fn fresh_scan_with_store(config_dir: &Path, store: &Path) -> CostSummary {
-    let _reset = reset_cache();
+    let _reset = reset_cache(config_dir);
     scan_with_store(config_dir, Some(store))
 }
 
@@ -244,7 +244,7 @@ fn cancelled_walk_then_resumed_matches() {
 
     let expected = fresh_scan_without_store(&config);
 
-    let _reset = reset_cache();
+    let _reset = reset_cache(&config);
     let cancel = AtomicBool::new(true);
     let _ = mapped_cancelled_scan(&config, &store, &cancel);
 
@@ -264,7 +264,7 @@ fn writer_queue_wait_stays_under_300_ms_for_a_full_first_run() {
         );
     }
 
-    let _reset = reset_cache();
+    let _reset = reset_cache(&config);
     take_queue_wait();
     let summary = scan_with_store(&config, Some(&store));
     let waited = take_queue_wait();
@@ -344,7 +344,7 @@ fn scan_without_the_process_switch_creates_no_store_file() {
     let config = root.path().join("claude");
     let now = Utc::now().to_rfc3339();
     write_rows(&transcript_path(&config, "one"), &[row(&now, "a", 100)]);
-    let _reset = reset_cache();
+    let _reset = reset_cache(&config);
     let summary = CostScanner::new(30)
         .with_claude_account_config_dir(Some(config))
         .with_cache_root(root.path())
@@ -391,7 +391,7 @@ fn concurrent_walks_load_and_save_each_transcript_once() {
         })
     };
 
-    let _reset = reset_cache();
+    let _reset = reset_cache(&config);
     take_io_counts();
     for summary in three_walks() {
         assert_matches_fresh_scan(&summary, &expected);
@@ -414,7 +414,7 @@ fn concurrent_walks_load_and_save_each_transcript_once() {
         );
     }
 
-    forget_cached_transcripts();
+    forget_cached_transcripts(&config);
     for summary in three_walks() {
         assert_matches_fresh_scan(&summary, &expected);
     }
@@ -448,7 +448,7 @@ fn locked_store_file_scan_matches_fresh_scan_and_writes_nothing() {
 
     let blocker = rusqlite::Connection::open(&store).unwrap();
     blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let reset = reset_cache();
+    let reset = reset_cache(&config);
     let _ = take_io_counts();
     let started = std::time::Instant::now();
     let actual = scan_with_store(&config, Some(&store));
@@ -663,7 +663,11 @@ fn damage_found_while_pruning_rebuilds_the_store() {
     write_one_row_transcript(&config, "one", "a");
     let expected = fresh_scan_without_store(&config);
     fresh_scan_with_store(&config, &store);
-    damage_table(&store, "meta");
+    let db = rusqlite::Connection::open(&store).unwrap();
+    db.execute("DELETE FROM meta WHERE key = 'last_prune'", [])
+        .unwrap();
+    drop(db);
+    damage_table(&store, "transcripts");
 
     assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
     assert_eq!(store_row_count(&store), 1);
@@ -698,7 +702,7 @@ fn damage_found_while_saving_rebuilds_the_store_for_the_next_scan() {
     write_one_row_transcript(&config, "two", "b");
     let expected = fresh_scan_without_store(&config);
 
-    let _reset = reset_cache();
+    let _reset = reset_cache(&config);
     assert_matches_fresh_scan(&scan_with_store(&config, Some(&store)), &expected);
     assert_eq!(store_row_count(&store), 0);
     assert_matches_fresh_scan(&scan_with_store(&config, Some(&store)), &expected);
@@ -712,7 +716,7 @@ fn a_deleted_or_different_store_is_filled_by_the_same_process() {
     let store = store_path(root.path());
     write_one_row_transcript(&config, "one", "a");
 
-    let _reset = reset_cache();
+    let _reset = reset_cache(&config);
     scan_with_store(&config, Some(&store));
     fs::remove_dir_all(store.parent().unwrap()).unwrap();
     scan_with_store(&config, Some(&store));
