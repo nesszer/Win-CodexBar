@@ -1,11 +1,10 @@
 import type { PaceSnapshot } from "../../types/bridge";
 
 /**
- * Broad pace categories used for the tray / pop-out pace badge.
+ * Broad pace categories for the pace shown in the Settings usage details.
  *
- * egui's `native_ui` surfaces a 7-stage pace enum (`on_track` through
- * `far_behind` / `far_ahead`); the pop-out card only has room for a short
- * pill, so we collapse those stages into four buckets with distinct colours.
+ * The seven pace stages (`far_behind` to `far_ahead`) collapse into four
+ * buckets with distinct colours.
  */
 export type PaceCategory = "slow" | "steady" | "racing" | "burning";
 

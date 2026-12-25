@@ -1,16 +1,16 @@
 //! The flyout's one-time error report question: when it shows, and what each answer saves.
 
+use codexbar::locale::{LocaleKey, current_language, get_text};
 use codexbar::settings::Settings;
 use gpui::{KeyBinding, KeyUpEvent, Keystroke, VisualTestContext, WindowHandle};
 
-use super::a11y::{tree_json, unlabeled_controls};
+use super::a11y::{aria_labels, tree_json, unlabeled_controls};
 use super::keyboard::mouse_only_controls;
 use crate::error_report_prompt::{TEST_DSN, height};
 use crate::settings_window::{Pane, SettingsView};
 use crate::{FlyoutMode, FocusNextControl, Panel};
 
 const DSN: &str = "https://public@example.invalid/1";
-const CARD: &str = "error-report-prompt";
 
 /// Puts the shared settings back when a test ends, also after a failed assert.
 struct Restore(Settings);
@@ -51,8 +51,10 @@ fn open_flyout(dsn: Option<&'static str>) -> (WindowHandle<Panel>, VisualTestCon
     (window, vcx)
 }
 
+/// The card is the one labeled with the prompt's title.
 fn asks(cx: &mut VisualTestContext) -> bool {
-    tree_json(cx).contains(CARD)
+    let title = get_text(current_language(), LocaleKey::ErrorReportingPromptTitle);
+    aria_labels(&tree_json(cx)).contains(&title)
 }
 
 fn press(cx: &mut VisualTestContext, key: &'static str) {

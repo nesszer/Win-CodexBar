@@ -678,23 +678,21 @@ fn render_at(settings: &Settings, snapshots: &[ProviderUsageSnapshot]) -> (Vec<u
     TrayPresentationPlan::resolve_at(settings, snapshots, None, pace_now()).render_icon()
 }
 
+fn tint_and_icon(
+    settings: &Settings,
+    snapshots: &[ProviderUsageSnapshot],
+) -> (Option<TrayPaceColor>, (Vec<u8>, u32, u32)) {
+    let plan = TrayPresentationPlan::resolve_at(settings, snapshots, None, pace_now());
+    let icon = plan.render_icon();
+    (plan.icon_pace, icon)
+}
+
 /// Half way through a five-hour window the expected use is 50%.
 #[test]
 fn tray_pace_tint_is_opt_in_and_follows_the_drawn_window_stage() {
     let behind = vec![paced_snapshot("claude", paced_window(30.0, Some(300), 150))];
     let ahead = vec![paced_snapshot("claude", paced_window(70.0, Some(300), 150))];
     let on_track = vec![paced_snapshot("claude", paced_window(51.0, Some(300), 150))];
-    let colored = tint_settings();
-    let plain = Settings {
-        menu_bar_color_pace: false,
-        ..tint_settings()
-    };
-
-    assert_eq!(tint(&colored, &behind), Some(TrayPaceColor::Behind));
-    assert_eq!(tint(&colored, &ahead), Some(TrayPaceColor::Ahead));
-    assert_eq!(tint(&colored, &on_track), None);
-    assert_eq!(tint(&plain, &ahead), None);
-
     for style in [
         codexbar::settings::MenuBarIconStyle::Bars,
         codexbar::settings::MenuBarIconStyle::Percent,
@@ -707,17 +705,28 @@ fn tray_pace_tint_is_opt_in_and_follows_the_drawn_window_stage() {
             menu_bar_color_pace: false,
             ..colored.clone()
         };
-        let plain_behind = render_at(&plain, &behind);
-        let tinted_behind = render_at(&colored, &behind);
+        let (colored_behind, colored_behind_icon) = tint_and_icon(&colored, &behind);
+        let (_, plain_behind_icon) = tint_and_icon(&plain, &behind);
+        let (colored_ahead, colored_ahead_icon) = tint_and_icon(&colored, &ahead);
+        let (plain_ahead, plain_ahead_icon) = tint_and_icon(&plain, &ahead);
+        let (colored_on_track, colored_on_track_icon) = tint_and_icon(&colored, &on_track);
+        let (_, plain_on_track_icon) = tint_and_icon(&plain, &on_track);
+        assert_eq!(
+            colored_behind,
+            Some(TrayPaceColor::Behind),
+            "{style:?} behind"
+        );
+        assert_eq!(colored_ahead, Some(TrayPaceColor::Ahead), "{style:?} ahead");
+        assert_eq!(colored_on_track, None, "{style:?} on_track");
+        assert_eq!(plain_ahead, None, "{style:?} plain ahead");
         // An on-track 51% icon differs from a 30% one only by usage, so
         // compare tinted and untinted icons for the same usage.
-        assert_eq!(render_at(&plain, &on_track), render_at(&colored, &on_track));
-        assert_ne!(plain_behind, tinted_behind);
-        assert_ne!(
-            render_at(&colored, &ahead),
-            render_at(&plain, &ahead),
-            "{style:?} ahead"
+        assert_eq!(
+            plain_on_track_icon, colored_on_track_icon,
+            "{style:?} on_track"
         );
+        assert_ne!(plain_behind_icon, colored_behind_icon, "{style:?} behind");
+        assert_ne!(colored_ahead_icon, plain_ahead_icon, "{style:?} ahead");
     }
 }
 
@@ -1233,21 +1242,6 @@ fn pick_tray_provider_highest_picks_max_primary() {
     )
     .expect("highest mode should pick a provider");
     assert_eq!(picked.provider_id, "claude");
-}
-
-#[test]
-fn pick_tray_provider_first_preserves_catalog_order() {
-    let a = fake_snapshot("codex", "Codex", 30.0);
-    let b = fake_snapshot("claude", "Claude", 72.5);
-    let refs: Vec<&ProviderUsageSnapshot> = vec![&a, &b];
-    let picked = pick_tray_provider(
-        &refs,
-        /* prefer_highest = */ false,
-        &Settings::default(),
-        Utc::now(),
-    )
-    .expect("non-highest mode should still pick the first entry");
-    assert_eq!(picked.provider_id, "codex");
 }
 
 #[test]

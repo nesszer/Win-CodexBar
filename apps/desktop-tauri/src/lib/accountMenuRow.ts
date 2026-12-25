@@ -1,7 +1,7 @@
 import type { LocaleKey } from "../i18n/keys";
-import type { ProviderUsageSnapshot, RateWindowSnapshot } from "../types/bridge";
+import type { ProviderUsageSnapshot } from "../types/bridge";
 import { providersTabRequest } from "../surfaces/settings/settingsTabs";
-import { hasSuccessfulClaudeCliQuota } from "./claudeAccountActions";
+import { hasQuotaWindow, hasSuccessfulClaudeCliQuota } from "./claudeAccountActions";
 
 /** Providers whose account manager lives in Settings > Providers > that provider. */
 const ACCOUNT_MANAGER_PROVIDERS = new Set(["codex", "claude", "grok"]);
@@ -34,10 +34,6 @@ export function accountMenuAction(
   };
 }
 
-function isQuotaWindow(window: RateWindowSnapshot | null): boolean {
-  return window !== null && !window.isInformational && Number.isFinite(window.usedPercent);
-}
-
 /**
  * Upstream `MenuDescriptor.hasAccount`: a Claude snapshot with an identity and
  * rate-limit windows is signed in even without an email. The bridge carries
@@ -48,6 +44,6 @@ function hasLiveClaudeIdentity(provider: ProviderUsageSnapshot): boolean {
     provider.providerId === "claude" &&
     provider.error === null &&
     Boolean(provider.planName?.trim()) &&
-    (isQuotaWindow(provider.primary) || isQuotaWindow(provider.secondary))
+    (hasQuotaWindow(provider.primary) || hasQuotaWindow(provider.secondary))
   );
 }

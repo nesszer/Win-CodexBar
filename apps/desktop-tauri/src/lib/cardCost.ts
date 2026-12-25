@@ -1,5 +1,6 @@
 import type { CostSnapshotBridge, CostSummaryDisplayStyle } from "../types/bridge";
 import { isLocaleKey, type LocaleKey } from "../i18n/keys";
+import { clampPercent } from "./metricRowModel";
 import { localizeProviderText } from "./providerText";
 
 type Translate = (key: LocaleKey) => string;
@@ -49,10 +50,6 @@ export interface CostDisplay {
 export function convertingCostDisplay(display: CostDisplay | null | undefined): CostDisplay | null {
   const code = display?.preferredCode.trim().toUpperCase() ?? "";
   return display && code !== "" && code !== "AUTO" ? display : null;
-}
-
-function clampPercent(value: number): number {
-  return Math.min(100, Math.max(0, value));
 }
 
 /** Mac `localizedPeriodLabel`: the common English periods map to locale strings. */

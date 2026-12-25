@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { LocaleKey } from "../i18n/keys";
+import { fill } from "../lib/localeText";
 import { absoluteResetDescription } from "../lib/metricRowModel";
 import { localizeDates, localizeResetCountdown } from "../lib/providerText";
 import { useLocale } from "./useLocale";
@@ -7,10 +8,6 @@ import { useLocale } from "./useLocale";
 export type ResetTimeFormatMode = "reset" | "expires";
 
 type Translate = (key: LocaleKey) => string;
-
-function fill(template: string, ...values: Array<string | number>): string {
-  return values.reduce<string>((text, value) => text.replace("{}", String(value)), template);
-}
 
 /**
  * Normalize a backend reset description into the UI language. Providers send

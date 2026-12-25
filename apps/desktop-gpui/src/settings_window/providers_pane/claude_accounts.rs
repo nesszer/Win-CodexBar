@@ -6,7 +6,7 @@
 //! Refresh login and Cancel login. Those run on codexbar's Claude account manager on a background
 //! thread, then the list reloads, as the Tauri run() does. Reconciliation: a switch begins a generation and
 //! shows "reconciling" until the list reloads, then completes it (claude_reconcile.rs), as the Tauri
-//! shell does. Still captioned: the swap-accounts section (the real one is claude_swap_accounts.rs).
+//! shell does.
 use super::*;
 use crate::claude_reconcile::{
     self, ClaudeReconciliationState, ClaudeReconciliationStatus, ClaudeReconciliationToken,
@@ -80,7 +80,7 @@ fn err_text(e: std::io::Error) -> String {
     e.to_string()
 }
 
-fn section_caption(text: impl Into<SharedString>) -> Div {
+pub(super) fn section_caption(text: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .text_size(px(11.0))
@@ -256,23 +256,6 @@ impl ClaudeAction {
 }
 
 /// Runs one action (or only the reload when `op` is None) and then reloads the list.
-/// Runs a Claude account switch with its reconciliation, as the Switch button does.
-/// `claude_swap_accounts.rs` will call this for its own switch rows once it is ported.
-#[allow(dead_code)] // no caller until claude_swap_accounts.rs is ported
-pub(crate) fn switch_claude_account(
-    cx: &mut Context<SettingsView>,
-    id: String,
-    done: SharedString,
-) {
-    claude_run(
-        cx,
-        Some(ClaudeOp {
-            action: ClaudeAction::Switch(id),
-            done: Some(done),
-        }),
-    );
-}
-
 fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
     let started = CLAUDE_SECTION.with(|s| {
         let mut s = s.borrow_mut();
@@ -377,12 +360,12 @@ fn load_claude_rows_with_usage() -> Result<Vec<ClaudeRow>, String> {
 }
 
 /// Ordinals run 1..n in list order; a duplicate id keeps its first number.
-fn claude_ordinals(rows: &[ClaudeRow]) -> HashMap<String, usize> {
+pub(super) fn ordinals<'a>(ids: impl Iterator<Item = &'a String>) -> HashMap<String, usize> {
     let mut map = HashMap::new();
-    for row in rows {
-        if !map.contains_key(&row.id) {
+    for id in ids {
+        if !map.contains_key(id) {
             let next = map.len() + 1;
-            map.insert(row.id.clone(), next);
+            map.insert(id.clone(), next);
         }
     }
     map
@@ -479,28 +462,6 @@ fn claude_credentials_off_usage(rows: &[ClaudeRow]) -> HashMap<String, ClaudeUsa
         .collect()
 }
 
-/// Mirrors codex_accounts' format_window: "7d 25% used" or "2h 75% left".
-fn claude_window_text(
-    used: f64,
-    minutes: Option<u32>,
-    show_as_used: bool,
-    used_label: &str,
-    left_label: &str,
-) -> String {
-    let used = used.round().clamp(0.0, 100.0) as i64;
-    let pct = if show_as_used {
-        format!("{used}% {used_label}")
-    } else {
-        format!("{}% {left_label}", 100 - used)
-    };
-    let span = match minutes.map(i64::from) {
-        Some(m) if m > 0 && m % 1440 == 0 => format!("{}d ", m / 1440),
-        Some(m) if m > 0 && m % 60 == 0 => format!("{}h ", m / 60),
-        _ => String::new(),
-    };
-    format!("{span}{pct}")
-}
-
 impl SettingsView {
     /// The usage caption under an account's name.
     fn claude_usage_text(&self, row: &ClaudeRow) -> SharedString {
@@ -526,9 +487,9 @@ impl SettingsView {
             .windows
             .iter()
             .map(|w| {
-                claude_window_text(
+                super::codex_accounts::format_window(
                     w.used,
-                    w.minutes,
+                    w.minutes.map(f64::from),
                     shown,
                     used_label.trim(),
                     left_label.trim(),
@@ -561,7 +522,7 @@ impl SettingsView {
                 .is_some_and(|snap| snap.status == ClaudeReconciliationStatus::Pending)
         });
         let word = self.t(K::Account);
-        let ordinals = claude_ordinals(&rows);
+        let ordinals = ordinals(rows.iter().map(|row| &row.id));
 
         let mut fields: Vec<AnyElement> = Vec::new();
         fields.push(section_caption(self.t(K::ClaudeAccountsHint)).into_any_element());

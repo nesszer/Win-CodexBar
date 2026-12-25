@@ -30,10 +30,6 @@
   color: var(--text-secondary, #a1a1a6);
   font-size: var(--font-caption);
 }
-.usage-spend-table__source {
-  color: var(--text-muted);
-  font-size: var(--font-caption);
-}
 
 .usage-spend-daily {
   margin-top: 20px;
@@ -50,49 +46,6 @@
 
 .usage-spend-daily__toggle {
   margin-top: 8px;
-}
-
-/* About update controls block */
-.about-update-controls {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-}
-
-.about-channel-row {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-}
-
-.about-channel-row .settings-field {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  width: auto;
-}
-
-.about-channel-row .settings-field__label {
-  white-space: nowrap;
-}
-
-.about-channel-row .select {
-  min-width: 100px;
-  text-align: center;
-  text-align-last: center;
-}
-
-.about-channel-description {
-  margin: 2px 0 0;
-  max-width: 320px;
-  font-size: 11px;
-  color: var(--text-secondary, rgba(255, 255, 255, 0.55));
-  text-align: center;
 }
 
 /* ── macOS parity: divider spacing and card bottom padding (final overlay) ── */
@@ -255,22 +208,6 @@
   overflow-wrap: anywhere;
 }
 
-.provider-detail-error__copy {
-  flex-shrink: 0;
-  padding: 2px 7px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-secondary);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.provider-detail-error__copy:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--text-primary);
-}
-
 @media (max-height: 620px) {
   .menu-surface--tray .provider-grid {
     gap: 6px 5px;
@@ -336,9 +273,6 @@
 }
 
 /* ── Per-provider accent color override (#2972) ─────────────────── */
-.provider-detail-accent-color {
-  margin-top: 16px;
-}
 
 .accent-color-row {
   display: flex;
@@ -385,4 +319,3 @@ button, input, select, textarea {
   flex-wrap: wrap;
   white-space: normal;
 }
-

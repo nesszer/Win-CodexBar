@@ -44,80 +44,6 @@
   cursor: not-allowed;
 }
 
-/* Header bar — small CodexBar wordmark + iconified actions
-   (refresh / settings / pop-out). Upstream's NSMenu has no dedicated
-   title row; we keep one slim toolbar pinned to the top so the popover
-   exposes the same controls without dominating the layout. */
-.menu-surface__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 0;
-  min-height: 24px;
-}
-
-.menu-surface__title {
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--text-secondary);
-}
-
-/* Wordmark cluster: small accent badge + "CodexBar" title.
-   Mirrors a menu-bar app brand glyph so the header isn't pure text. */
-.menu-surface__brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.menu-surface__brand-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
-  object-fit: contain;
-  flex-shrink: 0;
-}
-
-.menu-surface__actions {
-  display: flex;
-  gap: 2px;
-}
-
-.menu-surface__btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s;
-}
-
-.menu-surface__btn:hover {
-  background: var(--surface-elevated);
-  color: var(--text-primary);
-}
-
-.menu-surface__btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.menu-surface__summary {
-  padding: 0;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-eyebrow);
-}
-
 .menu-surface__body {
   display: flex;
   flex-direction: column;
@@ -218,21 +144,12 @@ html:has(.menu-surface--tray) {
   --mac-error: #ff3b30;
   --mac-pace-ok: #34c759;
   --mac-pace-bad: #ff3b30;
-  --mac-marker: rgba(0, 0, 0, 0.58);
-  --mac-accent: #007aff;
   --mac-selection-bg: #0078d4;
   --mac-selection-text: #fff;
 
-  --mac-panel-width: 310px;
   --mac-panel-radius: 6px;
   --mac-bar-h: 6px;
   --mac-bar-r: 3px;
-  --mac-pace-punch: 6px;
-  --mac-pace-stripe: 2px;
-  --mac-warn-punch: 5px;
-  --mac-warn-stripe: 1px;
-  --mac-metric-card-bg: rgba(0, 0, 0, 0.04);
-  --mac-metric-card-r: 10px;
   --mac-icon-btn-r: 4px;
   --mac-chart-h: 58px;
   --mac-chart-bar-r: 1.5px;
@@ -246,14 +163,12 @@ html:has(.menu-surface--tray) {
   --mac-pad-header-y: 6px;
   --mac-gap-header: 6px;
   --mac-section-pt: 6px;
-  --mac-usage-pt: 10px;
   --mac-section-pb: 6px;
   --mac-header-line-gap: 4px;
   --mac-header-col-gap: 12px;
   --mac-after-divider: 16px;
   --mac-metric-gap: 12px;
   --mac-metric-inner: 6px;
-  --mac-inline-gap: 8px;
   --mac-kv-section: 6px;
   --mac-kv-row: 3px;
   --mac-kv-value: 1px;
@@ -267,8 +182,6 @@ html:has(.menu-surface--tray) {
   --mac-row-icon-gap: 6px;
   --mac-shortcut-w: 44px;
 
-  --font-subheadline: 11px;
-  --font-footnote: 10px;
   --font-caption: 10px;
 
   --menu-popover-bg: var(--mac-panel-bg);
@@ -278,16 +191,11 @@ html:has(.menu-surface--tray) {
   --panel-border: var(--mac-divider);
 
   --usage-bar-track: var(--mac-track);
-  --pace-slow-bg: rgba(0, 122, 255, 0.12);
   --pace-slow-fg: #007aff;
-  --pace-steady-bg: rgba(21, 128, 61, 0.12);
   --pace-steady-fg: #15803d;
-  --pace-racing-bg: rgba(180, 83, 9, 0.14);
   --pace-racing-fg: #b45309;
-  --pace-burning-bg: rgba(185, 28, 28, 0.12);
   --pace-burning-fg: #b91c1c;
   --pace-track-expected-fg: rgba(0, 122, 255, 0.45);
-  --chart-cost-fg: #007aff;
   --chart-credits-fg: var(--chart-credits);
   --surface-tint-rgb: 0, 0, 0;
 
@@ -418,12 +326,6 @@ html:has(.menu-surface--tray) {
   background: rgba(var(--surface-tint-rgb), 0.08);
 }
 
-/* Hide status dots in tray grid — macOS shows weekly indicators only on hover,
-   not persistent colored dots under every icon */
-.menu-surface--tray .provider-grid__dot {
-  display: none;
-}
-
 /* Tray card content — match macOS spacing values from SwiftUI source */
 .menu-surface--tray .menu-card__divider {
   margin: 3px 0;
@@ -449,4 +351,3 @@ html:has(.menu-surface--tray) {
 .menu-surface--tray .menu-metric__detail {
   font-size: 10px;
 }
-
