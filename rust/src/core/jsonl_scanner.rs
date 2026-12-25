@@ -454,6 +454,15 @@ pub struct CostUsageFileUsage {
     /// exact file and scan range, so an unchanged archive is not decoded again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_unresolved_decode: Option<CodexUnresolvedDecode>,
+    /// First day key the parser kept rows for in this entry's last parse or
+    /// resume. Coverage per file, so a shorter scan does not shrink it for the
+    /// others. Old caches lack it and fall back to the cache-wide range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_parsed_since_key: Option<String>,
+    /// Last day key the parser kept rows for in this entry (see
+    /// `codex_parsed_since_key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_parsed_until_key: Option<String>,
 }
 
 /// The inputs and totals of a rejected archived-subagent decode.

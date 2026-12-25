@@ -139,12 +139,12 @@ fn cached_archive_is_reusable(
     path_key: &str,
     range: &CostUsageDayRange,
 ) -> bool {
-    JsonlScanner::cache_covers_range(cache, range)
-        && cache.files.get(path_key).is_some_and(|entry| {
-            !entry.codex_unresolved_fork_parent
-                && (!codex_fork_uses_local_inference(entry)
-                    || planner.cached_usage_is_safe(cache, entry))
-        })
+    cache.files.get(path_key).is_some_and(|entry| {
+        codex_entry_covers_range(cache, entry, range)
+            && !entry.codex_unresolved_fork_parent
+            && (!codex_fork_uses_local_inference(entry)
+                || planner.cached_usage_is_safe(cache, entry))
+    })
 }
 
 /// Collection-time reuse of an archived rollout's cached entry. Like the
@@ -665,7 +665,6 @@ impl CostScanner {
                 ..CodexFileScanOutcome::default()
             };
         }
-        let cache_covers_range = JsonlScanner::cache_covers_range(cache, range);
         let trace_was_pruned = cached.as_ref().is_some_and(|entry| {
             entry.size > size
                 && (entry.parsed_bytes.unwrap_or(0) > size || codex_scan_target_size(entry) > size)
@@ -694,7 +693,7 @@ impl CostScanner {
             };
         }
         let cache_entry_is_fresh = |entry: &CostUsageFileUsage| {
-            cached_codex_file_is_fresh(cache, planner, entry, cache_covers_range, mtime_ms, size)
+            cached_codex_file_is_fresh(cache, planner, entry, range, mtime_ms, size)
         };
         let identity_matches_cached = |entry: &CostUsageFileUsage| {
             codex_file_identity_matches(
@@ -824,6 +823,8 @@ impl CostScanner {
                         codex_archived,
                         codex_request_split: Default::default(),
                         codex_unresolved_decode: None,
+                        codex_parsed_since_key: None,
+                        codex_parsed_until_key: None,
                     },
                 );
                 stats.files_parsed = stats.files_parsed.saturating_add(1);
@@ -1022,7 +1023,7 @@ impl CostScanner {
         }
 
         if let Some(entry) = &cached
-            && cached_codex_file_is_fresh(cache, planner, entry, cache_covers_range, mtime_ms, size)
+            && cached_codex_file_is_fresh(cache, planner, entry, range, mtime_ms, size)
             && identity_matches_cached(entry)
             && !cached_identity_changed
             && !accounting_mode.requires_cached_reparse()
@@ -1084,7 +1085,7 @@ impl CostScanner {
                 size == entry.size && mtime_ms == entry.mtime_unix_ms && start_offset < size;
             let growing = size > entry.size;
             let parser_state_safe = entry.codex_token_timestamps_monotonic.is_some();
-            if cache_covers_range
+            if codex_entry_covers_range(cache, entry, range)
                 && (same_partial || growing)
                 && !codex_cached_entry_is_complete_empty_fragment(entry)
                 && start_offset > 0
@@ -1190,6 +1191,8 @@ impl CostScanner {
                         codex_archived: None,
                         codex_request_split,
                         codex_unresolved_decode: None,
+                        codex_parsed_since_key: Some(range.since_key.clone()),
+                        codex_parsed_until_key: Some(range.until_key.clone()),
                     },
                 );
                 stats.files_resumed = stats.files_resumed.saturating_add(1);
@@ -1201,7 +1204,7 @@ impl CostScanner {
             .as_ref()
             .filter(|entry| {
                 is_fork
-                    && cache_covers_range
+                    && codex_entry_covers_range(cache, entry, range)
                     && !cached_identity_changed
                     && identity_matches_cached(entry)
                     && archived_source.is_none()
@@ -1472,6 +1475,8 @@ impl CostScanner {
                 codex_archived,
                 codex_request_split,
                 codex_unresolved_decode: None,
+                codex_parsed_since_key: Some(range.since_key.clone()),
+                codex_parsed_until_key: Some(range.until_key.clone()),
             },
         );
         if resumed {

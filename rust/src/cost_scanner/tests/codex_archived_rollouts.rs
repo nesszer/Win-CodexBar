@@ -2229,10 +2229,14 @@ fn a_reduced_cache_decodes_its_archives_again_for_a_wider_window() {
 
     for pending in [false, true] {
         let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&codex.cache_root));
-        // As a window that opened after the fixture's day would leave it.
-        cache.files.get_mut(&key(&plain)).unwrap().days.clear();
         let since = Some((today() - Duration::days(8)).format("%Y-%m-%d").to_string());
         let until = Some((today() + Duration::days(1)).format("%Y-%m-%d").to_string());
+        // As a window that opened after the fixture's day would leave it: the
+        // entry keeps only the window it was parsed for, which is the 8-day one.
+        let entry = cache.files.get_mut(&key(&plain)).unwrap();
+        entry.days.clear();
+        entry.codex_parsed_since_key = since.clone();
+        entry.codex_parsed_until_key = until.clone();
         if pending {
             (cache.scan_since_key, cache.scan_until_key) = (None, None);
             cache.codex_pending_scan_since_key = since;
@@ -2249,6 +2253,24 @@ fn a_reduced_cache_decodes_its_archives_again_for_a_wider_window() {
         assert!(stats.codex_history_read_paths.contains(&key(&plain)));
         assert_eq!(summary.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
     }
+}
+
+/// A 7-day scan runs first and leaves the 2025 archive outside its window. The
+/// all-available scan that follows must still count the archive, not stop at the
+/// shorter window's coverage.
+#[test]
+fn an_archive_after_a_seven_day_scan_is_counted_by_the_all_available_scan() {
+    let codex = CodexHome::new();
+    let plain = write_archived_fixture_zst(&codex.sessions);
+    let (short, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(short.input_tokens, 0);
+
+    let (summary, stats, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+
+    assert_eq!(summary.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(summary.sessions_count, 1);
+    assert!(stats.codex_history_read_paths.contains(&key(&plain)));
+    assert_eq!(cached_file(&cache, &plain).codex_archived, Some(true));
 }
 
 #[test]

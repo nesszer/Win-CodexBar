@@ -103,6 +103,8 @@ fn apply_codex_source_row_plan(
         // would silently price an appended row that has no validated
         // historical evidence.
         usage.days = days_from_codex_source_rows(&source_cache.rows);
+        usage.codex_parsed_since_key = Some(scan_range.since_key.clone());
+        usage.codex_parsed_until_key = Some(scan_range.until_key.clone());
     }
     cache
         .codex_source_rows

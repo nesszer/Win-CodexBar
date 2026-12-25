@@ -31,5 +31,7 @@ pub(crate) fn test_file_usage(
         codex_archived: None,
         codex_request_split: Default::default(),
         codex_unresolved_decode: None,
+        codex_parsed_since_key: None,
+        codex_parsed_until_key: None,
     }
 }
