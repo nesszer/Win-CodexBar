@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use codexbar::core::ProviderId;
 use codexbar::cost_reporting_period::CostReportingPeriod;
 use codexbar::local_usage_summary::{ProviderLocalUsageSummary, load_provider_local_usage_summary};
-use codexbar::locale::{LocaleKey, current_language, format_locale, get_text};
+use codexbar::locale::{LocaleKey, format_locale, get_text};
 use codexbar::settings::{Language, Settings};
 
 use crate::model::{Lane, Provider, RateWindow, SESSION_MINUTES, WEEK_MINUTES};
@@ -253,14 +253,14 @@ fn cost_pills(
             if let Some(today) = summary.today_cost {
                 items.push(format!(
                     "{} {}",
-                    get_text(current_language(), LocaleKey::PanelToday),
+                    get_text(s.ui_language, LocaleKey::PanelToday),
                     cost_money(today, summary.today_cost_is_lower_bound())
                 ));
             }
             if let Some(period) = summary.period_cost {
                 items.push(format!(
                     "{} {}",
-                    period_label(&summary.reporting_period, current_language()),
+                    period_label(&summary.reporting_period, s.ui_language),
                     cost_money(period, summary.period_cost_is_lower_bound())
                 ));
             }
@@ -537,7 +537,10 @@ impl Render for FloatBar {
         let handle = div()
             .id("floatbar-handle")
             .role(Role::Button)
-            .aria_label(get_text(current_language(), LocaleKey::FloatBarMoveHandle))
+            .aria_label(get_text(
+                self.settings.ui_language,
+                LocaleKey::FloatBarMoveHandle,
+            ))
             .flex_none()
             .w(px(10.0 * k))
             .h(px(16.0 * k))
@@ -634,7 +637,8 @@ impl Render for FloatBar {
             .into_iter()
             .map(|c| {
                 let border: Hsla = rgb(crate::accent(&c.id)).into();
-                let estimate = get_text(current_language(), LocaleKey::OverviewSpendEstimate);
+                let estimate =
+                    get_text(self.settings.ui_language, LocaleKey::OverviewSpendEstimate);
                 let tip = SharedString::from(cost_tooltip(&c.name, &c.items, &estimate));
                 let tip_fg: Hsla = rgb(crate::theme::current().bg).into();
                 let mut pill = div()
@@ -805,7 +809,7 @@ fn saved_origin(w: f32, h: f32, cx: &App) -> Option<gpui::Point<Pixels>> {
     usable_on(x, y, w, h, &displays).then(|| point(px(x), px(y)))
 }
 
-fn origin(w: f32, h: f32, cx: &App) -> gpui::Point<Pixels> {
+fn origin(w: f32, h: f32, taskbar: bool, cx: &App) -> gpui::Point<Pixels> {
     if let Some(p) = crate::proof_origin() {
         return p;
     }
@@ -815,7 +819,7 @@ fn origin(w: f32, h: f32, cx: &App) -> gpui::Point<Pixels> {
     match cx.primary_display() {
         Some(d) => {
             let b = d.bounds();
-            let y = if codexbar::settings::Settings::load().float_bar_style == "taskbar" {
+            let y = if taskbar {
                 b.origin.y + b.size.height - px(h) - px(8.0)
             } else {
                 b.origin.y + px(8.0)
@@ -877,7 +881,8 @@ pub fn open(cx: &mut App) {
     } else {
         (360.0 * k, 36.0 * k)
     };
-    let bounds = gpui::Bounds::new(origin(w, h, cx), size(px(w), px(h)));
+    let taskbar = settings.float_bar_style == "taskbar";
+    let bounds = gpui::Bounds::new(origin(w, h, taskbar, cx), size(px(w), px(h)));
     let click_through = settings.float_bar_click_through;
     let opened = cx.open_window(
         WindowOptions {
@@ -968,6 +973,36 @@ pub(crate) fn value_place_labels(p: &Provider) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cost_pills_follow_the_ui_language_in_settings() {
+        use codexbar::core::{ProviderFetchResult, RateWindow, UsageSnapshot};
+        use codexbar::locale::{LocaleKey, get_text};
+        let headline = RateWindow::informational("$1.00").hidden_on_card();
+        let result = ProviderFetchResult::new(UsageSnapshot::new(headline), "web");
+        let lumo = crate::live::to_provider(ProviderId::Lumo, Ok(result), None, chrono::Utc::now());
+        let summary: ProviderLocalUsageSummary = serde_json::from_value(serde_json::json!({
+            "todayCost": 1.5,
+            "periodCost": 3.0,
+            "reportingPeriod": "month",
+            "estimateNote": "",
+            "tokenCostUpdatedAtMs": 0
+        }))
+        .expect("summary");
+        let usage = HashMap::from([(lumo.id.clone(), summary)]);
+        let s = Settings {
+            float_bar_show_cost: true,
+            ui_language: Language::Chinese,
+            ..Settings::default()
+        };
+        let pills = cost_pills(&[&lumo], &s, &usage);
+        let today = get_text(Language::Chinese, LocaleKey::PanelToday);
+        assert!(
+            pills[0].items[0].starts_with(&today),
+            "{:?}",
+            pills[0].items
+        );
+    }
 
     #[test]
     fn a_hidden_balance_shows_in_the_pill_instead_of_a_percentage() {
