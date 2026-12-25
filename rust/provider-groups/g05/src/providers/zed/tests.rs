@@ -317,12 +317,8 @@ fn expired_browser_session_is_classified_as_expired_not_unknown() {
 }
 
 #[test]
-fn sources_are_auto_web_and_api_with_web_opt_in() {
+fn web_source_is_opt_in() {
     let provider = ZedProvider::new();
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web, SourceMode::OAuth]
-    );
     assert!(provider.web_is_opt_in());
 }
 

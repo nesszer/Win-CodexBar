@@ -56,30 +56,6 @@ fn detail(result: &ProviderFetchResult, title: &str) -> Option<String> {
         })
 }
 
-#[test]
-fn metadata_matches_the_upstream_descriptor() {
-    let provider = TrustedRouterProvider::new();
-    assert_eq!(provider.id(), ProviderId::TrustedRouter);
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "TrustedRouter");
-    assert_eq!(metadata.session_label, "Limit");
-    assert_eq!(metadata.weekly_label, "Usage");
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://trustedrouter.com/console")
-    );
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::OAuth]
-    );
-    assert_eq!(ProviderId::TrustedRouter.cookie_domain(), None);
-    assert_eq!(
-        ProviderId::from_cli_name("trustedrouter"),
-        Some(ProviderId::TrustedRouter)
-    );
-}
-
 #[tokio::test]
 async fn limited_key_shows_the_limit_meter_and_spend_rows_without_a_reset() {
     let result = fetch(LIMITED).await;

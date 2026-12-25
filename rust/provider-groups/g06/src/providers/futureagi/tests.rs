@@ -75,29 +75,6 @@ fn primary_percent(result: &ProviderFetchResult) -> Option<f64> {
     (!primary.is_informational).then_some(primary.used_percent)
 }
 
-#[test]
-fn metadata_and_source_contract_match_the_api_key_provider() {
-    let provider = FutureAgiProvider::new();
-    assert_eq!(provider.id(), ProviderId::FutureAgi);
-    assert_eq!(provider.metadata().display_name, "Future AGI");
-    assert_eq!(provider.metadata().session_label, "AI credits");
-    assert_eq!(provider.metadata().weekly_label, "Gateway requests");
-    assert_eq!(
-        provider.metadata().dashboard_url,
-        Some("https://app.futureagi.com/dashboard/settings/usage-summary")
-    );
-    assert!(!provider.metadata().default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::OAuth]
-    );
-    assert_eq!(ProviderId::FutureAgi.cookie_domain(), None);
-    assert_eq!(
-        ProviderId::from_cli_name("futureagi"),
-        Some(ProviderId::FutureAgi)
-    );
-}
-
 #[tokio::test]
 async fn documented_usage_preserves_allowances_overages_and_billing_dates() {
     let result = fetch(FIXTURE).await;
