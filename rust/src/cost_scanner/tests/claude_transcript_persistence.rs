@@ -425,3 +425,159 @@ fn concurrent_walks_load_and_save_each_transcript_once() {
         assert_eq!(*saves, 0, "an unchanged transcript is not saved again");
     }
 }
+
+fn write_one_row_transcript(config: &Path, name: &str, id: &str) {
+    let now = Utc::now().to_rfc3339();
+    write_rows(&transcript_path(config, name), &[row(&now, id, 100)]);
+}
+
+fn store_row_count(store: &Path) -> i64 {
+    let db = rusqlite::Connection::open(store).unwrap();
+    db.query_row("SELECT COUNT(*) FROM transcripts", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn locked_store_file_scan_matches_fresh_scan_and_writes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    write_one_row_transcript(&config, "one", "a");
+    let expected = fresh_scan_without_store(&config);
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+
+    let blocker = rusqlite::Connection::open(&store).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let reset = reset_cache();
+    let _ = take_io_counts();
+    let started = std::time::Instant::now();
+    let actual = scan_with_store(&config, Some(&store));
+    let elapsed = started.elapsed();
+    drop(reset);
+    blocker.execute_batch("ROLLBACK").unwrap();
+
+    assert_matches_fresh_scan(&actual, &expected);
+    assert!(
+        counts_for(&config)
+            .iter()
+            .all(|&(loads, saves)| loads == 0 && saves == 0)
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "scan took {elapsed:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn read_only_store_folder_scan_matches_fresh_scan() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    write_one_row_transcript(&config, "one", "a");
+    let expected = fresh_scan_without_store(&config);
+    let folder = store.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let actual = fresh_scan_with_store(&config, &store);
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_matches_fresh_scan(&actual, &expected);
+    assert!(!store.exists());
+}
+
+#[test]
+fn refused_write_mid_walk_keeps_the_scan_correct_and_a_later_scan_saves_the_rest() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    for index in 0..600 {
+        write_one_row_transcript(&config, &format!("t{index:03}"), &format!("r{index}"));
+    }
+    write_one_row_transcript(&config, "fail-marker", "fail");
+    let expected = fresh_scan_without_store(&config);
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+    assert_eq!(store_row_count(&store), 601);
+
+    let db = rusqlite::Connection::open(&store).unwrap();
+    db.execute_batch("DELETE FROM transcripts").unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_marker BEFORE INSERT ON transcripts \
+         WHEN NEW.path LIKE '%fail-marker%' \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+    )
+    .unwrap();
+    drop(db);
+
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+    let saved = store_row_count(&store);
+    assert!(saved < 601, "saved {saved} rows");
+    let db = rusqlite::Connection::open(&store).unwrap();
+    let marker_rows: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM transcripts WHERE path LIKE '%fail-marker%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(marker_rows, 0);
+    db.execute_batch("DROP TRIGGER refuse_marker").unwrap();
+    drop(db);
+
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+    assert_eq!(store_row_count(&store), 601);
+}
+
+#[test]
+fn damaged_rows_blob_in_the_store_is_read_again() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    write_one_row_transcript(&config, "one", "a");
+    write_one_row_transcript(&config, "two", "b");
+    let expected = fresh_scan_without_store(&config);
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+
+    let db = rusqlite::Connection::open(&store).unwrap();
+    db.execute_batch("UPDATE transcripts SET rows = X'43545231'")
+        .unwrap();
+    drop(db);
+
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+}
+
+#[test]
+fn older_store_version_scan_matches_fresh_scan() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    write_one_row_transcript(&config, "one", "a");
+    let expected = fresh_scan_without_store(&config);
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+
+    let db = rusqlite::Connection::open(&store).unwrap();
+    db.pragma_update(None, "user_version", 0).unwrap();
+    drop(db);
+
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+}
+
+#[test]
+fn newer_store_version_is_left_untouched_by_a_scan() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("claude");
+    let store = store_path(root.path());
+    write_one_row_transcript(&config, "one", "a");
+    let expected = fresh_scan_without_store(&config);
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+
+    let db = rusqlite::Connection::open(&store).unwrap();
+    db.pragma_update(None, "user_version", 2).unwrap();
+    drop(db);
+    let before = fs::read(&store).unwrap();
+
+    assert_matches_fresh_scan(&fresh_scan_with_store(&config, &store), &expected);
+    assert_eq!(fs::read(&store).unwrap(), before);
+}
