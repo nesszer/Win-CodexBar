@@ -927,3 +927,114 @@ mod last_good_tests {
         assert!(!last_good().entries.contains_key(id.cli_name()));
     }
 }
+
+#[cfg(test)]
+mod settle_round_tests {
+    use super::*;
+    use futures::channel::oneshot;
+    use std::sync::mpsc;
+
+    const SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
+    const GATE_TIMEOUT: Duration = Duration::from_secs(5);
+
+    fn ok_result(used: f64) -> ProviderFetchResult {
+        ProviderFetchResult::new(UsageSnapshot::new(CoreWindow::new(used)), "test")
+    }
+
+    fn ready(id: ProviderId, used: f64) -> ProviderFetch {
+        ProviderFetch {
+            id,
+            account_id: None,
+            outcome: Box::pin(async move { (Ok(ok_result(used)), None) }),
+        }
+    }
+
+    /// Finishes once the settle callback opens `gate`. The timeout keeps a broken
+    /// settle from hanging the test.
+    fn gated(id: ProviderId, gate: oneshot::Receiver<()>, used: f64) -> ProviderFetch {
+        ProviderFetch {
+            id,
+            account_id: None,
+            outcome: Box::pin(async move {
+                match tokio::time::timeout(GATE_TIMEOUT, gate).await {
+                    Ok(Ok(())) => (Ok(ok_result(used)), None),
+                    _ => (
+                        Err(("gate never opened".to_string(), ProviderStateKind::Unknown)),
+                        None,
+                    ),
+                }
+            }),
+        }
+    }
+
+    /// Runs `settle_round` on its own thread so a hang fails as a timeout. `gates` maps
+    /// a provider id to the gate that its settle callback opens. Returns the callback
+    /// order and the round.
+    fn run_round(
+        fetches: Vec<ProviderFetch>,
+        mut gates: HashMap<String, oneshot::Sender<()>>,
+    ) -> (Vec<String>, FetchRound) {
+        let epochs = credential_epochs();
+        let (callback_tx, callback_rx) = mpsc::channel::<String>();
+        let (round_tx, round_rx) = mpsc::channel::<FetchRound>();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("test runtime");
+            let round = settle_round(&rt, fetches, &epochs, None, Utc::now(), |provider, _, _| {
+                callback_tx.send(provider.id.clone()).ok();
+                if let Some(gate) = gates.remove(&provider.id) {
+                    gate.send(()).ok();
+                }
+            });
+            round_tx.send(round).ok();
+        });
+        let round = round_rx
+            .recv_timeout(SETTLE_TIMEOUT)
+            .expect("settle_round finished in time");
+        let callbacks: Vec<String> = callback_rx.try_iter().collect();
+        (callbacks, round)
+    }
+
+    #[test]
+    fn a_fast_provider_settles_while_a_slow_one_is_still_pending() {
+        let (gate_tx, gate_rx) = oneshot::channel();
+        let (callbacks, round) = run_round(
+            vec![
+                gated(ProviderId::Ollama, gate_rx, 2.0),
+                ready(ProviderId::Kiro, 1.0),
+            ],
+            HashMap::from([("kiro".to_string(), gate_tx)]),
+        );
+        assert_eq!(callbacks, vec!["kiro", "ollama"]);
+        let ollama = round
+            .rows
+            .iter()
+            .find(|p| p.id == "ollama")
+            .expect("ollama row");
+        assert!(ollama.error.is_none());
+        assert!(matches!(ollama.error_state, ProviderStateKind::Ready));
+    }
+
+    #[test]
+    fn reversed_completion_keeps_settings_order() {
+        let (ollama_tx, ollama_rx) = oneshot::channel();
+        let (kiro_tx, kiro_rx) = oneshot::channel();
+        let (callbacks, round) = run_round(
+            vec![
+                gated(ProviderId::Ollama, ollama_rx, 1.0),
+                gated(ProviderId::Kiro, kiro_rx, 2.0),
+                ready(ProviderId::Perplexity, 3.0),
+            ],
+            HashMap::from([
+                ("perplexity".to_string(), kiro_tx),
+                ("kiro".to_string(), ollama_tx),
+            ]),
+        );
+        assert_eq!(callbacks, vec!["perplexity", "kiro", "ollama"]);
+        let names: Vec<&str> = round.rows.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(names, vec!["ollama", "kiro", "perplexity"]);
+    }
+}

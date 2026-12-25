@@ -2744,3 +2744,288 @@ mod error_reporting_tests {
         assert!(!codexbar::error_reporting::is_active());
     }
 }
+
+#[cfg(test)]
+mod apply_settled_batch_tests {
+    use super::*;
+    use crate::view_tests::{save_lock, test_cx};
+    use gpui::TestAppContext;
+
+    fn provider(id: ProviderId) -> Provider {
+        Provider {
+            id: id.cli_name().to_string(),
+            name: id.display_name().to_string(),
+            plan: None,
+            email: None,
+            updated_at: None,
+            error: None,
+            pace_authoritative: true,
+            windows: Vec::new(),
+            hidden_windows: Vec::new(),
+            source_label: String::new(),
+            cost: None,
+            error_state: codexbar::core::ProviderStateKind::Ready,
+            token_account_id: None,
+            organization: None,
+            account_identity: None,
+            balance_text: None,
+            balance_label: None,
+            has_successful_claude_cli_quota: false,
+            retained: false,
+        }
+    }
+
+    fn save_enabled(ids: &[ProviderId]) {
+        codexbar::settings::Settings {
+            enabled_providers: ids.iter().map(|id| id.cli_name().to_string()).collect(),
+            ..codexbar::settings::Settings::default()
+        }
+        .save()
+        .expect("settings saved");
+    }
+
+    fn clear_model(id: ProviderId) {
+        model::remove_live_detail(id.cli_name());
+        model::remove_stale_provider(id.cli_name());
+    }
+
+    fn install(cx: &mut TestAppContext, providers: Vec<Provider>) {
+        cx.update(|app| crate::install_store(providers, None, None, app));
+    }
+
+    fn set_round(cx: &mut TestAppContext, refreshing: bool, round: u64) {
+        cx.update(|app| {
+            store(app).update(app, |s, _| {
+                s.refreshing = refreshing;
+                s.round = round;
+            });
+        });
+    }
+
+    fn rows(cx: &mut TestAppContext) -> Vec<Provider> {
+        cx.update(|app| store(app).read(app).providers.clone())
+    }
+
+    fn apply(
+        cx: &mut TestAppContext,
+        round: u64,
+        epochs: &HashMap<ProviderId, u64>,
+        batch: Vec<(Provider, model::LiveDetail, bool)>,
+    ) {
+        cx.update(|app| {
+            let handle = store(app);
+            apply_settled_batch(&handle, round, epochs, batch, app);
+        });
+    }
+
+    fn publish(
+        cx: &mut TestAppContext,
+        rows: Vec<Provider>,
+        epochs: &HashMap<ProviderId, u64>,
+        ids: &[ProviderId],
+    ) {
+        cx.update(|app| {
+            publish_round(
+                live::FetchRound {
+                    rows,
+                    ..Default::default()
+                },
+                epochs,
+                ids,
+                app,
+            );
+        });
+    }
+
+    fn settled(id: ProviderId, plan: &str, stale: bool) -> (Provider, model::LiveDetail, bool) {
+        let mut row = provider(id);
+        row.plan = Some(plan.to_string());
+        (row, model::LiveDetail::default(), stale)
+    }
+
+    fn row(rows: &[Provider], id: ProviderId) -> &Provider {
+        rows.iter()
+            .find(|p| p.id == id.cli_name())
+            .expect("provider row")
+    }
+
+    #[test]
+    fn settled_provider_lands_while_the_round_is_still_running() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        save_enabled(&[ProviderId::Mistral, ProviderId::Kiro]);
+        clear_model(ProviderId::Mistral);
+        install(
+            &mut cx,
+            vec![
+                live::pending_provider(ProviderId::Mistral),
+                live::pending_provider(ProviderId::Kiro),
+            ],
+        );
+        set_round(&mut cx, true, 7);
+        apply(
+            &mut cx,
+            7,
+            &live::credential_epochs(),
+            vec![settled(ProviderId::Mistral, "settled", false)],
+        );
+        let after = rows(&mut cx);
+        assert!(!live::is_pending(row(&after, ProviderId::Mistral)));
+        assert_eq!(
+            row(&after, ProviderId::Mistral).plan.as_deref(),
+            Some("settled")
+        );
+        assert!(live::is_pending(row(&after, ProviderId::Kiro)));
+        assert!(cx.update(|app| store(app).read(app).refreshing));
+        assert!(model::live_detail("mistral").is_some());
+    }
+
+    #[test]
+    fn batch_after_the_round_ended_changes_nothing() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        save_enabled(&[ProviderId::Mistral]);
+        clear_model(ProviderId::Mistral);
+        install(&mut cx, vec![provider(ProviderId::Mistral)]);
+        set_round(&mut cx, false, 7);
+        let before = format!("{:?}", rows(&mut cx));
+        apply(
+            &mut cx,
+            7,
+            &live::credential_epochs(),
+            vec![settled(ProviderId::Mistral, "from batch", true)],
+        );
+        assert_eq!(format!("{:?}", rows(&mut cx)), before);
+        assert!(!model::is_stale("mistral"));
+        assert!(model::live_detail("mistral").is_none());
+    }
+
+    #[test]
+    fn batch_for_a_disabled_provider_changes_nothing() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        save_enabled(&[ProviderId::Kiro]);
+        clear_model(ProviderId::Mistral);
+        install(&mut cx, vec![provider(ProviderId::Kiro)]);
+        set_round(&mut cx, true, 7);
+        let before = format!("{:?}", rows(&mut cx));
+        apply(
+            &mut cx,
+            7,
+            &live::credential_epochs(),
+            vec![settled(ProviderId::Mistral, "disabled", true)],
+        );
+        assert_eq!(format!("{:?}", rows(&mut cx)), before);
+        assert!(!model::is_stale("mistral"));
+        assert!(model::live_detail("mistral").is_none());
+    }
+
+    #[test]
+    fn batch_with_a_superseded_epoch_changes_nothing() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        save_enabled(&[ProviderId::Mistral, ProviderId::Kiro]);
+        clear_model(ProviderId::Mistral);
+        install(&mut cx, vec![provider(ProviderId::Mistral)]);
+        set_round(&mut cx, true, 7);
+        let old_epochs = live::credential_epochs();
+        live::forget_credentials(ProviderId::Mistral);
+        let before = format!("{:?}", rows(&mut cx));
+        apply(
+            &mut cx,
+            7,
+            &old_epochs,
+            vec![settled(ProviderId::Mistral, "superseded", false)],
+        );
+        assert_eq!(format!("{:?}", rows(&mut cx)), before);
+        assert!(model::live_detail("mistral").is_none());
+    }
+
+    #[test]
+    fn applying_every_provider_then_publishing_matches_publishing_alone() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        let enabled = [ProviderId::Mistral, ProviderId::Kiro];
+        save_enabled(&enabled);
+        clear_model(ProviderId::Mistral);
+        clear_model(ProviderId::Kiro);
+        let epochs = live::credential_epochs();
+        let fetched = vec![
+            {
+                let mut r = provider(ProviderId::Mistral);
+                r.plan = Some("a".to_string());
+                r
+            },
+            {
+                let mut r = provider(ProviderId::Kiro);
+                r.plan = Some("b".to_string());
+                r
+            },
+        ];
+
+        install(&mut cx, Vec::new());
+        set_round(&mut cx, true, 7);
+        publish(&mut cx, fetched.clone(), &epochs, &enabled);
+        let publish_alone = format!("{:?}", rows(&mut cx));
+
+        install(&mut cx, Vec::new());
+        set_round(&mut cx, true, 7);
+        let batch = fetched
+            .iter()
+            .map(|p| (p.clone(), model::LiveDetail::default(), false))
+            .collect();
+        apply(&mut cx, 7, &epochs, batch);
+        publish(&mut cx, fetched.clone(), &epochs, &enabled);
+        let batch_then_publish = format!("{:?}", rows(&mut cx));
+
+        assert_eq!(batch_then_publish, publish_alone);
+    }
+
+    #[test]
+    fn batches_in_completion_order_land_in_settings_order() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        let saved = [ProviderId::Mistral, ProviderId::Kiro, ProviderId::Ollama];
+        save_enabled(&saved);
+        for id in saved {
+            clear_model(id);
+        }
+        let enabled = codexbar::settings::Settings::load().get_enabled_provider_ids();
+        install(&mut cx, Vec::new());
+        set_round(&mut cx, true, 7);
+        let batch = enabled
+            .iter()
+            .rev()
+            .map(|id| settled(*id, "completion", false))
+            .collect();
+        apply(&mut cx, 7, &live::credential_epochs(), batch);
+        let landed: Vec<String> = rows(&mut cx).into_iter().map(|p| p.id).collect();
+        let expected: Vec<String> = enabled.iter().map(|id| id.cli_name().to_string()).collect();
+        assert_eq!(landed, expected);
+    }
+
+    #[test]
+    fn old_account_batch_after_a_token_switch_changes_nothing() {
+        let _guard = save_lock();
+        let mut cx = test_cx();
+        save_enabled(&[ProviderId::Mistral, ProviderId::Kiro]);
+        clear_model(ProviderId::Mistral);
+        install(&mut cx, vec![provider(ProviderId::Mistral)]);
+        set_round(&mut cx, true, 7);
+        let old_epochs = live::credential_epochs();
+        cx.update(|app| account_changed(app, ProviderId::Mistral));
+        let before = format!("{:?}", rows(&mut cx));
+        let round = cx.update(|app| store(app).read(app).round);
+        assert_eq!(round, 8, "the enabled account switch bumps the round");
+        apply(
+            &mut cx,
+            round,
+            &old_epochs,
+            vec![settled(ProviderId::Mistral, "old account", false)],
+        );
+        let after = rows(&mut cx);
+        assert_eq!(format!("{:?}", after), before);
+        assert!(live::is_pending(row(&after, ProviderId::Mistral)));
+        assert!(cx.update(|app| store(app).read(app).refreshing));
+    }
+}

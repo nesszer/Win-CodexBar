@@ -538,6 +538,12 @@ pub fn remove_live_detail(id: &str) {
     }
 }
 
+/// Test-only read of one provider's live detail.
+#[cfg(test)]
+pub fn live_detail(id: &str) -> Option<LiveDetail> {
+    live_details().read().ok()?.get(id).cloned()
+}
+
 /// Per-account Codex lane state from the last background refresh round.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaneState<T> {
