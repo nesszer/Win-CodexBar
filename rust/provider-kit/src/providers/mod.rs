@@ -411,7 +411,12 @@ pub fn clean_api_key(raw: &str) -> Option<String> {
     if (value.starts_with('"') && value.ends_with('"'))
         || (value.starts_with('\'') && value.ends_with('\''))
     {
-        value = value[1..value.len() - 1].trim().to_string();
+        // A lone quote character unwraps to nothing, like upstream.
+        value = value
+            .get(1..value.len() - 1)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
     }
     if let Some(stripped) = value
         .strip_prefix("Bearer ")
@@ -505,14 +510,22 @@ pub fn extract_renewal(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundedBodyError, browser_cookie_sessions_from, cookie_is_unexpired, first_browser_session,
-        is_login_redirect_target, is_signed_out_message, normalize_cookie_header,
-        normalize_cookie_pairs, read_bounded_stream, strip_cookie_prefix,
+        BoundedBodyError, browser_cookie_sessions_from, clean_api_key, cookie_is_unexpired,
+        first_browser_session, is_login_redirect_target, is_signed_out_message,
+        normalize_cookie_header, normalize_cookie_pairs, read_bounded_stream, strip_cookie_prefix,
     };
     use crate::browser::detection::BrowserType;
     use crate::browser::session_scan::test_support::FakeCookieStore;
     use crate::core::{FetchContext, ProviderError};
     use futures::stream;
+
+    #[test]
+    fn clean_api_key_treats_a_lone_quote_as_empty() {
+        for raw in ["\"", "'", " \" ", "\"\"", "''"] {
+            assert_eq!(clean_api_key(raw), None, "{raw:?}");
+        }
+        assert_eq!(clean_api_key("\"Bearer key\"").as_deref(), Some("key"));
+    }
 
     #[test]
     fn signed_out_messages_exclude_login_service_outages() {
