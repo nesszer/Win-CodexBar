@@ -23,7 +23,8 @@ use codexbar::providers::deepseek::pricing::{PricingPeriod, status_at};
 use codexbar::settings::Settings;
 use gpui::{App, Global};
 use std::cell::Cell;
-use std::time::Duration;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use crate::model::{Lane, Provider, RateWindow};
 
@@ -70,9 +71,19 @@ pub fn observe(providers: &[Provider], cx: &mut App) {
 
 const PRICING_POLL: Duration = Duration::from_secs(60);
 
+/// What a pricing check depends on: the schedule period and the settings file's change time and length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PricingInputs {
+    period: &'static str,
+    settings_changed: SystemTime,
+    settings_len: u64,
+}
+
 thread_local! {
     // Main-thread state: set once the DeepSeek pricing poll has started.
     static PRICING_POLL_STARTED: Cell<bool> = const { Cell::new(false) };
+    // Main-thread state: the inputs of the last pricing check that read the settings.
+    static LAST_PRICING_INPUTS: Cell<Option<PricingInputs>> = const { Cell::new(None) };
 }
 
 fn ensure_manager(cx: &mut App) {
@@ -96,18 +107,50 @@ fn start_deepseek_pricing_poll(cx: &mut App) {
     .detach();
 }
 
+/// The stamp of the settings file and the period a pricing check depends on. None when the
+/// file is missing or its stamp cannot be read, so the check cannot be skipped.
+fn pricing_inputs(period: &'static str, settings_file: Option<&Path>) -> Option<PricingInputs> {
+    let file = std::fs::metadata(settings_file?).ok()?;
+    Some(PricingInputs {
+        period,
+        settings_changed: file.modified().ok()?,
+        settings_len: file.len(),
+    })
+}
+
+/// The settings for this check, or None when nothing it depends on changed since the last one.
+/// A file that could not be read is not remembered, so the next check reads it again.
+fn settings_if_changed(
+    last: &Cell<Option<PricingInputs>>,
+    inputs: Option<PricingInputs>,
+    load: impl FnOnce() -> Settings,
+) -> Option<Settings> {
+    if inputs.is_some() && inputs == last.get() {
+        return None;
+    }
+    let settings = load();
+    last.set(inputs.filter(|_| !settings.load_state.is_unreadable_file()));
+    Some(settings)
+}
+
 /// One pricing check. When DeepSeek is enabled it reports the current schedule period to the
 /// core manager, which toasts only when the period differs from the previous check.
+/// A check whose inputs match the last one would change nothing, so it is skipped.
 fn deepseek_pricing_tick(cx: &mut App) {
     if seed_data_present() {
         return;
     }
-    let settings = Settings::load();
+    let period = pricing_period_key(status_at(Utc::now()).period);
+    let inputs = pricing_inputs(period, Settings::settings_path().as_deref());
+    let Some(settings) =
+        LAST_PRICING_INPUTS.with(|last| settings_if_changed(last, inputs, Settings::load))
+    else {
+        return;
+    };
     if !settings.enabled_providers.contains("deepseek") {
         return;
     }
     ensure_manager(cx);
-    let period = pricing_period_key(status_at(Utc::now()).period);
     cx.global_mut::<Manager>()
         .0
         .notify_pricing_transition(period, &settings);
@@ -518,6 +561,9 @@ impl WarningIdentity {
         }
     }
 }
+
+#[cfg(test)]
+mod pricing_check_tests;
 
 #[cfg(test)]
 mod tests {
