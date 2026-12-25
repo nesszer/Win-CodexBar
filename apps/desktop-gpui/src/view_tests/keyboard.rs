@@ -1,28 +1,69 @@
 //! Keyboard reach: every control a screen reader can click is also a Tab stop.
 //! A node that supports the Click action but not Focus is mouse-only.
 
+use std::collections::HashMap;
+
 use gpui::VisualTestContext;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::SEED_SNAPSHOT;
 use super::a11y::{pane_tree_without_costs, tree_json};
 use crate::model;
 use crate::settings_window::Pane;
 
+fn actions_of(node: &Value) -> Vec<&str> {
+    node["aria"]["on_action"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// Whether the nearest group or grid above `key` takes focus. Release trees have no
+/// element ids, so this is how a chart cell is told apart from a mouse-only control.
+fn in_focusable_chart(
+    key: &str,
+    nodes: &Map<String, Value>,
+    parents: &HashMap<&str, &str>,
+) -> bool {
+    let mut current = parents.get(key);
+    while let Some(parent) = current {
+        let node = &nodes[*parent];
+        if matches!(node["aria"]["role"].as_str(), Some("Group" | "Grid")) {
+            return actions_of(node).contains(&"Focus");
+        }
+        current = parents.get(parent);
+    }
+    false
+}
+
 /// "element_id @ source_location" of every clickable node that can't take focus.
 pub(super) fn mouse_only_controls(json: &str) -> Vec<String> {
     let tree: Value = serde_json::from_str(json).expect("the tree is valid JSON");
     let nodes = tree["nodes"].as_object().expect("the tree has a nodes map");
+    // Debug builds name every node; release builds name none, so the chart is found from the tree.
+    let has_ids = nodes.values().any(|node| node["element_id"].is_string());
+    let parents: HashMap<&str, &str> = nodes
+        .iter()
+        .flat_map(|(key, node)| {
+            node["children"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(move |child| (child, key.as_str()))
+        })
+        .collect();
     let mut out: Vec<String> = nodes
         .iter()
         .filter_map(|(key, node)| {
-            let actions: Vec<&str> = node["aria"]["on_action"]
-                .as_array()
-                .map(|a| a.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
+            let actions = actions_of(node);
             let element_id = node["element_id"].as_str().unwrap_or(key);
             // Chart cells and bars take no focus of their own: their chart's Tab stop moves between them with arrows.
-            let in_chart = element_id.contains("activity-cell") || element_id.contains("trend-bar");
+            let in_chart = if has_ids {
+                element_id.contains("activity-cell") || element_id.contains("trend-bar")
+            } else {
+                in_focusable_chart(key, nodes, &parents)
+            };
             (actions.contains(&"Click") && !actions.contains(&"Focus") && !in_chart).then(|| {
                 format!(
                     "{} @ {}",
@@ -186,18 +227,11 @@ fn menu_pane_sliders_take_focus() {
         .expect("the tree has a nodes map");
     let sliders: Vec<(&String, &Value)> = nodes
         .iter()
-        .filter(|(_, node)| {
-            node["element_id"]
-                .as_str()
-                .is_some_and(|id| id.contains("menu-slider"))
-        })
+        .filter(|(_, node)| node["aria"]["role"].as_str() == Some("Slider"))
         .collect();
     assert_eq!(sliders.len(), 3, "the menu pane has three sliders");
     for (key, node) in sliders {
-        let actions: Vec<&str> = node["aria"]["on_action"]
-            .as_array()
-            .map(|a| a.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
+        let actions = actions_of(node);
         assert!(
             actions.contains(&"Focus"),
             "slider {key} has no Focus action: {actions:?}"
