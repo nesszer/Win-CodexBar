@@ -733,6 +733,7 @@ pub(super) fn scan_codex_detailed_with_cache(
             }
         }
     }
+    let scan_window = CodexScanWindow::new(&sessions_dirs, scan_range);
     pending_next.retain(|path| {
         // An incomplete discovery is a source failure, not proof that a
         // queued path was pruned. Preserve the priority cursor verbatim so
@@ -744,8 +745,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         {
             return true;
         }
-        codex_cache_path_present(path)
-            && is_codex_path_in_scan_window(Path::new(path), &sessions_dirs, scan_range)
+        codex_cache_path_present(path) && scan_window.contains(Path::new(path))
     });
     if discovery_complete
         && !is_cancelled(cancel)
