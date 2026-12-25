@@ -340,6 +340,20 @@ impl CostUsagePricing {
         Self::normalize_codex_model(model) == Self::CODEX_UNATTRIBUTED_MODEL
     }
 
+    /// Strip a trailing `-YYYY-MM-DD` snapshot date (ASCII digits only).
+    fn strip_codex_date_suffix(model: &str) -> Option<&str> {
+        let bytes = model.as_bytes();
+        let start = bytes.len().checked_sub(11)?;
+        let tail = &bytes[start..];
+        let digits_ok = tail[1..5]
+            .iter()
+            .chain(&tail[6..8])
+            .chain(&tail[9..])
+            .all(u8::is_ascii_digit);
+        (tail[0] == b'-' && tail[5] == b'-' && tail[8] == b'-' && digits_ok)
+            .then(|| &model[..start])
+    }
+
     /// Normalize a Codex model name for pricing lookup
     pub fn normalize_codex_model(raw: &str) -> String {
         let mut trimmed = raw.trim().to_string();
@@ -378,12 +392,10 @@ impl CostUsagePricing {
             }
         }
 
-        let date_pattern = regex_lite::Regex::new(r"-\d{4}-\d{2}-\d{2}$").unwrap();
-        if let Some(mat) = date_pattern.find(&trimmed) {
-            let base = &trimmed[..mat.start()];
-            if CODEX_PRICING.contains_key(base) || base == "gpt-5.6" {
-                trimmed = base.to_string();
-            }
+        if let Some(base) = Self::strip_codex_date_suffix(&trimmed)
+            && (CODEX_PRICING.contains_key(base) || base == "gpt-5.6")
+        {
+            trimmed = base.to_string();
         }
 
         if trimmed == "gpt-5.6" {
