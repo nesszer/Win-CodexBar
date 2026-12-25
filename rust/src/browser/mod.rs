@@ -3,6 +3,7 @@
 pub mod choice;
 pub(crate) mod claude_desktop;
 pub mod cookie_cache;
+pub mod cookie_host_index;
 pub mod cookies;
 pub mod detection;
 pub mod leveldb;

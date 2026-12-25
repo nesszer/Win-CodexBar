@@ -4,6 +4,7 @@
 //! Firefox stores cookies in an unencrypted SQLite database.
 
 use std::path::Path;
+use std::time::Instant;
 
 use aes_gcm::{
     Aes256Gcm, Nonce,
@@ -13,8 +14,12 @@ use base64::Engine;
 use rusqlite::Connection;
 use thiserror::Error;
 
+use super::cookie_host_index;
 use super::detection::{BrowserProfile, BrowserType, DetectedBrowser};
 use super::session_scan::BrowserCookieScan;
+
+/// A cookie row as read from Chromium's table, before decryption.
+type ChromiumRow = (String, Vec<u8>, String, String, i64, bool, bool);
 
 /// Errors that can occur during cookie extraction
 #[derive(Debug, Error)]
@@ -223,7 +228,7 @@ impl CookieExtractor {
     }
 
     /// Extract cookies from a specific profile
-    fn extract_profile_cookies(
+    pub(super) fn extract_profile_cookies(
         browser: &DetectedBrowser,
         profile: &BrowserProfile,
         domain: &str,
@@ -287,80 +292,61 @@ impl CookieExtractor {
         })?;
         tracing::debug!("Got encryption key ({} bytes)", encryption_key.len());
 
-        // Copy the database to a temp file (browser may have it locked)
-        tracing::debug!("Copying cookies DB to temp...");
-        let temp_db = Self::copy_to_temp(&cookies_db).map_err(|e| {
-            tracing::debug!("Failed to copy cookies DB: {}", e);
+        // The index answers whether this database can hold cookies for the
+        // domain. Only a possible match is decrypted.
+        let rows = cookie_host_index::read_rows(
+            &cookies_db,
+            domain,
+            "SELECT DISTINCT host_key FROM cookies",
+            Instant::now(),
+            |temp| Self::query_chromium_rows(temp, domain),
+        )
+        .map_err(|e| {
+            tracing::debug!("Failed to read cookies DB: {}", e);
             e
         })?;
-
-        let domain_pattern = format!("%{}", domain);
-        let dot_domain_pattern = format!(".{}", domain);
-        tracing::debug!("Searching for cookies for domain {}", domain);
+        let Some(rows) = rows else {
+            return Ok(Vec::new());
+        };
 
         let mut cookies = Vec::new();
         let mut decrypt_failures: u32 = 0;
         let mut abe_decrypt_failures: u32 = 0;
-        {
-            // Keep SQLite handles scoped so Windows can delete the temp DB afterward.
-            let conn = Connection::open(&temp_db)?;
 
-            let mut stmt = conn.prepare(
-                "SELECT name, encrypted_value, host_key, path, expires_utc, is_secure, is_httponly
-                 FROM cookies
-                 WHERE host_key LIKE ?1 OR host_key LIKE ?2",
-            )?;
+        for (name, encrypted_value, host_key, path, expires_utc, is_secure, is_http_only) in rows {
+            if !domain_matches(&host_key, domain) {
+                continue;
+            }
 
-            let rows = stmt.query_map([&domain_pattern, &dot_domain_pattern], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,   // name
-                    row.get::<_, Vec<u8>>(1)?,  // encrypted_value
-                    row.get::<_, String>(2)?,   // host_key
-                    row.get::<_, String>(3)?,   // path
-                    row.get::<_, i64>(4)?,      // expires_utc
-                    row.get::<_, i32>(5)? != 0, // is_secure
-                    row.get::<_, i32>(6)? != 0, // is_httponly
-                ))
-            })?;
-
-            for row in rows {
-                let (name, encrypted_value, host_key, path, expires_utc, is_secure, is_http_only) =
-                    row?;
-
-                if !domain_matches(&host_key, domain) {
+            // Decrypt the cookie value
+            let value = match Self::decrypt_chromium_cookie(&encrypted_value, &encryption_key) {
+                Ok(v) => v,
+                Err(CookieError::AppBoundEncryption { .. }) => {
+                    tracing::debug!("Candidate cookie uses Chromium App-Bound Encryption");
+                    decrypt_failures += 1;
+                    abe_decrypt_failures += 1;
                     continue;
                 }
+                Err(e) => {
+                    tracing::debug!("Failed to decrypt a candidate cookie: {}", e);
+                    decrypt_failures += 1;
+                    continue;
+                }
+            };
 
-                // Decrypt the cookie value
-                let value = match Self::decrypt_chromium_cookie(&encrypted_value, &encryption_key) {
-                    Ok(v) => v,
-                    Err(CookieError::AppBoundEncryption { .. }) => {
-                        tracing::debug!("Candidate cookie uses Chromium App-Bound Encryption");
-                        decrypt_failures += 1;
-                        abe_decrypt_failures += 1;
-                        continue;
-                    }
-                    Err(e) => {
-                        tracing::debug!("Failed to decrypt a candidate cookie: {}", e);
-                        decrypt_failures += 1;
-                        continue;
-                    }
-                };
-
-                cookies.push(Cookie {
-                    name,
-                    value,
-                    domain: host_key,
-                    path,
-                    expires: if expires_utc > 0 {
-                        Some(expires_utc)
-                    } else {
-                        None
-                    },
-                    is_secure,
-                    is_http_only,
-                });
-            }
+            cookies.push(Cookie {
+                name,
+                value,
+                domain: host_key,
+                path,
+                expires: if expires_utc > 0 {
+                    Some(expires_utc)
+                } else {
+                    None
+                },
+                is_secure,
+                is_http_only,
+            });
         }
 
         tracing::debug!(
@@ -369,9 +355,6 @@ impl CookieExtractor {
             domain,
             decrypt_failures
         );
-
-        // Delete the temp copy now rather than at the end of the function.
-        drop(temp_db);
 
         // If every candidate cookie failed to decrypt and no cookies were recovered,
         // check whether Chromium App-Bound Encryption is the culprit.
@@ -394,6 +377,33 @@ impl CookieExtractor {
         }
 
         Ok(cookies)
+    }
+
+    /// Reads the cookie rows whose host could match `domain`. Values stay encrypted.
+    fn query_chromium_rows(db: &Path, domain: &str) -> Result<Vec<ChromiumRow>, CookieError> {
+        let conn = Connection::open(db)?;
+        let domain_pattern = format!("%{}", domain);
+        let dot_domain_pattern = format!(".{}", domain);
+
+        let mut stmt = conn.prepare(
+            "SELECT name, encrypted_value, host_key, path, expires_utc, is_secure, is_httponly
+             FROM cookies
+             WHERE host_key LIKE ?1 OR host_key LIKE ?2",
+        )?;
+        let rows = stmt
+            .query_map([&domain_pattern, &dot_domain_pattern], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,   // name
+                    row.get::<_, Vec<u8>>(1)?,  // encrypted_value
+                    row.get::<_, String>(2)?,   // host_key
+                    row.get::<_, String>(3)?,   // path
+                    row.get::<_, i64>(4)?,      // expires_utc
+                    row.get::<_, i32>(5)? != 0, // is_secure
+                    row.get::<_, i32>(6)? != 0, // is_httponly
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// Get the Chromium encryption key from Local State
@@ -646,45 +656,47 @@ impl CookieExtractor {
             )));
         }
 
-        // Copy to temp (browser may have it locked)
-        let temp_db = Self::copy_to_temp(&cookies_db)?;
+        let rows = cookie_host_index::read_rows(
+            &cookies_db,
+            domain,
+            "SELECT DISTINCT host FROM moz_cookies",
+            Instant::now(),
+            |temp| Self::query_firefox_cookies(temp, domain),
+        )?;
+        Ok(rows.unwrap_or_default())
+    }
 
+    /// Reads the cookies whose host matches `domain`.
+    fn query_firefox_cookies(db: &Path, domain: &str) -> Result<Vec<Cookie>, CookieError> {
+        let conn = Connection::open(db)?;
         let domain_pattern = format!("%{}", domain);
         let dot_domain_pattern = format!(".{}", domain);
 
+        let mut stmt = conn.prepare(
+            "SELECT name, value, host, path, expiry, isSecure, isHttpOnly
+             FROM moz_cookies
+             WHERE host LIKE ?1 OR host LIKE ?2",
+        )?;
+
+        let rows = stmt.query_map([&domain_pattern, &dot_domain_pattern], |row| {
+            Ok(Cookie {
+                name: row.get(0)?,
+                value: row.get(1)?,
+                domain: row.get(2)?,
+                path: row.get(3)?,
+                expires: row.get(4).ok(),
+                is_secure: row.get::<_, i32>(5)? != 0,
+                is_http_only: row.get::<_, i32>(6)? != 0,
+            })
+        })?;
+
         let mut cookies = Vec::new();
-        {
-            // Keep SQLite handles scoped so Windows can delete the temp DB afterward.
-            let conn = Connection::open(&temp_db)?;
-
-            let mut stmt = conn.prepare(
-                "SELECT name, value, host, path, expiry, isSecure, isHttpOnly
-                 FROM moz_cookies
-                 WHERE host LIKE ?1 OR host LIKE ?2",
-            )?;
-
-            let rows = stmt.query_map([&domain_pattern, &dot_domain_pattern], |row| {
-                Ok(Cookie {
-                    name: row.get(0)?,
-                    value: row.get(1)?,
-                    domain: row.get(2)?,
-                    path: row.get(3)?,
-                    expires: row.get(4).ok(),
-                    is_secure: row.get::<_, i32>(5)? != 0,
-                    is_http_only: row.get::<_, i32>(6)? != 0,
-                })
-            })?;
-
-            for row in rows {
-                let cookie = row?;
-                if domain_matches(&cookie.domain, domain) {
-                    cookies.push(cookie);
-                }
+        for row in rows {
+            let cookie = row?;
+            if domain_matches(&cookie.domain, domain) {
+                cookies.push(cookie);
             }
         }
-
-        drop(temp_db);
-
         Ok(cookies)
     }
 
@@ -713,9 +725,32 @@ impl CookieExtractor {
         Ok(std::fs::read_to_string(path)?)
     }
 
+    /// Opens a browser database for reading while the browser may still hold it.
+    /// Windows sharing flags let it read files that are locked by other processes.
+    pub(super) fn open_shared(path: &Path) -> std::io::Result<std::fs::File> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            const FILE_SHARE_READ: u32 = 0x00000001;
+            const FILE_SHARE_WRITE: u32 = 0x00000002;
+            const FILE_SHARE_DELETE: u32 = 0x00000004;
+
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                .open(path)
+        }
+
+        #[cfg(not(windows))]
+        {
+            std::fs::File::open(path)
+        }
+    }
+
     /// Copy a file to a temp location
     /// Uses Windows-specific file sharing to handle locked files
-    fn copy_to_temp(path: &Path) -> Result<TempCopy, CookieError> {
+    pub(super) fn copy_to_temp(path: &Path) -> Result<TempCopy, CookieError> {
         let temp_dir = std::env::temp_dir();
         let file_name = path
             .file_name()
@@ -726,26 +761,16 @@ impl CookieExtractor {
         // is deleted too.
         let temp_path =
             TempCopy(temp_dir.join(format!("codexbar_{}_{}", uuid::Uuid::new_v4(), file_name)));
+        #[cfg(test)]
+        super::cookie_host_index::record_copy(path);
 
-        // On Windows, use FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
-        // to read files that are locked by other processes
         #[cfg(windows)]
         {
             use std::fs::File;
             use std::io::{Read, Write};
-            use std::os::windows::fs::OpenOptionsExt;
-
-            const FILE_SHARE_READ: u32 = 0x00000001;
-            const FILE_SHARE_WRITE: u32 = 0x00000002;
-            const FILE_SHARE_DELETE: u32 = 0x00000004;
-
-            let mut src = std::fs::OpenOptions::new()
-                .read(true)
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-                .open(path)?;
 
             let mut contents = Vec::new();
-            src.read_to_end(&mut contents)?;
+            Self::open_shared(path)?.read_to_end(&mut contents)?;
 
             let mut dst = File::create(&temp_path.0)?;
             dst.write_all(&contents)?;
@@ -773,7 +798,7 @@ impl CookieExtractor {
 /// an early return never leaves cookie values in the temp folder (Firefox
 /// stores them in plain text). Drop SQLite handles first: Windows can't
 /// delete a file that is still open.
-struct TempCopy(std::path::PathBuf);
+pub(super) struct TempCopy(std::path::PathBuf);
 
 impl AsRef<Path> for TempCopy {
     fn as_ref(&self) -> &Path {
@@ -787,7 +812,7 @@ impl Drop for TempCopy {
     }
 }
 
-fn domain_matches(host_key: &str, domain: &str) -> bool {
+pub(super) fn domain_matches(host_key: &str, domain: &str) -> bool {
     let host = host_key.trim().trim_end_matches('.').to_ascii_lowercase();
     let domain = domain
         .trim()
