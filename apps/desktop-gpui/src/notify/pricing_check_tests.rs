@@ -68,30 +68,30 @@ fn unchanged_inputs_load_once() {
         settings_changed: SystemTime::UNIX_EPOCH + Duration::from_secs(1_000),
         settings_len: 40,
     };
-    assert!(settings_if_changed(&last, Some(base), || load_counted(&loads)).is_some());
+    assert!(settings_if_changed(&last, || Some(base), || load_counted(&loads)).is_some());
     assert_eq!(loads.get(), 1);
-    assert!(settings_if_changed(&last, Some(base), || load_counted(&loads)).is_none());
+    assert!(settings_if_changed(&last, || Some(base), || load_counted(&loads)).is_none());
     assert_eq!(loads.get(), 1);
 
     let new_period = PricingInputs {
         period: "standard",
         ..base
     };
-    assert!(settings_if_changed(&last, Some(new_period), || load_counted(&loads)).is_some());
+    assert!(settings_if_changed(&last, || Some(new_period), || load_counted(&loads)).is_some());
     assert_eq!(loads.get(), 2);
 
     let new_time = PricingInputs {
         settings_changed: new_period.settings_changed + Duration::from_secs(10),
         ..new_period
     };
-    assert!(settings_if_changed(&last, Some(new_time), || load_counted(&loads)).is_some());
+    assert!(settings_if_changed(&last, || Some(new_time), || load_counted(&loads)).is_some());
     assert_eq!(loads.get(), 3);
 
     let new_len = PricingInputs {
         settings_len: 41,
         ..new_time
     };
-    assert!(settings_if_changed(&last, Some(new_len), || load_counted(&loads)).is_some());
+    assert!(settings_if_changed(&last, || Some(new_len), || load_counted(&loads)).is_some());
     assert_eq!(loads.get(), 4);
 }
 
@@ -100,8 +100,8 @@ fn unknown_or_unreadable_settings_load_every_time() {
     let dir = TestDir::new("unknown");
     let last = Cell::new(None);
     let loads = Cell::new(0);
-    assert!(settings_if_changed(&last, None, || load_counted(&loads)).is_some());
-    assert!(settings_if_changed(&last, None, || load_counted(&loads)).is_some());
+    assert!(settings_if_changed(&last, || None, || load_counted(&loads)).is_some());
+    assert!(settings_if_changed(&last, || None, || load_counted(&loads)).is_some());
     assert_eq!(loads.get(), 2);
 
     let path = dir.settings_file();
@@ -113,29 +113,64 @@ fn unknown_or_unreadable_settings_load_every_time() {
         settings_changed: SystemTime::UNIX_EPOCH,
         settings_len: 8,
     };
-    assert!(settings_if_changed(&last, Some(inputs), || unreadable.clone()).is_some());
-    assert!(settings_if_changed(&last, Some(inputs), || unreadable.clone()).is_some());
+    assert!(settings_if_changed(&last, || Some(inputs), || unreadable.clone()).is_some());
+    assert!(settings_if_changed(&last, || Some(inputs), || unreadable.clone()).is_some());
 }
 
 #[test]
 fn file_that_was_missing_during_the_load_is_read_again() {
+    let _save_guard = crate::view_tests::save_lock();
     let dir = TestDir::new("missing");
     let path = dir.settings_file();
     let away = path.with_extension("away");
-    let saved = settings_with_deepseek(true);
-    saved.save_to_path(&path).expect("save settings");
+    settings_with_deepseek(true)
+        .save_to_path(&path)
+        .expect("save settings");
     let last = Cell::new(None);
-
-    // The file is moved away after its stamp was taken and comes back unchanged.
-    let inputs = pricing_inputs("peak", Some(&path));
-    assert!(inputs.is_some());
-    std::fs::rename(&path, &away).expect("move settings away");
+    let inputs = || pricing_inputs("peak", Some(&path));
     let load = || Settings::load_from_path(Some(&path));
-    let missing = settings_if_changed(&last, inputs, load).expect("first check loads");
-    assert!(missing.load_state.is_missing_file());
-    std::fs::rename(&away, &path).expect("move settings back");
 
-    assert_eq!(pricing_inputs("peak", Some(&path)), inputs);
+    // The file is away only while it is read, and comes back unchanged.
+    let missing = settings_if_changed(&last, inputs, || {
+        std::fs::rename(&path, &away).expect("move settings away");
+        let settings = load();
+        std::fs::rename(&away, &path).expect("move settings back");
+        settings
+    })
+    .expect("first check loads");
+    assert!(missing.load_state.is_missing_file());
+
+    let found = settings_if_changed(&last, inputs, load).expect("second check loads");
+    assert!(found.enabled_providers.contains("deepseek"));
+    assert!(settings_if_changed(&last, inputs, load).is_none());
+}
+
+#[test]
+fn file_that_was_replaced_during_the_load_is_read_again() {
+    let _save_guard = crate::view_tests::save_lock();
+    let dir = TestDir::new("replaced");
+    let path = dir.settings_file();
+    let away = path.with_extension("away");
+    settings_with_deepseek(true)
+        .save_to_path(&path)
+        .expect("save settings");
+    let last = Cell::new(None);
+    let inputs = || pricing_inputs("peak", Some(&path));
+    let load = || Settings::load_from_path(Some(&path));
+    let original = inputs();
+    assert!(original.is_some());
+
+    // Another file is in place while it is read, and the original returns before the next check.
+    let replaced = settings_if_changed(&last, inputs, || {
+        std::fs::rename(&path, &away).expect("move settings away");
+        std::fs::write(&path, "{}").expect("write other settings");
+        load()
+    })
+    .expect("first check loads");
+    assert!(!replaced.enabled_providers.contains("deepseek"));
+    std::fs::rename(&away, &path).expect("move settings back");
+    assert_eq!(inputs(), original);
+
     let found = settings_if_changed(&last, inputs, load).expect("second check loads");
     assert!(found.enabled_providers.contains("deepseek"));
     assert!(settings_if_changed(&last, inputs, load).is_none());
@@ -218,7 +253,7 @@ fn toasts_come_at_the_same_checks_as_before() {
                 &old_settings,
                 period,
             );
-            if let Some(settings) = settings_if_changed(&last, Some(inputs), load) {
+            if let Some(settings) = settings_if_changed(&last, || Some(inputs), load) {
                 apply_model(&mut new_stored, &mut new_toasts, check, &settings, period);
             }
         }

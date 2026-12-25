@@ -119,20 +119,23 @@ fn pricing_inputs(period: &'static str, settings_file: Option<&Path>) -> Option<
 }
 
 /// The settings for this check, or None when its inputs match the last one's.
-/// A file that was missing or could not be read is not remembered, so the next check reads it
-/// again. An edit that keeps the file's length and change time is not seen until either of them
+/// The inputs are taken before and after the load and remembered only when both match, so a file
+/// replaced meanwhile is read again by the next check. So is a file that was missing or could not
+/// be read. An edit that keeps the file's length and change time is not seen until either of them
 /// or the period changes.
 fn settings_if_changed(
     last: &Cell<Option<PricingInputs>>,
-    inputs: Option<PricingInputs>,
+    inputs: impl Fn() -> Option<PricingInputs>,
     load: impl FnOnce() -> Settings,
 ) -> Option<Settings> {
-    if inputs.is_some() && inputs == last.get() {
+    let before = inputs();
+    if before.is_some() && before == last.get() {
         return None;
     }
     let settings = load();
     let state = settings.load_state;
-    last.set(inputs.filter(|_| !state.is_unreadable_file() && !state.is_missing_file()));
+    let loaded = !state.is_unreadable_file() && !state.is_missing_file();
+    last.set(before.filter(|_| loaded && inputs() == before));
     Some(settings)
 }
 
@@ -144,7 +147,7 @@ fn deepseek_pricing_tick(cx: &mut App) {
         return;
     }
     let period = pricing_period_key(status_at(Utc::now()).period);
-    let inputs = pricing_inputs(period, Settings::settings_path().as_deref());
+    let inputs = || pricing_inputs(period, Settings::settings_path().as_deref());
     let Some(settings) =
         LAST_PRICING_INPUTS.with(|last| settings_if_changed(last, inputs, Settings::load))
     else {
