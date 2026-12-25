@@ -261,12 +261,22 @@ public static string Get(string path) {
     return [CodexBarRelease.FinalPath]::Get($existing).TrimEnd('\') + $missing
 }
 
-# Whether a path is the folder itself or somewhere inside it, wherever links lead.
+# Whether a path is the folder itself or leads into or through it. Every step of the path counts: a link
+# that sits inside the folder is lost when the folder is cleaned, even if its target is elsewhere.
 function Test-PathInside {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Folder)
 
     $prefix = (Resolve-FinalPath $Folder).TrimEnd('\') + '\'
-    return ((Resolve-FinalPath $Path).TrimEnd('\') + '\').StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+    $step = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)).TrimEnd('\')
+    $place = Resolve-FinalPath $Path
+    while ($true) {
+        if (($place.TrimEnd('\') + '\').StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        $parent = [IO.Path]::GetDirectoryName($step)
+        if (-not $parent) { return $false }
+        # Where this step itself sits, before following it.
+        $place = (Resolve-FinalPath $parent).TrimEnd('\') + '\' + [IO.Path]::GetFileName($step)
+        $step = $parent
+    }
 }
 
 function Get-SidecarSha256 {

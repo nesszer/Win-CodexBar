@@ -201,6 +201,13 @@ try {
     New-Item -ItemType Junction -Path $rootLink -Target $insideRoot | Out-Null
     $inside += Start-Run 'parts-behind-junction' $builder @('-BuildPart', 'Cli', '-PartsDir', (Join-Path $partsLink 'parts')) $insideRoot
     $inside += Start-Run 'work-folder-behind-junction' $builder @('-BuildPart', 'Cli', '-PartsDir', (Join-Path $insideRoot 'source\parts')) $rootLink
+    # The source folder is itself a junction to a checkout elsewhere: the parts path through it, and the same place directly.
+    $linkedRoot = Join-Path $work 'linked-root'
+    $checkout = Join-Path $work 'checkout'
+    New-Item -ItemType Directory -Force -Path $linkedRoot, $checkout | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $linkedRoot 'source') -Target $checkout | Out-Null
+    $inside += Start-Run 'parts-through-linked-source' $builder @('-BuildPart', 'Cli', '-PartsDir', (Join-Path $linkedRoot 'source\parts')) $linkedRoot
+    $inside += Start-Run 'parts-in-linked-checkout' $builder @('-BuildPart', 'Cli', '-PartsDir', (Join-Path $checkout 'parts')) $linkedRoot
 
     # The builder waits in 30 second steps, so all builds run side by side.
     $plain = Start-Run 'plain' $builder @()
@@ -289,6 +296,15 @@ try {
     $nestedOut = Join-Path $work 'nested-out'
     Copy-Item -LiteralPath $parts -Destination (Join-Path (New-Item -ItemType Directory -Path $nestedOut).FullName 'parts') -Recurse
     $nested = Start-Run 'wrapper-nested' $wrapper @('-Tag', 'v1.2.3', '-Sha', $sha, '-RepoRoot', $fakeRepo, '-OutputDir', $nestedOut, '-BuildPart', 'Package', '-PartsDir', (Join-Path $nestedOut 'parts'))
+    # The parts folder in the output folder is a junction, named directly and through a second junction.
+    $storedParts = Join-Path $work 'stored-parts'
+    Copy-Item -LiteralPath $parts -Destination $storedParts -Recurse
+    $linkedOut = Join-Path $work 'linked-out'
+    $outLink = Join-Path $work 'out-link'
+    New-Item -ItemType Directory -Path $linkedOut | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $linkedOut 'parts') -Target $storedParts | Out-Null
+    New-Item -ItemType Junction -Path $outLink -Target $linkedOut | Out-Null
+    $linked = @($linkedOut, $outLink | ForEach-Object { Start-Run "wrapper-$(Split-Path -Leaf $_)" $wrapper @('-Tag', 'v1.2.3', '-Sha', $sha, '-RepoRoot', $fakeRepo, '-OutputDir', $linkedOut, '-BuildPart', 'Package', '-PartsDir', (Join-Path $_ 'parts')) })
 
     # The wrapper's own work folder is cb\release in the profile, and its cleanup deletes assets there.
     $managedParts = Join-Path $work 'wrapper-managed\profile\cb\release\assets\parts'
@@ -327,7 +343,7 @@ try {
     Assert-True (Test-Path -LiteralPath (Join-Path $work 'wrapper-out-Cli\cli-build.log')) 'a failed part keeps its build log'
     Write-Pass 'the wrapper passes the part switches, and a failed part keeps its log'
 
-    foreach ($case in @(@($nested, (Join-Path $nestedOut 'parts'), 'output'), @($managed, $managedParts, 'work'))) {
+    foreach ($case in @(@($nested, (Join-Path $nestedOut 'parts'), 'output'), @($linked[0], (Join-Path $linkedOut 'parts'), 'output (junction)'), @($linked[1], (Join-Path $linkedOut 'parts'), 'output (two junctions)'), @($managed, $managedParts, 'work'))) {
         $run, $kept, $folder = $case
         Assert-True ((Wait-Run $run) -ne 0) "a parts folder inside the $folder folder is refused"
         foreach ($spec in $partSpecs) { Assert-True (Test-Path -LiteralPath (Join-Path $kept "$($spec.Part)\$($spec.Exe)")) "the run refused for its $folder folder leaves the parts alone" }

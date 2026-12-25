@@ -99,8 +99,11 @@ if ($BuildPart -ne 'All') {
         throw "The parts folder and the output folder must not contain each other: $PartsDir"
     }
     # The cleanup at the end deletes folders inside the work folder, even when the build refuses to start.
-    if (Test-PathInside $PartsDir $workRoot) {
-        throw "The parts folder must be outside the work folder ${workRoot}: $PartsDir"
+    # Those folders can be links too.
+    foreach ($folder in @($workRoot, (Join-Path $workRoot 'source'), (Join-Path $workRoot 'cache'), (Join-Path $workRoot 'assets'))) {
+        if (Test-PathInside $PartsDir $folder) {
+            throw "The parts folder must be outside the work folder ${workRoot}: $PartsDir"
+        }
     }
 }
 

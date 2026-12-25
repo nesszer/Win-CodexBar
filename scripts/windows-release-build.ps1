@@ -84,9 +84,11 @@ if ($BuildPart -ne "All") {
     if ($WarmCacheOnly) { throw "-WarmCacheOnly works only without -BuildPart." }
     if ($SmokeInstall -and $BuildPart -ne "Package") { throw "-SmokeInstall needs a run that packages the installer." }
     $PartsDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PartsDir)
-    # Builds clean folders inside WorkRoot, which would delete parts saved there.
-    if (Test-PathInside $PartsDir $WorkRoot) {
-        throw "The parts folder must be outside the work folder ${WorkRoot}: $PartsDir"
+    # Builds clean folders inside WorkRoot, which would delete parts saved there. Those folders can be links too.
+    foreach ($folder in @($WorkRoot, (Join-Path $WorkRoot "source"), (Join-Path $WorkRoot "cache"), (Join-Path $WorkRoot "assets"))) {
+        if (Test-PathInside $PartsDir $folder) {
+            throw "The parts folder must be outside the work folder ${WorkRoot}: $PartsDir"
+        }
     }
 }
 $buildTauri = $BuildPart -in @("All", "Tauri")
