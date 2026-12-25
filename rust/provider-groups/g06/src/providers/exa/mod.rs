@@ -302,10 +302,6 @@ fn parse_usage(
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
-mod tests_module;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 

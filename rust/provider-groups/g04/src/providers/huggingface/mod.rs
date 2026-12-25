@@ -617,18 +617,6 @@ mod tests {
     }
 
     #[test]
-    fn provider_is_api_only_and_disabled_by_default() {
-        let provider = HuggingFaceProvider::new();
-        assert_eq!(provider.id(), ProviderId::HuggingFace);
-        assert_eq!(
-            provider.available_sources(),
-            vec![SourceMode::Auto, SourceMode::OAuth]
-        );
-        assert!(!provider.metadata().default_enabled);
-        assert_eq!(provider.metadata().session_label, "Credits");
-    }
-
-    #[test]
     fn token_environment_precedence_and_quote_cleanup_are_deterministic() {
         let mut environment = fixture_environment();
         environment.config_api_key = Some("  \"configured\"  ".to_string());

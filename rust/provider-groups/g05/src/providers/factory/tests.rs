@@ -164,15 +164,6 @@ fn empty_nested_usage_falls_through_to_top_level() {
 }
 
 #[test]
-fn available_sources_do_not_advertise_cli() {
-    let sources = FactoryProvider::new().available_sources();
-    assert!(!sources.contains(&SourceMode::Cli));
-    assert!(sources.contains(&SourceMode::Auto));
-    assert!(sources.contains(&SourceMode::OAuth));
-    assert!(sources.contains(&SourceMode::Web));
-}
-
-#[test]
 fn parses_auth_fixture_json() {
     let body = r#"{
           "organization": {

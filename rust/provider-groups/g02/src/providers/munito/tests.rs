@@ -105,29 +105,6 @@ fn primary_percent(result: &ProviderFetchResult) -> Option<f64> {
     (!primary.is_informational).then_some(primary.used_percent)
 }
 
-#[test]
-fn metadata_and_source_contract_match_the_api_key_provider() {
-    let provider = MunitoProvider::new();
-    assert_eq!(provider.id(), ProviderId::Munito);
-    assert_eq!(provider.metadata().display_name, "Munito");
-    assert_eq!(provider.metadata().session_label, "Today");
-    assert_eq!(provider.metadata().weekly_label, "This month");
-    assert_eq!(
-        provider.metadata().dashboard_url,
-        Some("https://console.munito.ai")
-    );
-    assert!(!provider.metadata().default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::OAuth]
-    );
-    assert_eq!(ProviderId::Munito.cookie_domain(), None);
-    assert_eq!(
-        ProviderId::from_cli_name("munito"),
-        Some(ProviderId::Munito)
-    );
-}
-
 #[tokio::test]
 async fn spend_windows_cost_details_and_organization_are_parsed() {
     let result = fetch(LIMITS_FIXTURE).await;

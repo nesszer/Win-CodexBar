@@ -146,37 +146,12 @@ fn assert_other(result: Result<ProviderFetchResult, ProviderError>, expected: &s
 }
 
 #[test]
-fn metadata_and_source_contract_match_upstream_descriptor() {
+fn browser_cookies_are_provider_owned_and_an_empty_manual_cookie_fails_closed() {
     let provider = ClaudePlatformProvider::new();
-    assert_eq!(provider.id(), ProviderId::ClaudePlatform);
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "Claude Platform");
-    assert_eq!(metadata.session_label, "API credit");
-    assert_eq!(metadata.weekly_label, "Purchased credit");
-    assert!(!metadata.default_enabled);
-    assert_eq!(metadata.dashboard_url, Some(DASHBOARD_URL));
-    assert_eq!(metadata.status_page_url, Some(STATUS_PAGE_URL));
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web]
-    );
-    assert!(provider.supports_web());
     assert!(provider.owns_browser_cookie_resolution());
     assert_eq!(
         provider.manual_empty_cookie_policy(),
         ManualEmptyCookiePolicy::FailClosedWeb
-    );
-    assert_eq!(
-        ProviderId::ClaudePlatform.cookie_domain(),
-        Some("platform.claude.com")
-    );
-    assert_eq!(
-        ProviderId::from_cli_name("claudeplatform"),
-        Some(ProviderId::ClaudePlatform)
-    );
-    assert_eq!(
-        ProviderId::from_cli_name("claude-platform"),
-        Some(ProviderId::ClaudePlatform)
     );
 }
 

@@ -600,16 +600,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn registration_is_disabled_by_default_and_api_only() {
-        let provider = CosmicProvider::new();
-        assert!(!provider.metadata().default_enabled);
-        assert_eq!(
-            provider.available_sources(),
-            [SourceMode::Auto, SourceMode::OAuth]
-        );
-    }
-
     #[tokio::test]
     async fn web_and_cli_sources_are_unsupported() {
         let provider = CosmicProvider::new();

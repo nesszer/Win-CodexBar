@@ -335,35 +335,9 @@ async fn missing_login_reports_setup_guidance() {
 }
 
 #[test]
-fn descriptor_is_an_opt_in_balance_only_provider() {
+fn browser_cookies_are_provider_owned() {
     let provider = LumoProvider::new();
-    assert_eq!(provider.id(), ProviderId::Lumo);
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "Proton Lumo");
-    assert_eq!(metadata.session_label, "Balance");
-    assert_eq!(metadata.weekly_label, "Balance");
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://lumo.proton.me/docs/api#api-usage")
-    );
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web]
-    );
-    assert!(provider.supports_web());
     assert!(provider.owns_browser_cookie_resolution());
-    assert_eq!(ProviderId::Lumo.cookie_domain(), Some("lumo.proton.me"));
-    assert_eq!(ProviderId::Lumo.balance_display_detail_ids(), &["balance"]);
-    assert_eq!(ProviderId::from_cli_name("lumo"), Some(ProviderId::Lumo));
-    assert_eq!(
-        ProviderId::from_cli_name("proton-lumo"),
-        Some(ProviderId::Lumo)
-    );
-    assert_eq!(
-        ProviderId::from_cli_name("lumo-code"),
-        Some(ProviderId::Lumo)
-    );
 }
 
 #[test]

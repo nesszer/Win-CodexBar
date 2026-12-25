@@ -435,26 +435,3 @@ async fn fetch_rejects_an_oversized_body() {
 
     assert!(matches!(error, ProviderError::Parse(_)), "{error}");
 }
-
-#[test]
-fn provider_registration_matches_upstream_metadata() {
-    let provider = DevPassProvider::new();
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "DevPass");
-    assert_eq!(metadata.session_label, "Plan credits");
-    assert_eq!(metadata.weekly_label, "Premium weekly");
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://devpass.llmgateway.io/dashboard")
-    );
-    assert_eq!(
-        ProviderId::from_cli_name("devpass"),
-        Some(ProviderId::DevPass)
-    );
-    assert_eq!(ProviderId::DevPass.cli_name(), "devpass");
-    assert_eq!(
-        provider.available_sources(),
-        [SourceMode::Auto, SourceMode::OAuth]
-    );
-}

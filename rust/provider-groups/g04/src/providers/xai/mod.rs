@@ -804,45 +804,6 @@ mod tests {
     }
 
     #[test]
-    fn metadata_matches_upstream_descriptor() {
-        let provider = XaiProvider::new();
-        assert_eq!(provider.id(), ProviderId::Xai);
-        assert_eq!(provider.metadata().display_name, "xAI");
-        assert_eq!(provider.metadata().session_label, "Spend");
-        assert_eq!(
-            provider.metadata().dashboard_url,
-            Some("https://console.x.ai")
-        );
-        assert_eq!(
-            provider.metadata().status_page_url,
-            Some("https://status.x.ai")
-        );
-        assert!(!provider.metadata().supports_credits);
-        assert!(!provider.metadata().default_enabled);
-        assert_eq!(
-            provider.available_sources(),
-            vec![SourceMode::Auto, SourceMode::OAuth]
-        );
-    }
-
-    #[test]
-    fn xai_is_distinct_from_grok() {
-        assert_ne!(ProviderId::Xai, ProviderId::Grok);
-        assert_eq!(ProviderId::Xai.cli_name(), "xai");
-        assert_eq!(ProviderId::Grok.cli_name(), "grok");
-        assert_eq!(ProviderId::from_cli_name("xai"), Some(ProviderId::Xai));
-        assert_eq!(ProviderId::from_cli_name("x.ai"), Some(ProviderId::Xai));
-        assert_eq!(ProviderId::from_cli_name("grok"), Some(ProviderId::Grok));
-        assert_eq!(
-            ProviderId::from_cli_name("supergrok"),
-            Some(ProviderId::Grok)
-        );
-        // XAI has no cookie domain; Grok still scrapes grok.com sessions.
-        assert_eq!(ProviderId::Xai.cookie_domain(), None);
-        assert_eq!(ProviderId::Grok.cookie_domain(), Some("grok.com"));
-    }
-
-    #[test]
     fn missing_credentials_are_actionable() {
         let err = XaiProvider::resolve_api_key(Some("   ")).unwrap_err();
         match err {

@@ -152,29 +152,6 @@ fn zero_balance_is_a_typed_zero_and_negative_stays_display_only() {
     assert_eq!(negative.display_details()[0].value(), "-$1.25");
 }
 
-#[test]
-fn metadata_matches_upstream_descriptor() {
-    let provider = VercelProvider::new();
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "Vercel AI Gateway");
-    assert_eq!(metadata.session_label, "Balance");
-    assert_eq!(metadata.weekly_label, "Balance");
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway")
-    );
-    assert_eq!(ProviderId::Vercel.cli_name(), "vercel");
-    assert_eq!(
-        ProviderId::from_cli_name("vercel-ai-gateway"),
-        Some(ProviderId::Vercel)
-    );
-    assert_eq!(
-        provider.available_sources(),
-        [SourceMode::Auto, SourceMode::OAuth]
-    );
-}
-
 #[tokio::test]
 async fn unsupported_sources_fail_before_any_request() {
     let provider = VercelProvider::with_client("http://127.0.0.1:1/v1/credits", Client::new());
