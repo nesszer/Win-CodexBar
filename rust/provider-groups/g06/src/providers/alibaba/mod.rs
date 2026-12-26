@@ -100,11 +100,6 @@ impl AlibabaProvider {
         AlibabaRegion::from_settings_value(value)
     }
 
-    /// Cookie domain for the browser import UI, driven by the selected region.
-    pub fn cookie_domain_for_region(value: Option<&str>) -> &'static str {
-        region::cookie_domain_for_region(value)
-    }
-
     /// Dashboard URL for the selected region.
     pub fn dashboard_url_for_region(value: Option<&str>) -> String {
         Self::region_from_settings(value).dashboard_url()
@@ -334,13 +329,13 @@ mod tests {
     #[test]
     fn cookie_domain_for_region_mapping() {
         assert_eq!(
-            AlibabaProvider::cookie_domain_for_region(None),
+            region::cookie_domain_for_region(None),
             "modelstudio.console.alibabacloud.com"
         );
         // Upstream 0.88.1 (#5513) moved China to bailian.console.aliyun.com,
         // which contradicts the previous bailian.console.alibabacloud.com value.
         assert_eq!(
-            AlibabaProvider::cookie_domain_for_region(Some("cn")),
+            region::cookie_domain_for_region(Some("cn")),
             "bailian.console.aliyun.com"
         );
     }
