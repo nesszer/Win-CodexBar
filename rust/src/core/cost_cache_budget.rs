@@ -715,6 +715,7 @@ mod tests {
                     session_id: format!("session-{index}"),
                     parent_session_id: Some("parent".to_string()),
                     file_identity: Some("1:23".to_string()),
+                    session_complete: true,
                 },
             );
         }

@@ -300,16 +300,21 @@ impl JsonlScanner {
                     )
                 })
             };
-            let reduced_json =
+            // The logs behind a withheld fork can be read again, so what they say
+            // goes before any scan progress. The fork stays withheld until then.
+            let withheld_lineage = std::mem::take(&mut cache.codex_withheld_lineage);
+            let json_without_lineage = (!withheld_lineage.is_empty())
+                .then(|| encode_within_limit(cache))
+                .flatten();
+            cache.codex_withheld_lineage = withheld_lineage;
+            let reduced_json = json_without_lineage.or_else(|| {
                 crate::cost_scanner::reduced_codex_cache(cache).and_then(|mut reduced| {
                     encode_within_limit(&reduced).or_else(|| {
-                        // The logs behind a withheld fork can be read again; its
-                        // archived usage may not be. The fork stays withheld until
-                        // they are.
                         reduced.codex_withheld_lineage.clear();
                         encode_within_limit(&reduced)
                     })
-                });
+                })
+            });
             if let Some(reduced_json) = reduced_json {
                 json = reduced_json;
                 is_reduced = true;

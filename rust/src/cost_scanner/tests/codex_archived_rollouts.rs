@@ -3670,3 +3670,59 @@ fn a_withheld_fork_saved_without_evidence_waits_until_its_parents_are_read() {
     let (_, _, cache) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
     assert!(is_counted(&cache, &child));
 }
+
+#[test]
+fn a_claim_read_only_in_part_does_not_end_when_one_of_its_logs_goes_away() {
+    let codex = CodexHome::new();
+    let (_parent, copy, child) = withheld_fork(&codex);
+    save_reduced_cache(&codex);
+    let fork_at = recent_codex_fixture_time();
+    let third = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent-third.jsonl",
+        "parent-session",
+        None,
+        fork_at,
+        fork_at - Duration::minutes(5),
+        &[80, 130],
+    );
+    read_all_but(&codex, &[&copy]);
+    let mut cache = saved_cache(&codex);
+    cache.codex_withheld_lineage.clear();
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&codex.cache_root));
+    assert!(!is_counted(&starved_scan(&codex), &child));
+
+    // The first parent and the unread copy still claim the session.
+    std::fs::remove_file(third).unwrap();
+    let cache = starved_scan(&codex);
+    assert!(!cache.files.contains_key(&key(&copy)));
+    assert!(!is_counted(&cache, &child));
+
+    std::fs::remove_file(copy).unwrap();
+    let (_, _, cache) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert!(is_counted(&cache, &child));
+}
+
+#[test]
+fn withholding_evidence_over_the_size_limit_keeps_the_live_logs() {
+    let codex = CodexHome::new();
+    let (parent, _copy, child) = withheld_fork(&codex);
+    let mut cache = saved_cache(&codex);
+    let lineage = cache.codex_withheld_lineage.clone();
+    let pending = cache.codex_pending_paths.clone();
+    assert!(!pending.is_empty());
+    let limit = serde_json::to_value(&cache).unwrap().to_string().len() - 20;
+
+    JsonlScanner::save_cache_at(
+        ProviderId::Codex,
+        &mut cache,
+        &JsonlScanner::cache_path(ProviderId::Codex, Some(&codex.cache_root)),
+        limit,
+    );
+    assert_eq!(cache.codex_withheld_lineage, lineage);
+    let saved = saved_cache(&codex);
+    assert!(saved.codex_withheld_lineage.is_empty());
+    assert!(saved.files.contains_key(&key(&parent)));
+    assert_eq!(saved.codex_pending_paths, pending);
+    assert!(!is_counted(&saved, &child));
+}

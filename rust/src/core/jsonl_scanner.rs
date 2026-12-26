@@ -351,6 +351,10 @@ pub struct CodexLogLineage {
     /// Physical identity of the log, so a move can be followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_identity: Option<String>,
+    /// Every log in range had been read when a log of this session was saved, so
+    /// no other claim on the session is still unread.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_complete: bool,
 }
 
 /// Pricing evidence attached to one cached Codex request row.

@@ -933,9 +933,10 @@ pub(super) fn codex_forks_to_withhold(
             continue;
         }
         withheld.insert(path.clone());
-        // Half-read evidence is not saved: it would look like the whole claim.
+        // An unread claim leaves nothing to save: the read that ends the wait
+        // finds its logs again.
         if claim == CodexForkClaim::Contested {
-            logs.collect_lineage_above(parent, &mut seen_sessions, &mut lineage);
+            logs.collect_lineage_above(parent, history_read, &mut seen_sessions, &mut lineage);
         }
     }
     (withheld, lineage)
@@ -969,8 +970,8 @@ struct CodexKnownLog<'a> {
 struct CodexKnownLogs<'a> {
     logs: HashMap<&'a str, CodexKnownLog<'a>>,
     owners: HashMap<&'a str, Vec<&'a str>>,
-    /// Sessions the saved lineage covers.
-    saved_sessions: HashSet<&'a str>,
+    /// Sessions whose claims were all read when their lineage was saved.
+    complete_sessions: HashSet<&'a str>,
 }
 
 impl<'a> CodexKnownLogs<'a> {
@@ -1005,15 +1006,16 @@ impl<'a> CodexKnownLogs<'a> {
                 },
             );
         }
-        let saved_sessions = cache
+        let complete_sessions = cache
             .codex_withheld_lineage
             .values()
+            .filter(|saved| saved.session_complete)
             .map(|saved| saved.session_id.as_str())
             .collect();
         Self {
             logs,
             owners,
-            saved_sessions,
+            complete_sessions,
         }
     }
 
@@ -1054,7 +1056,7 @@ impl<'a> CodexKnownLogs<'a> {
             if present.len() > 1 {
                 return CodexForkClaim::Contested;
             }
-            if was_withheld && !history_read && !self.saved_sessions.contains(session) {
+            if was_withheld && !history_read && !self.complete_sessions.contains(session) {
                 return CodexForkClaim::Unread;
             }
             let Some(owner) = present.first() else {
@@ -1075,6 +1077,7 @@ impl<'a> CodexKnownLogs<'a> {
     fn collect_lineage_above(
         &self,
         parent: &'a str,
+        history_read: bool,
         seen_sessions: &mut HashSet<&'a str>,
         lineage: &mut BTreeMap<String, CodexLogLineage>,
     ) {
@@ -1083,6 +1086,7 @@ impl<'a> CodexKnownLogs<'a> {
             if !seen_sessions.insert(session) {
                 continue;
             }
+            let session_complete = history_read || self.complete_sessions.contains(session);
             for path in self.present_owners(session) {
                 let log = &self.logs[path];
                 lineage.insert(
@@ -1091,6 +1095,7 @@ impl<'a> CodexKnownLogs<'a> {
                         session_id: session.to_string(),
                         parent_session_id: log.parent.map(str::to_string),
                         file_identity: log.file_identity.map(str::to_string),
+                        session_complete,
                     },
                 );
                 sessions.extend(log.parent);
