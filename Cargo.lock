@@ -1299,7 +1299,6 @@ version = "0.88.3"
 dependencies = [
  "chrono",
  "codexbar-base",
- "futures",
  "keyring",
  "mockito",
  "regex-lite",

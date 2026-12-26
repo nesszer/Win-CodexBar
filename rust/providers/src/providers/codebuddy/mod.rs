@@ -48,7 +48,9 @@ use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
     UsageSnapshot,
 };
-use crate::providers::{normalize_cookie_pairs, strip_cookie_prefix};
+use crate::providers::{
+    BoundedBodyError, normalize_cookie_pairs, read_bounded_response, strip_cookie_prefix,
+};
 
 const CN_API: &str = "https://www.codebuddy.cn/billing/meter/get-user-resource";
 const CN_ORIGIN: &str = "https://www.codebuddy.cn";
@@ -75,7 +77,7 @@ const DEFAULT_PACKAGE_CODES: &[&str] = &[
 const MAX_PACKAGE_CODES: usize = 64;
 const MAX_PACKAGE_CODE_LEN: usize = 128;
 /// Billing payloads are a few KB; anything larger is a hostile/broken endpoint.
-const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 /// The shared cache is a small JSON object; refuse reading anything larger.
 const MAX_CACHE_BYTES: u64 = 1024 * 1024;
 
@@ -164,19 +166,12 @@ impl CodeBuddyProvider {
         if let Some(fail) = failure_for_status(response.status()) {
             return Err(fail);
         }
-        if response
-            .content_length()
-            .is_some_and(|len| len > MAX_RESPONSE_BYTES)
-        {
-            return Err(FetchFailure::Permanent(response_too_large()));
-        }
-        let bytes = response
-            .bytes()
+        let bytes = read_bounded_response(response, MAX_RESPONSE_BYTES)
             .await
-            .map_err(|e| FetchFailure::Transient(ProviderError::Network(e)))?;
-        if bytes.len() as u64 > MAX_RESPONSE_BYTES {
-            return Err(FetchFailure::Permanent(response_too_large()));
-        }
+            .map_err(|error| match error {
+                BoundedBodyError::TooLarge => FetchFailure::Permanent(response_too_large()),
+                BoundedBodyError::Read(e) => FetchFailure::Transient(ProviderError::Network(e)),
+            })?;
         // EdgeOne sometimes returns HTML 200/401 pages instead of JSON.
         if looks_like_html(&bytes) {
             return Err(FetchFailure::Transient(ProviderError::Other(

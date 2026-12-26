@@ -8,6 +8,8 @@ use tokio::sync::watch;
 
 const GITHUB_REPO: &str = "nesszer/Win-CodexBar";
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The full release list is about 0.5 MB.
+const MAX_RELEASE_BYTES: usize = 16 * 1024 * 1024;
 
 /// State of the update download process
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -122,12 +124,19 @@ async fn parse_release_response(
         return None;
     }
 
+    let body = match crate::core::read_bounded_response(response, MAX_RELEASE_BYTES).await {
+        Ok(body) => body,
+        Err(error) => {
+            tracing::debug!("GitHub release list could not be read: {error:?}");
+            return None;
+        }
+    };
     match channel {
         UpdateChannel::Beta => {
-            let releases: Vec<GitHubRelease> = response.json().await.ok()?;
+            let releases: Vec<GitHubRelease> = serde_json::from_slice(&body).ok()?;
             releases.into_iter().find(|r| !r.draft)
         }
-        UpdateChannel::Stable => response.json().await.ok(),
+        UpdateChannel::Stable => serde_json::from_slice(&body).ok(),
     }
 }
 
