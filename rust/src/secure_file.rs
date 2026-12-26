@@ -101,12 +101,21 @@ pub fn read_string(path: &Path) -> io::Result<String> {
 /// file intact and a partly written secret is never the live file.
 pub fn write_string(path: &Path, contents: &str) -> io::Result<()> {
     let bytes = protected_file_bytes(contents)?;
-    crate::atomic_file::write_atomic_private(path, &bytes).map_err(|error| {
-        match error.downcast::<io::Error>() {
-            Ok(io_error) => io_error,
-            Err(other) => io::Error::other(other),
-        }
-    })
+    crate::atomic_file::write_atomic_private(path, &bytes).map_err(into_io_error)
+}
+
+/// [`write_string`] through a sibling the caller names, so the caller can remove
+/// that sibling after a failure.
+pub(crate) fn write_string_via(staged: &Path, path: &Path, contents: &str) -> io::Result<()> {
+    let bytes = protected_file_bytes(contents)?;
+    crate::atomic_file::write_atomic_private_via(staged, path, &bytes).map_err(into_io_error)
+}
+
+fn into_io_error(error: anyhow::Error) -> io::Error {
+    match error.downcast::<io::Error>() {
+        Ok(io_error) => io_error,
+        Err(other) => io::Error::other(other),
+    }
 }
 
 #[cfg(windows)]

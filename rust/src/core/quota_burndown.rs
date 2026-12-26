@@ -23,7 +23,6 @@ use uuid::Uuid;
 
 use super::rate_window::RateWindow;
 use super::session_equivalent_forecast::PlanUtilizationHistoryEntry;
-use crate::atomic_file;
 use crate::secure_file;
 
 const STORE_VERSION: u32 = 1;
@@ -311,10 +310,7 @@ fn persist_document(
         .and_then(|name| name.to_str())
         .unwrap_or("quota-burndown-v1.json");
     let temp = path.with_file_name(format!(".{file_name}.tmp-{}", Uuid::new_v4()));
-    let result = (|| {
-        secure_file::write_string(&temp, &raw)?;
-        atomic_file::replace_staged(&temp, path)
-    })();
+    let result = secure_file::write_string_via(&temp, path, &raw);
     if result.is_err() {
         let _cleanup = std::fs::remove_file(&temp);
     }
