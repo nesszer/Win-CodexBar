@@ -9,7 +9,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Timelike, Utc};
 use reqwest::Client;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core::{
@@ -24,18 +23,6 @@ pub const SERVICE_KEY_ENV: &str = crate::provider_config::defaults::EXA_SERVICE_
 pub const API_KEY_ID_ENV: &str = "EXA_API_KEY_ID";
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-
-#[derive(Debug, Deserialize, Serialize)]
-struct UsageResponse {
-    total_cost_usd: f64,
-    period: PeriodInfo,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-struct PeriodInfo {
-    start: String,
-    end: String,
-}
 
 pub struct ExaProvider {
     metadata: ProviderMetadata,

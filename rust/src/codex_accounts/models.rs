@@ -509,16 +509,6 @@ pub struct AccountUsageSnapshot {
     pub updated_at: DateTime<Utc>,
 }
 
-impl AccountUsageSnapshot {
-    pub fn next_reset_at(&self) -> Option<DateTime<Utc>> {
-        [self.primary_window.as_ref(), self.secondary_window.as_ref()]
-            .into_iter()
-            .flatten()
-            .filter_map(|w| w.reset_at)
-            .min()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
