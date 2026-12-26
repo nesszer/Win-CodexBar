@@ -110,6 +110,7 @@ fn release_url(channel: UpdateChannel) -> String {
 
 fn update_client() -> Option<reqwest::Client> {
     crate::core::apply_app_proxy(reqwest::Client::builder())
+        .gzip(true)
         .user_agent("CodexBar")
         .build()
         .ok()
@@ -276,8 +277,6 @@ fn expected_update_sha256(update_info: &UpdateInfo) -> Result<&str, String> {
 fn update_http_client() -> Result<reqwest::Client, String> {
     crate::core::apply_app_proxy(reqwest::Client::builder())
         .user_agent("CodexBar")
-        // A decoded response has no length, and the progress bar needs one.
-        .no_gzip()
         .build()
         .map_err(|e| format!("Failed to create HTTP client: {}", e))
 }

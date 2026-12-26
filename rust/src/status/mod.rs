@@ -180,6 +180,7 @@ pub async fn fetch_status(source: StatusSource) -> Result<ProviderStatus, String
 /// status.
 async fn fetch_status_from(source: StatusSource, url: &str) -> Result<ProviderStatus, String> {
     let client = crate::core::apply_app_proxy(reqwest::Client::builder())
+        .gzip(true)
         .timeout(FETCH_TIMEOUT)
         .build()
         .map_err(|_| "client build failed".to_string())?;
