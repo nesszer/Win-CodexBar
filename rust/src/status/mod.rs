@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use crate::core::ProviderId;
+use crate::core::{BoundedBodyError, ProviderId, read_bounded_response};
 
 pub use parse::{ParseError, parse_google_workspace_status, parse_statuspage_status};
 
@@ -134,6 +134,8 @@ const GOOGLE_WORKSPACE_INCIDENTS_URL: &str =
     "https://www.google.com/appsstatus/dashboard/incidents.json";
 const GEMINI_WORKSPACE_PRODUCT_ID: &str = "npdyhgECDJ6tB66MxXyo";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+/// The Google feed, the largest one, is under 0.3 MB.
+const MAX_FEED_BYTES: usize = 8 * 1024 * 1024;
 
 /// The providers upstream polls (`statusPageURL` / `statusWorkspaceProductID`
 /// in each provider descriptor). The arms below are the shared-status
@@ -178,6 +180,7 @@ pub async fn fetch_status(source: StatusSource) -> Result<ProviderStatus, String
 /// status.
 async fn fetch_status_from(source: StatusSource, url: &str) -> Result<ProviderStatus, String> {
     let client = crate::core::apply_app_proxy(reqwest::Client::builder())
+        .gzip(true)
         .timeout(FETCH_TIMEOUT)
         .build()
         .map_err(|_| "client build failed".to_string())?;
@@ -210,10 +213,12 @@ async fn fetch_status_from(source: StatusSource, url: &str) -> Result<ProviderSt
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
     }
-    let body = response
-        .bytes()
+    let body = read_bounded_response(response, MAX_FEED_BYTES)
         .await
-        .map_err(|_| "body read failed".to_string())?;
+        .map_err(|error| match error {
+            BoundedBodyError::TooLarge => "status feed too large".to_string(),
+            BoundedBodyError::Read(_) => "body read failed".to_string(),
+        })?;
     let status = parse_source(source, &body)?;
     if let (StatusSource::GoogleWorkspace(_), Ok(mut cache)) =
         (source, workspace_feed_cache().lock())

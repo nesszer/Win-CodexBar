@@ -6,7 +6,7 @@
     reason = "provider traits and helpers are shared across modules; not all are consumed in every build"
 )]
 
-use futures::{Stream, StreamExt};
+pub use crate::core::{BoundedBodyError, read_bounded_response};
 
 pub mod format;
 pub mod http_util;
@@ -32,46 +32,6 @@ pub fn is_private_network_host(host: &str) -> bool {
             ip.is_loopback() || ip.is_unique_local() || (ip.segments()[0] & 0xffc0) == 0xfe80
         }
     }
-}
-
-#[derive(Debug, PartialEq)]
-pub enum BoundedBodyError<E> {
-    TooLarge,
-    Read(E),
-}
-
-pub async fn read_bounded_response(
-    response: reqwest::Response,
-    max_bytes: usize,
-) -> Result<Vec<u8>, BoundedBodyError<reqwest::Error>> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > max_bytes as u64)
-    {
-        return Err(BoundedBodyError::TooLarge);
-    }
-    read_bounded_stream(response.bytes_stream(), max_bytes).await
-}
-
-async fn read_bounded_stream<S, B, E>(
-    stream: S,
-    max_bytes: usize,
-) -> Result<Vec<u8>, BoundedBodyError<E>>
-where
-    S: Stream<Item = Result<B, E>>,
-    B: AsRef<[u8]>,
-{
-    let mut stream = Box::pin(stream);
-    let mut body = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(BoundedBodyError::Read)?;
-        let chunk = chunk.as_ref();
-        if chunk.len() > max_bytes.saturating_sub(body.len()) {
-            return Err(BoundedBodyError::TooLarge);
-        }
-        body.extend_from_slice(chunk);
-    }
-    Ok(body)
 }
 
 pub fn browser_cookie_header(domains: &[&str]) -> Result<String, crate::core::ProviderError> {
@@ -510,14 +470,13 @@ pub fn extract_renewal(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundedBodyError, browser_cookie_sessions_from, clean_api_key, cookie_is_unexpired,
-        first_browser_session, is_login_redirect_target, is_signed_out_message,
-        normalize_cookie_header, normalize_cookie_pairs, read_bounded_stream, strip_cookie_prefix,
+        browser_cookie_sessions_from, clean_api_key, cookie_is_unexpired, first_browser_session,
+        is_login_redirect_target, is_signed_out_message, normalize_cookie_header,
+        normalize_cookie_pairs, strip_cookie_prefix,
     };
     use crate::browser::detection::BrowserType;
     use crate::browser::session_scan::test_support::FakeCookieStore;
     use crate::core::{FetchContext, ProviderError};
-    use futures::stream;
 
     #[test]
     fn clean_api_key_treats_a_lone_quote_as_empty() {
@@ -584,40 +543,6 @@ mod tests {
             sessions.exhaustion_error(),
             ProviderError::NoCookies
         ));
-    }
-
-    #[tokio::test]
-    async fn bounded_stream_rejects_oversized_body_without_content_length() {
-        const MAX_BYTES: usize = 8;
-        let body = stream::iter([Ok::<_, ()>(vec![0_u8; MAX_BYTES - 1]), Ok(vec![1_u8; 2])]);
-
-        assert_eq!(
-            read_bounded_stream(body, MAX_BYTES).await,
-            Err(BoundedBodyError::TooLarge)
-        );
-    }
-
-    #[tokio::test]
-    async fn bounded_stream_accepts_body_at_limit() {
-        let body = stream::iter([Ok::<_, ()>(vec![1_u8; 4]), Ok(vec![2_u8; 4])]);
-
-        assert_eq!(
-            read_bounded_stream(body, 8).await,
-            Ok(vec![1, 1, 1, 1, 2, 2, 2, 2])
-        );
-    }
-
-    #[tokio::test]
-    async fn bounded_stream_reports_read_failure() {
-        let body = stream::iter([
-            Ok::<_, &'static str>(vec![1_u8]),
-            Err("network read failed"),
-        ]);
-
-        assert_eq!(
-            read_bounded_stream(body, 8).await,
-            Err(BoundedBodyError::Read("network read failed"))
-        );
     }
 
     #[test]
