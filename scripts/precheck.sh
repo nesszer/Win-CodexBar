@@ -163,13 +163,14 @@ stop_side_by_side() {
   exit 130
 }
 
-# "<edition> <path>" for each .rs path in the rustfmt commands that cargo fmt prints.
-# --edition can come before or after the paths; a path without one is an error.
+# "<edition> <path>" for each path in the rustfmt commands that cargo fmt prints.
+# The paths come before or after the options and need not end in .rs.
 rust_roots() {
   awk '{
-    e = ""
-    for (i = 1; i < NF; i++) if ($i == "--edition") e = $(i + 1)
-    for (i = 1; i <= NF; i++) if ($i ~ /\.rs$/) { if (e == "") exit 1; print e, $i }
+    e = 0
+    for (i = 1; i < NF; i++) if ($i == "--edition") e = i + 1
+    if (e) for (i = 1; i <= NF; i++)
+      if (i != e && $i != "--edition" && $i != "--check" && !(i == 1 && $i == "rustfmt")) print $e, $i
   }'
 }
 

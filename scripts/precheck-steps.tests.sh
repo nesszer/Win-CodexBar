@@ -173,6 +173,11 @@ printf 'use crate::{a2, a10};\n' > "$odd/b/src/lib.rs"
 same_result "target in a package with another edition" "$odd"
 if [[ "$RC" == 0 ]]; then printf 'use crate::{a10, a2};\n' > "$odd/b/src/lib.rs"; same_result "target in a package with another edition, other order" "$odd"; fi
 
+make_ws "$test_root/w13"
+printf '\n[lib]\npath = "src/code"\n' >> "$test_root/w13/crate-a/Cargo.toml"
+printf 'fn  odd( ){}\n' > "$test_root/w13/crate-a/src/code"
+same_result "target file without .rs" "$test_root/w13"
+
 make_ws "$test_root/w10"
 capture "$test_root/w10.step.log" env RUSTFMT="$test_root/no-such-rustfmt" PRECHECK_SOURCE_ONLY=1 bash -c 'source "$1"; cd "$2"; step_fmt' _ "$repo_root/scripts/precheck.sh" "$test_root/w10"
 if [[ "$RC" != 0 ]]; then record ok "missing RUSTFMT program makes step_fmt fail"; else record FAIL "missing RUSTFMT program makes step_fmt fail (rc 0)"; fi
