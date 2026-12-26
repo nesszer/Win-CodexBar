@@ -3126,3 +3126,131 @@ fn a_cache_entry_without_the_marker_is_decoded_once_more() {
     let _ = scan_passes(&codex, 1);
     assert_eq!(decode_count(), 2);
 }
+
+fn archive_as_zst(codex: &CodexHome, plain: &Path) {
+    let zst = ruzstd::encoding::compress_to_vec(
+        std::fs::read(plain).unwrap().as_slice(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    archive_with_zst(plain, &zst, &codex.graveyard);
+}
+
+/// A second rollout that claims `parent-session`.
+fn write_parent_copy(codex: &CodexHome, fork_at: DateTime<Utc>) -> PathBuf {
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent-copy.jsonl",
+        "parent-session",
+        None,
+        fork_at,
+        fork_at - Duration::minutes(5),
+        &[90, 140],
+    )
+}
+
+fn total_from_an_empty_cache(codex: &CodexHome, name: &str) -> u64 {
+    let root = codex.cache_root.join(name);
+    std::fs::create_dir_all(&root).unwrap();
+    explicit_scan(90, &codex.dirs(), &root).0.input_tokens
+}
+
+/// #1509: the archived fork is cached for the same period, so only its parent's
+/// second owner can tell that its baseline no longer holds.
+#[test]
+fn a_second_parent_drops_an_archived_fork_cached_for_the_same_period() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (_parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    archive_as_zst(&codex, &child);
+    let (first, _, _) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, 180);
+
+    let copy = write_parent_copy(&codex, fork_at);
+    let fresh = total_from_an_empty_cache(&codex, "fresh-two-owners");
+    for pass in 0..3 {
+        let (cached, _, _) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+        assert_eq!(cached.input_tokens, fresh, "pass {pass}");
+    }
+
+    // With one owner again, the first refresh counts both files again.
+    std::fs::remove_file(copy).unwrap();
+    let (restored, _, _) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert_eq!(restored.input_tokens, 180);
+    assert_eq!(restored.sessions_count, 2);
+}
+
+/// The saved usage is the only copy once both parents are gone, so two claims on
+/// the parent must not erase it.
+#[test]
+fn an_archived_fork_is_counted_again_after_both_of_its_parents_are_gone() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    archive_as_zst(&codex, &child);
+    explicit_scan(90, &codex.dirs(), &codex.cache_root);
+
+    let copy = write_parent_copy(&codex, fork_at);
+    let (during, _, cache) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert_eq!(during.input_tokens, 0);
+    assert_eq!(during.sessions_count, 0);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 30);
+
+    std::fs::remove_file(parent).unwrap();
+    std::fs::remove_file(copy).unwrap();
+    let (after, _, _) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert_eq!(after.input_tokens, 30);
+    assert_eq!(after.sessions_count, 1);
+}
+
+#[test]
+fn a_second_grandparent_drops_an_archived_fork_of_a_fork() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    write_fork_pair(&codex.sessions, fork_at);
+    let grandchild = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-grandchild.jsonl",
+        "grandchild-session",
+        Some("child-session"),
+        fork_at + Duration::seconds(10),
+        fork_at + Duration::seconds(11),
+        &[180, 220],
+    );
+    archive_as_zst(&codex, &grandchild);
+    let (first, _, _) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, 220);
+
+    write_parent_copy(&codex, fork_at);
+    let fresh = total_from_an_empty_cache(&codex, "fresh-two-owners");
+    for pass in 0..3 {
+        let (cached, _, _) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+        assert_eq!(cached.input_tokens, fresh, "pass {pass}");
+    }
+}
+
+/// An archived parent already counts as absent, so its own parent's second
+/// owner does not reach the fork.
+#[test]
+fn a_second_grandparent_keeps_an_archived_fork_of_an_archived_fork() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (_parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    let grandchild = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-grandchild.jsonl",
+        "grandchild-session",
+        Some("child-session"),
+        fork_at + Duration::seconds(10),
+        fork_at + Duration::seconds(11),
+        &[180, 220],
+    );
+    explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    archive_as_zst(&codex, &child);
+    archive_as_zst(&codex, &grandchild);
+    let (_, _, cache) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert_eq!(cached_input_total(cached_file(&cache, &grandchild)), 40);
+
+    write_parent_copy(&codex, fork_at);
+    let (_, _, cache) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert_eq!(cached_input_total(cached_file(&cache, &grandchild)), 40);
+}
