@@ -21,8 +21,9 @@ pub(super) fn paused_codex_summary(
     summary_from_cached_report(&report, start_date, today)
 }
 
-/// The retained report, unless it is known to cover a window of another length:
-/// a 30-day total must not stand in for a 7-day one.
+/// The retained report, unless it is known to cover a longer window: a 30-day
+/// total must not stand in for a 7-day one. A shorter one is still a lower bound,
+/// and the all-time window grows by a day at midnight.
 pub(super) fn retained_report_for_window(
     cache: &CostUsageCache,
     start_date: NaiveDate,
@@ -32,7 +33,7 @@ pub(super) fn retained_report_for_window(
     cache.previous_report.as_ref().filter(|_| {
         cache
             .codex_previous_report_window_days
-            .is_none_or(|days| days == window_days)
+            .is_none_or(|days| days <= window_days)
     })
 }
 

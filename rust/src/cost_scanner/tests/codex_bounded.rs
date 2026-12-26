@@ -522,20 +522,24 @@ fn incomplete_scan_keeps_a_report_retained_for_another_window() {
 }
 
 #[test]
-fn running_scan_ignores_previous_report_scoped_to_another_window() {
+fn running_scan_ignores_previous_report_of_a_longer_window() {
     let (summary, saved) = scan_past_retained_report(Some(29), 99_000);
-    assert!(
-        summary.input_tokens < 99_000,
-        "a 7d scan must not return a 30d retained report"
+    // The measured total, as published once it passes a small saved report.
+    let (measured, _) = scan_past_retained_report(Some(6), 1);
+    assert_eq!(
+        summary.input_tokens, measured.input_tokens,
+        "a 7d scan must return its own total, not a 30d retained report"
     );
     assert_eq!(saved.input_tokens, 99_000);
-    // The same report built for this window still stands in.
-    let (summary, _) = scan_past_retained_report(Some(6), 99_000);
-    assert_eq!(summary.input_tokens, 99_000);
+    // One built for this window, or for yesterday's shorter all-time one, stands in.
+    for window_days in [6, 5] {
+        let (summary, _) = scan_past_retained_report(Some(window_days), 99_000);
+        assert_eq!(summary.input_tokens, 99_000);
+    }
 }
 
 #[test]
-fn paused_scan_ignores_previous_report_scoped_to_another_window() {
+fn paused_scan_ignores_previous_report_of_a_longer_window() {
     let root = tempfile::tempdir().unwrap();
     let sessions = root.path().join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();

@@ -42,17 +42,18 @@ pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplit
             Some(rows) if !forked => request_splits_by_bucket(rows, split_overlay),
             _ => CodexRequestSplits::new(),
         };
-        // The split saved at parse time moves with `days`, while stored rows lag
-        // behind a file that is still being written or read in parts. It is used
-        // first, unless the priority overlay changed the buckets it was built for.
+        // Stored rows lag behind a file that is still being written, so a bucket
+        // they don't match uses the split saved at parse time. The priority overlay
+        // changes the buckets that split was built for, so it can't be used then.
         let parsed_splits = overlaid.is_none().then_some(&usage.codex_request_split);
         for (day, models) in file_days {
             for (model, packed) in models {
-                let verified = parsed_splits
-                    .and_then(|splits| splits.get(day)?.get(model))
+                let verified = row_splits
+                    .get(day)
+                    .and_then(|models| models.get(model))
                     .filter(|split| split.matches_packed(packed))
                     .or_else(|| {
-                        row_splits
+                        parsed_splits?
                             .get(day)?
                             .get(model)
                             .filter(|split| split.matches_packed(packed))
