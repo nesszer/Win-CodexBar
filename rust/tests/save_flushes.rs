@@ -150,15 +150,12 @@ fn record(provider: &str, minutes: i64) {
 }
 
 /// The history store always writes under the user's config folder, so it gets its own.
-fn config_folder() -> &'static Path {
-    static FOLDER: std::sync::LazyLock<tempfile::TempDir> = std::sync::LazyLock::new(|| {
-        let dir = tempfile::tempdir().unwrap();
-        // SAFETY: std guards its own environment access, and this binary has no C code
-        // that reads the environment at the same time.
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path().canonicalize().unwrap()) };
-        dir
-    });
-    FOLDER.path()
+fn config_folder() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    // SAFETY: std guards its own environment access, and this binary has no C code
+    // that reads the environment at the same time.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path().canonicalize().unwrap()) };
+    dir
 }
 
 #[test]
@@ -185,6 +182,25 @@ fn a_usage_history_publishes_once_and_keeps_every_sample() {
         .next()
         .unwrap();
     assert_eq!(account[0]["entries"].as_array().unwrap().len(), 2);
+}
+
+/// Files can be renamed in a `0300` folder, but the folder itself cannot be opened.
+#[test]
+fn a_folder_that_cannot_be_opened_keeps_the_previous_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved.json");
+    std::fs::write(&path, "previous").unwrap();
+    let folder_mode = |mode| {
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    folder_mode(0o300);
+    let root = std::fs::File::open(dir.path()).is_ok();
+    let saved = codexbar_base::atomic_file::write_atomic_private(&path, b"new");
+    folder_mode(0o700);
+    // Root opens any folder, so nothing fails there.
+    assert_eq!(saved.is_ok(), root);
+    let expected = if root { "new" } else { "previous" };
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
 }
 
 /// A folder in the way of the file makes the publish itself fail.

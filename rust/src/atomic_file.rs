@@ -105,12 +105,14 @@ pub fn replace_staged(staged: &Path, destination: &Path) -> io::Result<()> {
 
 #[cfg(not(windows))]
 fn replace_staged_platform(staged: &Path, destination: &Path) -> io::Result<()> {
-    std::fs::rename(staged, destination)?;
     let parent = destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    std::fs::File::open(parent)?.sync_all()
+    // Opened first: a folder that cannot be opened must fail before the old file is replaced.
+    let folder = std::fs::File::open(parent)?;
+    std::fs::rename(staged, destination)?;
+    folder.sync_all()
 }
 
 #[cfg(windows)]
