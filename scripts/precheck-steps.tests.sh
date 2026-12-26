@@ -106,6 +106,35 @@ mkdir -p "$test_root/with space"
 fmt_case "workspace in folder with a space, clean" "$test_root/with space/clean" - "" 0
 fmt_case "workspace in folder with a space, bad" "$test_root/with space/bad" crate-b/src/lib.rs 'pub fn   value( ) -> u8{1}\n' 1
 
+# step_fmt must judge like cargo fmt in the same folder and environment.
+same_result() { # same_result <label> <dir> [VAR=value ...]
+  local label="$1" dir="$2" cargo_rc; shift 2
+  capture "$test_root/same.cargo.log" env "$@" bash -c 'cd "$1" && cargo fmt --all --check' _ "$dir"; cargo_rc=$RC
+  capture "$test_root/same.step.log" env "$@" PRECHECK_SOURCE_ONLY=1 bash -c 'source "$1"; cd "$2"; step_fmt' _ "$repo_root/scripts/precheck.sh" "$dir"
+  if [[ "$RC" == "$cargo_rc" ]] && cmp -s "$test_root/same.cargo.log" "$test_root/same.step.log"; then
+    record ok "fmt parity: $label (rc $RC)"
+  else
+    record FAIL "fmt parity: $label (cargo fmt rc=$cargo_rc, precheck step_fmt rc=$RC, or the printed output differs)"
+  fi
+}
+
+# Without its backslash the path is the clean crate next to it.
+write_crate "$test_root/back\\slash" 2024
+printf 'pub fn   value( ) -> u8{1}\n' > "$test_root/back\\slash/src/lib.rs"
+sed -i.bak 's/^name = .*/name = "backslash"/' "$test_root/back\\slash/Cargo.toml"
+write_crate "$test_root/backslash" 2024
+same_result "folder with a backslash" "$test_root/back\\slash"
+
+# Another rustfmt first on PATH, one that accepts anything.
+mkdir -p "$test_root/other-rustfmt"
+printf '#!/bin/sh\n[ "$1" != --version ] || echo "rustfmt 0.0.0-other"\nexit 0\n' > "$test_root/other-rustfmt/rustfmt"
+chmod +x "$test_root/other-rustfmt/rustfmt"
+pin="$(tr -d '[:space:]' < "$repo_root/scripts/circleci-pinned-rust.txt")"
+same_result "another rustfmt first on PATH" "$test_root/w2" PATH="$test_root/other-rustfmt:$PATH"
+if rustup which --toolchain "$pin" cargo-fmt >/dev/null 2>&1; then
+  same_result "another rustfmt first on PATH, Rust $pin" "$test_root/w2" PATH="$test_root/other-rustfmt:$PATH" RUSTUP_TOOLCHAIN="$pin"
+fi
+
 make_ws "$test_root/w10"
 capture "$test_root/w10.step.log" env RUSTFMT="$test_root/no-such-rustfmt" PRECHECK_SOURCE_ONLY=1 bash -c 'source "$1"; cd "$2"; step_fmt' _ "$repo_root/scripts/precheck.sh" "$test_root/w10"
 if [[ "$RC" != 0 ]]; then record ok "missing RUSTFMT program makes step_fmt fail"; else record FAIL "missing RUSTFMT program makes step_fmt fail (rc 0)"; fi

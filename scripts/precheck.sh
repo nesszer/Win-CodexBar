@@ -171,6 +171,11 @@ fmt_side_by_side() {
   local -a words roots opts
   cmd="$(RUSTFMT=echo cargo fmt --all --check)" || return 1
   [ -n "$cmd" ] || return 1
+  case "$cmd" in *\\*) return 1 ;; esac # xargs would drop the backslash
+  # Newer cargo fmt runs the rustfmt beside it, older ones the first on PATH.
+  if [ -z "${RUSTFMT:-}" ]; then
+    [ "$(cargo fmt --version)" = "$(rustfmt --version)" ] || return 1
+  fi
   while read -r -a words; do # one line per edition
     roots=()
     opts=()
