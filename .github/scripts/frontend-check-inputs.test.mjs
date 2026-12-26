@@ -267,6 +267,8 @@ test("the key ignores files the slice does not read and changes for each file it
     ["vendor/tray-icon/LICENSE-MIT", "MIT 2\n"],
     ["apps/desktop-gpui/vendor/x/LICENSE", "license 2\n"],
     ["scripts/local-check.ps1", "# local check 2\n"],
+    [".gitattributes", "*.tsx text eol=crlf\n"],
+    ["apps/.gitattributes", "*.tsx text eol=crlf\n"],
     [".github/workflows/frontend-check.yml", "name: stub 2\n"],
   ];
   let n = 0;

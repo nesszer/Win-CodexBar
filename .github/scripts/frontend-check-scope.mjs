@@ -68,7 +68,8 @@ export function needsFrontendCheck(files) {
 // The slice reads these too, but on their own they don't start it (precheck and the
 // Rust checks cover them). They only change the key, so a pass is never reused after
 // one of them changed: the locale key list (check-locale) and the GPUI manifest and
-// vendored crates (notices:check reads cargo metadata and licence files).
+// vendored crates (notices:check reads cargo metadata and licence files). So does any
+// .gitattributes, because it can change the bytes git checks out.
 const KEY_ONLY_READS = [
   "rust/src/locale.rs",
   "apps/desktop-gpui/Cargo.toml",
@@ -79,6 +80,7 @@ const KEY_ONLY_READS = [
 function isKeyInput(file) {
   return (
     needsFrontendCheck([file]) ||
+    file.split("/").at(-1) === ".gitattributes" ||
     KEY_ONLY_READS.some((read) => (read.endsWith("/") ? file.startsWith(read) : file === read))
   );
 }
