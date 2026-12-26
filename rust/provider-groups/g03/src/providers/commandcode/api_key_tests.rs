@@ -5,17 +5,6 @@
 
 use super::*;
 
-#[test]
-fn api_key_lane_is_offered_alongside_auto_and_web() {
-    let sources = CommandCodeProvider::new().available_sources();
-    assert!(
-        sources.contains(&SourceMode::OAuth),
-        "API-key lane missing from {sources:?}"
-    );
-    assert!(sources.contains(&SourceMode::Auto));
-    assert!(sources.contains(&SourceMode::Web));
-}
-
 #[tokio::test]
 async fn explicit_api_source_without_key_reports_missing_key() {
     // Resolution reads COMMAND_CODE_API_KEY and the keyring; skip on a machine

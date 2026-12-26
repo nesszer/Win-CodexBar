@@ -374,90 +374,17 @@ impl Settings {
 
     // ── Legacy field-name aliases ────────────────────────────────────
     //
-    // Keep the names of the old flat per-provider fields available as
-    // accessor methods so existing call sites only need a `()` (read) or
-    // `set_` prefix (write). New code should prefer the typed accessors
-    // above.
+    // Aliases for old flat field names that still have callers. New code
+    // should use the typed accessors above.
 
-    pub fn codex_cookie_source(&self) -> &str {
-        self.cookie_source(ProviderId::Codex)
-    }
     pub fn claude_cookie_source(&self) -> &str {
         self.cookie_source(ProviderId::Claude)
     }
-    pub fn cursor_cookie_source(&self) -> &str {
-        self.cookie_source(ProviderId::Cursor)
-    }
-    pub fn opencode_cookie_source(&self) -> &str {
-        self.cookie_source(ProviderId::OpenCode)
-    }
-    pub fn factory_cookie_source(&self) -> &str {
-        self.cookie_source(ProviderId::Factory)
-    }
-    pub fn alibaba_cookie_source(&self) -> &str {
-        self.cookie_source(ProviderId::Alibaba)
-    }
-    pub fn kimi_cookie_source(&self) -> &str {
-        self.cookie_source(ProviderId::Kimi)
-    }
-    pub fn minimax_cookie_source(&self) -> &str {
-        self.cookie_source(ProviderId::MiniMax)
-    }
-    pub fn augment_cookie_source(&self) -> &str {
-        self.cookie_source(ProviderId::Augment)
-    }
-    pub fn amp_cookie_source(&self) -> &str {
-        self.cookie_source(ProviderId::Amp)
-    }
-    pub fn ollama_cookie_source(&self) -> &str {
-        self.cookie_source(ProviderId::Ollama)
-    }
 
-    pub fn claude_usage_source(&self) -> &str {
-        self.usage_source(ProviderId::Claude)
-    }
-    pub fn codex_usage_source(&self) -> &str {
-        self.usage_source(ProviderId::Codex)
-    }
-
-    pub fn alibaba_api_region(&self) -> &str {
-        self.api_region(ProviderId::Alibaba)
-    }
-    pub fn zai_api_region(&self) -> &str {
-        self.api_region(ProviderId::Zai)
-    }
-    pub fn minimax_api_region(&self) -> &str {
-        self.api_region(ProviderId::MiniMax)
-    }
-
-    pub fn alibaba_cookie_header(&self) -> &str {
-        self.manual_cookie_header(ProviderId::Alibaba)
-    }
-    pub fn kimi_manual_cookie_header(&self) -> &str {
-        self.manual_cookie_header(ProviderId::Kimi)
-    }
-    pub fn augment_cookie_header(&self) -> &str {
-        self.manual_cookie_header(ProviderId::Augment)
-    }
-    pub fn amp_cookie_header(&self) -> &str {
-        self.manual_cookie_header(ProviderId::Amp)
-    }
-    pub fn ollama_cookie_header(&self) -> &str {
-        self.manual_cookie_header(ProviderId::Ollama)
-    }
-    pub fn minimax_cookie_header(&self) -> &str {
-        self.manual_cookie_header(ProviderId::MiniMax)
-    }
-
-    pub fn opencode_workspace_id(&self) -> &str {
-        self.workspace_id(ProviderId::OpenCode)
-    }
-    pub fn minimax_api_token(&self) -> &str {
-        self.api_token(ProviderId::MiniMax)
-    }
     pub fn jetbrains_ide_base_path(&self) -> &str {
         self.ide_base_path(ProviderId::JetBrains)
     }
+
     pub fn set_jetbrains_ide_base_path(&mut self, v: impl Into<String>) {
         self.set_ide_base_path(ProviderId::JetBrains, v)
     }
@@ -465,18 +392,23 @@ impl Settings {
     pub fn codex_openai_web_extras(&self) -> bool {
         self.openai_web_extras(ProviderId::Codex)
     }
+
     pub fn codex_spark_usage_visible(&self) -> bool {
         self.spark_usage_visible(ProviderId::Codex)
     }
+
     pub fn set_codex_spark_usage_visible(&mut self, v: bool) {
         self.set_spark_usage_visible(ProviderId::Codex, v)
     }
+
     pub fn codex_historical_tracking(&self) -> bool {
         self.historical_tracking(ProviderId::Codex)
     }
+
     pub fn claude_avoid_keychain_prompts(&self) -> bool {
         self.avoid_keychain_prompts(ProviderId::Claude)
     }
+
     pub fn set_claude_avoid_keychain_prompts(&mut self, v: bool) {
         self.set_avoid_keychain_prompts(ProviderId::Claude, v)
     }

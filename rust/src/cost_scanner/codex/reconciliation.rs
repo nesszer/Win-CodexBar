@@ -15,11 +15,32 @@ pub(super) fn paused_codex_summary(
 
     // Without a retained report, rebuild one for the requested days only; the
     // cache can hold days outside this window (#755: Today showed 30d totals).
-    let report = cache
-        .previous_report
-        .clone()
-        .unwrap_or_else(|| JsonlScanner::cached_cost_report_for_range(cache, range));
-    summary_from_cached_report(&report, start_date, today)
+    retained_summary_for_window(cache, start_date, today).unwrap_or_else(|| {
+        let report = JsonlScanner::cached_cost_report_for_range(cache, range);
+        summary_from_cached_report(&report, start_date, today)
+    })
+}
+
+/// Totals from the retained report, unless it is known to cover days before the requested
+/// window: a 30-day total must not stand in for a 7-day one, nor yesterday's 7 days
+/// for today's. A report that starts later is still a lower bound. Older caches
+/// know only the report's length.
+pub(super) fn retained_summary_for_window(
+    cache: &CostUsageCache,
+    start_date: NaiveDate,
+    today: NaiveDate,
+) -> Option<CostSummary> {
+    let fits = match cache.codex_previous_report_since_key.as_deref() {
+        Some(since) => since >= CostUsageDayRange::day_key(start_date).as_str(),
+        None => cache
+            .codex_previous_report_window_days
+            .is_none_or(|days| days <= (today - start_date).num_days()),
+    };
+    let report = cache.previous_report.as_ref().filter(|_| fits)?;
+    Some(CostSummary {
+        saved_report_updated_at: report.updated_at.clone(),
+        ..summary_from_cached_report(report, start_date, today)
+    })
 }
 
 /// Whether incomplete Codex work is confined to history older than the

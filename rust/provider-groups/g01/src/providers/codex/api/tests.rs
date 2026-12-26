@@ -30,6 +30,25 @@ fn non_chatgpt_model_provider_is_detected_for_guidance() {
 }
 
 #[test]
+fn an_empty_or_lone_quote_base_url_counts_as_not_set() {
+    for (line, expected) in [
+        ("chatgpt_base_url = '", None),
+        ("chatgpt_base_url = \"", None),
+        ("chatgpt_base_url = ''", None),
+        (
+            "chatgpt_base_url = 'https://relay.test'",
+            Some("https://relay.test"),
+        ),
+        (
+            "chatgpt_base_url = \"https://relay.test\"",
+            Some("https://relay.test"),
+        ),
+    ] {
+        assert_eq!(parse_chatgpt_base_url(line).as_deref(), expected);
+    }
+}
+
+#[test]
 fn parses_codex_credentials_without_retaining_refresh_token() {
     let credentials = CodexApi::parse_credentials_json(
         r#"{

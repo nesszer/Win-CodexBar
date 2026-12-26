@@ -26,10 +26,6 @@ impl OpenAISubscriptionFetchResult {
         }
     }
 
-    pub fn cloned_metadata(&self) -> Option<SubscriptionMetadata> {
-        self.metadata().cloned()
-    }
-
     pub const fn succeeded(&self) -> bool {
         matches!(self, Self::Success(_))
     }
@@ -94,12 +90,6 @@ pub const OPENAI_SUBSCRIPTION_RESET_SCRIPT: &str = r#"
   window.__codexbarSubscriptionResponse = null;
   return window.__codexbarSubscriptionCaptureGeneration;
 })();
-"#;
-
-/// Read the latest same-origin response captured by
-/// [`OPENAI_SUBSCRIPTION_CAPTURE_SCRIPT`].
-pub const OPENAI_SUBSCRIPTION_READ_SCRIPT: &str = r#"
-(() => window.__codexbarSubscriptionResponse || null)();
 "#;
 
 /// Compare a managed-account hint with the identity observed from the same

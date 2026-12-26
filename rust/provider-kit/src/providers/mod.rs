@@ -6,7 +6,7 @@
     reason = "provider traits and helpers are shared across modules; not all are consumed in every build"
 )]
 
-use futures::{Stream, StreamExt};
+pub use crate::core::{BoundedBodyError, read_bounded_response};
 
 pub mod format;
 pub mod http_util;
@@ -32,46 +32,6 @@ pub fn is_private_network_host(host: &str) -> bool {
             ip.is_loopback() || ip.is_unique_local() || (ip.segments()[0] & 0xffc0) == 0xfe80
         }
     }
-}
-
-#[derive(Debug, PartialEq)]
-pub enum BoundedBodyError<E> {
-    TooLarge,
-    Read(E),
-}
-
-pub async fn read_bounded_response(
-    response: reqwest::Response,
-    max_bytes: usize,
-) -> Result<Vec<u8>, BoundedBodyError<reqwest::Error>> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > max_bytes as u64)
-    {
-        return Err(BoundedBodyError::TooLarge);
-    }
-    read_bounded_stream(response.bytes_stream(), max_bytes).await
-}
-
-async fn read_bounded_stream<S, B, E>(
-    stream: S,
-    max_bytes: usize,
-) -> Result<Vec<u8>, BoundedBodyError<E>>
-where
-    S: Stream<Item = Result<B, E>>,
-    B: AsRef<[u8]>,
-{
-    let mut stream = Box::pin(stream);
-    let mut body = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(BoundedBodyError::Read)?;
-        let chunk = chunk.as_ref();
-        if chunk.len() > max_bytes.saturating_sub(body.len()) {
-            return Err(BoundedBodyError::TooLarge);
-        }
-        body.extend_from_slice(chunk);
-    }
-    Ok(body)
 }
 
 pub fn browser_cookie_header(domains: &[&str]) -> Result<String, crate::core::ProviderError> {
@@ -247,18 +207,6 @@ pub fn browser_cookies_for_domain(
     crate::browser::cookies::get_cookies_for_domain(domain).map_err(map_browser_cookie_error)
 }
 
-/// Cookies for `domain` from one browser only, so a provider can avoid
-/// touching unrelated browsers (and their credential prompts).
-pub fn browser_cookies_from_browser(
-    browser_type: crate::browser::detection::BrowserType,
-    domain: &str,
-) -> Result<Vec<crate::browser::cookies::Cookie>, crate::core::ProviderError> {
-    let browser = crate::browser::detection::BrowserDetector::detect(browser_type)
-        .ok_or(crate::core::ProviderError::NoCookies)?;
-    crate::browser::cookies::CookieExtractor::extract_for_domain(&browser, domain)
-        .map_err(map_browser_cookie_error)
-}
-
 pub fn map_browser_cookie_error(
     error: crate::browser::cookies::CookieError,
 ) -> crate::core::ProviderError {
@@ -398,6 +346,47 @@ where
     Err(map_browser_cookie_error(scan.exhaustion_error()))
 }
 
+/// Trims a setting and strips one matched quote pair. Empty text gives None.
+pub fn clean_setting(raw: &str) -> Option<String> {
+    let mut value = raw.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if value.len() >= 2
+        && ((value.starts_with('"') && value.ends_with('"'))
+            || (value.starts_with('\'') && value.ends_with('\'')))
+    {
+        value = value[1..value.len() - 1].trim();
+    }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// Trims an API key and strips one quote pair and a Bearer prefix. Empty text gives None.
+pub fn clean_api_key(raw: &str) -> Option<String> {
+    let mut value = raw.trim().to_string();
+    if (value.starts_with('"') && value.ends_with('"'))
+        || (value.starts_with('\'') && value.ends_with('\''))
+    {
+        // A lone quote character unwraps to nothing, like upstream.
+        value = value
+            .get(1..value.len() - 1)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+    }
+    if let Some(stripped) = value
+        .strip_prefix("Bearer ")
+        .or_else(|| value.strip_prefix("bearer "))
+    {
+        value = stripped.trim().to_string();
+    }
+    (!value.is_empty()).then_some(value)
+}
+
 pub fn resolve_api_key(
     explicit: Option<&str>,
     credential_target: &str,
@@ -481,14 +470,21 @@ pub fn extract_renewal(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundedBodyError, browser_cookie_sessions_from, cookie_is_unexpired, first_browser_session,
+        browser_cookie_sessions_from, clean_api_key, cookie_is_unexpired, first_browser_session,
         is_login_redirect_target, is_signed_out_message, normalize_cookie_header,
-        normalize_cookie_pairs, read_bounded_stream, strip_cookie_prefix,
+        normalize_cookie_pairs, strip_cookie_prefix,
     };
     use crate::browser::detection::BrowserType;
     use crate::browser::session_scan::test_support::FakeCookieStore;
     use crate::core::{FetchContext, ProviderError};
-    use futures::stream;
+
+    #[test]
+    fn clean_api_key_treats_a_lone_quote_as_empty() {
+        for raw in ["\"", "'", " \" ", "\"\"", "''"] {
+            assert_eq!(clean_api_key(raw), None, "{raw:?}");
+        }
+        assert_eq!(clean_api_key("\"Bearer key\"").as_deref(), Some("key"));
+    }
 
     #[test]
     fn signed_out_messages_exclude_login_service_outages() {
@@ -547,40 +543,6 @@ mod tests {
             sessions.exhaustion_error(),
             ProviderError::NoCookies
         ));
-    }
-
-    #[tokio::test]
-    async fn bounded_stream_rejects_oversized_body_without_content_length() {
-        const MAX_BYTES: usize = 8;
-        let body = stream::iter([Ok::<_, ()>(vec![0_u8; MAX_BYTES - 1]), Ok(vec![1_u8; 2])]);
-
-        assert_eq!(
-            read_bounded_stream(body, MAX_BYTES).await,
-            Err(BoundedBodyError::TooLarge)
-        );
-    }
-
-    #[tokio::test]
-    async fn bounded_stream_accepts_body_at_limit() {
-        let body = stream::iter([Ok::<_, ()>(vec![1_u8; 4]), Ok(vec![2_u8; 4])]);
-
-        assert_eq!(
-            read_bounded_stream(body, 8).await,
-            Ok(vec![1, 1, 1, 1, 2, 2, 2, 2])
-        );
-    }
-
-    #[tokio::test]
-    async fn bounded_stream_reports_read_failure() {
-        let body = stream::iter([
-            Ok::<_, &'static str>(vec![1_u8]),
-            Err("network read failed"),
-        ]);
-
-        assert_eq!(
-            read_bounded_stream(body, 8).await,
-            Err(BoundedBodyError::Read("network read failed"))
-        );
     }
 
     #[test]

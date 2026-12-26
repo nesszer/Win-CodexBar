@@ -157,6 +157,9 @@ pub struct CostSummary {
     /// the scan found no sessions/tokens (upstream 0.50.1 #2932). Never
     /// fabricated on incomplete scans.
     pub known_zero: bool,
+    /// When the saved Codex report behind these totals was built. None when the
+    /// totals were measured by this scan, and for every other provider.
+    pub saved_report_updated_at: Option<String>,
     /// Claude preliminary proxy rows (null stop reason, input only) that were
     /// excluded from cost and tokens and never superseded by a completed row
     /// (upstream 0.60.5 #3688). Zero for every other provider.

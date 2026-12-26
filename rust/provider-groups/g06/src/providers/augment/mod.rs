@@ -3,15 +3,6 @@
 //! Fetches usage data from Augment Code AI
 //! Augment stores auth tokens and config locally
 
-mod keepalive;
-
-// Re-exports for future session management
-#[allow(
-    unused_imports,
-    reason = "keepalive API re-exported for upcoming session-management wiring"
-)]
-pub use keepalive::{AugmentSessionKeepalive, KeepaliveConfig};
-
 use async_trait::async_trait;
 use regex_lite::Regex;
 use std::path::PathBuf;
@@ -234,30 +225,6 @@ impl AugmentProvider {
             ));
         }
         parse_auggie_account_status(&stdout)
-    }
-
-    #[allow(
-        dead_code,
-        reason = "detection probe kept alongside the fetch path; only fetch_via_cli is wired into fetch() today"
-    )]
-    /// Probe CLI for detection
-    async fn probe_cli(&self) -> Result<UsageSnapshot, ProviderError> {
-        self.fetch_via_cli().await.or_else(|_| {
-            let augment_path = Self::which_augment();
-            let config_path = Self::get_augment_config_path();
-
-            if augment_path.map(|p| p.exists()).unwrap_or(false)
-                || config_path.map(|p| p.exists()).unwrap_or(false)
-            {
-                let usage = UsageSnapshot::new(RateWindow::new(0.0))
-                    .with_login_method("Augment (installed)");
-                Ok(usage)
-            } else {
-                Err(ProviderError::NotInstalled(
-                    "Augment not found. Install from https://www.augmentcode.com".to_string(),
-                ))
-            }
-        })
     }
 }
 

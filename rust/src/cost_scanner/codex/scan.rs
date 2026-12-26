@@ -820,6 +820,9 @@ pub(super) fn scan_codex_detailed_with_cache(
             cache.codex_previous_report_window_days = established_report_before_scan
                 .is_some()
                 .then_some(window_days);
+            cache.codex_previous_report_since_key = established_report_before_scan
+                .is_some()
+                .then(|| CostUsageDayRange::day_key(start_date));
             cache.previous_report = established_report_before_scan;
         }
         if !is_cancelled(cancel) {
@@ -896,6 +899,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         && cache.codex_previous_report_window_days == Some(window_days)
     {
         drop(summary_cache);
+        cache.codex_previous_report_since_key = Some(CostUsageDayRange::day_key(start_date));
         cache.previous_report = Some(crate::core::CachedCostReport {
             total_cost_usd: rebuilt.total_cost_usd,
             input_tokens: i64::try_from(rebuilt.input_tokens).unwrap_or(i64::MAX),
@@ -914,12 +918,10 @@ pub(super) fn scan_codex_detailed_with_cache(
         let mut summary = summary_from_cached_report(&report, start_date, today);
         summary.history_coverage_established = true;
         summary
-    } else if let Some(report) = cache
-        .previous_report
-        .as_ref()
+    } else if let Some(retained) = retained_summary_for_window(&cache, start_date, today)
         .filter(|_| preserving_previous_report && !advances_retained_report)
     {
-        summary_from_cached_report(report, start_date, today)
+        retained
     } else {
         rebuilt
     };

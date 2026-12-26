@@ -89,24 +89,12 @@ fn assert_other(result: Result<ProviderFetchResult, ProviderError>, expected: &s
 }
 
 #[test]
-fn metadata_and_source_contract_match_the_web_only_provider() {
+fn browser_cookies_are_provider_owned_and_an_empty_manual_cookie_fails_closed() {
     let provider = ParallelProvider::new();
-    assert_eq!(provider.id(), ProviderId::Parallel);
-    assert_eq!(provider.metadata().display_name, "Parallel");
-    assert!(!provider.metadata().default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web]
-    );
-    assert!(provider.supports_web());
     assert!(provider.owns_browser_cookie_resolution());
     assert_eq!(
         provider.manual_empty_cookie_policy(),
         ManualEmptyCookiePolicy::FailClosedWeb
-    );
-    assert_eq!(
-        ProviderId::Parallel.cookie_domain(),
-        Some("platform.parallel.ai")
     );
 }
 

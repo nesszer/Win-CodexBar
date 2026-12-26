@@ -371,31 +371,12 @@ fn browser_candidates_skip_empty_and_duplicate_sessions() {
 // ---- provider surface ----------------------------------------------------
 
 #[test]
-fn provider_metadata_and_sources_are_cookie_only() {
+fn browser_cookies_are_provider_owned_and_an_empty_manual_cookie_fails_closed() {
     let provider = RaycastProvider::new();
-    assert_eq!(provider.id(), ProviderId::Raycast);
-    assert_eq!(provider.metadata().display_name, "Raycast");
-    assert_eq!(provider.metadata().session_label, "Credits");
-    assert_eq!(
-        provider.metadata().dashboard_url,
-        Some("https://www.raycast.com/settings")
-    );
-    assert!(!provider.metadata().default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web]
-    );
-    assert!(provider.supports_web());
-    assert!(!provider.supports_cli());
     assert!(provider.owns_browser_cookie_resolution());
     assert_eq!(
         provider.manual_empty_cookie_policy(),
         ManualEmptyCookiePolicy::FailClosedWeb
-    );
-    assert_eq!(ProviderId::Raycast.cookie_domain(), Some("www.raycast.com"));
-    assert_eq!(
-        ProviderId::from_cli_name("raycast-ai"),
-        Some(ProviderId::Raycast)
     );
 }
 

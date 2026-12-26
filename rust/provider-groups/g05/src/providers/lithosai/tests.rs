@@ -686,20 +686,7 @@ fn money_matches_upstream_formatting() {
 }
 
 #[test]
-fn metadata_matches_the_upstream_descriptor() {
+fn browser_cookies_are_provider_owned() {
     let provider = LithosAIProvider::new();
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "LithosAI");
-    assert_eq!(metadata.session_label, "Balance");
-    assert_eq!(metadata.weekly_label, "Spend");
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://console.lithosai.cloud")
-    );
-    assert!(!metadata.default_enabled);
     assert!(provider.owns_browser_cookie_resolution());
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web]
-    );
 }

@@ -777,6 +777,29 @@
       ]
     },
     {
+      "name": "async-compression",
+      "ecosystem": "cargo",
+      "versions": [
+        "0.4.54"
+      ],
+      "authors": [
+        "Wim Looman <wim@nemo157.com>",
+        "Allen Bui <fairingrey@gmail.com>"
+      ],
+      "url": "https://github.com/Nullus157/async-compression",
+      "license": "MIT OR Apache-2.0",
+      "notices": [
+        {
+          "file": "LICENSE-APACHE",
+          "textId": "954f335b8baf5e1a"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "textId": "252ec08febbf5f27"
+        }
+      ]
+    },
+    {
       "name": "async-task",
       "ecosystem": "cargo",
       "versions": [
@@ -1817,6 +1840,52 @@
         {
           "file": "LICENSE",
           "textId": "4b89d4518bd135ab"
+        }
+      ]
+    },
+    {
+      "name": "compression-codecs",
+      "ecosystem": "cargo",
+      "versions": [
+        "0.4.49"
+      ],
+      "authors": [
+        "Wim Looman <wim@nemo157.com>",
+        "Allen Bui <fairingrey@gmail.com>"
+      ],
+      "url": "https://github.com/Nullus157/async-compression",
+      "license": "MIT OR Apache-2.0",
+      "notices": [
+        {
+          "file": "LICENSE-APACHE",
+          "textId": "954f335b8baf5e1a"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "textId": "252ec08febbf5f27"
+        }
+      ]
+    },
+    {
+      "name": "compression-core",
+      "ecosystem": "cargo",
+      "versions": [
+        "0.4.34"
+      ],
+      "authors": [
+        "Wim Looman <wim@nemo157.com>",
+        "Allen Bui <fairingrey@gmail.com>"
+      ],
+      "url": "https://github.com/Nullus157/async-compression",
+      "license": "MIT OR Apache-2.0",
+      "notices": [
+        {
+          "file": "LICENSE-APACHE",
+          "textId": "954f335b8baf5e1a"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "textId": "252ec08febbf5f27"
         }
       ]
     },
@@ -12919,6 +12988,7 @@
     "2411d70acb18e15a": "Copyrights in the Rand project are retained by their contributors. No\ncopyright assignment is required to contribute to the Rand project.\n\nFor full authorship information, see the version control history.\n\nExcept as otherwise noted (below and/or in individual files), Rand is\nlicensed under the Apache License, Version 2.0 <LICENSE-APACHE> or\n<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license\n<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.\n\nThe Rand project includes code from the Rust project\npublished under these same licenses.",
     "24e26e8fb783e2db": "Copyright 2012-2016 The Rust Project Developers.\nCopyright 2016-2026 Frank Denis.\n\nLicensed under the Apache License, Version 2.0 <LICENSE-APACHE or\nhttp://www.apache.org/licenses/LICENSE-2.0> or the MIT license\n<LICENSE-MIT or http://opensource.org/licenses/MIT>, at your\noption.",
     "24fa06d8eae3c3ba": "Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.\nCopyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted provided that the following conditions are\nmet:\n\n1. Redistributions of source code must retain the above copyright\nnotice, this list of conditions and the following disclaimer.\n\n2. Redistributions in binary form must reproduce the above copyright\nnotice, this list of conditions and the following disclaimer in the\ndocumentation and/or other materials provided with the distribution.\n\n3. Neither the name of the copyright holder nor the names of its\ncontributors may be used to endorse or promote products derived from\nthis software without specific prior written permission.\n\nTHIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS\nIS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED\nTO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A\nPARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT\nHOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,\nSPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED\nTO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR\nPROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF\nLIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING\nNEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS\nSOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.",
+    "252ec08febbf5f27": "The MIT License (MIT)\n\nCopyright (c) 2018 the rustasync developers\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
     "26235c41e314fb0d": "SPDXVersion: SPDX-2.1\nDataLicense: CC0-1.0\nPackageName: wry\nDataFormat: SPDXRef-1\nPackageSupplier: Organization: The Tauri Programme in the Commons Conservancy\nPackageHomePage: https://tauri.app\nPackageLicenseDeclared: Apache-2.0\nPackageLicenseDeclared: MIT\nPackageCopyrightText: 2020-2023, The Tauri Programme in the Commons Conservancy\nPackageSummary: <text>Wry is the official, rust-based webview\nwindowing service for Tauri.\n                </text>\nPackageComment: <text>The package includes the following libraries; see\nRelationship information.\n                </text>\nCreated: 2020-05-20T09:00:00Z\nPackageDownloadLocation: git://github.com/tauri-apps/wry\nPackageDownloadLocation: git+https://github.com/tauri-apps/wry.git\nPackageDownloadLocation: git+ssh://github.com/tauri-apps/wry.git\nCreator: Person: Daniel Thompson-Yvetot",
     "26d1e12fda78c828": "zlib License\n\n(C) 2020 Tomasz \"Soveu\" Marx\n\nThis software is provided 'as-is', without any express or implied\nwarranty.  In no event will the authors be held liable for any damages\narising from the use of this software.\n\nPermission is granted to anyone to use this software for any purpose,\nincluding commercial applications, and to alter it and redistribute it\nfreely, subject to the following restrictions:\n\n1. The origin of this software must not be misrepresented; you must not\n   claim that you wrote the original software. If you use this software\n   in a product, an acknowledgment in the product documentation would be\n   appreciated but is not required.\n2. Altered source versions must be plainly marked as such, and must not be\n   misrepresented as being the original software.\n3. This notice may not be removed or altered from any source distribution.",
     "26da0e99dd332e76": "MIT License\n\nCopyright (c) 2019 Peter Glotfelty\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",

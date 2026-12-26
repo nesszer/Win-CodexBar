@@ -419,7 +419,16 @@ fn live_session_is_admitted_ahead_of_history_backlog_under_budget() {
     assert!(!summary.history_coverage_established);
 }
 
-fn advance_past_retained_report(window_days: Option<i64>) -> (CostSummary, CachedCostReport) {
+fn day_key_days_ago(days: i64) -> String {
+    let today = crate::cost_reporting_period::cost_bucket_zone().date(Utc::now());
+    CostUsageDayRange::day_key(today - Duration::days(days))
+}
+
+fn scan_past_retained_report(
+    window_days: Option<i64>,
+    since_days_ago: Option<i64>,
+    retained_tokens: i64,
+) -> (CostSummary, CachedCostReport) {
     let root = tempfile::tempdir().unwrap();
     let sessions = root.path().join("sessions");
     let cache_root = root.path().join("advance-cache");
@@ -456,11 +465,10 @@ fn advance_past_retained_report(window_days: Option<i64>) -> (CostSummary, Cache
     let (_, _, first_cache) = bounded.scan_codex_detailed_with_cache(None);
     assert!(first_cache.codex_pending_paths.contains(&history_key));
 
-    // A saved report that the pending scan has already outgrown.
     let mut preset = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
     preset.previous_report = Some(CachedCostReport {
         total_cost_usd: 0.0,
-        input_tokens: 1,
+        input_tokens: retained_tokens,
         cached_tokens: 0,
         output_tokens: 0,
         reasoning_tokens: None,
@@ -469,6 +477,7 @@ fn advance_past_retained_report(window_days: Option<i64>) -> (CostSummary, Cache
         partial: false,
     });
     preset.codex_previous_report_window_days = window_days;
+    preset.codex_previous_report_since_key = since_days_ago.map(day_key_days_ago);
     JsonlScanner::save_cache(ProviderId::Codex, &mut preset, Some(&cache_root));
 
     write_codex_session_fixture(&sessions, "live.jsonl", 200);
@@ -490,16 +499,22 @@ fn advance_past_retained_report(window_days: Option<i64>) -> (CostSummary, Cache
     );
     assert!(!summary.history_coverage_established);
 
-    let saved = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root))
-        .previous_report
-        .expect("previous report stays saved");
+    let cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    let saved = cache.previous_report.expect("previous report stays saved");
+    if saved.input_tokens != retained_tokens {
+        assert_eq!(
+            cache.codex_previous_report_since_key,
+            Some(day_key_days_ago(6)),
+            "a replaced report is saved with its own first day"
+        );
+    }
     (summary, saved)
 }
 
 #[test]
 fn incomplete_scan_publishes_advanced_totals_past_pending_history() {
     // A 7-day scan is today minus 6.
-    let (summary, saved) = advance_past_retained_report(Some(6));
+    let (summary, saved) = scan_past_retained_report(Some(6), None, 1);
     assert_eq!(
         saved.input_tokens,
         i64::try_from(summary.input_tokens).unwrap(),
@@ -511,10 +526,123 @@ fn incomplete_scan_publishes_advanced_totals_past_pending_history() {
 #[test]
 fn incomplete_scan_keeps_a_report_retained_for_another_window() {
     for window_days in [Some(29), None] {
-        let (_, saved) = advance_past_retained_report(window_days);
+        let (_, saved) = scan_past_retained_report(window_days, None, 1);
         assert_eq!(
             saved.input_tokens, 1,
             "a report built for another window ({window_days:?}) stays as saved"
         );
     }
+}
+
+#[test]
+fn running_scan_ignores_a_saved_report_that_starts_before_the_window() {
+    // The measured total, as published once it passes a small saved report.
+    let (measured, saved) = scan_past_retained_report(Some(6), Some(7), 1);
+    assert_eq!(measured.saved_report_updated_at, None);
+    assert_eq!(
+        saved.input_tokens,
+        i64::try_from(measured.input_tokens).unwrap()
+    );
+    // A 30-day report from an older cache, and yesterday's 7-day one.
+    for (window_days, since_days_ago) in [(29, None), (6, Some(7))] {
+        let (summary, saved) = scan_past_retained_report(Some(window_days), since_days_ago, 99_000);
+        assert_eq!(
+            summary.input_tokens, measured.input_tokens,
+            "{window_days} days, starting {since_days_ago:?} days ago"
+        );
+        assert_eq!(saved.input_tokens, 99_000);
+    }
+    // One built for this window, or for yesterday's shorter all-time one, stands in.
+    for (window_days, since_days_ago) in [(6, None), (5, None), (6, Some(6)), (5, Some(6))] {
+        let (summary, _) = scan_past_retained_report(Some(window_days), since_days_ago, 99_000);
+        assert_eq!(summary.input_tokens, 99_000);
+    }
+}
+
+#[test]
+fn paused_scan_ignores_a_saved_report_that_starts_before_the_window() {
+    let saved_at = "2026-12-01T10:00:00Z";
+    for (window_days, since_days_ago, expected) in [
+        (29, None, 1_000),
+        (6, Some(7), 1_000),
+        (6, Some(6), 99_000),
+        (6, None, 99_000),
+    ] {
+        let (_root, sessions, cache_root) = codex_scan_dirs();
+        std::fs::create_dir_all(&sessions).unwrap();
+        let mut cache = CostUsageCache {
+            files: HashMap::from([
+                (
+                    "today".to_string(),
+                    cached_usage_with_packed(
+                        &day_key_days_ago(0),
+                        "gpt-5.6-sol",
+                        vec![1_000, 0, 10],
+                    ),
+                ),
+                (
+                    "before the window".to_string(),
+                    cached_usage_with_packed(&day_key_days_ago(7), "gpt-5.6-sol", vec![500, 0, 5]),
+                ),
+            ]),
+            previous_report: Some(CachedCostReport {
+                total_cost_usd: 999.0,
+                input_tokens: 99_000,
+                cached_tokens: 0,
+                output_tokens: 990,
+                reasoning_tokens: None,
+                sessions_count: 10,
+                updated_at: Some(saved_at.to_string()),
+                partial: false,
+            }),
+            codex_previous_report_window_days: Some(window_days),
+            codex_previous_report_since_key: since_days_ago.map(day_key_days_ago),
+            codex_pending_paths: vec![sessions.join("gone.jsonl").to_string_lossy().to_string()],
+            codex_scan_incomplete: true,
+            codex_scan_pause_reason: Some(CodexScanPauseReason::NoProgress),
+            ..Default::default()
+        };
+        rebuild_cache_days(&mut cache);
+        JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+
+        let (summary, stats, _) = CostScanner::new(7)
+            .with_cache_root(&cache_root)
+            .with_sessions_dirs(vec![sessions])
+            .scan_codex_detailed_with_cache(None);
+        assert_eq!(stats.files_parsed, 0);
+        assert_eq!(
+            summary.input_tokens, expected,
+            "{window_days} days, starting {since_days_ago:?} days ago"
+        );
+        // The "as of" time belongs to the report shown, not to a skipped one.
+        assert_eq!(
+            summary.saved_report_updated_at.as_deref(),
+            (expected == 99_000).then_some(saved_at)
+        );
+    }
+}
+
+#[test]
+fn a_scan_that_turns_incomplete_saves_the_first_day_of_its_report() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    write_codex_session_fixture(&sessions, "done.jsonl", 200);
+    let (_, _, complete) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert!(!complete.codex_scan_incomplete);
+    assert!(complete.previous_report.is_none());
+
+    write_codex_session_fixture_with_inputs(&sessions, "backlog.jsonl", &[100_u64; 10]);
+    let mut options = CostScanOptions::app_driven();
+    options.codex_max_session_file_bytes = 400;
+    options.codex_max_scan_bytes_per_refresh = 400;
+    let (_, _, cache) = app_scanner(7, &cache_root, &sessions)
+        .with_options(options)
+        .scan_codex_detailed_with_cache(None);
+    assert!(cache.codex_scan_incomplete);
+    assert!(cache.previous_report.is_some());
+    assert_eq!(cache.codex_previous_report_window_days, Some(6));
+    assert_eq!(
+        cache.codex_previous_report_since_key,
+        Some(day_key_days_ago(6))
+    );
 }
