@@ -113,20 +113,18 @@ pub async fn run(args: DiagnoseArgs) -> anyhow::Result<()> {
     let source_mode = SourceMode::parse(&args.source).unwrap_or(SourceMode::Auto);
     let provider_ids = select_providers(&args.provider, &settings)?;
 
-    let mut diagnostics = Vec::with_capacity(provider_ids.len());
-    for provider_id in provider_ids {
-        diagnostics.push(
-            collect_provider_diagnostic(
-                provider_id,
-                &settings,
-                &api_keys,
-                &manual_cookies,
-                source_mode,
-                effective_web_timeout(args.web_timeout),
-            )
-            .await,
-        );
-    }
+    let web_timeout = effective_web_timeout(args.web_timeout);
+    let diagnostics = super::usage::fetch_in_selection_order(&provider_ids, |provider_id| {
+        collect_provider_diagnostic(
+            provider_id,
+            &settings,
+            &api_keys,
+            &manual_cookies,
+            source_mode,
+            web_timeout,
+        )
+    })
+    .await;
 
     let export = ProviderDiagnosticBatchExport {
         schema_version: 1,
