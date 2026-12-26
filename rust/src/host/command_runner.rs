@@ -142,8 +142,6 @@ pub struct CommandRunner {
 }
 
 impl CommandRunner {
-    /// Upper bound for a single captured line fed into user-facing tails.
-    pub const MAX_LINE_CHARS: usize = 200;
     const MAX_CAPTURE_BYTES: usize = 1024 * 1024;
 
     pub fn new() -> Self {

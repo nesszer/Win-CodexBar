@@ -70,7 +70,6 @@ const MODERN_ICON_ROWS: ReadonlySet<MenuRowId> = new Set([
 ]);
 
 interface MenuSurfaceProps {
-  summary?: ReactNode;
   banner?: ReactNode;
   footerGroups?: MenuFooterRow[][];
   /** Lay the footer rows out side by side on one line. */
@@ -94,7 +93,6 @@ interface MenuSurfaceProps {
  * dashboard layout. It renders in the tray-panel flyout window.
  */
 export default function MenuSurface({
-  summary,
   banner,
   footerGroups = [],
   inlineFooter = false,
@@ -112,7 +110,6 @@ export default function MenuSurface({
       style={style}
     >
       {banner}
-      {summary}
       <div className="menu-surface__body">{children}</div>
       {groups.length > 0 && (
         <nav
@@ -159,37 +156,6 @@ export default function MenuSurface({
       )}
     </div>
   );
-}
-
-interface MenuSummaryProps {
-  total: number;
-  errorCount: number;
-  isRefreshing: boolean;
-  lastRefresh: { providerCount: number; errorCount: number } | null;
-}
-
-export function MenuSummary({
-  total,
-  errorCount,
-  isRefreshing,
-  lastRefresh,
-}: MenuSummaryProps) {
-  const { t } = useLocale();
-  const providersLabel = t("SummaryProvidersLabel");
-  const providerLabel =
-    total === 1 && providersLabel.toLocaleLowerCase("en-US") === "providers"
-      ? "provider"
-      : providersLabel;
-  const parts: string[] = [`${total} ${providerLabel}`];
-  if (isRefreshing) {
-    parts.push(t("SummaryRefreshing"));
-  } else if (lastRefresh && lastRefresh.errorCount > 0) {
-    parts.push(`${lastRefresh.errorCount} ${t("SummaryFailed")}`);
-  }
-  if (!isRefreshing && errorCount > 0) {
-    parts.push(`${errorCount} ${t("SummaryWithErrors")}`);
-  }
-  return <div className="menu-surface__summary">{parts.join(" · ")}</div>;
 }
 
 interface MenuEmptyProps {

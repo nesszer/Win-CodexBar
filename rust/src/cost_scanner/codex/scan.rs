@@ -113,6 +113,8 @@ fn apply_codex_source_row_plan(
         // would silently price an appended row that has no validated
         // historical evidence.
         usage.days = days_from_codex_source_rows(&source_cache.rows);
+        usage.codex_parsed_since_key = Some(scan_range.since_key.clone());
+        usage.codex_parsed_until_key = Some(scan_range.until_key.clone());
     }
     cache
         .codex_source_rows
@@ -605,6 +607,9 @@ pub(super) fn scan_codex_detailed_with_cache(
     }
     let mut unprocessed = Vec::new();
     let cancelled_before_plan = !cancelled_during_preparation.is_empty() || is_cancelled(cancel);
+    if discovery_complete && !cancelled_before_plan && scanner.options.is_app_driven() {
+        drop_vanished_codex_session_copies(&mut cache, &sessions_dirs, scan_range);
+    }
     let lineage_planner = if cancelled_before_plan {
         unprocessed.extend(work_queue.drain(..).map(|candidate| candidate.path));
         unprocessed.extend(cancelled_during_preparation);
@@ -787,6 +792,13 @@ pub(super) fn scan_codex_detailed_with_cache(
     if !is_cancelled(cancel) && !priority_validation_pending {
         cache.codex_priority_metadata_key = priority_metadata_key;
     }
+    let withheld_forks = codex_forks_to_withhold(&cache);
+    if !withheld_forks.is_subset(&cache.codex_withheld_forks) {
+        // The saved report still counts a fork that is left out from here on.
+        invalidated_unsafe_lineage = true;
+        cache.previous_report = None;
+    }
+    cache.codex_withheld_forks = withheld_forks;
     rebuild_cache_days(&mut cache);
     cache.last_scan_unix_ms = now_ms;
     if cache.codex_scan_incomplete {
@@ -805,6 +817,9 @@ pub(super) fn scan_codex_detailed_with_cache(
             cache.codex_previous_report_window_days = established_report_before_scan
                 .is_some()
                 .then_some(window_days);
+            cache.codex_previous_report_since_key = established_report_before_scan
+                .is_some()
+                .then(|| CostUsageDayRange::day_key(start_date));
             cache.previous_report = established_report_before_scan;
         }
         if !is_cancelled(cancel) {
@@ -881,6 +896,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         && cache.codex_previous_report_window_days == Some(window_days)
     {
         drop(summary_cache);
+        cache.codex_previous_report_since_key = Some(CostUsageDayRange::day_key(start_date));
         cache.previous_report = Some(crate::core::CachedCostReport {
             total_cost_usd: rebuilt.total_cost_usd,
             input_tokens: i64::try_from(rebuilt.input_tokens).unwrap_or(i64::MAX),
@@ -899,12 +915,10 @@ pub(super) fn scan_codex_detailed_with_cache(
         let mut summary = summary_from_cached_report(&report, start_date, today);
         summary.history_coverage_established = true;
         summary
-    } else if let Some(report) = cache
-        .previous_report
-        .as_ref()
+    } else if let Some(retained) = retained_summary_for_window(&cache, start_date, today)
         .filter(|_| preserving_previous_report && !advances_retained_report)
     {
-        summary_from_cached_report(report, start_date, today)
+        retained
     } else {
         rebuilt
     };

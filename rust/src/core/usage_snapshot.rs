@@ -567,52 +567,6 @@ impl UsageSnapshot {
         self.subscription = subscription;
         self
     }
-
-    /// Get the most restrictive (highest used) rate window
-    pub fn most_restrictive(&self) -> &RateWindow {
-        let mut most = &self.primary;
-
-        if let Some(ref secondary) = self.secondary
-            && secondary.used_percent > most.used_percent
-        {
-            most = secondary;
-        }
-
-        if let Some(ref model_specific) = self.model_specific
-            && model_specific.used_percent > most.used_percent
-        {
-            most = model_specific;
-        }
-
-        if let Some(ref tertiary) = self.tertiary
-            && tertiary.used_percent > most.used_percent
-        {
-            most = tertiary;
-        }
-
-        for extra in &self.extra_rate_windows {
-            if extra.window.used_percent > most.used_percent {
-                most = &extra.window;
-            }
-        }
-
-        most
-    }
-
-    /// Check if any rate window is exhausted
-    pub fn any_exhausted(&self) -> bool {
-        self.primary.is_exhausted()
-            || self.secondary.as_ref().is_some_and(|w| w.is_exhausted())
-            || self
-                .model_specific
-                .as_ref()
-                .is_some_and(|w| w.is_exhausted())
-            || self.tertiary.as_ref().is_some_and(|w| w.is_exhausted())
-            || self
-                .extra_rate_windows
-                .iter()
-                .any(|extra| extra.window.is_exhausted())
-    }
 }
 
 #[cfg(test)]

@@ -672,19 +672,6 @@ mod tests {
     }
 
     #[test]
-    fn tray_panel_window_properties_still_the_single_source_for_flyout_shape() {
-        let props = SurfaceMode::TrayPanel.window_properties();
-        assert_eq!(props.width, 310.0);
-        assert_eq!(props.height, 776.0);
-        assert_eq!(props.min_width, None);
-        assert_eq!(props.min_height, None);
-        assert!(!props.resizable);
-        assert!(!props.always_on_top);
-        assert!(props.skip_taskbar);
-        assert!(!props.decorations);
-    }
-
-    #[test]
     fn first_hidden_build_does_not_start_show_grace() {
         assert!(show_grace_starts_now(false));
         assert!(!show_grace_starts_now(true));

@@ -116,6 +116,9 @@ mod codex_source_row_reuse;
 #[path = "tests/codex_bounded.rs"]
 mod codex_bounded;
 
+#[path = "tests/window_coverage.rs"]
+mod window_coverage;
+
 #[path = "tests/codex_pending.rs"]
 mod codex_pending;
 

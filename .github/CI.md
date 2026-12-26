@@ -520,23 +520,33 @@ ci-frontend` under pwsh on `blacksmith-2vcpu-ubuntu-2404` (ADR 0007). Blacksmith
 minutes are limited and shared with `linear-cli`, so the paid job runs only when
 it can find something:
 
-- A free `ubuntu-latest` scope job diffs the PR base against its head with
-  `.github/scripts/frontend-check-scope.mjs`. The paid job runs only when a
-  changed file is under `apps/desktop-tauri/` (not `src-tauri/`) or is one of
-  the outside files the frontend reads (`FRONTEND_READS`: Cargo manifests and
+- A free `ubuntu-latest` scope job diffs the PR's merge commit against its
+  first parent (`main`) with `.github/scripts/frontend-check-scope.mjs`, so a
+  branch that is behind `main` is not charged for files `main` changed. The
+  paid job runs only when a changed file is under `apps/desktop-tauri/` (not
+  `src-tauri/`) or is one of the outside files the frontend reads (`FRONTEND_READS`: Cargo manifests and
   lockfile, NOTICE, locale files, the provider spec, bridge fixtures,
   `.bun-version`, the check's own scripts). Rust-only, docs-only and CircleCI-only PRs skip it. Any
   error fails open and runs the check. `frontend-check-scope.test.mjs` fails
   when a frontend file reads a new `rust/` or `src-tauri/` path the list
   doesn't cover.
+- When both shards pass on a same-repository PR, the status job saves a marker
+  named after a SHA-256 of the frontend inputs. A later push to that PR with the
+  same inputs skips the shards. The key also covers `rust/src/locale.rs`,
+  `apps/desktop-gpui/Cargo.toml` and the vendored crates. Fork PRs, manual runs
+  and "Re-run all jobs" ignore the marker, and a cache error runs the check.
 - The scope job also runs `scripts/check-toolchain-contract.mjs` and its tests on
   every PR, so a contract failure turns the status red even on a Rust-only PR.
+  When a change touches `.github/scripts/` or `frontend-check.yml`, it also runs
+  `frontend-check-inputs.test.mjs`, so those tests never use paid minutes.
 - Merge-queue runs skip the paid job: strict branch protection already ran it
   on the PR merged with the current `main`.
 - Fork PRs run on the free `ubuntu-latest` runner, never on Blacksmith.
 - Vitest is split over two parallel jobs ("Frontend shard 1/2" and "2/2", set
   through `FRONTEND_TEST_SHARD`, which only `-Slice ci-frontend` reads). Shard 1 runs every frontend step and its half
-  of the tests; shard 2 runs the install and the other half. The small "Frontend
+  of the tests; shard 2 runs the install and the other half.
+  Only shard 1 sets up Cargo and Bun, and it downloads Rust only when the
+  runner image's Cargo can't read the manifests. The small "Frontend
   check" job on the free runner is the required status: it passes when both
   shards passed or were skipped, so the status never blocks a PR that doesn't
   need the check.

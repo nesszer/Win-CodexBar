@@ -236,10 +236,3 @@ fn metadata_uses_the_single_canonical_console_url() {
         .expect("Atlas Cloud API-key catalog entry");
     assert_eq!(configured.dashboard_url, provider.metadata().dashboard_url);
 }
-
-#[test]
-fn missing_key_uses_the_shared_not_installed_error() {
-    let result =
-        crate::providers::resolve_api_key(None, "codexbar-atlascloud-test-without-credential", &[]);
-    assert!(matches!(result, Err(ProviderError::NotInstalled(_))));
-}

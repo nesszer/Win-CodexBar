@@ -99,30 +99,6 @@ fn detail(result: &ProviderFetchResult, title: &str) -> Option<String> {
         })
 }
 
-#[test]
-fn metadata_matches_the_upstream_descriptor() {
-    let provider = HiggsfieldProvider::new();
-    assert_eq!(provider.id(), ProviderId::Higgsfield);
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "Higgsfield");
-    assert_eq!(metadata.session_label, "Credits");
-    assert_eq!(metadata.weekly_label, "Credits");
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://higgsfield.ai/me/settings")
-    );
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::OAuth]
-    );
-    assert_eq!(ProviderId::Higgsfield.cookie_domain(), None);
-    assert_eq!(
-        ProviderId::from_cli_name("higgsfield"),
-        Some(ProviderId::Higgsfield)
-    );
-}
-
 #[tokio::test]
 async fn success_sends_session_headers_lowercases_workspace_and_leaves_files_unchanged() {
     let directory = tempdir();

@@ -53,17 +53,20 @@ fn missing_file_loads_defaults_that_save() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("settings.json");
 
-    assert!(
-        !Settings::load_from_path(Some(&path))
-            .load_state
-            .is_unreadable_file()
-    );
+    let missing = Settings::load_from_path(Some(&path)).load_state;
+    assert!(missing.is_missing_file());
+    assert!(!missing.is_unreadable_file());
     assert!(
         !Settings::load_from_path(None)
             .load_state
             .is_unreadable_file()
     );
     change_and_save(&path).expect("first-run save");
+    assert!(
+        !Settings::load_from_path(Some(&path))
+            .load_state
+            .is_missing_file()
+    );
     assert_eq!(
         Settings::load_from_path(Some(&path)).refresh_interval_secs,
         900

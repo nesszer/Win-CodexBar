@@ -385,16 +385,23 @@ fn codex_routed_model_with_unknown_prefix_stays_unpriced() {
 }
 
 #[test]
-fn codex_routed_model_strips_prefix_for_lookup() {
-    // A known route prefix produces a clean model id for models.dev lookup.
-    // A nonexistent sub-model returns None (cleanly unpriced) rather than
-    // falling back to the OpenAI catalog.
-    assert!(
-        CostUsagePricing::codex_cost_usd("deepseek/nonexistent-model-xyz", 1_000, 0, 500).is_none()
-    );
-    assert!(
-        CostUsagePricing::codex_cost_usd("kimi/nonexistent-model-xyz", 1_000, 0, 500).is_none()
-    );
+fn codex_routed_model_missing_from_its_catalog_stays_unpriced() {
+    // A known route whose own catalog lacks the model stays unpriced, even when OpenAI lists the same id.
+    let snapshot = crate::core::ModelsDevPricingSnapshot::from_catalog_json_for_tests(r#"{"openai":{"models":{"gpt-fixture-only":{"id":"gpt-fixture-only","cost":{"input":2,"output":8}}}},"deepseek":{"models":{"other":{"id":"other","cost":{"input":1,"output":1}}}}}"#).expect("catalog");
+    let cost = |model: &str| {
+        CostUsagePricing::codex_cost_usd_with_cache_write_and_pricing_snapshot(
+            model,
+            1_000,
+            0,
+            0,
+            500,
+            Some(&snapshot),
+        )
+    };
+    let native = cost("gpt-fixture-only").expect("OpenAI lists the model");
+    assert!((native - 0.006).abs() < 1e-12, "{native}");
+    assert!(cost("deepseek/gpt-fixture-only").is_none());
+    assert!(cost("kimi/gpt-fixture-only").is_none());
 }
 
 // ── Upstream 0.53: Claude first-party models.dev routing ───────────────

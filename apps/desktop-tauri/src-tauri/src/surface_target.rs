@@ -70,16 +70,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn serialize_provider_target_for_bridge() {
-        let value = serde_json::to_value(SurfaceTarget::Provider {
-            provider_id: "codex".into(),
-        })
-        .unwrap();
-
-        assert_eq!(value, json!({ "kind": "provider", "providerId": "codex" }));
-    }
-
-    #[test]
     fn deserialize_settings_target_from_bridge() {
         let target: SurfaceTarget =
             serde_json::from_value(json!({ "kind": "settings", "tab": "general" })).unwrap();

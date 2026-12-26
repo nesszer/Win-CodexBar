@@ -54,7 +54,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use codexbar::core::{ProviderId, RefreshInteraction};
-use codexbar::locale::{LocaleKey, current_language, format_locale, get_text};
+use codexbar::locale::{LocaleKey, format_locale, get_text};
 use codexbar::settings::Language;
 use futures::StreamExt;
 use gpui::{
@@ -840,15 +840,18 @@ struct Look {
 }
 
 impl Look {
-    fn load(providers: &[Provider], now: f64) -> Self {
-        let settings = codexbar::settings::Settings::load();
+    fn from_settings(
+        settings: &codexbar::settings::Settings,
+        providers: &[Provider],
+        now: f64,
+    ) -> Self {
         Self {
-            display: Display::from_settings(&settings, providers),
+            display: Display::from_settings(settings, providers),
             now: chrono::DateTime::from_timestamp_millis((now * 1000.0) as i64).unwrap_or_default(),
             overview: true,
             all_accounts: settings.merged_overview_all_accounts,
             hide_personal_info: settings.hide_personal_info,
-            ask_error_reports: error_report_prompt::should_ask(&settings),
+            ask_error_reports: error_report_prompt::should_ask(settings),
             keep_height: settings.tray_panel_keep_height,
             theme: settings.theme,
         }
@@ -867,7 +870,15 @@ impl Look {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Counts `rows_of` calls, so a test can tell whether a redraw rebuilt the rows.
+    static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn rows_of(p: &Provider, look: &Look) -> Vec<Row> {
+    #[cfg(test)]
+    ROWS_BUILT.with(|built| built.set(built.get() + 1));
     p.windows
         .iter()
         .map(|(label, w, lane)| {
@@ -944,8 +955,19 @@ fn header_only(p: &Provider, rows: &[Row]) -> bool {
     p.error.is_some() || rows.is_empty()
 }
 
-fn card_height(p: &Provider, look: &Look, cx: &App) -> f32 {
-    let rows = rows_of(p, look);
+/// Each entry's rows, in step with `entries`. Built when the data, settings or tab change.
+fn card_rows(entries: &[accounts::Entry], selected: Option<usize>, look: &Look) -> Vec<Vec<Row>> {
+    let look = Look {
+        overview: selected.is_none(),
+        ..look.clone()
+    };
+    entries
+        .iter()
+        .map(|e| rows_of(&e.provider, &look))
+        .collect()
+}
+
+fn card_height(p: &Provider, rows: &[Row], look: &Look, cx: &App) -> f32 {
     if let Some(error) = error_text(p, look.display.lang) {
         // The error sits beside the 18 px copy button and the plan, and is
         // clamped to 4 lines.
@@ -962,7 +984,7 @@ fn card_height(p: &Provider, look: &Look, cx: &App) -> f32 {
     if rows.is_empty() {
         return HEADER_ONLY_H;
     }
-    rows_height(&rows, look.display.classic, cx)
+    rows_height(rows, look.display.classic, cx)
 }
 
 /// 6 px padding, the 33 px header, 6 px padding.
@@ -994,7 +1016,7 @@ fn entries(
             providers,
             sources,
             look.hide_personal_info,
-            &accounts::Words::current(),
+            &accounts::Words::of(look.display.lang),
         ),
         _ => accounts::plain(providers),
     }
@@ -1002,18 +1024,16 @@ fn entries(
 
 fn content_height(
     entries: &[accounts::Entry],
+    rows: &[Vec<Row>],
     spend: Option<&Spend>,
     selected: Option<usize>,
     look: &Look,
     cx: &App,
 ) -> f32 {
-    let look = Look {
-        overview: selected.is_none(),
-        ..look.clone()
-    };
     let cards: f32 = entries
         .iter()
-        .map(|e| card_height(&e.provider, &look, cx))
+        .zip(rows)
+        .map(|(e, rows)| card_height(&e.provider, rows, look, cx))
         .sum();
     let seps = CARD_SEP_H * entries.len().saturating_sub(1) as f32;
     let spend = spend.filter(|_| selected.is_none()).map_or(0.0, |spend| {
@@ -1046,6 +1066,8 @@ pub(crate) struct Panel {
     accounts: Option<accounts::Sources>,
     /// The cards on screen, rebuilt when the data, settings or selection change.
     entries: Vec<accounts::Entry>,
+    /// Each card's rows, in step with `entries`.
+    rows: Vec<Vec<Row>>,
     spend: Option<Spend>,
     /// The agent sessions list, when the setting is on.
     sessions: Option<Entity<agent_sessions_view::AgentSessions>>,
@@ -1063,6 +1085,8 @@ pub(crate) struct Panel {
     copied_timer: Option<gpui::Task<()>>,
     /// Settings > Menu > "movable tray panel" was on when the flyout opened.
     movable: bool,
+    /// The saved "movable tray panel" setting, as of the last sync.
+    movable_saved: bool,
     /// When the flyout opened; moves within SETTLE of it are the opening, not the user.
     opened_at: Instant,
     tracker: flyout_placement::MoveTracker,
@@ -1108,6 +1132,7 @@ impl Panel {
             self.selected,
             &self.look,
         );
+        self.rows = card_rows(&self.entries, self.selected, &self.look);
     }
 
     fn sessions_height(&self, cx: &App) -> f32 {
@@ -1119,6 +1144,7 @@ impl Panel {
         let old = window.bounds();
         let content = content_height(
             &self.entries,
+            &self.rows,
             self.spend.as_ref(),
             self.selected,
             &self.look,
@@ -1148,7 +1174,10 @@ impl Panel {
             || self
                 .reanchored_to
                 .is_some_and(|(_, asked)| (y - asked).abs() >= 0.5);
-        if moves && proof_origin().is_none() && !stays_open_on_blur() {
+        if moves
+            && proof_origin().is_none()
+            && !(self.movable_saved && flyout_placement::stored().is_some())
+        {
             self.reanchored_to = Some((f32::from(old.origin.x), y));
             self.move_to_anchor(window, cx);
         }
@@ -1188,7 +1217,13 @@ impl Panel {
         self.accounts = s.accounts.clone();
         self.spend = s.spend.clone();
         self.now = now_secs();
-        self.look = Look::load(&self.providers, self.now);
+        let settings = codexbar::settings::Settings::load();
+        self.look = Look::from_settings(&settings, &self.providers, self.now);
+        self.movable_saved = settings.tray_panel_movable;
+        if let Some(sessions) = &self.sessions {
+            let lang = self.look.display.lang;
+            sessions.update(cx, |s, cx| s.set_lang(lang, cx));
+        }
         self.fit_window(window, cx);
         cx.notify();
     }
@@ -1221,7 +1256,10 @@ impl Panel {
     fn grid(&self, cx: &mut Context<Self>) -> Div {
         let pal = self.pal;
         let overview = Self::grid_item(pal, "grid-overview".into(), self.selected.is_none())
-            .aria_label(get_text(current_language(), LocaleKey::PanelAllProviders))
+            .aria_label(get_text(
+                self.look.display.lang,
+                LocaleKey::PanelAllProviders,
+            ))
             .child(
                 div()
                     .mt(px(6.5))
@@ -1515,13 +1553,9 @@ impl Panel {
             .email
             .clone()
             .filter(|_| entry.account || !self.look.hide_personal_info);
-        let look = Look {
-            overview: self.selected.is_none(),
-            ..self.look.clone()
-        };
-        let rows = rows_of(p, &look);
-        let classic = look.display.classic;
-        let lang = look.display.lang;
+        let rows = self.rows.get(n).map_or(&[][..], Vec::as_slice);
+        let classic = self.look.display.classic;
+        let lang = self.look.display.lang;
         // Retained (last-good) readings dim to neutral, like Tauri's `retained` bars.
         let color = if model::is_stale(&p.id) {
             pal.text_2
@@ -1557,7 +1591,7 @@ impl Panel {
                             .id(("copy-error", n))
                             .focus_ring(pal.accent)
                             .role(Role::Button)
-                            .aria_label(get_text(current_language(), LocaleKey::ActionCopyError))
+                            .aria_label(get_text(lang, LocaleKey::ActionCopyError))
                             .flex_none()
                             .size(px(COPY_BUTTON))
                             .flex()
@@ -1624,7 +1658,7 @@ impl Panel {
                             .when(p.error.is_some(), |plan| plan.max_w(px(ERROR_PLAN_MAX)))
                     })),
             )
-            .when(!header_only(p, &rows), |card| {
+            .when(!header_only(p, rows), |card| {
                 card.child(div().mt(px(6.0)).h(px(1.0)).bg(pal.tint(0.12)))
                     .child(
                         div().mt(px(16.0)).flex().flex_col().gap(px(12.0)).children(
@@ -2034,7 +2068,7 @@ impl Panel {
         div()
             .id("panel-move")
             .role(Role::Button)
-            .aria_label(get_text(current_language(), LocaleKey::PanelMoveHandle))
+            .aria_label(get_text(self.look.display.lang, LocaleKey::PanelMoveHandle))
             .w_full()
             .h(px(18.0))
             .flex()
@@ -2074,7 +2108,7 @@ impl Panel {
             )
             .child(Self::small(
                 pal,
-                get_text(current_language(), LocaleKey::TrayMoveHandleHint),
+                get_text(self.look.display.lang, LocaleKey::TrayMoveHandleHint),
             ))
     }
 }
@@ -2085,6 +2119,7 @@ pub(crate) struct FlyoutParts {
     providers: Vec<Provider>,
     accounts: Option<accounts::Sources>,
     entries: Vec<accounts::Entry>,
+    rows: Vec<Vec<Row>>,
     spend: Option<Spend>,
     look: Look,
     sessions: Option<Entity<agent_sessions_view::AgentSessions>>,
@@ -2103,19 +2138,21 @@ fn flyout_parts(cx: &mut App, settings: &codexbar::settings::Settings) -> Flyout
         let s = store(cx).read(cx);
         (s.providers.clone(), s.accounts.clone(), s.spend.clone())
     };
-    let look = Look::load(&providers, now_secs());
+    let look = Look::from_settings(settings, &providers, now_secs());
     let shown = entries(&providers, accounts.as_ref(), None, &look);
+    let rows = card_rows(&shown, None, &look);
     let sessions = settings
         .agent_sessions_enabled
         .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(settings, cx)));
     let sessions_h = sessions.as_ref().map_or(0.0, |s| s.read(cx).height());
-    let height = content_height(&shown, spend.as_ref(), None, &look, cx)
+    let height = content_height(&shown, &rows, spend.as_ref(), None, &look, cx)
         + sessions_h
         + look.prompt_height(cx);
     FlyoutParts {
         providers,
         accounts,
         entries: shown,
+        rows,
         spend,
         look,
         sessions,
@@ -2144,6 +2181,7 @@ pub(crate) fn build_panel(
         providers,
         accounts,
         entries,
+        rows,
         spend,
         look,
         sessions,
@@ -2192,6 +2230,7 @@ pub(crate) fn build_panel(
         providers,
         accounts,
         entries,
+        rows,
         spend,
         selected: None,
         now: now_secs(),
@@ -2200,6 +2239,7 @@ pub(crate) fn build_panel(
         copied: None,
         copied_timer: None,
         movable,
+        movable_saved: movable,
         opened_at: Instant::now(),
         tracker: Default::default(),
         _bounds: bounds_sub,
@@ -3159,5 +3199,223 @@ mod apply_settled_batch_tests {
             Some("settled")
         );
         assert!(cx.update(|app| store(app).read(app).refreshing));
+    }
+}
+
+#[cfg(test)]
+mod panel_sync_tests {
+    use super::*;
+    use codexbar::settings::{Language, Settings};
+
+    /// Puts the shared settings back when a test ends, also after a failed assert.
+    struct Restore(Settings);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Err(e) = self.0.save() {
+                eprintln!("restore settings: {e:#}");
+            }
+        }
+    }
+
+    /// Saves English and returns the settings an older open flyout still holds: Chinese.
+    /// Chinese is never saved, because other tests read the shared file at the same time
+    /// and look for English labels.
+    fn save_english_hold_chinese() -> (Restore, Settings) {
+        let restore = Restore(Settings::load());
+        let mut saved = Settings::load();
+        saved.cost_usage_enabled = false;
+        saved.agent_sessions_enabled = false;
+        saved.ui_language_follows_system = false;
+        saved.ui_language = Language::English;
+        saved.save().expect("settings save");
+        let mut held = saved;
+        held.ui_language = Language::Chinese;
+        (restore, held)
+    }
+
+    #[test]
+    fn a_settings_change_updates_the_open_flyout_language() {
+        let _guard = crate::view_tests::save_lock();
+        let (_restore, held) = save_english_hold_chinese();
+        let mut cx = crate::view_tests::test_cx();
+        cx.update(|app| crate::install_store(model::load_providers_from("[]"), None, None, app));
+        let window = cx.add_window(|window, cx| {
+            let parts = flyout_parts(cx, &held);
+            let mode = FlyoutMode::Live {
+                blur_dismiss: false,
+            };
+            build_panel(parts, false, mode, window, cx)
+        });
+        cx.run_until_parked();
+        let lang = window
+            .update(&mut cx, |panel, _, _| panel.look.display.lang)
+            .expect("the flyout stays open");
+        assert_eq!(lang, Language::Chinese);
+        cx.update(settings_changed);
+        cx.run_until_parked();
+        let lang = window
+            .update(&mut cx, |panel, _, _| panel.look.display.lang)
+            .expect("the flyout stays open");
+        assert_eq!(lang, Language::English);
+    }
+
+    #[test]
+    fn a_settings_change_updates_the_sessions_list_language() {
+        let _guard = crate::view_tests::save_lock();
+        let (_restore, held) = save_english_hold_chinese();
+        let mut cx = crate::view_tests::test_cx();
+        cx.update(|app| crate::install_store(model::load_providers_from("[]"), None, None, app));
+        let window = cx.add_window(|window, cx| {
+            let mut parts = flyout_parts(cx, &held);
+            parts.sessions = Some(cx.new(|cx| agent_sessions_view::AgentSessions::new(&held, cx)));
+            let mode = FlyoutMode::Live {
+                blur_dismiss: false,
+            };
+            build_panel(parts, false, mode, window, cx)
+        });
+        cx.run_until_parked();
+        let lang = window
+            .update(&mut cx, |panel, _, cx| {
+                panel.sessions.as_ref().map(|s| s.read(cx).lang_for_test())
+            })
+            .expect("the flyout stays open");
+        assert_eq!(lang, Some(Language::Chinese));
+        cx.update(settings_changed);
+        cx.run_until_parked();
+        let lang = window
+            .update(&mut cx, |panel, _, cx| {
+                panel.sessions.as_ref().map(|s| s.read(cx).lang_for_test())
+            })
+            .expect("the flyout stays open");
+        assert_eq!(lang, Some(Language::English));
+    }
+}
+
+#[cfg(test)]
+mod card_rows_tests {
+    use super::*;
+    use codexbar::settings::Settings;
+    use gpui::{TestAppContext, WindowHandle};
+
+    /// Two providers, so Overview has two cards.
+    const SEED: &str = r#"[
+        { "providerId": "codex",
+          "primary": { "usedPercent": 42.0, "windowMinutes": 300 },
+          "secondary": { "usedPercent": 10.0, "windowMinutes": 10080 } },
+        { "providerId": "claude",
+          "primary": { "usedPercent": 20.0, "windowMinutes": 300 } }
+    ]"#;
+
+    /// Puts the shared settings back when a test ends, also after a failed assert.
+    struct Restore(Settings);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Err(e) = self.0.save() {
+                eprintln!("restore settings: {e:#}");
+            }
+        }
+    }
+
+    /// Opens an Overview flyout on `providers`, with the usage log scan off.
+    fn open_flyout(providers: &str) -> (WindowHandle<Panel>, TestAppContext) {
+        let mut s = Settings::load();
+        s.cost_usage_enabled = false;
+        s.save().expect("settings save");
+        let mut cx = crate::view_tests::test_cx();
+        let providers = model::load_providers_from(providers);
+        cx.update(|app| crate::install_store(providers, None, None, app));
+        let window = cx.add_window(|window, cx| {
+            let parts = flyout_parts(cx, &Settings::load());
+            let mode = FlyoutMode::Live {
+                blur_dismiss: false,
+            };
+            build_panel(parts, false, mode, window, cx)
+        });
+        cx.run_until_parked();
+        (window, cx)
+    }
+
+    #[test]
+    fn redraws_reuse_the_rows() {
+        let _guard = crate::view_tests::save_lock();
+        let _restore = Restore(Settings::load());
+        let (window, mut cx) = open_flyout(SEED);
+        ROWS_BUILT.with(|built| built.set(0));
+        for _ in 0..10 {
+            window
+                .update(&mut cx, |_, window, _| window.refresh())
+                .expect("the flyout stays open");
+            cx.run_until_parked();
+        }
+        assert_eq!(ROWS_BUILT.with(|built| built.get()), 0);
+    }
+
+    /// The stored rows equal rows built fresh for the same cards and tab.
+    fn assert_rows_fresh(window: WindowHandle<Panel>, cx: &mut TestAppContext, step: &str) {
+        window
+            .update(cx, |panel, _, _| {
+                assert_eq!(
+                    panel.rows.len(),
+                    panel.entries.len(),
+                    "{step}: one row list per card"
+                );
+                let look = Look {
+                    overview: panel.selected.is_none(),
+                    ..panel.look.clone()
+                };
+                let fresh: Vec<Vec<Row>> = panel
+                    .entries
+                    .iter()
+                    .map(|e| rows_of(&e.provider, &look))
+                    .collect();
+                assert_eq!(panel.rows, fresh, "{step}: the rows are stale");
+            })
+            .expect("the flyout stays open");
+    }
+
+    #[test]
+    fn rows_follow_tab_settings_and_data() {
+        let _guard = crate::view_tests::save_lock();
+        let _restore = Restore(Settings::load());
+        let (window, mut cx) = open_flyout(SEED);
+        assert_rows_fresh(window, &mut cx, "open");
+
+        window
+            .update(&mut cx, |panel, window, cx| {
+                panel.select(Some(0), window, cx)
+            })
+            .expect("the flyout stays open");
+        assert_rows_fresh(window, &mut cx, "tab");
+
+        window
+            .update(&mut cx, |panel, window, cx| panel.select(None, window, cx))
+            .expect("the flyout stays open");
+        assert_rows_fresh(window, &mut cx, "overview");
+
+        let mut s = Settings::load();
+        s.show_as_used = !s.show_as_used;
+        s.save().expect("settings save");
+        cx.update(settings_changed);
+        cx.run_until_parked();
+        assert_rows_fresh(window, &mut cx, "settings");
+
+        let extra = model::load_providers_from(
+            r#"[{ "providerId": "ollama",
+                  "primary": { "usedPercent": 5.0, "windowMinutes": 300 } }]"#,
+        )
+        .remove(0);
+        cx.update(|app| {
+            store(app).update(app, |store, cx| {
+                store.providers.insert(0, extra);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |panel, _, _| assert_eq!(panel.entries.len(), 3))
+            .expect("the flyout stays open");
+        assert_rows_fresh(window, &mut cx, "data");
     }
 }

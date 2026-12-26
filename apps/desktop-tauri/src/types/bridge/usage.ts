@@ -1,4 +1,3 @@
-import type { ProviderUsageItemSnapshot } from "../generated/ProviderUsageItemSnapshot";
 import type { ProviderUsagePresentationSnapshot } from "../generated/ProviderUsagePresentationSnapshot";
 import type { WindowPaceSnapshot } from "../generated/WindowPaceSnapshot";
 
@@ -45,9 +44,6 @@ export type { WindowPaceSnapshot } from "../generated/WindowPaceSnapshot";
 export type ProviderUsageSnapshot = ProviderUsagePresentationSnapshot;
 
 export type PaceStage = WindowPaceSnapshot["stage"];
-
-/** One metric or provider-emitted extra row available to visibility controls. */
-export type ProviderUsageItem = ProviderUsageItemSnapshot;
 
 /** Manual organization limit for one model (OpenAI API Live Usage, upstream #4495). */
 export type { ModelRateLimitSnapshot } from "../generated/ModelRateLimitSnapshot";

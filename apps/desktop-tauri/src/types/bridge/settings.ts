@@ -11,17 +11,10 @@ import type { SettingsSnapshot as SettingsSnapshotWire } from "../generated/Sett
 import type { SettingsUpdate as SettingsUpdateWire } from "../generated/SettingsUpdate";
 import type { SurfaceMode } from "../generated/SurfaceMode";
 import type { SurfaceTarget as SurfaceTargetWire } from "../generated/SurfaceTarget";
-import type { CostEstimate } from "../generated/CostEstimate";
-import type { CodexTurnPerformanceDetails } from "../generated/CodexTurnPerformanceDetails";
-import type { CodexTurnPerformanceGroup } from "../generated/CodexTurnPerformanceGroup";
 import type { CodexTurnPerformanceSummary } from "../generated/CodexTurnPerformanceSummary";
-import type { DailyPoint } from "../generated/DailyPoint";
 import type { ProjectUsage } from "../generated/ProjectUsage";
-import type { PromotionStateSafe } from "../generated/PromotionStateSafe";
 import type { SessionDetailCheckpoint } from "../generated/SessionDetailCheckpoint";
 import type { SessionUsage } from "../generated/SessionUsage";
-import type { SourceStatus } from "../generated/SourceStatus";
-import type { UsageTotals } from "../generated/UsageTotals";
 
 // Surface targets, persisted settings, spend reports and bootstrap DTOs.
 // Generated from Rust by ts-rs. Rust sends the persisted settings enums as
@@ -95,13 +88,6 @@ export type { HttpServerValidationError } from "../generated/HttpServerValidatio
 export type { HttpServerStatus } from "../generated/HttpServerStatus";
 
 // Frontend names for generated types that Rust names differently.
-export type TrayVisibilityState = PromotionStateSafe;
-export type CodexWorkspacesSourceStatus = SourceStatus;
-export type CodexWorkspacesUsageTotals = UsageTotals;
-export type CodexWorkspacesCostEstimate = CostEstimate;
-export type CodexWorkspacesDailyPoint = DailyPoint;
-export type CodexWorkspacesTurnPerformanceGroup = CodexTurnPerformanceGroup;
-export type CodexWorkspacesTurnPerformanceDetails = CodexTurnPerformanceDetails;
 export type CodexWorkspacesTurnPerformance = CodexTurnPerformanceSummary;
 export type CodexWorkspacesSessionUsage = SessionUsage;
 export type CodexSessionDetailCheckpoint = SessionDetailCheckpoint;

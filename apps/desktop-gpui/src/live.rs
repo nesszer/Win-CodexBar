@@ -148,7 +148,7 @@ pub(crate) fn to_provider(
     work_days: Option<u8>,
     now: DateTime<Utc>,
 ) -> Provider {
-    let meta = instantiate_provider(id).metadata().clone();
+    let meta = id.metadata();
     let mut p = Provider {
         hidden_windows: Vec::new(),
         id: id.cli_name().to_string(),
@@ -515,6 +515,8 @@ async fn fetch_one(
         SlotRelease::AfterHold
     };
     run_with_slot(permits, release, move || async move {
+        // Built only once the slot is held: the web client reads the proxy
+        // setting when it is built, and that setting can change while waiting.
         let provider = instantiate_provider(id);
         let fetch = scope_refresh_interaction(
             interaction,

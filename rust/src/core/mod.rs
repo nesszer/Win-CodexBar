@@ -5,6 +5,7 @@ mod adaptive_refresh;
 pub mod auto_resume;
 mod aws_signing;
 mod blocking_quota;
+mod bounded_body;
 mod claude_routed_pricing;
 pub(crate) mod codex_included_pricing;
 mod codex_routed_pricing;
@@ -58,6 +59,7 @@ pub use display_detail::*;
 pub use hook_transition::*;
 pub use hooks::*;
 
+pub use bounded_body::{BoundedBodyError, read_bounded_response};
 pub use http::*;
 pub use http_proxy::*;
 pub use jsonl_scanner::*;

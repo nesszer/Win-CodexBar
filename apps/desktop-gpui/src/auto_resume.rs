@@ -607,16 +607,21 @@ async fn resume_captured_session(
     }
 }
 
+/// Whether an enabled provider has auto-resume on and a lane to watch. The lane check reads
+/// account, settings and credential files, so it runs only where the setting is on.
+fn watcher_is_armed(settings: &Settings, lane_available: impl Fn(ProviderId) -> bool) -> bool {
+    settings.get_enabled_provider_ids().into_iter().any(|id| {
+        let setting_on = settings.auto_resume_after_quota_reset(id);
+        auto_resume_rules_for(id).is_some()
+            && provider_arms_watcher(setting_on, setting_on && lane_available(id))
+    })
+}
+
 /// The watcher's cadence: None when no enabled provider has auto-resume on.
 pub fn watcher_interval(settings: &Settings) -> Option<Duration> {
-    let armed = settings.get_enabled_provider_ids().into_iter().any(|id| {
-        auto_resume_rules_for(id).is_some()
-            && provider_arms_watcher(
-                settings.auto_resume_after_quota_reset(id),
-                lane_is_available(&TokenAccountStore::new(), id),
-            )
-    });
-    if !armed {
+    if !watcher_is_armed(settings, |id| {
+        lane_is_available(&TokenAccountStore::new(), id)
+    }) {
         return None;
     }
     let low_power = settings
@@ -632,6 +637,9 @@ fn automatic_interval(requested: Duration, low_power: bool) -> Duration {
         requested
     }
 }
+
+#[cfg(test)]
+mod idle_tests;
 
 #[cfg(test)]
 mod tests {

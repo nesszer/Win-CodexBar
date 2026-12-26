@@ -99,7 +99,6 @@ describe("summaryKpis", () => {
 describe("InlineDashboard", () => {
   it("keeps token usage visible when its day has no known price", () => {
     const unpriced = inlineDashboardModel({
-      providerId: "codex",
       summary: {
         todayCost: null, thirtyDayCost: null, thirtyDayTokens: 1000,
         periodCost: null, periodTokens: 1000, reportingPeriod: "rolling:30",

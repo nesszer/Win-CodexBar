@@ -4,21 +4,16 @@
 //! selected option's description is the field help text.
 //! Not ported: the busy state (the GPUI save is synchronous, so nothing is pending) and the inline
 //! error (set_usage_source is infallible and SettingsView::update swallows save() errors).
-//! Labels and descriptions are locale keys (`Text::Key`).
+//! Labels and descriptions are locale keys.
 use super::*;
 use crate::KeyboardFocus;
 use codexbar::core::SourceMode;
 use codexbar::providers::instantiate_provider;
 
-/// Label or description text: a fixed English literal or a locale key.
-enum Text {
-    Key(K),
-}
-
 struct UsageOption {
     value: &'static str,
-    label: Text,
-    desc: Text,
+    label: K,
+    desc: K,
 }
 
 struct UsagePolicy {
@@ -27,107 +22,78 @@ struct UsagePolicy {
     hide_cookie: &'static [&'static str],
 }
 
-fn opt(value: &'static str, label: Text, desc: Text) -> UsageOption {
+fn opt(value: &'static str, label: K, desc: K) -> UsageOption {
     UsageOption { value, label, desc }
 }
 
 /// Port of usageSourcePolicy.ts. `None` means the provider has no usage-source choice.
 fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
-    use Text::Key;
     let (options, hide_cookie): (Vec<UsageOption>, &'static [&'static str]) = match id {
         "grok" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceGrokCliAutoDesc),
-                ),
-                opt(
-                    "cli",
-                    Key(K::UsageSourceGrokCli),
-                    Key(K::UsageSourceGrokCliDesc),
-                ),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceGrokCliAutoDesc),
+                opt("cli", K::UsageSourceGrokCli, K::UsageSourceGrokCliDesc),
                 opt(
                     "oauth",
-                    Key(K::UsageSourceSuperGrokOAuth),
-                    Key(K::UsageSourceSuperGrokOAuthDesc),
+                    K::UsageSourceSuperGrokOAuth,
+                    K::UsageSourceSuperGrokOAuthDesc,
                 ),
                 opt(
                     "web",
-                    Key(K::ProviderMiMoBrowserCookies),
-                    Key(K::UsageSourceGrokWebDesc),
+                    K::ProviderMiMoBrowserCookies,
+                    K::UsageSourceGrokWebDesc,
                 ),
             ],
             &[],
         ),
         "alibabatokenplan" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceBailianAutoDesc),
-                ),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceBailianAutoDesc),
                 opt(
                     "cli",
-                    Key(K::UsageSourceBailianCli),
-                    Key(K::UsageSourceBailianCliDesc),
+                    K::UsageSourceBailianCli,
+                    K::UsageSourceBailianCliDesc,
                 ),
                 opt(
                     "web",
-                    Key(K::ProviderMiMoBrowserCookies),
-                    Key(K::UsageSourceBailianWebDesc),
+                    K::ProviderMiMoBrowserCookies,
+                    K::UsageSourceBailianWebDesc,
                 ),
             ],
             &["cli"],
         ),
         "antigravity" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceAutoAgyDesc),
-                ),
-                opt(
-                    "cli",
-                    Key(K::UsageSourceAgyLocal),
-                    Key(K::UsageSourceAgyLocalDesc),
-                ),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceAutoAgyDesc),
+                opt("cli", K::UsageSourceAgyLocal, K::UsageSourceAgyLocalDesc),
                 opt(
                     "oauth",
-                    Key(K::UsageSourceGoogleOAuth),
-                    Key(K::UsageSourceGoogleOAuthDesc),
+                    K::UsageSourceGoogleOAuth,
+                    K::UsageSourceGoogleOAuthDesc,
                 ),
             ],
             &[],
         ),
         "nous" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceHermesAutoDesc),
-                ),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceHermesAutoDesc),
                 opt(
                     "oauth",
-                    Key(K::UsageSourceHermesOAuth),
-                    Key(K::UsageSourceHermesOAuthDesc),
+                    K::UsageSourceHermesOAuth,
+                    K::UsageSourceHermesOAuthDesc,
                 ),
             ],
             &[],
         ),
         "hyper" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceCharmAutoDesc),
-                ),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceCharmAutoDesc),
                 opt(
                     "web",
-                    Key(K::ProviderZedBrowserSession),
-                    Key(K::UsageSourceCharmWebDesc),
+                    K::ProviderZedBrowserSession,
+                    K::UsageSourceCharmWebDesc,
                 ),
-                opt("oauth", Key(K::Api), Key(K::UsageSourceCharmApiDesc)),
+                opt("oauth", K::Api, K::UsageSourceCharmApiDesc),
             ],
             &[],
         ),
@@ -135,15 +101,15 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceGroqWebFallbackDesc),
+                    K::UsageSourceAuto,
+                    K::UsageSourceGroqWebFallbackDesc,
                 ),
                 opt(
                     "web",
-                    Key(K::ProviderZedBrowserSession),
-                    Key(K::UsageSourceGroqWebDesc),
+                    K::ProviderZedBrowserSession,
+                    K::UsageSourceGroqWebDesc,
                 ),
-                opt("oauth", Key(K::Api), Key(K::UsageSourcePrometheusApiDesc)),
+                opt("oauth", K::Api, K::UsageSourcePrometheusApiDesc),
             ],
             &[],
         ),
@@ -151,18 +117,18 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Key(K::ProviderSourceAutoShort),
-                    Key(K::ProviderZedUsageSourceAutoHelp),
+                    K::ProviderSourceAutoShort,
+                    K::ProviderZedUsageSourceAutoHelp,
                 ),
                 opt(
                     "oauth",
-                    Key(K::ProviderSourceApiShort),
-                    Key(K::ProviderZedUsageSourceApiHelp),
+                    K::ProviderSourceApiShort,
+                    K::ProviderZedUsageSourceApiHelp,
                 ),
                 opt(
                     "web",
-                    Key(K::ProviderZedBrowserSession),
-                    Key(K::ProviderZedUsageSourceWebHelp),
+                    K::ProviderZedBrowserSession,
+                    K::ProviderZedUsageSourceWebHelp,
                 ),
             ],
             &[],
@@ -171,82 +137,62 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Key(K::ProviderSourceAutoShort),
-                    Key(K::ProviderGeminiUsageSourceAutoHelp),
+                    K::ProviderSourceAutoShort,
+                    K::ProviderGeminiUsageSourceAutoHelp,
                 ),
                 opt(
                     "cli",
-                    Key(K::ProviderGeminiCli),
-                    Key(K::ProviderGeminiUsageSourceCliHelp),
+                    K::ProviderGeminiCli,
+                    K::ProviderGeminiUsageSourceCliHelp,
                 ),
                 opt(
                     "web",
-                    Key(K::ProviderGeminiApp),
-                    Key(K::ProviderGeminiUsageSourceWebHelp),
+                    K::ProviderGeminiApp,
+                    K::ProviderGeminiUsageSourceWebHelp,
                 ),
             ],
             &["auto", "cli"],
         ),
         "gitkraken" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceGitKrakenAutoDesc),
-                ),
-                opt("oauth", Key(K::Api), Key(K::UsageSourceGitKrakenDesc)),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceGitKrakenAutoDesc),
+                opt("oauth", K::Api, K::UsageSourceGitKrakenDesc),
             ],
             &[],
         ),
         "bifrost" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceBifrostAutoDesc),
-                ),
-                opt("oauth", Key(K::Api), Key(K::UsageSourceBifrostDesc)),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceBifrostAutoDesc),
+                opt("oauth", K::Api, K::UsageSourceBifrostDesc),
             ],
             &[],
         ),
         "aixy" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceAixyAutoDesc),
-                ),
-                opt("oauth", Key(K::Api), Key(K::UsageSourceAixyDesc)),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceAixyAutoDesc),
+                opt("oauth", K::Api, K::UsageSourceAixyDesc),
             ],
             &[],
         ),
         "muse" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceMuseAutoDesc),
-                ),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceMuseAutoDesc),
                 opt(
                     "oauth",
-                    Key(K::UsageSourceMuseCodeLogin),
-                    Key(K::UsageSourceMuseCodeDesc),
+                    K::UsageSourceMuseCodeLogin,
+                    K::UsageSourceMuseCodeDesc,
                 ),
             ],
             &[],
         ),
         "venice" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceVeniceWebDesc),
-                ),
-                opt("oauth", Key(K::Api), Key(K::UsageSourceVeniceDesc)),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceVeniceWebDesc),
+                opt("oauth", K::Api, K::UsageSourceVeniceDesc),
                 opt(
                     "web",
-                    Key(K::ProviderZedBrowserSession),
-                    Key(K::UsageSourceVeniceCreditsDesc),
+                    K::ProviderZedBrowserSession,
+                    K::UsageSourceVeniceCreditsDesc,
                 ),
             ],
             &[],
@@ -255,14 +201,14 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::ProviderMiMoUsageSourceAutoHelp),
+                    K::UsageSourceAuto,
+                    K::ProviderMiMoUsageSourceAutoHelp,
                 ),
-                opt("oauth", Key(K::Api), Key(K::ProviderMiMoUsageSourceApiHelp)),
+                opt("oauth", K::Api, K::ProviderMiMoUsageSourceApiHelp),
                 opt(
                     "web",
-                    Key(K::ProviderMiMoBrowserCookies),
-                    Key(K::ProviderMiMoUsageSourceWebHelp),
+                    K::ProviderMiMoBrowserCookies,
+                    K::ProviderMiMoUsageSourceWebHelp,
                 ),
             ],
             &["oauth"],
@@ -271,46 +217,38 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceCommandCodeManualDesc),
+                    K::UsageSourceAuto,
+                    K::UsageSourceCommandCodeManualDesc,
                 ),
-                opt("oauth", Key(K::Api), Key(K::UsageSourceCommandCodeApiDesc)),
+                opt("oauth", K::Api, K::UsageSourceCommandCodeApiDesc),
                 opt(
                     "web",
-                    Key(K::ProviderMiMoBrowserCookies),
-                    Key(K::UsageSourceCommandCodeWebDesc),
+                    K::ProviderMiMoBrowserCookies,
+                    K::UsageSourceCommandCodeWebDesc,
                 ),
             ],
             &["oauth"],
         ),
         "sakana" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceSakanaAutoDesc),
-                ),
-                opt("oauth", Key(K::Api), Key(K::UsageSourceSakanaApiDesc)),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceSakanaAutoDesc),
+                opt("oauth", K::Api, K::UsageSourceSakanaApiDesc),
                 opt(
                     "web",
-                    Key(K::ProviderMiMoBrowserCookies),
-                    Key(K::UsageSourceSakanaWebDesc),
+                    K::ProviderMiMoBrowserCookies,
+                    K::UsageSourceSakanaWebDesc,
                 ),
             ],
             &["oauth"],
         ),
         "mistral" => (
             vec![
-                opt(
-                    "auto",
-                    Key(K::UsageSourceAuto),
-                    Key(K::UsageSourceMistralAutoDesc),
-                ),
-                opt("oauth", Key(K::Api), Key(K::UsageSourceMistralApiDesc)),
+                opt("auto", K::UsageSourceAuto, K::UsageSourceMistralAutoDesc),
+                opt("oauth", K::Api, K::UsageSourceMistralApiDesc),
                 opt(
                     "web",
-                    Key(K::ProviderMiMoBrowserCookies),
-                    Key(K::UsageSourceMistralWebDesc),
+                    K::ProviderMiMoBrowserCookies,
+                    K::UsageSourceMistralWebDesc,
                 ),
             ],
             &["oauth"],
@@ -331,12 +269,6 @@ pub(crate) fn should_show_cookie_source(id: &str, usage_source: Option<&str>) ->
 }
 
 impl SettingsView {
-    fn usage_text(&self, text: Text) -> SharedString {
-        match text {
-            Text::Key(k) => self.t(k),
-        }
-    }
-
     pub(crate) fn prov_usage_source(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         // Tauri returns null when the provider has no policy.
         let Some(policy) = usage_source_policy(id.cli_name()) else {
@@ -346,9 +278,9 @@ impl SettingsView {
         let mut options: Vec<(String, SharedString)> = Vec::new();
         let mut description: Option<SharedString> = None;
         for o in policy.options {
-            let label = self.usage_text(o.label);
+            let label = self.t(o.label);
             if o.value == selected {
-                description = Some(self.usage_text(o.desc));
+                description = Some(self.t(o.desc));
             }
             options.push((o.value.to_string(), label));
         }

@@ -417,9 +417,11 @@ fn parse_chatgpt_base_url(config_content: &str) -> Option<String> {
                 if (value.starts_with('"') && value.ends_with('"'))
                     || (value.starts_with('\'') && value.ends_with('\''))
                 {
-                    value = &value[1..value.len() - 1];
+                    // A lone quote both starts and ends the value; it reads as empty.
+                    value = value.get(1..value.len() - 1).unwrap_or_default();
                 }
-                return Some(value.trim().to_string());
+                let value = value.trim();
+                return (!value.is_empty()).then(|| value.to_string());
             }
         }
     }

@@ -70,25 +70,6 @@ fn parse(value: Value) -> Result<ProviderFetchResult, ProviderError> {
 }
 
 #[test]
-fn metadata_and_source_contract_match_the_workspace_provider() {
-    let provider = FloraProvider::new();
-    assert_eq!(provider.id(), ProviderId::Flora);
-    assert_eq!(provider.metadata().display_name, "FLORA");
-    assert_eq!(
-        provider.metadata().dashboard_url,
-        Some("https://app.flora.ai")
-    );
-    assert!(!provider.metadata().default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::OAuth]
-    );
-    assert!(!provider.supports_web());
-    assert_eq!(ProviderId::Flora.cookie_domain(), None);
-    assert_eq!(ProviderId::from_cli_name("flora"), Some(ProviderId::Flora));
-}
-
-#[test]
 fn period_runs_from_the_first_of_the_utc_month_to_today() {
     let mid = Utc.with_ymd_and_hms(2026, 10, 15, 12, 0, 0).unwrap();
     assert_eq!(

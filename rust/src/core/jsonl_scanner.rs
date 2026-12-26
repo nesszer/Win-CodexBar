@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::{BufReader, Seek, SeekFrom};
@@ -243,6 +243,9 @@ pub struct CostUsageCache {
     /// Window length (end day minus start day) that `previous_report` was built for; None when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_previous_report_window_days: Option<i64>,
+    /// First day that `previous_report` covers; None when unknown, as in older caches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_previous_report_since_key: Option<String>,
     /// Built-in Codex pricing fingerprint that `previous_report` was priced under.
     /// Missing or different on load drops the stored report; days are re-priced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -292,6 +295,10 @@ pub struct CostUsageCache {
     /// is what lets Priority trace evidence reach forked sessions.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub codex_fork_rows: HashMap<String, Vec<CodexSourceUsageRow>>,
+    /// Archived forks kept in `files` but left out of `days` and every count,
+    /// because two logs claim a session their baseline comes from.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub codex_withheld_forks: BTreeSet<String>,
     /// Priority (Fast) turn evidence read from the Codex trace database.
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -319,6 +326,15 @@ pub struct CostUsageCache {
     /// rows on load and in `rebuild_cache_days`. Never persisted.
     #[serde(skip)]
     pub codex_request_splits: CodexRequestSplits,
+}
+
+impl CostUsageCache {
+    /// The files whose usage is part of the totals.
+    pub(crate) fn counted_files(&self) -> impl Iterator<Item = (&String, &CostUsageFileUsage)> {
+        self.files
+            .iter()
+            .filter(|(path, _)| !self.codex_withheld_forks.contains(*path))
+    }
 }
 
 /// Pricing evidence attached to one cached Codex request row.
@@ -445,8 +461,8 @@ pub struct CostUsageFileUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_archived: Option<bool>,
     /// Request-level long-context split of `days`, built from the same parsed
-    /// records. Pricing uses it only when the file has no stored source rows (a
-    /// file still being written) and only for buckets it matches exactly. Forks
+    /// records. Pricing uses it where the stored source rows are missing or lag
+    /// behind a file still being written, and only for buckets it matches exactly. Forks
     /// record only requests whose full input is known. Old caches load without it and keep the aggregate rule.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub codex_request_split: CodexFileRequestSplits,
@@ -454,6 +470,21 @@ pub struct CostUsageFileUsage {
     /// exact file and scan range, so an unchanged archive is not decoded again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_unresolved_decode: Option<CodexUnresolvedDecode>,
+    /// First day key the parser kept rows for in this entry's last parse or
+    /// resume. Coverage per file, so a shorter scan does not shrink it for the
+    /// others. Old caches lack it and fall back to the cache-wide range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_parsed_since_key: Option<String>,
+    /// Last day key the parser kept rows for in this entry (see
+    /// `codex_parsed_since_key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_parsed_until_key: Option<String>,
+    /// Latest day a token row of this file can carry: the latest day of every
+    /// row read so far, in or out of the parsed range, or the mtime day when
+    /// that is later. `None` when some read rows were never checked (an entry
+    /// first cached before this field existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_last_row_day: Option<String>,
 }
 
 /// The inputs and totals of a rejected archived-subagent decode.
@@ -641,6 +672,8 @@ pub struct CodexParseResult {
     pub request_ledger: Option<CodexRequestLedgerState>,
     /// Lowest and highest scan-window day keys the narrow range filtered; `None` when none.
     pub scan_day_bounds: Option<(String, String)>,
+    /// Latest day of any token row this parse read, whatever the range.
+    pub last_row_day: Option<String>,
 }
 
 /// A billable Codex token-count delta.
@@ -675,6 +708,13 @@ impl CostUsageDayRange {
             scan_since_key: Self::day_key(since_minus_one),
             scan_until_key: Self::day_key(until_plus_one),
         }
+    }
+
+    /// The range whose padded scan keys are `scan_since` and `scan_until`.
+    pub(crate) fn from_scan_keys(scan_since: &str, scan_until: &str) -> Option<Self> {
+        let since = Self::parse_day_key(scan_since)?.succ_opt()?;
+        let until = Self::parse_day_key(scan_until)?.pred_opt()?;
+        Some(Self::new(since, until))
     }
 
     pub fn day_key(date: NaiveDate) -> String {
@@ -728,6 +768,7 @@ impl JsonlScanner {
         options.should_skip_scan(cache.last_scan_unix_ms, now_unix_ms)
     }
 
+    #[cfg(test)]
     pub(crate) fn cached_cost_report_from_days(cache: &CostUsageCache) -> CachedCostReport {
         Self::cached_cost_report_from_days_filtered(cache, None)
     }
@@ -824,9 +865,8 @@ impl JsonlScanner {
 
         let sessions_count = i32::try_from(
             cache
-                .files
-                .values()
-                .filter(|usage| usage.days.keys().any(|day| day_is_included(day)))
+                .counted_files()
+                .filter(|(_, usage)| usage.days.keys().any(|day| day_is_included(day)))
                 .count(),
         )
         .unwrap_or(i32::MAX);

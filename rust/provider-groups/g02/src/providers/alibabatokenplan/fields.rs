@@ -35,7 +35,7 @@ pub(crate) fn requires_login(value: &Value) -> bool {
     .is_some()
 }
 
-pub(super) fn expand_json_strings(value: Value) -> Value {
+pub(crate) fn expand_json_strings(value: Value) -> Value {
     match value {
         Value::Array(values) => Value::Array(values.into_iter().map(expand_json_strings).collect()),
         Value::Object(map) => Value::Object(
@@ -52,7 +52,7 @@ pub(super) fn expand_json_strings(value: Value) -> Value {
     }
 }
 
-pub(super) fn percentage_points(ratio: Option<f64>) -> Option<f64> {
+pub(crate) fn percentage_points(ratio: Option<f64>) -> Option<f64> {
     let ratio = ratio.filter(|v| v.is_finite())?;
     Some((ratio.clamp(0.0, 1.0) * 100.0).clamp(0.0, 100.0))
 }
@@ -61,13 +61,13 @@ pub(super) fn number_field(value: &Value, key: &str) -> Option<f64> {
     value.as_object().and_then(|map| parse_f64(map.get(key)))
 }
 
-pub(super) fn date_field(value: &Value, key: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn date_field(value: &Value, key: &str) -> Option<DateTime<Utc>> {
     value.as_object().and_then(|map| parse_date(map.get(key)))
 }
 
 /// Depth-first search: `probe` runs on each node before its children, and
 /// the first `Some` wins. Probes return `None` for arrays and scalars.
-pub(super) fn deep_find<'a, T>(
+pub(crate) fn deep_find<'a, T>(
     value: &'a Value,
     probe: &impl Fn(&'a Value) -> Option<T>,
 ) -> Option<T> {
@@ -81,7 +81,7 @@ pub(super) fn deep_find<'a, T>(
     }
 }
 
-pub(super) fn find_object_containing_any_of(value: &Value, keys: &[&str]) -> Option<Value> {
+pub(crate) fn find_object_containing_any_of(value: &Value, keys: &[&str]) -> Option<Value> {
     deep_find(value, &|node| {
         let map = node.as_object()?;
         keys.iter()
@@ -108,7 +108,7 @@ const PLAN_NAME_KEYS: &[&str] = &[
     "ProductName",
     "productName",
 ];
-pub(super) const USED_QUOTA_KEYS: &[&str] = &[
+pub(crate) const USED_QUOTA_KEYS: &[&str] = &[
     "usedQuota",
     "used_quota",
     "usedCredits",
@@ -228,7 +228,7 @@ pub(super) fn find_reset_date(value: &Value) -> Option<DateTime<Utc>> {
     first_date(value, RESET_DATE_KEYS).or_else(|| find_first_date(value, RESET_DATE_KEYS))
 }
 
-fn find_first_object(value: &Value, keys: &[&str]) -> Option<Value> {
+pub(crate) fn find_first_object(value: &Value, keys: &[&str]) -> Option<Value> {
     deep_find(value, &|node| {
         let map = node.as_object()?;
         keys.iter()
@@ -236,7 +236,7 @@ fn find_first_object(value: &Value, keys: &[&str]) -> Option<Value> {
     })
 }
 
-fn find_first_array(value: &Value, keys: &[&str]) -> Option<Vec<Value>> {
+pub(crate) fn find_first_array(value: &Value, keys: &[&str]) -> Option<Vec<Value>> {
     deep_find(value, &|node| {
         let map = node.as_object()?;
         keys.iter()
@@ -244,12 +244,12 @@ fn find_first_array(value: &Value, keys: &[&str]) -> Option<Vec<Value>> {
     })
 }
 
-fn first_string(value: &Value, keys: &[&str]) -> Option<String> {
+pub(crate) fn first_string(value: &Value, keys: &[&str]) -> Option<String> {
     let map = value.as_object()?;
     keys.iter().find_map(|key| parse_string(map.get(*key)))
 }
 
-pub(super) fn find_first_string(value: &Value, keys: &[&str]) -> Option<String> {
+pub(crate) fn find_first_string(value: &Value, keys: &[&str]) -> Option<String> {
     deep_find(value, &|node| first_string(node, keys))
 }
 
@@ -258,23 +258,23 @@ pub(super) fn first_f64(value: &Value, keys: &[&str]) -> Option<f64> {
     keys.iter().find_map(|key| parse_f64(map.get(*key)))
 }
 
-pub(super) fn find_first_i64(value: &Value, keys: &[&str]) -> Option<i64> {
+pub(crate) fn find_first_i64(value: &Value, keys: &[&str]) -> Option<i64> {
     deep_find(value, &|node| {
         let map = node.as_object()?;
         keys.iter().find_map(|key| parse_i64(map.get(*key)))
     })
 }
 
-fn first_date(value: &Value, keys: &[&str]) -> Option<DateTime<Utc>> {
+pub(crate) fn first_date(value: &Value, keys: &[&str]) -> Option<DateTime<Utc>> {
     let map = value.as_object()?;
     keys.iter().find_map(|key| parse_date(map.get(*key)))
 }
 
-fn find_first_date(value: &Value, keys: &[&str]) -> Option<DateTime<Utc>> {
+pub(crate) fn find_first_date(value: &Value, keys: &[&str]) -> Option<DateTime<Utc>> {
     deep_find(value, &|node| first_date(node, keys))
 }
 
-fn parse_string(value: Option<&Value>) -> Option<String> {
+pub(crate) fn parse_string(value: Option<&Value>) -> Option<String> {
     value?
         .as_str()
         .map(str::trim)
@@ -290,7 +290,7 @@ fn parse_f64(value: Option<&Value>) -> Option<f64> {
     }
 }
 
-fn parse_i64(value: Option<&Value>) -> Option<i64> {
+pub(crate) fn parse_i64(value: Option<&Value>) -> Option<i64> {
     match value? {
         Value::Number(number) => number.as_i64().or_else(|| {
             // Quota/timestamp JSON floats are whole numbers; the fractional
@@ -305,7 +305,7 @@ fn parse_i64(value: Option<&Value>) -> Option<i64> {
     }
 }
 
-pub(super) fn parse_bool(value: Option<&Value>) -> Option<bool> {
+pub(crate) fn parse_bool(value: Option<&Value>) -> Option<bool> {
     match value? {
         Value::Bool(flag) => Some(*flag),
         Value::Number(number) => number.as_i64().map(|v| v != 0),
@@ -318,7 +318,7 @@ pub(super) fn parse_bool(value: Option<&Value>) -> Option<bool> {
     }
 }
 
-fn parse_date(value: Option<&Value>) -> Option<DateTime<Utc>> {
+pub(crate) fn parse_date(value: Option<&Value>) -> Option<DateTime<Utc>> {
     if let Some(raw) = parse_i64(value) {
         if raw > 1_000_000_000_000 {
             return Utc.timestamp_opt(raw / 1000, 0).single();
@@ -370,4 +370,8 @@ fn active_signal_score(value: &Value) -> i32 {
     )
     .map(|active| if active { 3 } else { -1 })
     .unwrap_or(0)
+}
+
+pub(crate) fn find_first_value_for_key(value: &Value, key: &str) -> Option<Value> {
+    deep_find(value, &|node| node.as_object()?.get(key).cloned())
 }

@@ -238,15 +238,7 @@ pub fn render_bar_icon_rgba_tinted(
 /// Unlike [`render_bar_icon_rgba`], both rows represent the selected metric
 /// for separate providers. The upper and lower rows therefore use equal
 /// height so neither provider is presented as a secondary quota window.
-pub fn render_stacked_bar_icon_rgba(
-    top_percent: f64,
-    bottom_percent: f64,
-    has_error: bool,
-) -> (Vec<u8>, u32, u32) {
-    render_stacked_bar_icon_rgba_tinted(top_percent, bottom_percent, has_error, None, None)
-}
-
-/// Render two stacked provider meters, each with its own optional accent.
+/// Each row takes its own optional accent.
 pub fn render_stacked_bar_icon_rgba_tinted(
     top_percent: f64,
     bottom_percent: f64,
@@ -686,7 +678,8 @@ mod tests {
 
     #[test]
     fn stacked_provider_icon_uses_equal_separate_rows() {
-        let (rgba, width, height) = render_stacked_bar_icon_rgba(100.0, 0.0, false);
+        let (rgba, width, height) =
+            render_stacked_bar_icon_rgba_tinted(100.0, 0.0, false, None, None);
         assert_eq!((width, height), (TRAY_ICON_SIZE, TRAY_ICON_SIZE));
 
         let pixel = |x: u32, y: u32| {
@@ -707,7 +700,7 @@ mod tests {
     #[test]
     fn normal_and_stacked_bars_share_error_color_policy() {
         let (normal, width, _) = render_bar_icon_rgba(100.0, None, true);
-        let (stacked, _, _) = render_stacked_bar_icon_rgba(100.0, 0.0, true);
+        let (stacked, _, _) = render_stacked_bar_icon_rgba_tinted(100.0, 0.0, true, None, None);
         let pixel = |rgba: &[u8], x: u32, y: u32| {
             let index = ((y * width + x) * 4) as usize;
             [
@@ -939,10 +932,6 @@ mod tests {
         };
         assert_eq!(pixel(8, 8), [TEAL.0, TEAL.1, TEAL.2, 255]);
         assert_eq!(pixel(8, 20), [orange.0, orange.1, orange.2, 255]);
-        // Untinted stacked render keeps the usage-level colour on both rows.
-        let (plain, _, _) = render_stacked_bar_icon_rgba(100.0, 100.0, false);
-        let (none, _, _) = render_stacked_bar_icon_rgba_tinted(100.0, 100.0, false, None, None);
-        assert_eq!(plain, none);
     }
 
     #[test]

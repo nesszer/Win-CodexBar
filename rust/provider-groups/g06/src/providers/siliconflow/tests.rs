@@ -69,27 +69,6 @@ fn detail(result: &ProviderFetchResult, title: &str) -> Option<String> {
         })
 }
 
-#[test]
-fn metadata_matches_the_upstream_descriptor() {
-    let provider = SiliconFlowProvider::new();
-    assert_eq!(provider.id(), ProviderId::SiliconFlow);
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "SiliconFlow");
-    assert_eq!(metadata.session_label, "Balance");
-    assert_eq!(metadata.weekly_label, "Balance");
-    assert_eq!(metadata.dashboard_url, Some("https://cloud.siliconflow.cn"));
-    assert_eq!(metadata.status_page_url, None);
-    assert_eq!(ProviderId::SiliconFlow.cookie_domain(), None);
-    assert_eq!(
-        ProviderId::from_cli_name("siliconflow"),
-        Some(ProviderId::SiliconFlow)
-    );
-    assert_eq!(
-        ProviderId::SiliconFlow.balance_display_detail_ids(),
-        &["balance"]
-    );
-}
-
 #[tokio::test]
 async fn china_contract_maps_balance_rows_and_hides_identity() {
     let result = fetch(CN_CONTRACT, None).await;

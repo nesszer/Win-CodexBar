@@ -7,8 +7,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use base64::Engine;
-
 use super::file_locations::{
     DESKTOP_SESSION_STATE_ENTRIES, app_support_directory, codex_desktop_session_root,
     ensure_directories,
@@ -200,16 +198,6 @@ Write-Log 'Codex Desktop relaunched.'
     )
     .trim_end()
     .to_string()
-}
-
-/// Encode a script as base64 UTF-16LE (PowerShell `-EncodedCommand`).
-pub fn encode_powershell_script(script: &str) -> String {
-    let utf16: Vec<u16> = script.encode_utf16().collect();
-    let bytes: Vec<u8> = utf16
-        .into_iter()
-        .flat_map(|unit| unit.to_le_bytes())
-        .collect();
-    base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
 /// Build the hidden PowerShell command line for a script file.
@@ -552,24 +540,6 @@ if (-not $script:launched) {{ throw 'Restart aborted before relaunch' }}
         );
         assert!(script.contains("Failed to back up session entry"));
         assert!(script.contains("Failed to restore session entry"));
-    }
-
-    #[test]
-    fn encode_powershell_script_round_trips_utf16le() {
-        use base64::Engine;
-        let script = "Start-Process -FilePath 'Codex.exe'";
-        let encoded = encode_powershell_script(script);
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .unwrap();
-        let units: Vec<u16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
-            .collect();
-        let decoded = String::from_utf16(&units).unwrap();
-        assert_eq!(decoded, script);
     }
 
     #[test]

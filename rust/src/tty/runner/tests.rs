@@ -379,14 +379,15 @@ fn reset_returns_while_the_child_saves_after_exit() {
 #[test]
 fn a_child_that_ignores_exit_is_killed_after_the_wait() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let marker = dir.path().join("after-sleep");
+    let pid_file = dir.path().join("pid");
     let script_path = dir.path().join("ignore-exit.sh");
     let script = format!(
         "#!/bin/sh\n\
+         echo $$ > '{}'\n\
          echo ready\n\
          sleep 3\n\
-         echo late > '{}'\n",
-        marker.display()
+         echo late\n",
+        pid_file.display()
     );
     std::fs::write(&script_path, script).expect("write script");
 
@@ -406,11 +407,14 @@ fn a_child_that_ignores_exit_is_killed_after_the_wait() {
         elapsed < Duration::from_secs(3),
         "run waited {elapsed:?} for a child that ignores /exit"
     );
-    std::thread::sleep(Duration::from_secs(4));
-    assert!(
-        !marker.exists(),
-        "the child outlived the graceful wait and wrote its marker"
-    );
+    let pid = std::fs::read_to_string(&pid_file).expect("child wrote its pid");
+    let pid: u32 = pid.trim().parse().expect("numeric pid");
+    let alive = std::process::Command::new("sh")
+        .args(["-c", &format!("kill -0 {pid} 2>/dev/null")])
+        .status()
+        .expect("sh runs")
+        .success();
+    assert!(!alive, "the child {pid} outlived the graceful wait");
 }
 
 /// Without a configured graceful exit the child never receives `/exit`.

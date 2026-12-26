@@ -24,6 +24,7 @@ use crate::core::{
     CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId,
     RateWindow, SourceMode, UsageSnapshot,
 };
+use crate::providers::clean_api_key;
 
 const CHECKLIST_URL: &str = "https://api.deepinfra.com/payment/checklist?compute_owed=true";
 const USAGE_URL: &str = "https://api.deepinfra.com/payment/usage?from=current";
@@ -391,22 +392,6 @@ impl Provider for DeepInfraProvider {
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::OAuth]
     }
-}
-
-fn clean_api_key(raw: &str) -> Option<String> {
-    let mut value = raw.trim().to_string();
-    if (value.starts_with('"') && value.ends_with('"'))
-        || (value.starts_with('\'') && value.ends_with('\''))
-    {
-        value = value[1..value.len() - 1].trim().to_string();
-    }
-    if let Some(stripped) = value
-        .strip_prefix("Bearer ")
-        .or_else(|| value.strip_prefix("bearer "))
-    {
-        value = stripped.trim().to_string();
-    }
-    (!value.is_empty()).then_some(value)
 }
 
 /// Parse fixture JSON without network (used by unit tests).
