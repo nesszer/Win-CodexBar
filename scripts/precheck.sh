@@ -88,12 +88,13 @@ SIDE_STOP=0
 
 # Runs the named functions at the same time, each in its own process group with
 # its output held back, then prints the outputs in the order given. Leaves exit
-# codes in SIDE_STATUS and seconds in SIDE_SECONDS. A stop signal or an early
-# exit ends them all.
+# codes in SIDE_STATUS, seconds in SIDE_SECONDS and the "failed: frontend/..."
+# lines in SIDE_FAILED. A stop signal or an early exit ends them all.
 run_side_by_side() {
   local fn i
   SIDE_STATUS=()
   SIDE_SECONDS=()
+  SIDE_FAILED=()
   SIDE_PIDS=()
   SIDE_DIR=""
   SIDE_STOP=0
@@ -129,6 +130,7 @@ run_side_by_side() {
     fi
     cat "$SIDE_DIR/$fn.log"
     SIDE_STATUS+=("$status")
+    SIDE_FAILED+=("$(grep '^failed: frontend/' "$SIDE_DIR/$fn.log" || true)")
     SIDE_SECONDS+=("$(cat "$SIDE_DIR/$fn.seconds" 2>/dev/null || echo 0)")
     i=$((i + 1))
   done
@@ -161,7 +163,30 @@ stop_side_by_side() {
   exit 130
 }
 
-step_fmt() { cargo fmt --all --check; }
+# cargo fmt hands every crate root to one single-threaded rustfmt. With
+# RUSTFMT=echo it prints that command instead, so the same roots and options run
+# here 8 at a time. The last root is the largest crate, so it starts first.
+fmt_side_by_side() {
+  local cmd word
+  local -a words roots opts
+  cmd="$(RUSTFMT=echo cargo fmt --all --check)" || return 1
+  [ -n "$cmd" ] || return 1
+  while read -r -a words; do # one line per edition
+    roots=()
+    opts=()
+    for word in "${words[@]}"; do
+      case "$word" in
+        *.rs) roots=("$word" ${roots[@]+"${roots[@]}"}) ;;
+        *) opts+=("$word") ;;
+      esac
+    done
+    [ "${#roots[@]}" -gt 0 ] && [ "${#opts[@]}" -gt 0 ] || return 1
+    printf '%s\n' "${roots[@]}" | xargs -P 8 -n 1 "${RUSTFMT:-rustfmt}" "${opts[@]}" || return 1
+  done <<<"$cmd"
+}
+
+# Anything but a clean pass is decided and printed by the plain command.
+step_fmt() { fmt_side_by_side >/dev/null 2>&1 || cargo fmt --all --check; }
 
 step_notices() { (cd apps/desktop-tauri && pnpm run notices:check); }
 
@@ -180,12 +205,38 @@ part_vitest() {
 }
 
 step_frontend() {
-  local rc=0 status
-  run_side_by_side part_lint step_locale part_anti_slop part_anti_slop_tests part_tsc part_vitest
-  for status in "${SIDE_STATUS[@]}"; do
-    if [ "$status" -ne 0 ]; then rc=1; fi
+  local rc=0 i part
+  local -a parts=(part_lint step_locale part_anti_slop part_anti_slop_tests part_tsc part_vitest)
+  run_side_by_side "${parts[@]}"
+  for i in "${!parts[@]}"; do
+    if [ "${SIDE_STATUS[$i]}" -ne 0 ]; then
+      rc=1
+      part="${parts[$i]#*_}"
+      echo "failed: frontend/$part -> $(next_command "$part")"
+    fi
   done
   return "$rc"
+}
+
+# Prints the command to run next when the named step or frontend part fails.
+next_command() {
+  local web='cd apps/desktop-tauri && pnpm'
+  case "$1" in
+    fmt) echo 'cargo fmt --all' ;;
+    notices) echo "($web run notices)" ;;
+    lint) echo "($web run lint)" ;;
+    locale) echo "($web run check-locale)" ;;
+    anti_slop) echo "($web run check:anti-slop)" ;;
+    anti_slop_tests) echo "($web run test:anti-slop)" ;;
+    tsc) echo "($web exec tsc --noEmit)" ;;
+    vitest) echo "($web exec vitest run --changed $PRECHECK_BASE_REF --maxWorkers=8)" ;;
+    ghsafe) echo 'bash scripts/gh-safe.tests.sh' ;;
+    vmsh) echo 'bash scripts/vm.tests.sh' ;;
+    ciscripts) echo 'pwsh -NoProfile -File scripts/circleci-pr.tests.ps1' ;;
+    ghscripts) echo 'node --test .github/scripts/*.test.mjs' ;;
+    split) echo 'node --test rust/provider-groups/split.test.mjs' ;;
+    clippy-win) echo 'bash scripts/precheck-win-clippy.sh' ;;
+  esac
 }
 
 step_locale() { (cd apps/desktop-tauri && pnpm run check-locale); }
@@ -264,6 +315,24 @@ main() {
       *) result=FAIL; rc=1 ;;
     esac
     printf '%-12s %-5s %8s\n' "${names[$i]}" "$result" "${SIDE_SECONDS[$i]}"
+  done
+
+  # After the table, so a caller that keeps only the last lines still sees why.
+  for i in "${!names[@]}"; do
+    case "${SIDE_STATUS[$i]}" in 0 | 77) continue ;; esac
+    case "${names[$i]}" in
+      notices | frontend)
+        if [ ! -d apps/desktop-tauri/node_modules ]; then
+          echo "failed: ${names[$i]}, no node_modules -> (cd apps/desktop-tauri && pnpm install --frozen-lockfile)"
+          continue
+        fi
+        ;;
+    esac
+    if [ -n "${SIDE_FAILED[$i]}" ]; then
+      printf '%s\n' "${SIDE_FAILED[$i]}"
+    else
+      echo "failed: ${names[$i]} -> $(next_command "${names[$i]}")"
+    fi
   done
 
   return "$rc"
