@@ -62,7 +62,8 @@ fn write_atomic_inner(path: &Path, bytes: &[u8], private: bool) -> anyhow::Resul
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        replace_staged(&temp, path)?;
+        // Flushed above, so [`replace_staged`] would only repeat the flush.
+        replace_staged_platform(&temp, path)?;
         Ok(())
     })();
     if result.is_err()
