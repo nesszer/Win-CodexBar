@@ -177,8 +177,8 @@ pub fn read_entries(dir: &Path) -> Result<Vec<Entry>, LevelDbError> {
 pub(crate) struct DirectoryScan {
     pub(crate) entries: Vec<Entry>,
     pub(crate) scanned_bytes: u64,
-    /// Every database file as it was when it was read, for [`files_unchanged`]. `None` when a
-    /// file was skipped as unreadable or its file system keeps no creation times.
+    /// Every database file as it was when it was read, for [`files_unchanged`]. `None` when any
+    /// file, block or record was skipped, or a file system does not tell replaced files apart.
     pub(crate) files: Option<Vec<FileStamp>>,
 }
 
@@ -188,9 +188,13 @@ pub struct FileStamp {
     name: OsString,
     len: u64,
     modified: SystemTime,
-    /// Differs when another file took this name.
     created: SystemTime,
+    /// Differs when another file took this name. Windows can give that file the old creation time.
+    identity: FileIdentity,
 }
+
+/// Volume and file number.
+type FileIdentity = (u64, u64);
 
 impl FileStamp {
     /// Taken from the open file: a Windows directory listing can show an old size for a file the
@@ -202,6 +206,7 @@ impl FileStamp {
             metadata.len(),
             metadata.modified().ok(),
             metadata.created().ok(),
+            file_identity(file),
         )
     }
 
@@ -210,14 +215,46 @@ impl FileStamp {
         len: u64,
         modified: Option<SystemTime>,
         created: Option<SystemTime>,
+        identity: Option<FileIdentity>,
     ) -> Option<Self> {
         Some(Self {
             name: name.to_os_string(),
             len,
             modified: modified?,
             created: created?,
+            identity: identity?,
         })
     }
+}
+
+#[cfg(windows)]
+fn file_identity(file: &std::fs::File) -> Option<FileIdentity> {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `file` is an open file handle and `info` is valid for writes for the duration of
+    // the call.
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some((u64::from(info.dwVolumeSerialNumber), index))
+}
+
+#[cfg(unix)]
+fn file_identity(file: &std::fs::File) -> Option<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = file.metadata().ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn file_identity(_file: &std::fs::File) -> Option<FileIdentity> {
+    None
 }
 
 /// Whether the database files of `dir` are still exactly `files` and can all be opened.
@@ -301,7 +338,10 @@ pub(crate) fn read_entries_with_budget(
             });
         let data = match read {
             Ok(data) => data,
-            Err(BoundedReadError::FileTooLarge) => continue,
+            Err(BoundedReadError::FileTooLarge) => {
+                files = None;
+                continue;
+            }
             Err(BoundedReadError::BudgetExceeded) => return Err(LevelDbError::ResourceLimit),
             Err(BoundedReadError::Io(error)) => {
                 tracing::debug!(file = ?path.file_name(), %error, "skipping unreadable LevelDB file");
@@ -313,23 +353,28 @@ pub(crate) fn read_entries_with_budget(
         scanned_bytes = scanned_bytes
             .checked_add(file_bytes)
             .ok_or(LevelDbError::ResourceLimit)?;
-        match kind {
-            FileKind::Log => {
-                let _ = log::read_log_until(&data, &mut |record| entries.absorb(record));
-            }
+        let complete = match kind {
+            FileKind::Log => log::read_log_until(&data, &mut |record| entries.absorb(record)),
             FileKind::Table => {
                 match table::read_table_until(&data, &mut |record| entries.absorb(record)) {
-                    Ok((0, _)) => {}
-                    Ok((skipped, _)) => tracing::debug!(
-                        file = ?path.file_name(),
-                        skipped,
-                        "skipped undecodable LevelDB table blocks"
-                    ),
+                    Ok((0, finished)) => finished,
+                    Ok((skipped, _)) => {
+                        tracing::debug!(
+                            file = ?path.file_name(),
+                            skipped,
+                            "skipped undecodable LevelDB table blocks"
+                        );
+                        false
+                    }
                     Err(error) => {
                         tracing::debug!(file = ?path.file_name(), %error, "skipping malformed LevelDB table");
+                        false
                     }
                 }
             }
+        };
+        if !complete {
+            files = None;
         }
         if entries.resource_limit_exceeded {
             return Err(LevelDbError::ResourceLimit);

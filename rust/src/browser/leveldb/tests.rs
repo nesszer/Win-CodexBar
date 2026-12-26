@@ -571,12 +571,16 @@ fn strict_read_fails_instead_of_skipping_a_file() {
     let good = write_log(&[write_batch(1, &[Op::Put(b"token", b"old")])]);
     let mut torn = write_log(&[write_batch(2, &[Op::Delete(b"token")])]);
     torn.truncate(torn.len() - 1);
+    let mut batch = write_batch(2, &[Op::Delete(b"token")]);
+    batch.push(9);
+    let malformed = write_log(&[batch]);
     let cases = [
         vec![
             ("000003.log", good.clone()),
             ("000004.ldb", b"not a table".to_vec()),
         ],
         vec![("000003.log", good.clone()), ("000004.log", torn)],
+        vec![("000003.log", good.clone()), ("000004.log", malformed)],
     ];
     for files in cases {
         let dir = strict_dir(&files);
@@ -713,29 +717,103 @@ fn read_local_storage_entries_reads_a_profile_directory() {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn a_file_stamp_needs_both_times_and_tells_creation_times_apart() {
+fn a_file_stamp_needs_every_part_and_tells_replaced_files_apart() {
     use std::time::{Duration, SystemTime};
 
     let name = std::ffi::OsStr::new("000003.log");
     let time = SystemTime::UNIX_EPOCH;
     let later = time + Duration::from_secs(1);
-    let stamp = |modified, created| FileStamp::new(name, 40, modified, created);
+    let id = Some((1, 7));
+    let stamp = |modified, created, identity| FileStamp::new(name, 40, modified, created, identity);
 
-    assert!(stamp(Some(time), None).is_none());
-    assert!(stamp(None, Some(time)).is_none());
-    assert_eq!(stamp(Some(time), Some(time)), stamp(Some(time), Some(time)));
+    assert!(stamp(Some(time), None, id).is_none());
+    assert!(stamp(None, Some(time), id).is_none());
+    assert!(stamp(Some(time), Some(time), None).is_none());
+    let first = stamp(Some(time), Some(time), id);
+    assert_eq!(first, stamp(Some(time), Some(time), id));
     // Another file with the same name, size and change time.
-    assert_ne!(
-        stamp(Some(time), Some(time)),
-        stamp(Some(time), Some(later))
-    );
+    assert_ne!(first, stamp(Some(time), Some(later), id));
+    assert_ne!(first, stamp(Some(time), Some(time), Some((1, 8))));
+    assert_ne!(first, stamp(Some(time), Some(time), Some((2, 7))));
+}
+
+/// Windows gives a file recreated under the same name the creation time of the old one.
+#[cfg(windows)]
+#[test]
+fn a_replaced_file_with_the_same_size_and_times_is_noticed() {
+    use std::os::windows::fs::FileTimesExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("000003.log");
+    std::fs::write(&log, b"").unwrap();
+    let files = read_entries_with_budget(dir.path(), MAX_TOTAL_SCAN_BYTES, None)
+        .unwrap()
+        .files
+        .unwrap();
+    let old = std::fs::metadata(&log).unwrap();
+
+    std::fs::rename(&log, dir.path().join("moved.tmp")).unwrap();
+    let new = std::fs::File::create(&log).unwrap();
+    new.set_times(
+        std::fs::FileTimes::new()
+            .set_modified(old.modified().unwrap())
+            .set_created(old.created().unwrap()),
+    )
+    .unwrap();
+    drop(new);
+
+    let replaced = std::fs::metadata(&log).unwrap();
+    assert_eq!(replaced.created().unwrap(), old.created().unwrap());
+    assert_eq!(replaced.modified().unwrap(), old.modified().unwrap());
+    assert!(!files_unchanged(dir.path(), &files));
+}
+
+#[test]
+fn a_read_that_skipped_anything_is_not_reusable() {
+    let batch = |sequence| write_batch(sequence, &[Op::Put(b"token", b"old")]);
+    let log = |batches: &[Vec<u8>]| ("000003.log", write_log(batches));
+    let table = |kind, compression| {
+        let records: &[TableRecord] = &[(b"token", 1, kind, b"old")];
+        ("000003.ldb", write_table(&[(records, compression)]))
+    };
+
+    let mut torn = log(&[batch(1), batch(2)]);
+    torn.1.truncate(torn.1.len() - 1);
+    let mut unfinished = log(&[batch(1)]);
+    unfinished.1.extend([0, 0, 0, 0, 1, 0, 2, 9]);
+    let mut restarted = unfinished.clone();
+    restarted.1.extend(write_log(&[batch(2)]));
+    let mut bad_batch = batch(1);
+    bad_batch.push(9);
+    let mut bad_block = table(1, Compression::Snappy);
+    bad_block.1[0] = 0xff;
+
+    let cases = [
+        ("whole log", log(&[batch(1)]), true),
+        ("whole table", table(1, Compression::None), true),
+        ("torn log", torn, false),
+        ("unfinished record", unfinished, false),
+        ("record started over", restarted, false),
+        ("malformed batch", log(&[bad_batch, batch(2)]), false),
+        ("bad table", ("000003.ldb", b"x".to_vec()), false),
+        ("bad table block", bad_block, false),
+        ("unknown record kind", table(7, Compression::None), false),
+    ];
+    for (name, (file, data), whole) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(file);
+        std::fs::write(&path, data).unwrap();
+        let has_creation_time = std::fs::metadata(&path).unwrap().created().is_ok();
+        let scan = read_entries_with_budget(dir.path(), MAX_TOTAL_SCAN_BYTES, None).unwrap();
+        assert_eq!(scan.files.is_some(), whole && has_creation_time, "{name}");
+    }
 }
 
 #[test]
 fn a_finished_read_is_reusable_until_a_database_file_differs() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("000003.log");
-    std::fs::write(&log, b"x").unwrap();
+    std::fs::write(&log, b"").unwrap();
     let read = || {
         read_entries_with_budget(dir.path(), MAX_TOTAL_SCAN_BYTES, None)
             .unwrap()
@@ -755,7 +833,12 @@ fn a_finished_read_is_reusable_until_a_database_file_differs() {
     replaced[0].created += std::time::Duration::from_secs(1);
     assert!(!files_unchanged(dir.path(), &replaced));
 
-    std::fs::write(dir.path().join("000004.ldb"), b"x").unwrap();
+    let records: &[TableRecord] = &[(b"k", 1, 1, b"v")];
+    std::fs::write(
+        dir.path().join("000004.ldb"),
+        write_table(&[(records, Compression::None)]),
+    )
+    .unwrap();
     assert!(!files_unchanged(dir.path(), &files));
     let both = read().unwrap();
     assert!(files_unchanged(dir.path(), &both));
@@ -769,7 +852,7 @@ fn a_finished_read_is_reusable_until_a_database_file_differs() {
 #[test]
 fn a_new_file_is_not_opened_to_check_an_earlier_read() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("000003.log"), b"x").unwrap();
+    std::fs::write(dir.path().join("000003.log"), b"").unwrap();
     let scan = read_entries_with_budget(dir.path(), MAX_TOTAL_SCAN_BYTES, None).unwrap();
     let Some(files) = scan.files else { return };
 

@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::KimiRegion;
@@ -24,10 +24,15 @@ const MAX_STORED_TOKEN_BYTES: usize = 32 * 1024;
 const MAX_JWT_BYTES: usize = 16 * 1024;
 
 /// Earlier scans by `Local Storage/leveldb` directory. Holds tokens, so it stays in memory and
-/// is never logged.
-type Scans = BTreeMap<PathBuf, Scan>;
+/// is never logged. Never locked during a disk read, so a slow disk does not make another lookup
+/// wait; each lookup changes only the directory it just read.
+type Scans = Mutex<BTreeMap<PathBuf, Arc<Scan>>>;
 
-static SCANS: Mutex<Scans> = Mutex::new(Scans::new());
+static SCANS: Scans = Mutex::new(BTreeMap::new());
+
+fn locked(scans: &Scans) -> MutexGuard<'_, BTreeMap<PathBuf, Arc<Scan>>> {
+    scans.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// One complete scan of a directory, reused while its database files are unchanged.
 struct Scan {
@@ -66,15 +71,11 @@ fn chromium_profile_dirs() -> Vec<PathBuf> {
 }
 
 fn tokens_from_profiles(profiles: &[PathBuf], origin: &str, now_unix: f64) -> Vec<String> {
-    // Taken out, not held, so a slow disk never makes another lookup wait: that one scans by itself.
-    let mut scans = std::mem::take(&mut *SCANS.lock().unwrap_or_else(PoisonError::into_inner));
-    let tokens = tokens_with_scans(&mut scans, profiles, origin, now_unix);
-    *SCANS.lock().unwrap_or_else(PoisonError::into_inner) = scans;
-    tokens
+    tokens_with_scans(&SCANS, profiles, origin, now_unix)
 }
 
 fn tokens_with_scans(
-    scans: &mut Scans,
+    scans: &Scans,
     profiles: &[PathBuf],
     origin: &str,
     now_unix: f64,
@@ -83,14 +84,17 @@ fn tokens_with_scans(
         .iter()
         .take(MAX_PROFILE_DIRECTORIES)
         .map(|profile| local_storage_dir(profile))
-        .filter(|dir| dir.is_dir())
         .collect();
-    scans.retain(|dir, _| dirs.contains(dir));
+    locked(scans).retain(|dir, _| dirs.contains(dir));
 
     let mut seen = HashSet::new();
     let mut tokens = Vec::new();
     let mut remaining_bytes = MAX_TOTAL_SCAN_BYTES;
     for dir in &dirs {
+        if !dir.is_dir() {
+            locked(scans).remove(dir);
+            continue;
+        }
         match directory_tokens(scans, dir, origin, remaining_bytes) {
             Ok((found, scanned_bytes)) => {
                 remaining_bytes = remaining_bytes.saturating_sub(scanned_bytes);
@@ -113,12 +117,13 @@ fn tokens_with_scans(
 /// The access tokens of `dir` for `origin` and the bytes a full scan reads, from the last scan when
 /// no database file changed since and its bytes still fit in `remaining_bytes`.
 fn directory_tokens(
-    scans: &mut Scans,
+    scans: &Scans,
     dir: &Path,
     origin: &str,
     remaining_bytes: u64,
 ) -> Result<(Vec<AccessToken>, u64), LevelDbError> {
-    if let Some(scan) = scans.get(dir)
+    let earlier = locked(scans).get(dir).cloned();
+    if let Some(scan) = earlier
         && scan.origin == origin
         && scan.scanned_bytes <= remaining_bytes
         && files_unchanged(dir, &scan.files)
@@ -126,19 +131,17 @@ fn directory_tokens(
         return Ok((scan.tokens.clone(), scan.scanned_bytes));
     }
 
-    scans.remove(dir);
+    locked(scans).remove(dir);
     let read = read_local_storage_entries_with_budget(dir, origin, remaining_bytes)?;
     let tokens = access_tokens(&read.entries);
     if let Some(files) = read.files {
-        scans.insert(
-            dir.to_path_buf(),
-            Scan {
-                origin: origin.to_string(),
-                files,
-                tokens: tokens.clone(),
-                scanned_bytes: read.scanned_bytes,
-            },
-        );
+        let scan = Scan {
+            origin: origin.to_string(),
+            files,
+            tokens: tokens.clone(),
+            scanned_bytes: read.scanned_bytes,
+        };
+        locked(scans).insert(dir.to_path_buf(), Arc::new(scan));
     }
     Ok((tokens, read.scanned_bytes))
 }

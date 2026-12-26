@@ -83,27 +83,31 @@ fn unchanged_file_is_not_read_again() {
     let profiles = [profile.path().to_path_buf()];
     let path = write_log(profile.path(), &[record(origin, 1, Some(TOKEN_A))]);
     let original = modified(&path);
-    let mut scans = Scans::new();
+    let scans = Scans::default();
 
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_A]
     );
 
-    assert_eq!(scans.len(), kept_scans(&path));
+    assert_eq!(locked(&scans).len(), kept_scans(&path));
 
     // Same length and same modified time: the file is not read again while its scan is kept.
     std::fs::write(&path, record(origin, 1, Some(TOKEN_B))).unwrap();
     set_modified(&path, original);
-    let expected = if scans.is_empty() { TOKEN_B } else { TOKEN_A };
+    let expected = if locked(&scans).is_empty() {
+        TOKEN_B
+    } else {
+        TOKEN_A
+    };
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![expected]
     );
 
     set_modified(&path, original + Duration::from_secs(60));
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_B]
     );
 }
@@ -113,13 +117,13 @@ fn reused_scan_drops_tokens_that_have_expired() {
     let origin = KimiRegion::International.web_base_url();
     let profile = profile_with_token(origin, TOKEN_A);
     let profiles = [profile.path().to_path_buf()];
-    let mut scans = Scans::new();
+    let scans = Scans::default();
 
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_A]
     );
-    assert!(tokens_with_scans(&mut scans, &profiles, origin, NOW + 3600.0).is_empty());
+    assert!(tokens_with_scans(&scans, &profiles, origin, NOW + 3600.0).is_empty());
 }
 
 #[test]
@@ -129,17 +133,17 @@ fn sign_out_after_a_scan_returns_no_old_token() {
     let profiles = [profile.path().to_path_buf()];
     let path = write_log(profile.path(), &[record(origin, 1, Some(TOKEN_A))]);
     let original = modified(&path);
-    let mut scans = Scans::new();
+    let scans = Scans::default();
 
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_A]
     );
 
     // The delete record changes the length, so the file is read again even with the old time.
     append(&path, &record(origin, 2, None));
     set_modified(&path, original);
-    assert!(tokens_with_scans(&mut scans, &profiles, origin, NOW).is_empty());
+    assert!(tokens_with_scans(&scans, &profiles, origin, NOW).is_empty());
 }
 
 #[test]
@@ -149,17 +153,17 @@ fn replaced_token_is_the_only_one_returned() {
     let profiles = [profile.path().to_path_buf()];
     let path = write_log(profile.path(), &[record(origin, 1, Some(TOKEN_A))]);
     let original = modified(&path);
-    let mut scans = Scans::new();
+    let scans = Scans::default();
 
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_A]
     );
 
     append(&path, &record(origin, 2, Some(TOKEN_B)));
     set_modified(&path, original + Duration::from_secs(60));
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_B]
     );
 }
@@ -170,15 +174,15 @@ fn region_switch_never_returns_the_other_regions_token() {
     let china = KimiRegion::China.web_base_url();
     let profile = profile_with_token(international, TOKEN_A);
     let profiles = [profile.path().to_path_buf()];
-    let mut scans = Scans::new();
+    let scans = Scans::default();
 
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, international, NOW),
+        tokens_with_scans(&scans, &profiles, international, NOW),
         vec![TOKEN_A]
     );
-    assert!(tokens_with_scans(&mut scans, &profiles, china, NOW).is_empty());
+    assert!(tokens_with_scans(&scans, &profiles, china, NOW).is_empty());
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, international, NOW),
+        tokens_with_scans(&scans, &profiles, international, NOW),
         vec![TOKEN_A]
     );
 }
@@ -194,13 +198,13 @@ fn scan_with_an_uncheckable_file_is_not_remembered() {
     // A dangling table file makes this scan unreadable in part.
     symlink(dir.join("missing-target"), dir.join("000004.ldb")).unwrap();
     let profiles = [profile.path().to_path_buf()];
-    let mut scans = Scans::new();
+    let scans = Scans::default();
 
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_A]
     );
-    assert!(scans.is_empty());
+    assert!(locked(&scans).is_empty());
 }
 
 #[cfg(unix)]
@@ -213,21 +217,21 @@ fn partial_scan_is_not_remembered() {
     std::fs::create_dir(&table).unwrap();
     std::fs::write(table.join("x"), b"x").unwrap();
     let profiles = [profile.path().to_path_buf()];
-    let mut scans = Scans::new();
+    let scans = Scans::default();
 
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_A]
     );
-    assert!(scans.is_empty());
+    assert!(locked(&scans).is_empty());
 
     std::fs::remove_dir_all(&table).unwrap();
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_A]
     );
     let log = local_storage_dir(profile.path()).join(LOG_FILE);
-    assert_eq!(scans.len(), kept_scans(&log));
+    assert_eq!(locked(&scans).len(), kept_scans(&log));
 }
 
 #[test]
@@ -235,18 +239,18 @@ fn too_many_directory_entries_stop_a_reused_scan() {
     let origin = KimiRegion::International.web_base_url();
     let profile = profile_with_token(origin, TOKEN_A);
     let dir = local_storage_dir(profile.path());
-    let mut scans = Scans::new();
-    assert!(directory_tokens(&mut scans, &dir, origin, MAX_TOTAL_SCAN_BYTES).is_ok());
+    let scans = Scans::default();
+    assert!(directory_tokens(&scans, &dir, origin, MAX_TOTAL_SCAN_BYTES).is_ok());
 
     // None of these is a database file, but the reader counts every entry.
     for index in 0..MAX_DIRECTORY_ENTRIES {
         std::fs::write(dir.join(format!("{index}.tmp")), b"").unwrap();
     }
     assert!(matches!(
-        directory_tokens(&mut scans, &dir, origin, MAX_TOTAL_SCAN_BYTES),
+        directory_tokens(&scans, &dir, origin, MAX_TOTAL_SCAN_BYTES),
         Err(LevelDbError::ResourceLimit)
     ));
-    assert!(scans.is_empty());
+    assert!(locked(&scans).is_empty());
 }
 
 #[test]
@@ -254,12 +258,12 @@ fn values_kimi_would_not_send_are_not_kept() {
     let origin = KimiRegion::International.web_base_url();
     let profile = profile_with_token(origin, "not-a-token");
     let profiles = [profile.path().to_path_buf()];
-    let mut scans = Scans::new();
+    let scans = Scans::default();
 
-    assert!(tokens_with_scans(&mut scans, &profiles, origin, NOW).is_empty());
+    assert!(tokens_with_scans(&scans, &profiles, origin, NOW).is_empty());
     let log = local_storage_dir(profile.path()).join(LOG_FILE);
-    assert_eq!(scans.len(), kept_scans(&log));
-    assert!(scans.values().all(|scan| scan.tokens.is_empty()));
+    assert_eq!(locked(&scans).len(), kept_scans(&log));
+    assert!(locked(&scans).values().all(|scan| scan.tokens.is_empty()));
 
     // At the size limit a token is kept; one byte more and it is not.
     for (length, kept) in [(MAX_JWT_BYTES, 1), (MAX_JWT_BYTES + 1, 0)] {
@@ -281,9 +285,9 @@ fn file_that_can_no_longer_be_opened_returns_no_old_token() {
     let profile = tempfile::tempdir().unwrap();
     let profiles = [profile.path().to_path_buf()];
     let path = write_log(profile.path(), &[record(origin, 1, Some(TOKEN_A))]);
-    let mut scans = Scans::new();
+    let scans = Scans::default();
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_A]
     );
 
@@ -292,10 +296,10 @@ fn file_that_can_no_longer_be_opened_returns_no_old_token() {
         .share_mode(0)
         .open(&path)
         .unwrap();
-    assert!(tokens_with_scans(&mut scans, &profiles, origin, NOW).is_empty());
+    assert!(tokens_with_scans(&scans, &profiles, origin, NOW).is_empty());
     drop(locked);
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_A]
     );
 }
@@ -305,21 +309,21 @@ fn byte_budget_applies_to_new_and_reused_scans() {
     let origin = KimiRegion::International.web_base_url();
     let profile = profile_with_token(origin, TOKEN_A);
     let dir = local_storage_dir(profile.path());
-    let mut scans = Scans::new();
+    let scans = Scans::default();
 
     assert!(matches!(
-        directory_tokens(&mut scans, &dir, origin, 1),
+        directory_tokens(&scans, &dir, origin, 1),
         Err(LevelDbError::ResourceLimit)
     ));
-    assert!(scans.is_empty());
+    assert!(locked(&scans).is_empty());
 
-    let (_, bytes) = directory_tokens(&mut scans, &dir, origin, MAX_TOTAL_SCAN_BYTES).unwrap();
-    assert_eq!(scans.len(), kept_scans(&dir.join(LOG_FILE)));
+    let (_, bytes) = directory_tokens(&scans, &dir, origin, MAX_TOTAL_SCAN_BYTES).unwrap();
+    assert_eq!(locked(&scans).len(), kept_scans(&dir.join(LOG_FILE)));
     assert!(matches!(
-        directory_tokens(&mut scans, &dir, origin, bytes - 1),
+        directory_tokens(&scans, &dir, origin, bytes - 1),
         Err(LevelDbError::ResourceLimit)
     ));
-    assert!(directory_tokens(&mut scans, &dir, origin, bytes).is_ok());
+    assert!(directory_tokens(&scans, &dir, origin, bytes).is_ok());
 }
 
 #[test]
@@ -327,16 +331,16 @@ fn removed_profile_returns_no_token_and_forgets_its_scan() {
     let origin = KimiRegion::International.web_base_url();
     let profile = profile_with_token(origin, TOKEN_A);
     let profiles = [profile.path().to_path_buf()];
-    let mut scans = Scans::new();
+    let scans = Scans::default();
 
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_A]
     );
 
     std::fs::remove_dir_all(local_storage_dir(profile.path())).unwrap();
-    assert!(tokens_with_scans(&mut scans, &profiles, origin, NOW).is_empty());
-    assert!(scans.is_empty());
+    assert!(tokens_with_scans(&scans, &profiles, origin, NOW).is_empty());
+    assert!(locked(&scans).is_empty());
 }
 
 #[test]
@@ -350,14 +354,54 @@ fn tokens_keep_profile_order_and_drop_duplicates() {
         second.path().to_path_buf(),
         third.path().to_path_buf(),
     ];
-    let mut scans = Scans::new();
+    let scans = Scans::default();
 
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_B, TOKEN_A]
     );
     assert_eq!(
-        tokens_with_scans(&mut scans, &profiles, origin, NOW),
+        tokens_with_scans(&scans, &profiles, origin, NOW),
         vec![TOKEN_B, TOKEN_A]
     );
+}
+
+/// A pipe holds the first lookup inside its first directory until the test lets go.
+#[cfg(unix)]
+#[test]
+fn overlapping_lookups_keep_each_others_scans() {
+    let origin = KimiRegion::International.web_base_url();
+    let slow = tempfile::tempdir().unwrap();
+    let slow_dir = local_storage_dir(slow.path());
+    std::fs::create_dir_all(&slow_dir).unwrap();
+    let pipe = slow_dir.join(LOG_FILE);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let earlier = profile_with_token(origin, TOKEN_A);
+    let other = profile_with_token(origin, TOKEN_B);
+    let earlier_dir = local_storage_dir(earlier.path());
+    let other_dir = local_storage_dir(other.path());
+    let profiles = [slow.path().to_path_buf(), earlier.path().to_path_buf()];
+    let scans = Scans::default();
+    directory_tokens(&scans, &earlier_dir, origin, MAX_TOTAL_SCAN_BYTES).unwrap();
+    if locked(&scans).is_empty() {
+        return; // No creation times here, so no scan is ever kept.
+    }
+
+    std::thread::scope(|scope| {
+        let lookup = scope.spawn(|| tokens_with_scans(&scans, &profiles, origin, NOW));
+        // Returns once the lookup has the pipe open for reading.
+        let writer = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+        assert!(locked(&scans).contains_key(&earlier_dir));
+        directory_tokens(&scans, &other_dir, origin, MAX_TOTAL_SCAN_BYTES).unwrap();
+        drop(writer);
+        assert_eq!(lookup.join().unwrap(), vec![TOKEN_A]);
+    });
+
+    let kept = locked(&scans);
+    assert!(kept.contains_key(&earlier_dir));
+    assert!(kept.contains_key(&other_dir));
 }
