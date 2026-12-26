@@ -706,13 +706,26 @@ fn config_login_command(id: ProviderId) -> Option<String> {
         .then(|| format!("codexbar config login --provider {}", id.cli_name()))
 }
 
+/// One `config providers` text row, built from the provider's static metadata.
+fn provider_text_line(
+    cli_name: &str,
+    enabled: bool,
+    default_enabled: bool,
+    display_name: &str,
+) -> String {
+    let state = if enabled { "enabled" } else { "disabled" };
+    let default_marker = if default_enabled { " default" } else { "" };
+    format!("{cli_name}: {state}{default_marker} ({display_name})")
+}
+
+#[cfg(test)]
 impl ConfigProviderStatus {
     fn text_line(&self) -> String {
-        let state = if self.enabled { "enabled" } else { "disabled" };
-        let default_marker = if self.default_enabled { " default" } else { "" };
-        format!(
-            "{}: {state}{default_marker} ({})",
-            self.provider, self.display_name
+        provider_text_line(
+            &self.provider,
+            self.enabled,
+            self.default_enabled,
+            &self.display_name,
         )
     }
 }
@@ -763,14 +776,25 @@ fn provider_statuses(settings: &Settings) -> Vec<ConfigProviderStatus> {
         .collect()
 }
 
-/// List provider enabled state.
+/// List provider enabled state. Text needs only static metadata, so it builds no provider; JSON also reports setup and sources, which come from the provider itself.
 async fn list_providers(output: ConfigOutputArgs) -> anyhow::Result<()> {
-    let statuses = provider_statuses(&Settings::load());
+    let settings = Settings::load();
     if output.is_json() {
-        return output.print_json(&statuses);
+        return output.print_json(&provider_statuses(&settings));
     }
-    for status in &statuses {
-        println!("{}", status.text_line());
+    for id in ProviderId::all()
+        .iter()
+        .filter(|id| settings.is_provider_listed(**id))
+    {
+        println!(
+            "{}",
+            provider_text_line(
+                id.cli_name(),
+                settings.is_provider_enabled(*id),
+                id.metadata().default_enabled,
+                id.display_name(),
+            )
+        );
     }
     Ok(())
 }
