@@ -169,7 +169,10 @@ fn write_fan_out_files(fixture: &Fixture) {
             json!({"cookie_header": "session=x", "saved_at": "2026-12-01 00:00"}),
         );
     }
-    write_json(&fixture.path().join("api_keys.json"), &json!({"keys": keys}));
+    write_json(
+        &fixture.path().join("api_keys.json"),
+        &json!({"keys": keys}),
+    );
     write_json(
         &fixture.path().join("manual_cookies.json"),
         &json!({"cookies": cookies}),
@@ -350,10 +353,7 @@ fn text_provider_list_builds_no_provider() {
     let fixture = Fixture::new();
     write_provider_list_settings(&fixture);
 
-    let json_run = run(
-        cli(&fixture, &["config", "providers", "--json"]),
-        RUN_LIMIT,
-    );
+    let json_run = run(cli(&fixture, &["config", "providers", "--json"]), RUN_LIMIT);
     assert_eq!(
         json_run.status.code(),
         Some(0),
@@ -363,8 +363,16 @@ fn text_provider_list_builds_no_provider() {
     let mut expected = String::new();
     for row in parse_json(&json_run.stdout).as_array().expect("rows") {
         let provider = row["provider"].as_str().expect("provider");
-        let state = if row["enabled"] == true { "enabled" } else { "disabled" };
-        let default = if row["defaultEnabled"] == true { " default" } else { "" };
+        let state = if row["enabled"] == true {
+            "enabled"
+        } else {
+            "disabled"
+        };
+        let default = if row["defaultEnabled"] == true {
+            " default"
+        } else {
+            ""
+        };
         let name = row["displayName"].as_str().expect("displayName");
         writeln!(expected, "{provider}: {state}{default} ({name})").unwrap();
     }
