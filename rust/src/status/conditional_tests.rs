@@ -10,14 +10,14 @@ use tokio::net::TcpListener;
 struct Reply {
     status: &'static str,
     headers: &'static str,
-    body: String,
+    body: Vec<u8>,
 }
 
 fn reply(status: &'static str, body: &str) -> Reply {
     Reply {
         status,
         headers: "",
-        body: body.to_string(),
+        body: body.as_bytes().to_vec(),
     }
 }
 
@@ -52,14 +52,14 @@ async fn fake_server(route: impl Fn(usize, &str) -> Reply + Send + Sync + 'stati
                 if answer.status.is_empty() {
                     return;
                 }
-                let text = format!(
-                    "HTTP/1.1 {}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                let head = format!(
+                    "HTTP/1.1 {}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n",
                     answer.status,
                     answer.headers,
                     answer.body.len(),
-                    answer.body
                 );
-                sock.write_all(text.as_bytes()).await.ok();
+                let message = [head.into_bytes(), answer.body].concat();
+                sock.write_all(&message).await.ok();
                 sock.shutdown().await.ok();
             });
         }
@@ -180,6 +180,44 @@ async fn google_feed_without_an_incident_is_operational() {
         .expect("empty feed parses");
     assert_eq!(status.indicator, StatusIndicator::Operational);
     assert_eq!(status.description, None);
+}
+
+/// `outage("Zipped")`, compressed with gzip.
+const ZIPPED_OUTAGE: &str = "\
+    1f8b08000000000002ff5d8dc10a82401445ffe52d4361742134bb32898208d2223491c9799a90e3a06f4811ff\
+    bdd905c15ddd03e764333cb16e1470f0991fb86ced7a7ec2d69c31bb141c4025812bf37e3b20aa0a4b4259e8be\
+    93a6a4017836436339282da7571d85bb6340db20388df7a9832577a0ed062a7a2c515161b41484c067f8bcf02f\
+    e9b15f722041c6ca218e2eb7431815e76bb2d94796108e64ffd52a366d2bfae9a1d2466b94b02cf917d3695313\
+    cb000000";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn google_feed_is_asked_for_and_read_compressed() {
+    let _turn = GOOGLE.lock().await;
+    let body: Vec<u8> = (0..ZIPPED_OUTAGE.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&ZIPPED_OUTAGE[at..at + 2], 16).unwrap())
+        .collect();
+    let server = fake_server(move |number, _| match number {
+        0 => Reply {
+            status: "200 OK",
+            headers: "Content-Encoding: gzip\r\nLast-Modified: Fri, 25 Dec 2026 08:15:30 GMT\r\n",
+            body: body.clone(),
+        },
+        _ => reply("304 Not Modified", ""),
+    })
+    .await;
+    let url = format!("{}/incidents.json", server.base);
+    let source = StatusSource::GoogleWorkspace(PRODUCT);
+    let status = fetch_status_from(source, &url).await.expect("status");
+    assert_eq!(status.description.as_deref(), Some("Zipped"));
+    assert_eq!(fetch_status_from(source, &url).await.unwrap(), status);
+
+    let seen = server.seen.lock().unwrap().clone();
+    assert_eq!(header(&seen[0], "accept-encoding").as_deref(), Some("gzip"));
+    assert_eq!(
+        header(&seen[1], "if-modified-since").as_deref(),
+        Some("Fri, 25 Dec 2026 08:15:30 GMT")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
