@@ -241,14 +241,16 @@ impl JsonlScanner {
                 cache.scan_until_key.as_deref(),
                 false,
             );
+            let file_budget = crate::core::CostUsageCacheBudget::MAX_FILE_BYTES
+                .saturating_sub(crate::core::estimated_withheld_bytes(cache));
             let estimate = crate::core::estimated_cache_bytes(&cache.files, &cache.days);
-            let trimmed = if estimate > crate::core::CostUsageCacheBudget::MAX_FILE_BYTES {
+            let trimmed = if estimate > file_budget {
                 crate::core::trim_in_window_for_budget(
                     &mut cache.files,
                     &mut cache.days,
                     cache.scan_since_key.as_deref(),
                     cache.scan_until_key.as_deref(),
-                    crate::core::CostUsageCacheBudget::MAX_FILE_BYTES,
+                    file_budget,
                 )
             } else {
                 Vec::new()
@@ -290,14 +292,25 @@ impl JsonlScanner {
             // The scanner that owns the bounded cache may know a smaller part of
             // it that must survive. The caller's cache is never changed: the
             // summary is built from it after the save.
-            let reduced_json = crate::cost_scanner::reduced_codex_cache(cache)
-                .and_then(|reduced| serde_json::to_string(&reduced).ok());
-            if let Some(reduced_json) = reduced_json.filter(|reduced_json| {
-                !crate::core::CostUsageCacheBudget::should_refuse_persistence(
-                    reduced_json.len(),
-                    max_load_bytes,
-                )
-            }) {
+            let encode_within_limit = |reduced: &CostUsageCache| {
+                serde_json::to_string(reduced).ok().filter(|json| {
+                    !crate::core::CostUsageCacheBudget::should_refuse_persistence(
+                        json.len(),
+                        max_load_bytes,
+                    )
+                })
+            };
+            let reduced_json =
+                crate::cost_scanner::reduced_codex_cache(cache).and_then(|mut reduced| {
+                    encode_within_limit(&reduced).or_else(|| {
+                        // The logs behind a withheld fork can be read again; its
+                        // archived usage may not be. The fork stays withheld until
+                        // they are.
+                        reduced.codex_withheld_lineage.clear();
+                        encode_within_limit(&reduced)
+                    })
+                });
+            if let Some(reduced_json) = reduced_json {
                 json = reduced_json;
                 is_reduced = true;
             } else {

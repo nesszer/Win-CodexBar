@@ -792,16 +792,19 @@ pub(super) fn scan_codex_detailed_with_cache(
     if !is_cancelled(cancel) && !priority_validation_pending {
         cache.codex_priority_metadata_key = priority_metadata_key;
     }
-    let withheld_forks = codex_forks_to_withhold(&cache);
+    let history_read = !cache.codex_scan_incomplete || pending_disposition.keeps_live_rows();
+    let (withheld_forks, withheld_lineage) = codex_forks_to_withhold(&cache, history_read);
     if withheld_forks
-        .keys()
-        .any(|path| !cache.codex_withheld_fork_claims.contains_key(path))
+        .symmetric_difference(&cache.codex_withheld_forks)
+        .any(|path| cache.files.contains_key(path))
     {
-        // The saved report still counts a fork that is left out from here on.
+        // The saved report counts a fork that is left out from here on, or
+        // leaves out one that is counted again.
         invalidated_unsafe_lineage = true;
         cache.previous_report = None;
     }
-    cache.codex_withheld_fork_claims = withheld_forks;
+    cache.codex_withheld_forks = withheld_forks;
+    cache.codex_withheld_lineage = withheld_lineage;
     rebuild_cache_days(&mut cache);
     cache.last_scan_unix_ms = now_ms;
     if cache.codex_scan_incomplete {

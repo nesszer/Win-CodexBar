@@ -421,7 +421,7 @@ fn follow_archived_rollouts(
     }
     let names: HashSet<&str> = arrivals.iter().map(|(_, name, _)| *name).collect();
     let mut departed: HashMap<(usize, String), Vec<String>> = HashMap::new();
-    for key in cache.files.keys() {
+    for key in followed_codex_paths(cache) {
         let path = Path::new(key);
         let Some(name) = rollout_file_name(path).filter(|name| names.contains(name)) else {
             continue;
@@ -446,6 +446,27 @@ fn follow_archived_rollouts(
     }
 }
 
+/// Paths a move is followed for: cached logs, and logs that only the evidence
+/// for a withheld fork still names.
+fn followed_codex_paths(cache: &CostUsageCache) -> impl Iterator<Item = &String> {
+    let uncached = cache
+        .codex_withheld_lineage
+        .keys()
+        .filter(|path| !cache.files.contains_key(*path));
+    cache.files.keys().chain(uncached)
+}
+
+/// The recorded identity of a followed path; `None` when the path is unknown.
+fn recorded_identity<'a>(cache: &'a CostUsageCache, path: &str) -> Option<Option<&'a str>> {
+    match cache.files.get(path) {
+        Some(usage) => Some(usage.codex_file_identity.as_deref()),
+        None => cache
+            .codex_withheld_lineage
+            .get(path)
+            .map(|saved| saved.file_identity.as_deref()),
+    }
+}
+
 /// The departed cache key an arrival was moved from: the only one whose
 /// recorded identity matches the arrival; else, when none matches, the only
 /// one recorded before identities were kept.
@@ -456,10 +477,7 @@ fn moved_from(
 ) -> Option<String> {
     let recorded: Vec<(&String, Option<&str>)> = departed
         .iter()
-        .filter_map(|key| {
-            let usage = cache.files.get(key)?;
-            Some((key, usage.codex_file_identity.as_deref()))
-        })
+        .filter_map(|key| Some((key, recorded_identity(cache, key)?)))
         .collect();
     let matching: Vec<&String> = recorded
         .iter()
@@ -490,9 +508,7 @@ fn follow_unarchived_rollouts(
         .iter()
         .map(|(path, _)| path.as_path())
         .collect();
-    let returned: Vec<(String, PathBuf)> = cache
-        .files
-        .keys()
+    let returned: Vec<(String, PathBuf)> = followed_codex_paths(cache)
         .filter_map(|key| {
             let path = Path::new(key);
             if listed.contains(path) || !is_move_source_in_scan_window(path, sessions_dirs, range) {
@@ -510,11 +526,8 @@ fn follow_unarchived_rollouts(
             drop_codex_cache_path(cache, &from);
             continue;
         }
-        let recorded = cache
-            .files
-            .get(&from)
-            .and_then(|usage| usage.codex_file_identity.clone());
-        if recorded.is_none() || recorded == current_identity(&target) {
+        let recorded = recorded_identity(cache, &from).flatten();
+        if recorded.is_none() || recorded == current_identity(&target).as_deref() {
             move_codex_cache_path(cache, &from, &to);
         }
     }
@@ -529,6 +542,12 @@ fn move_codex_cache_path(cache: &mut CostUsageCache, from: &str, to: &str) {
     }
     if let Some(rows) = cache.codex_fork_rows.remove(from) {
         cache.codex_fork_rows.insert(to.to_string(), rows);
+    }
+    if cache.codex_withheld_forks.remove(from) {
+        cache.codex_withheld_forks.insert(to.to_string());
+    }
+    if let Some(lineage) = cache.codex_withheld_lineage.remove(from) {
+        cache.codex_withheld_lineage.insert(to.to_string(), lineage);
     }
     if cache.codex_pending_paths.iter().any(|path| path == to) {
         cache.codex_pending_paths.retain(|path| path != from);
@@ -545,6 +564,8 @@ pub(super) fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
     cache.files.remove(path);
     cache.codex_source_rows.remove(path);
     cache.codex_fork_rows.remove(path);
+    cache.codex_withheld_forks.remove(path);
+    cache.codex_withheld_lineage.remove(path);
     cache.codex_pending_paths.retain(|pending| pending != path);
 }
 
@@ -591,7 +612,7 @@ pub(super) fn earliest_flat_codex_day(sessions_dirs: &[PathBuf]) -> Option<Naive
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::CodexSourceRowCache;
+    use crate::core::{CodexLogLineage, CodexSourceRowCache};
 
     fn usage(identity: Option<&str>) -> CostUsageFileUsage {
         CostUsageFileUsage {
@@ -682,6 +703,10 @@ mod tests {
         );
         cache.codex_fork_rows.insert("from".to_string(), Vec::new());
         cache.codex_pending_paths = keys(&["from", "other"]);
+        cache.codex_withheld_forks.insert("from".to_string());
+        cache
+            .codex_withheld_lineage
+            .insert("from".to_string(), CodexLogLineage::default());
 
         move_codex_cache_path(&mut cache, "from", "to");
 
@@ -691,6 +716,8 @@ mod tests {
         assert!(cache.codex_fork_rows.contains_key("to"));
         assert!(!cache.codex_fork_rows.contains_key("from"));
         assert_eq!(cache.codex_pending_paths, keys(&["to", "other"]));
+        assert!(cache.codex_withheld_forks.iter().eq(["to"]));
+        assert!(cache.codex_withheld_lineage.keys().eq(["to"]));
 
         let mut queued = cache_with(&[("from", None)]);
         queued.codex_pending_paths = keys(&["from", "to"]);
@@ -700,6 +727,8 @@ mod tests {
         drop_codex_cache_path(&mut cache, "to");
         assert!(cache.files.is_empty() && cache.codex_source_rows.is_empty());
         assert!(cache.codex_fork_rows.is_empty());
+        assert!(cache.codex_withheld_forks.is_empty());
+        assert!(cache.codex_withheld_lineage.is_empty());
         assert_eq!(cache.codex_pending_paths, keys(&["other"]));
     }
 

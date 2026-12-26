@@ -110,6 +110,12 @@ pub(crate) fn archived_only_cache(cache: &CostUsageCache) -> Option<CostUsageCac
     reduced
         .codex_fork_rows
         .retain(|key, _| files.contains_key(key));
+    reduced
+        .codex_withheld_forks
+        .retain(|key| files.contains_key(key));
+    if reduced.codex_withheld_forks.is_empty() {
+        reduced.codex_withheld_lineage.clear();
+    }
     // Subtracting plain file days cannot undo a Priority overlay, so the day
     // totals are added up again.
     rebuild_cache_days(&mut reduced);

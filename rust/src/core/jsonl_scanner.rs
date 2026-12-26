@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::{BufReader, Seek, SeekFrom};
@@ -296,11 +296,14 @@ pub struct CostUsageCache {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub codex_fork_rows: HashMap<String, Vec<CodexSourceUsageRow>>,
     /// Archived forks kept in `files` but left out of `days` and every count,
-    /// because two logs claim a session their baseline comes from. Each keeps
-    /// the claim it was withheld for, so a scan that has not read those logs
-    /// again can still tell whether the claim stands.
+    /// because two logs claim a session their baseline comes from.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub codex_withheld_forks: BTreeSet<String>,
+    /// What the logs above the withheld forks said when they were last read, by
+    /// path. A scan that has not read those logs again can still tell whether
+    /// two of them claim one session. A cached log's own entry comes first.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub codex_withheld_fork_claims: BTreeMap<String, CodexContestedSession>,
+    pub codex_withheld_lineage: BTreeMap<String, CodexLogLineage>,
     /// Priority (Fast) turn evidence read from the Codex trace database.
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -335,19 +338,19 @@ impl CostUsageCache {
     pub(crate) fn counted_files(&self) -> impl Iterator<Item = (&String, &CostUsageFileUsage)> {
         self.files
             .iter()
-            .filter(|(path, _)| !self.codex_withheld_fork_claims.contains_key(*path))
+            .filter(|(path, _)| !self.codex_withheld_forks.contains(*path))
     }
 }
 
-/// A session that several Codex logs claim, as reached from one fork.
+/// The session one Codex log claims and the session its baseline comes from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodexContestedSession {
+pub struct CodexLogLineage {
     pub session_id: String,
-    /// Logs that claim the session.
-    pub owners: Vec<String>,
-    /// Logs between the fork and the session, nearest first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub parents: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    /// Physical identity of the log, so a move can be followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_identity: Option<String>,
 }
 
 /// Pricing evidence attached to one cached Codex request row.
