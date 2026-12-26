@@ -251,6 +251,7 @@ impl JsonlScanner {
             if (!pruned.is_empty() || !trimmed.is_empty()) && cache.previous_report.is_none() {
                 // The retained report covers every cached day, not one window.
                 cache.codex_previous_report_window_days = None;
+                cache.codex_previous_report_since_key = None;
                 cache.previous_report = Some(established_report);
             }
         }

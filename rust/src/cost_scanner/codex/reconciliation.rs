@@ -21,20 +21,22 @@ pub(super) fn paused_codex_summary(
     summary_from_cached_report(&report, start_date, today)
 }
 
-/// The retained report, unless it is known to cover a longer window: a 30-day
-/// total must not stand in for a 7-day one. A shorter one is still a lower bound,
-/// and the all-time window grows by a day at midnight.
+/// The retained report, unless it is known to cover days before the requested
+/// window: a 30-day total must not stand in for a 7-day one, nor yesterday's 7 days
+/// for today's. A report that starts later is still a lower bound. Older caches
+/// know only the report's length.
 pub(super) fn retained_report_for_window(
     cache: &CostUsageCache,
     start_date: NaiveDate,
     today: NaiveDate,
 ) -> Option<&crate::core::CachedCostReport> {
-    let window_days = (today - start_date).num_days();
-    cache.previous_report.as_ref().filter(|_| {
-        cache
+    let fits = match cache.codex_previous_report_since_key.as_deref() {
+        Some(since) => since >= CostUsageDayRange::day_key(start_date).as_str(),
+        None => cache
             .codex_previous_report_window_days
-            .is_none_or(|days| days <= window_days)
-    })
+            .is_none_or(|days| days <= (today - start_date).num_days()),
+    };
+    cache.previous_report.as_ref().filter(|_| fits)
 }
 
 /// Whether incomplete Codex work is confined to history older than the

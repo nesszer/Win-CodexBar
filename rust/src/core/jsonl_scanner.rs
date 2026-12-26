@@ -243,6 +243,9 @@ pub struct CostUsageCache {
     /// Window length (end day minus start day) that `previous_report` was built for; None when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_previous_report_window_days: Option<i64>,
+    /// First day that `previous_report` covers; None when unknown, as in older caches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_previous_report_since_key: Option<String>,
     /// Built-in Codex pricing fingerprint that `previous_report` was priced under.
     /// Missing or different on load drops the stored report; days are re-priced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
