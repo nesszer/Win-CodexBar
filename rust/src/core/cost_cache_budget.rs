@@ -159,7 +159,9 @@ pub fn estimated_withheld_bytes(cache: &CostUsageCache) -> usize {
         .iter()
         .map(|logs| (logs.paths[0].len() + logs.paths[1].len()) * 2 + 320)
         .sum();
-    forks + lineage + copies + different
+    let rereads = cache.codex_logs_to_reread.iter();
+    let rereads: usize = rereads.map(|path| path.len() * 2 + 4).sum();
+    forks + lineage + copies + different + rereads
 }
 
 /// Prune out-of-window file entries from the cache to bring it under budget.

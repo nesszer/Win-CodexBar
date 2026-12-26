@@ -5,6 +5,7 @@
 //! owns the session. Logs that claim one session but say different things all
 //! stay: each is counted, and the lineage planner withholds the session's forks.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, Read, Seek, SeekFrom};
 
 use super::*;
@@ -141,8 +142,8 @@ pub(super) fn drop_codex_session_copies(
                     index += 1;
                     continue;
                 };
-                // Only a saved verdict uses up the budget. A damaged log is
-                // compared again by every scan and must not starve the others.
+                // Only a saved verdict uses up the budget. A comparison that a
+                // read error ended is repeated and must not starve the others.
                 byte_budget = byte_budget.saturating_sub_unsigned(comparison.bytes_read);
                 pass.settled_bytes = pass
                     .settled_bytes
@@ -151,6 +152,7 @@ pub(super) fn drop_codex_session_copies(
                     different.push(CodexDifferentLogs {
                         paths: [current.path.clone(), other.path.clone()],
                         stamps: [current_stamp, other_stamp],
+                        damaged: matches!(relation, LogRelation::Damaged),
                     });
                     pass.made_progress = true;
                     index += 1;
@@ -217,17 +219,13 @@ pub(super) fn drop_codex_session_copies(
         pending.retain(|pending| pending != &path);
         cache.codex_session_copies.insert(path, copy);
     }
-    reread_forks_of(cache, work_queue, &extended);
+    reread_forks_of(cache, &extended);
     pass
 }
 
 /// Read the cached forks of `sessions` again. Their baseline came from a log
 /// that stopped early. A fork whose own log is gone keeps its saved usage.
-fn reread_forks_of(
-    cache: &mut CostUsageCache,
-    work_queue: &mut Vec<CodexPreparedCandidate>,
-    sessions: &HashSet<String>,
-) {
+fn reread_forks_of(cache: &mut CostUsageCache, sessions: &HashSet<String>) {
     if sessions.is_empty() {
         return;
     }
@@ -241,35 +239,41 @@ fn reread_forks_of(
         .map(|(path, _)| path.clone())
         .collect();
     invalidate_codex_unsafe_lineage(cache, &forks);
-    for path in &forks {
-        queue_log(work_queue, path);
-    }
+    cache.codex_logs_to_reread.extend(forks);
 }
 
-/// Queue the counted log of a copy in the scan window when that log itself lies
-/// outside the window and has changed since it was read. Discovery only looks
-/// inside the window, so nothing else would read it.
-pub(super) fn queue_outdated_counted_logs(
-    cache: &CostUsageCache,
+/// Queue every log that must be read again, also those outside the scan window.
+/// Besides the saved ones that is the counted log of a copy in the window, when
+/// that log lies outside and has changed since it was read. Discovery only
+/// looks inside the window, so nothing else would read them.
+pub(super) fn queue_logs_to_reread(
+    cache: &mut CostUsageCache,
     planner: &CodexLineagePlanner,
     work_queue: &mut Vec<CodexPreparedCandidate>,
     sessions_dirs: &[PathBuf],
     range: &CostUsageDayRange,
 ) {
-    if cache.codex_session_copies.is_empty() {
+    if cache.codex_session_copies.is_empty() && cache.codex_logs_to_reread.is_empty() {
         return;
     }
     let window = CodexScanWindow::new(sessions_dirs, range);
-    for (path, copy) in &cache.codex_session_copies {
-        let keeper = &copy.copy_of;
-        if window.contains(Path::new(path))
-            && !window.contains(Path::new(keeper))
-            && codex_cache_path_present(keeper)
-            && !cached_codex_file_is_complete_for_range(cache, planner, keeper, range)
-        {
-            queue_log(work_queue, keeper);
-        }
+    let counted = cache
+        .codex_session_copies
+        .iter()
+        .filter(|(path, copy)| {
+            window.contains(Path::new(path)) && !window.contains(Path::new(&copy.copy_of))
+        })
+        .map(|(_, copy)| copy.copy_of.clone());
+    let mut rereads: BTreeSet<String> = counted.collect();
+    rereads.append(&mut cache.codex_logs_to_reread);
+    rereads.retain(|path| {
+        codex_cache_path_present(path)
+            && !cached_codex_file_is_complete_for_range(cache, planner, path, range)
+    });
+    for path in &rereads {
+        queue_log(work_queue, path);
     }
+    cache.codex_logs_to_reread = rereads;
 }
 
 fn queue_log(work_queue: &mut Vec<CodexPreparedCandidate>, path: &str) {
@@ -286,7 +290,7 @@ fn queue_log(work_queue: &mut Vec<CodexPreparedCandidate>, path: &str) {
 }
 
 /// The saved verdict that two logs differ, while it still holds. Appending to
-/// either log cannot make them equal again.
+/// either log cannot make them equal again, but it can complete a damaged one.
 fn known_difference(cache: &CostUsageCache, lhs: &str, rhs: &str) -> Option<CodexDifferentLogs> {
     cache
         .codex_different_logs
@@ -297,7 +301,13 @@ fn known_difference(cache: &CostUsageCache, lhs: &str, rhs: &str) -> Option<Code
         })
         .filter(|known| {
             known.paths.iter().zip(&known.stamps).all(|(path, then)| {
-                log_stamp(Path::new(path)).is_some_and(|now| continues(&now, then))
+                log_stamp(Path::new(path)).is_some_and(|now| {
+                    if known.damaged {
+                        now == *then
+                    } else {
+                        continues(&now, then)
+                    }
+                })
             })
         })
         .cloned()
@@ -355,6 +365,8 @@ enum LogRelation {
     Copy(std::cmp::Ordering),
     /// The logs differ, or one is cut at the decoding limit before they do.
     Different,
+    /// The logs agree until an archive that cannot be decoded further.
+    Damaged,
 }
 
 #[derive(Default)]
@@ -376,10 +388,31 @@ fn compare_logs(lhs: &str, rhs: &str, cancel: Option<&AtomicBool>) -> LogCompari
         return comparison;
     }
     comparison.verdict = compare_content(lhs, rhs, cancel, &mut comparison.bytes_read)
+        .or_else(|error| {
+            if is_decoding_failure(&error) {
+                Ok(Some(LogRelation::Damaged))
+            } else {
+                Err(error)
+            }
+        })
         .ok()
         .flatten()
         .map(|relation| (relation, lhs_stamp, rhs_stamp));
     comparison
+}
+
+/// Whether an archive's content is broken. A failed disk read may work next
+/// time, so it does not count.
+fn is_decoding_failure(error: &std::io::Error) -> bool {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(current) = cause {
+        let io_error = current.downcast_ref::<std::io::Error>();
+        if io_error.is_some_and(|error| error.raw_os_error().is_some()) {
+            return false;
+        }
+        cause = current.source();
+    }
+    true
 }
 
 /// Whether two plain logs differ just before the shorter one ends.

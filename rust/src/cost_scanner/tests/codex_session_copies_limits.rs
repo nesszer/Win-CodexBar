@@ -403,9 +403,10 @@ fn a_longer_archive_that_breaks_off_does_not_hide_a_readable_log() {
     put(&codex.sessions, &[readable.clone(), longer.clone()]);
     let whole = longer.bytes();
     std::fs::write(longer.path(&codex.sessions), &whole[..whole.len() - 40]).unwrap();
-    let expected = control(opts(), WINDOW, &[readable]);
-    for pass in 0..2 {
-        let (summary, _, cache) = rescan(&codex);
+    let expected = control(opts(), WINDOW, std::slice::from_ref(&readable));
+    for pass in 0..3 {
+        let (summary, stats, cache) = rescan(&codex);
+        assert!(pass == 0 || stats.codex_bytes_read == 0, "pass {pass} read");
         assert!(cache.codex_session_copies.is_empty(), "pass {pass}");
         assert_eq!(summary.input_tokens, expected, "pass {pass}");
     }
@@ -453,4 +454,43 @@ fn a_cache_cut_down_to_archives_forgets_what_was_compared() {
     assert!(reduced.codex_different_logs.is_empty());
     JsonlScanner::save_cache(ProviderId::Codex, &mut reduced, Some(&codex.cache_root));
     assert_eq!(rescan(&codex).0.input_tokens, summary.input_tokens);
+}
+
+#[test]
+fn a_damaged_archive_is_compared_again_once_it_is_whole() {
+    let codex = CodexHome::new();
+    let mut totals = vec![100, 150];
+    totals.extend(200..4200);
+    let readable = rollout(0, PARENT, SESSION, &totals);
+    let archive = exact_copy(0, "rollout-damaged.jsonl", &readable).zst();
+    put(&codex.sessions, &[readable.clone(), archive.clone()]);
+    let whole = archive.bytes();
+    std::fs::write(
+        archive.path(&codex.sessions),
+        &whole[..whole.len() * 9 / 10],
+    )
+    .unwrap();
+    let limited = || {
+        let mut options = opts();
+        options.codex_max_scan_bytes_per_refresh =
+            i64::try_from(readable.body.len()).unwrap() * 9 / 10;
+        scan(options, WINDOW, &codex.dirs(), &codex.cache_root)
+    };
+    limited();
+    // An ordinary pair of copies still gets its turn.
+    let other = rollout(0, "rollout-other.jsonl", "other", &[70]);
+    let pair = exact_copy(0, "rollout-other-copy.jsonl", &other);
+    put(&codex.sessions, &[other.clone(), pair]);
+    let settled = (0..6).any(|_| !limited().2.codex_scan_incomplete);
+    assert!(settled, "still incomplete after 6 scans");
+    let expected = control(opts(), WINDOW, &[readable, other]);
+    let (summary, stats, cache) = rescan(&codex);
+    assert_eq!(summary.input_tokens, expected);
+    assert_eq!(stats.codex_bytes_read, 0);
+    assert_eq!(cache.codex_session_copies.len(), 1);
+    std::fs::write(archive.path(&codex.sessions), &whole).unwrap();
+    let (summary, _, cache) = rescan(&codex);
+    assert_eq!(summary.input_tokens, expected);
+    assert_eq!(cache.codex_session_copies.len(), 2);
+    assert!(cache.codex_different_logs.is_empty());
 }

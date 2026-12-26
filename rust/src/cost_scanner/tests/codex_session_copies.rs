@@ -385,3 +385,80 @@ fn archived_logs_that_differ_are_compared_once() {
         assert_eq!(cache.codex_different_logs.len(), 1);
     }
 }
+
+/// Move a log into the folder of 20 days ago, outside a 7-day scan.
+fn move_out_of_window(codex: &CodexHome, path: &Path) -> PathBuf {
+    let day = (Local::now() - Duration::days(20)).date_naive();
+    let dir = partition_dir(&codex.sessions, day);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join(path.file_name().unwrap());
+    std::fs::rename(path, &old).unwrap();
+    old
+}
+
+fn scan_with_limit(
+    codex: &CodexHome,
+    days: u32,
+    app_driven: bool,
+    byte_limit: Option<i64>,
+) -> (u64, CostUsageCache) {
+    let mut options = if app_driven {
+        CostScanOptions::app_driven()
+    } else {
+        CostScanOptions {
+            refresh_min_interval_secs: 0,
+            ..CostScanOptions::default()
+        }
+    };
+    if let Some(limit) = byte_limit {
+        options.codex_max_scan_bytes_per_refresh = limit;
+    }
+    let (summary, _, cache) = CostScanner::new(days)
+        .with_cache_root(&codex.cache_root)
+        .with_sessions_dirs(codex.dirs())
+        .with_options(options)
+        .scan_codex_detailed_with_cache(None);
+    (summary.input_tokens, cache)
+}
+
+/// Scan 7 days once under a one-byte limit, then without one. No pass may call
+/// a wrong total complete.
+fn assert_settles_after_a_limited_scan(codex: &CodexHome, expected: u64, case: &str) {
+    for app_driven in [true, false] {
+        let (total, cache) = scan_with_limit(codex, 7, app_driven, Some(1));
+        assert!(
+            cache.codex_scan_incomplete || total == expected,
+            "{case} limited: {total} reported complete"
+        );
+    }
+    for pass in 0..2 {
+        let (total, cache) = scan_with_limit(codex, 7, true, None);
+        assert_eq!(total, expected, "{case} pass {pass}");
+        assert!(!cache.codex_scan_incomplete, "{case} pass {pass}");
+        assert!(cache.codex_logs_to_reread.is_empty(), "{case} pass {pass}");
+    }
+}
+
+#[test]
+fn a_fork_outside_the_window_is_reread_after_a_limited_scan() {
+    let codex = CodexHome::new();
+    let (parent, child) = write_fork_pair(&codex.sessions, recent_codex_fixture_time());
+    move_out_of_window(&codex, &child);
+    let whole = std::fs::read_to_string(&parent).unwrap();
+    let (shorter, _) = whole.trim_end().rsplit_once('\n').unwrap();
+    std::fs::write(&parent, format!("{shorter}\n")).unwrap();
+    let before = scan_with_limit(&codex, 90, true, None).0;
+    assert_eq!(scan_with_limit(&codex, 7, true, None).0, before);
+    std::fs::write(parent.with_file_name("rollout-parent-copy.jsonl"), whole).unwrap();
+    assert_settles_after_a_limited_scan(&codex, PARENT_AND_FORK, "fork");
+}
+
+#[test]
+fn a_counted_log_outside_the_window_stays_pending_after_a_limited_scan() {
+    let logs = logs(Fork::None);
+    let old = move_out_of_window(&logs.codex, &logs.parent);
+    assert_eq!(scan_with_limit(&logs.codex, 90, true, None).0, PARENT_ONLY);
+    append(&old, &later_line(&logs));
+    std::fs::copy(&old, &logs.copy).unwrap();
+    assert_settles_after_a_limited_scan(&logs.codex, LONGER_PARENT.unsigned_abs(), "counted log");
+}

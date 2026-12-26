@@ -119,6 +119,9 @@ pub(crate) fn archived_only_cache(cache: &CostUsageCache) -> Option<CostUsageCac
     // The next scan compares the logs again.
     reduced.codex_session_copies.clear();
     reduced.codex_different_logs.clear();
+    reduced
+        .codex_logs_to_reread
+        .retain(|key| files.contains_key(key));
     // Subtracting plain file days cannot undo a Priority overlay, so the day
     // totals are added up again.
     rebuild_cache_days(&mut reduced);

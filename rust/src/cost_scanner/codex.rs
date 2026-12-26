@@ -32,7 +32,7 @@ use pending_range::{
 };
 use reconciliation::*;
 use session_copies::{
-    drop_codex_session_copies, queue_outdated_counted_logs, skip_known_codex_session_copies,
+    drop_codex_session_copies, queue_logs_to_reread, skip_known_codex_session_copies,
 };
 
 #[cfg(test)]

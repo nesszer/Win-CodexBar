@@ -629,8 +629,8 @@ pub(super) fn scan_codex_detailed_with_cache(
         made_progress |= copies.made_progress;
         bytes_read_this_refresh = bytes_read_this_refresh.saturating_add(copies.settled_bytes);
         unprocessed.extend(copies.uncompared.into_iter().map(PathBuf::from));
-        queue_outdated_counted_logs(
-            &cache,
+        queue_logs_to_reread(
+            &mut cache,
             &cached_lineage,
             &mut work_queue,
             &sessions_dirs,
@@ -793,7 +793,8 @@ pub(super) fn scan_codex_detailed_with_cache(
         {
             return true;
         }
-        codex_cache_path_present(path) && scan_window.contains(Path::new(path))
+        codex_cache_path_present(path)
+            && (scan_window.contains(Path::new(path)) || cache.codex_logs_to_reread.contains(path))
     });
     if discovery_complete
         && !is_cancelled(cancel)
@@ -807,6 +808,9 @@ pub(super) fn scan_codex_detailed_with_cache(
         let mut seen_pending = HashSet::new();
         pending_next.retain(|path| seen_pending.insert(path.clone()));
     }
+    cache
+        .codex_logs_to_reread
+        .retain(|path| pending_next.contains(path));
     cache.codex_pending_paths = pending_next;
     cache.codex_scan_incomplete =
         !discovery_complete || is_cancelled(cancel) || !cache.codex_pending_paths.is_empty();

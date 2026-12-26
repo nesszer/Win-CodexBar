@@ -312,6 +312,11 @@ pub struct CostUsageCache {
     /// so an unchanged pair is not read again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codex_different_logs: Vec<CodexDifferentLogs>,
+    /// Logs that must be read again although their folder may lie outside the
+    /// scan window. Discovery only looks inside the window, so an unfinished
+    /// one is remembered here until it has been read.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub codex_logs_to_reread: BTreeSet<String>,
     /// Priority (Fast) turn evidence read from the Codex trace database.
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -374,11 +379,15 @@ pub struct CodexSessionCopy {
     pub copy_of_stamp: CodexLogStamp,
 }
 
-/// Two logs of one session that differ, and what their files looked like then.
+/// Two logs of one session that are not copies as far as they can be read, and
+/// what their files looked like then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexDifferentLogs {
     pub paths: [String; 2],
     pub stamps: [CodexLogStamp; 2],
+    /// One archive is damaged, so the verdict ends when either file changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub damaged: bool,
 }
 
 /// What a log's file looked like when it was compared.
