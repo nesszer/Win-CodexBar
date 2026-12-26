@@ -163,10 +163,17 @@ stop_side_by_side() {
   exit 130
 }
 
-# The .rs paths in the rustfmt commands that cargo fmt prints, one per line.
-rust_roots() { tr ' ' '\n' | grep '\.rs$'; }
+# "<edition> <path>" for each .rs path in the rustfmt commands that cargo fmt prints.
+# --edition can come before or after the paths; a path without one is an error.
+rust_roots() {
+  awk '{
+    e = ""
+    for (i = 1; i < NF; i++) if ($i == "--edition") e = $(i + 1)
+    for (i = 1; i <= NF; i++) if ($i ~ /\.rs$/) { if (e == "") exit 1; print e, $i }
+  }'
+}
 
-# One crate through cargo fmt; prints the crate roots it checked.
+# One crate through cargo fmt; prints the editions and crate roots it checked.
 fmt_crate() {
   local out
   out="$(cargo fmt --check --verbose --manifest-path "$1")" || return 1
@@ -177,12 +184,13 @@ fmt_crate() {
 # cargo fmt --all hands every crate root to one single-threaded rustfmt. This runs
 # cargo fmt per crate instead, 8 at a time, so cargo fmt still picks the rustfmt.
 # The largest crate is listed last, so it starts first. The check passes only when
-# the crates together checked the same roots as --all.
+# the crates together checked the same roots as --all, each with the same edition.
 fmt_side_by_side() {
   local roots root dir manifest checked
   local -a manifests=()
   roots="$(RUSTFMT=echo cargo fmt --all --check | rust_roots)" || return 1
-  while IFS= read -r root; do
+  [ -n "$roots" ] || return 1
+  while read -r _ root; do
     dir="${root%/*}"
     until [ -f "$dir/Cargo.toml" ]; do
       case "$dir" in */*) dir="${dir%/*}" ;; *) return 1 ;; esac

@@ -162,6 +162,17 @@ printf 'fn  main( ){}\n' > "$test_root/w11/shared/tool.rs"
 printf '\n[[bin]]\nname = "tool"\npath = "../shared/tool.rs"\n' >> "$test_root/w11/crate-a/Cargo.toml"
 same_result "target outside its package folder" "$test_root/w11"
 
+# The folder of this target belongs to an excluded package with another edition.
+odd="$test_root/w12"
+mkdir -p "$odd"
+printf '[workspace]\nresolver = "2"\nmembers = ["a"]\nexclude = ["b"]\n' > "$odd/Cargo.toml"
+write_crate "$odd/a" 2021
+write_crate "$odd/b" 2024
+printf '\n[lib]\npath = "../b/src/lib.rs"\n' >> "$odd/a/Cargo.toml"
+printf 'use crate::{a2, a10};\n' > "$odd/b/src/lib.rs"
+same_result "target in a package with another edition" "$odd"
+if [[ "$RC" == 0 ]]; then printf 'use crate::{a10, a2};\n' > "$odd/b/src/lib.rs"; same_result "target in a package with another edition, other order" "$odd"; fi
+
 make_ws "$test_root/w10"
 capture "$test_root/w10.step.log" env RUSTFMT="$test_root/no-such-rustfmt" PRECHECK_SOURCE_ONLY=1 bash -c 'source "$1"; cd "$2"; step_fmt' _ "$repo_root/scripts/precheck.sh" "$test_root/w10"
 if [[ "$RC" != 0 ]]; then record ok "missing RUSTFMT program makes step_fmt fail"; else record FAIL "missing RUSTFMT program makes step_fmt fail (rc 0)"; fi
