@@ -163,30 +163,37 @@ stop_side_by_side() {
   exit 130
 }
 
-# cargo fmt hands every crate root to one single-threaded rustfmt. With
-# RUSTFMT=echo it prints that command instead, so the same roots and options run
-# here 8 at a time. The last root is the largest crate, so it starts first.
+# The .rs paths in the rustfmt commands that cargo fmt prints, one per line.
+rust_roots() { tr ' ' '\n' | grep '\.rs$'; }
+
+# One crate through cargo fmt; prints the crate roots it checked.
+fmt_crate() {
+  local out
+  out="$(cargo fmt --check --verbose --manifest-path "$1")" || return 1
+  # One short write per line, so lines from parallel crates don't mix.
+  rust_roots <<<"$out" | while IFS= read -r root; do printf '%s\n' "$root"; done
+}
+
+# cargo fmt --all hands every crate root to one single-threaded rustfmt. This runs
+# cargo fmt per crate instead, 8 at a time, so cargo fmt still picks the rustfmt.
+# The largest crate is listed last, so it starts first. The check passes only when
+# the crates together checked the same roots as --all.
 fmt_side_by_side() {
-  local cmd word
-  local -a words roots opts
-  cmd="$(RUSTFMT=echo cargo fmt --all --check)" || return 1
-  [ -n "$cmd" ] || return 1
-  # Newer cargo fmt runs the rustfmt beside it, older ones the first on PATH.
-  if [ -z "${RUSTFMT:-}" ]; then
-    [ "$(cargo fmt --version)" = "$(rustfmt --version)" ] || return 1
-  fi
-  while read -r -a words; do # one line per edition
-    roots=()
-    opts=()
-    for word in "${words[@]}"; do
-      case "$word" in
-        *.rs) roots=("$word" ${roots[@]+"${roots[@]}"}) ;;
-        *) opts+=("$word") ;;
-      esac
+  local roots root dir manifest checked
+  local -a manifests=()
+  roots="$(RUSTFMT=echo cargo fmt --all --check | rust_roots)" || return 1
+  while IFS= read -r root; do
+    dir="${root%/*}"
+    until [ -f "$dir/Cargo.toml" ]; do
+      case "$dir" in */*) dir="${dir%/*}" ;; *) return 1 ;; esac
     done
-    [ "${#roots[@]}" -gt 0 ] && [ "${#opts[@]}" -gt 0 ] || return 1
-    printf '%s\0' "${roots[@]}" | xargs -0 -P 8 -n 1 "${RUSTFMT:-rustfmt}" "${opts[@]}" || return 1
-  done <<<"$cmd"
+    manifest="$dir/Cargo.toml"
+    case " ${manifests[*]-} " in *" $manifest "*) ;; *) manifests=("$manifest" ${manifests[@]+"${manifests[@]}"}) ;; esac
+  done <<<"$roots"
+  export -f rust_roots fmt_crate
+  checked="$(printf '%s\0' "${manifests[@]}" |
+    xargs -0 -P 8 -n 1 bash -c 'set -o pipefail; fmt_crate "$1"' _)" || return 1
+  [ "$(sort <<<"$checked")" = "$(sort <<<"$roots")" ]
 }
 
 # Anything but a clean pass is decided and printed by the plain command.

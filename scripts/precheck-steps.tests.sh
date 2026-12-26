@@ -145,6 +145,23 @@ if rustup which --toolchain "$pin" cargo-fmt >/dev/null 2>&1; then
   same_result "another rustfmt first on PATH, Rust $pin" "$test_root/w2" PATH="$test_root/other-rustfmt:$PATH" RUSTUP_TOOLCHAIN="$pin"
 fi
 
+# The same, but it reports the version of the real one.
+mkdir -p "$test_root/same-version"
+for tc in "" "$pin"; do
+  if [[ -n "$tc" ]] && ! rustup which --toolchain "$tc" cargo-fmt >/dev/null 2>&1; then continue; fi
+  version="$(env ${tc:+RUSTUP_TOOLCHAIN="$tc"} rustfmt --version)"
+  printf '#!/bin/sh\n[ "$1" != --version ] || echo "%s"\nexit 0\n' "$version" > "$test_root/same-version/rustfmt"
+  chmod +x "$test_root/same-version/rustfmt"
+  same_result "another rustfmt with the same version on PATH${tc:+, Rust $tc}" "$test_root/w2" PATH="$test_root/same-version:$PATH" ${tc:+RUSTUP_TOOLCHAIN="$tc"}
+done
+
+# A target outside its package folder belongs to no crate the per-crate run finds.
+make_ws "$test_root/w11"
+mkdir -p "$test_root/w11/shared"
+printf 'fn  main( ){}\n' > "$test_root/w11/shared/tool.rs"
+printf '\n[[bin]]\nname = "tool"\npath = "../shared/tool.rs"\n' >> "$test_root/w11/crate-a/Cargo.toml"
+same_result "target outside its package folder" "$test_root/w11"
+
 make_ws "$test_root/w10"
 capture "$test_root/w10.step.log" env RUSTFMT="$test_root/no-such-rustfmt" PRECHECK_SOURCE_ONLY=1 bash -c 'source "$1"; cd "$2"; step_fmt' _ "$repo_root/scripts/precheck.sh" "$test_root/w10"
 if [[ "$RC" != 0 ]]; then record ok "missing RUSTFMT program makes step_fmt fail"; else record FAIL "missing RUSTFMT program makes step_fmt fail (rc 0)"; fi
