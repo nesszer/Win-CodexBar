@@ -41,7 +41,7 @@ while (($#)); do
     *)
       echo "Unknown wrapper argument: $1" >&2
       case "$1" in
-        --match-head-commit) echo "Next: put it after the PR number: -- pr enqueue <n> --match-head-commit <sha>" >&2 ;;
+        --match-head-commit) echo "Next: move it after -- and the PR number, same command: -- pr <command> <n> --match-head-commit <sha>" >&2 ;;
         -*) ;;
         *) echo "Next: put -- before the gh command: --repo owner/repo --verify-kind repo|pr|issue|release [--target id-or-tag] -- $1 ${2:-} ..." >&2 ;;
       esac
@@ -166,7 +166,7 @@ if ((enqueue == 1)); then
     -f head="$head_oid" \
     --jq '.data.enqueuePullRequest.mergeQueueEntry | "\(.pullRequest.url)|\(.state)|\(.position)"')" || {
     rc=$?
-    echo "Not enqueued. Next: if a required check is still pending, wait for it (gh pr checks $target --repo $repo --watch), then run this command again." >&2
+    echo "Not enqueued. Next: if a required check is still pending, wait for it (gh pr checks $target --repo $repo --watch), then run this command again." >&2 || :
     exit "$rc"
   }
   [[ "${entry%%|*}" == "$verified_url" ]] || { echo "Merge queue entry '$entry' does not belong to $verified_url." >&2; exit 4; }
@@ -189,7 +189,7 @@ else
   gh "${gh_args[@]}" --repo "$repo" || {
     rc=$?
     if [[ "${repo,,}" == nesszer/win-codexbar && "${gh_args[0]}" == pr && "${gh_args[1]:-}" == merge ]]; then
-      echo "Next: main merges through a queue. If GitHub refused because auto-merge is off, use --verify-kind pr --target <n> -- pr enqueue <n> --match-head-commit <sha>" >&2
+      echo "Next: main merges through a queue. If GitHub refused because auto-merge is off, use --verify-kind pr --target <n> -- pr enqueue <n> --match-head-commit <sha>" >&2 || :
     fi
     exit "$rc"
   }

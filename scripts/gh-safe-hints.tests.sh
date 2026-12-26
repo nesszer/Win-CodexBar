@@ -62,14 +62,17 @@ run_pair() { # run_pair <label> args...
   fi
 }
 
-hint_case() { # hint_case <label> <needle> args...   new script only
-  local label="$1" needle="$2"; shift 2
+hint_case() { # hint_case <label> <needle on the Next: part> <exit code> args...   new script only
+  local label="$1" needle="$2" want="$3"; shift 3
   local d="$test_root/h$pair_n-$RANDOM"; mkdir -p "$d"
   run "$new_sh" "$d/log" "$d/err" "$@"
   local rc=$RC
-  if ! grep -Fq 'Next:' "$d/err" || ! grep -Fqi -- "$needle" "$d/err"; then
+  sed -n 's/.*Next: //p' "$d/err" > "$d/next"
+  if ! grep -Fq -- "$needle" "$d/next"; then
     echo "FAIL hint: $label (no 'Next:' with '$needle')" >&2; fails=$((fails + 1))
-  elif [[ "$rc" == 2 || "$rc" == 3 ]] && [[ -s "$d/log" ]]; then
+  elif [[ "$rc" != "$want" ]]; then
+    echo "FAIL hint: $label (exit $rc, expected $want)" >&2; fails=$((fails + 1))
+  elif [[ -s "$d/log" ]]; then
     echo "FAIL hint: $label (refused input reached gh)" >&2; fails=$((fails + 1))
   else
     echo "ok   hint: $label"
@@ -126,20 +129,20 @@ FAKE_GH_FAIL_ON="pr merge" FAKE_GH_CODE=4 run_pair "pr merge gh exit 4" --repo n
 FAKE_GH_FAIL_ON="pr merge" FAKE_GH_CODE=7 run_pair "pr merge gh exit 7" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- pr merge 12 --squash
 
 # Hints for refused inputs (new script only).
-hint_case "pr edit without --" "pr edit" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 pr edit 12 --title t
-hint_case "--match-head-commit before --" "--" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 --match-head-commit "$pinned" pr merge 12
-hint_case "--verify-kind none" "verify-kind" --repo nesszer/Win-CodexBar --verify-kind none -- pr view 12
-hint_case "issue create no target" "verify-kind repo" --repo nesszer/Win-CodexBar --verify-kind issue -- issue create --title t
-hint_case "--repo after --" "before --" --repo nesszer/Win-CodexBar --verify-kind repo -- api repos/nesszer/Win-CodexBar/x --repo other/x
-hint_case "api under verify-kind pr" "repos/nesszer/Win-CodexBar/" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- api repos/nesszer/Win-CodexBar/x
-hint_case "api -X DELETE before path" "path" --repo nesszer/Win-CodexBar --verify-kind repo -- api -X DELETE repos/nesszer/Win-CodexBar/x
-hint_case "api graphql" "graphql" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- api graphql -f query=x
-hint_case "issue command under verify-kind pr" "--verify-kind issue" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- issue comment 12 --body hi
-hint_case "pr command under verify-kind issue" "--verify-kind pr" --repo nesszer/Win-CodexBar --verify-kind issue --target 12 -- pr comment 12 --body hi
-hint_case "label command under verify-kind pr" "--verify-kind repo" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- label create x
+hint_case "pr edit without --" "-- pr edit" 2 --repo nesszer/Win-CodexBar --verify-kind pr --target 12 pr edit 12 --title t
+hint_case "--match-head-commit before --" "move it after -- and the PR number, same command" 2 --repo nesszer/Win-CodexBar --verify-kind pr --target 12 --match-head-commit "$pinned" pr merge 12
+hint_case "--verify-kind none" "use repo for a create" 2 --repo nesszer/Win-CodexBar --verify-kind none -- pr view 12
+hint_case "issue create no target" "--verify-kind repo for a create" 2 --repo nesszer/Win-CodexBar --verify-kind issue -- issue create --title t
+hint_case "--repo after --" "remove '--repo'" 3 --repo nesszer/Win-CodexBar --verify-kind repo -- api repos/nesszer/Win-CodexBar/x --repo other/x
+hint_case "api under verify-kind pr" "-- api repos/nesszer/Win-CodexBar/<path> -X <METHOD>" 3 --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- api repos/nesszer/Win-CodexBar/x
+hint_case "api -X DELETE before path" "put the path right after api" 3 --repo nesszer/Win-CodexBar --verify-kind repo -- api -X DELETE repos/nesszer/Win-CodexBar/x
+hint_case "api graphql" "GraphQL only for pr enqueue" 3 --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- api graphql -f query=x
+hint_case "issue command under verify-kind pr" "--verify-kind issue --target" 3 --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- issue comment 12 --body hi
+hint_case "pr command under verify-kind issue" "--verify-kind pr --target" 3 --repo nesszer/Win-CodexBar --verify-kind issue --target 12 -- pr comment 12 --body hi
+hint_case "label command under verify-kind pr" "--verify-kind repo without --target for gh label" 3 --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- label create x
 run_pair "issue command under verify-kind pr" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- issue comment 12 --body hi
 run_pair "label command under verify-kind pr" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- label create x
-hint_case "short --match-head-commit" "git rev-parse" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- pr enqueue 12 --match-head-commit abc
+hint_case "short --match-head-commit" "git rev-parse" 3 --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- pr enqueue 12 --match-head-commit abc
 
 # Advice after a gh mutation failure.
 advice_case "pr merge nesszer fails, mentions pr enqueue" expect "pr enqueue" "pr merge" 1 --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- pr merge 12 --squash
@@ -147,6 +150,16 @@ advice_case "pr merge success, no pr enqueue" absent "pr enqueue" "" 0 --repo ne
 advice_case "pr comment fail, no pr enqueue" absent "pr enqueue" "pr comment" 1 --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- pr comment 12 --body hi
 advice_case "winget merge fail, no pr enqueue" absent "pr enqueue" "pr merge" 1 --repo microsoft/winget-pkgs --verify-kind pr --target 12 -- pr merge 12 --squash
 advice_case "enqueue fail names gh pr checks 12" expect "gh pr checks 12" "enqueuePullRequest" 1 --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- pr enqueue 12 --match-head-commit "$pinned"
+
+# gh's own exit code survives when stderr is closed and the advice cannot be printed.
+closed_case() { # closed_case <label> <fail-on> args...
+  local label="$1" failon="$2" rc=0; shift 2
+  env PATH="$test_root/bin:$PATH" GH_SAFE_TEST_LOG="$test_root/closed.log" FAKE_GH_HEAD="$pinned" \
+    FAKE_GH_FAIL_ON="$failon" FAKE_GH_CODE=7 bash "$new_sh" "$@" >/dev/null 2>&- </dev/null || rc=$?
+  if [[ "$rc" == 7 ]]; then echo "ok   closed stderr: $label"; else echo "FAIL closed stderr: $label (rc $rc)" >&2; fails=$((fails + 1)); fi
+}
+closed_case "pr merge" "pr merge" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- pr merge 12 --squash
+closed_case "pr enqueue" "enqueuePullRequest" --repo nesszer/Win-CodexBar --verify-kind pr --target 12 -- pr enqueue 12 --match-head-commit "$pinned"
 
 # Corrected forms are accepted with fake gh.
 advice_case "corrected api form accepted" absent "Next:" "" 0 --repo nesszer/Win-CodexBar --verify-kind repo -- api repos/nesszer/Win-CodexBar/releases
