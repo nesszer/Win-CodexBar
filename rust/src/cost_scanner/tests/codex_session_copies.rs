@@ -8,7 +8,7 @@ use super::*;
 const PARENT_ONLY: u64 = 150;
 const PARENT_AND_FORK: u64 = 180;
 /// The longer log goes on to 500.
-const LONGER_PARENT: u64 = 500;
+const LONGER_PARENT: i64 = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fork {
@@ -77,7 +77,7 @@ fn later_line(logs: &Logs) -> String {
         None,
         logs.fork_at,
         logs.fork_at + Duration::minutes(5),
-        &[LONGER_PARENT as i64],
+        &[LONGER_PARENT],
     );
     let body = std::fs::read_to_string(path).unwrap();
     format!("{}\n", body.lines().last().unwrap())
@@ -154,7 +154,7 @@ fn the_longer_of_two_logs_is_counted() {
             for pass in 0..2 {
                 assert_eq!(
                     scan.total(&logs.codex),
-                    LONGER_PARENT,
+                    LONGER_PARENT.unsigned_abs(),
                     "{scan:?} scanned before: {scanned_before} pass {pass}"
                 );
             }
@@ -189,11 +189,17 @@ fn the_counted_log_and_then_its_copy_can_grow() {
     let (copy, counted) = (PathBuf::from(copy), PathBuf::from(&proof.copy_of));
 
     append(&counted, &later_line(&logs));
-    assert_eq!(Scan::Explicit.total(&logs.codex), LONGER_PARENT);
+    assert_eq!(
+        Scan::Explicit.total(&logs.codex),
+        LONGER_PARENT.unsigned_abs()
+    );
 
     // The copy catches up and then goes on alone.
     append(&copy, &later_line(&logs));
-    assert_eq!(Scan::Explicit.total(&logs.codex), LONGER_PARENT);
+    assert_eq!(
+        Scan::Explicit.total(&logs.codex),
+        LONGER_PARENT.unsigned_abs()
+    );
     append(&copy, &later_line(&logs).replace("500", "700"));
     assert_eq!(Scan::Explicit.total(&logs.codex), 700);
     assert_eq!(Scan::Explicit.total(&logs.codex), 700);
