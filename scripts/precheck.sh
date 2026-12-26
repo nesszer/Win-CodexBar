@@ -88,12 +88,13 @@ SIDE_STOP=0
 
 # Runs the named functions at the same time, each in its own process group with
 # its output held back, then prints the outputs in the order given. Leaves exit
-# codes in SIDE_STATUS and seconds in SIDE_SECONDS. A stop signal or an early
-# exit ends them all.
+# codes in SIDE_STATUS, seconds in SIDE_SECONDS and the "failed: frontend/..."
+# lines in SIDE_FAILED. A stop signal or an early exit ends them all.
 run_side_by_side() {
   local fn i
   SIDE_STATUS=()
   SIDE_SECONDS=()
+  SIDE_FAILED=()
   SIDE_PIDS=()
   SIDE_DIR=""
   SIDE_STOP=0
@@ -129,6 +130,7 @@ run_side_by_side() {
     fi
     cat "$SIDE_DIR/$fn.log"
     SIDE_STATUS+=("$status")
+    SIDE_FAILED+=("$(grep '^failed: frontend/' "$SIDE_DIR/$fn.log" || true)")
     SIDE_SECONDS+=("$(cat "$SIDE_DIR/$fn.seconds" 2>/dev/null || echo 0)")
     i=$((i + 1))
   done
@@ -161,7 +163,45 @@ stop_side_by_side() {
   exit 130
 }
 
-step_fmt() { cargo fmt --all --check; }
+# The line cargo fmt --verbose prints per target: [kind (edition)] "path".
+rust_roots() { grep '^\[.* ([0-9]*)\] "'; }
+
+# One crate through cargo fmt; prints the editions and crate roots it checked.
+fmt_crate() {
+  local out
+  out="$(cargo fmt --check --verbose --manifest-path "$1")" || return 1
+  # One short write per line, so lines from parallel crates don't mix.
+  rust_roots <<<"$out" | while IFS= read -r root; do printf '%s\n' "$root"; done
+}
+
+# cargo fmt --all hands every crate root to one single-threaded rustfmt. This runs
+# cargo fmt per crate instead, 8 at a time, so cargo fmt still picks the rustfmt.
+# The largest crate is listed last, so it starts first. The check passes only when
+# the crates together checked the same roots as --all, each with the same edition.
+fmt_side_by_side() {
+  local roots root dir manifest checked
+  local -a manifests=()
+  roots="$(RUSTFMT=echo cargo fmt --all --check --verbose | rust_roots)" || return 1
+  while IFS= read -r root; do
+    root="${root#*\"}"
+    root="${root%\"}"
+    # Leave paths with a space or an escaped character to the plain command.
+    case "$root" in *' '* | *\\*) return 1 ;; esac
+    dir="${root%/*}"
+    until [ -f "$dir/Cargo.toml" ]; do
+      case "$dir" in */*) dir="${dir%/*}" ;; *) return 1 ;; esac
+    done
+    manifest="$dir/Cargo.toml"
+    case " ${manifests[*]-} " in *" $manifest "*) ;; *) manifests=("$manifest" ${manifests[@]+"${manifests[@]}"}) ;; esac
+  done <<<"$roots"
+  export -f rust_roots fmt_crate
+  checked="$(printf '%s\0' "${manifests[@]}" |
+    xargs -0 -P 8 -n 1 bash -c 'set -o pipefail; fmt_crate "$1"' _)" || return 1
+  [ "$(sort <<<"$checked")" = "$(sort <<<"$roots")" ]
+}
+
+# Anything but a clean pass is decided and printed by the plain command.
+step_fmt() { fmt_side_by_side >/dev/null 2>&1 || cargo fmt --all --check; }
 
 step_notices() { (cd apps/desktop-tauri && pnpm run notices:check); }
 
@@ -180,12 +220,38 @@ part_vitest() {
 }
 
 step_frontend() {
-  local rc=0 status
-  run_side_by_side part_lint step_locale part_anti_slop part_anti_slop_tests part_tsc part_vitest
-  for status in "${SIDE_STATUS[@]}"; do
-    if [ "$status" -ne 0 ]; then rc=1; fi
+  local rc=0 i part
+  local -a parts=(part_lint step_locale part_anti_slop part_anti_slop_tests part_tsc part_vitest)
+  run_side_by_side "${parts[@]}"
+  for i in "${!parts[@]}"; do
+    if [ "${SIDE_STATUS[$i]}" -ne 0 ]; then
+      rc=1
+      part="${parts[$i]#*_}"
+      echo "failed: frontend/$part -> $(next_command "$part")"
+    fi
   done
   return "$rc"
+}
+
+# Prints the command to run next when the named step or frontend part fails.
+next_command() {
+  local web='cd apps/desktop-tauri && pnpm'
+  case "$1" in
+    fmt) echo 'cargo fmt --all' ;;
+    notices) echo "($web run notices)" ;;
+    lint) echo "($web run lint)" ;;
+    locale) echo "($web run check-locale)" ;;
+    anti_slop) echo "($web run check:anti-slop)" ;;
+    anti_slop_tests) echo "($web run test:anti-slop)" ;;
+    tsc) echo "($web exec tsc --noEmit)" ;;
+    vitest) echo "($web exec vitest run --changed $PRECHECK_BASE_REF --maxWorkers=8)" ;;
+    ghsafe) echo 'bash scripts/gh-safe.tests.sh' ;;
+    vmsh) echo 'bash scripts/vm.tests.sh' ;;
+    ciscripts) echo 'pwsh -NoProfile -File scripts/circleci-pr.tests.ps1' ;;
+    ghscripts) echo 'node --test .github/scripts/*.test.mjs' ;;
+    split) echo 'node --test rust/provider-groups/split.test.mjs' ;;
+    clippy-win) echo 'bash scripts/precheck-win-clippy.sh' ;;
+  esac
 }
 
 step_locale() { (cd apps/desktop-tauri && pnpm run check-locale); }
@@ -264,6 +330,24 @@ main() {
       *) result=FAIL; rc=1 ;;
     esac
     printf '%-12s %-5s %8s\n' "${names[$i]}" "$result" "${SIDE_SECONDS[$i]}"
+  done
+
+  # After the table, so a caller that keeps only the last lines still sees why.
+  for i in "${!names[@]}"; do
+    case "${SIDE_STATUS[$i]}" in 0 | 77) continue ;; esac
+    case "${names[$i]}" in
+      notices | frontend)
+        if [ ! -d apps/desktop-tauri/node_modules ]; then
+          echo "failed: ${names[$i]}, no node_modules -> (cd apps/desktop-tauri && pnpm install --frozen-lockfile)"
+          continue
+        fi
+        ;;
+    esac
+    if [ -n "${SIDE_FAILED[$i]}" ]; then
+      printf '%s\n' "${SIDE_FAILED[$i]}"
+    else
+      echo "failed: ${names[$i]} -> $(next_command "${names[$i]}")"
+    fi
   done
 
   return "$rc"
