@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::{BufReader, Seek, SeekFrom};
@@ -299,6 +299,11 @@ pub struct CostUsageCache {
     /// because two logs claim a session their baseline comes from.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub codex_withheld_forks: BTreeSet<String>,
+    /// What the logs above the withheld forks said when they were last read, by
+    /// path. A scan that has not read those logs again can still tell whether
+    /// two of them claim one session. A cached log's own entry comes first.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub codex_withheld_lineage: BTreeMap<String, CodexLogLineage>,
     /// Priority (Fast) turn evidence read from the Codex trace database.
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -335,6 +340,21 @@ impl CostUsageCache {
             .iter()
             .filter(|(path, _)| !self.codex_withheld_forks.contains(*path))
     }
+}
+
+/// The session one Codex log claims and the session its baseline comes from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexLogLineage {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    /// Physical identity of the log, so a move can be followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_identity: Option<String>,
+    /// Every log in range had been read when a log of this session was saved, so
+    /// no other claim on the session is still unread.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_complete: bool,
 }
 
 /// Pricing evidence attached to one cached Codex request row.

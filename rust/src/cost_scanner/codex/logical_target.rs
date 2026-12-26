@@ -1,11 +1,11 @@
 use super::*;
 use crate::core::{
-    CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_rollout_presence,
-    codex_rollout_source,
+    CodexArchiveState, CodexLogLineage, CodexRolloutPresence, codex_archive_state,
+    codex_rollout_presence, codex_rollout_source,
 };
 #[cfg(test)]
 use std::cell::Cell;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg(test)]
 thread_local! { static CODEX_LINEAGE_GRAPH_BUILDS: Cell<usize> = const { Cell::new(0) }; }
@@ -893,25 +893,215 @@ pub(super) fn invalidate_codex_unsafe_lineage(cache: &mut CostUsageCache, paths:
     }
 }
 
-/// Archived forks whose baseline comes from a session that two cached logs
-/// claim. Their usage cannot be trusted while both claims stand, but the saved
-/// entry may be the only copy of it, so it stays in the cache and is only left
-/// out of the totals.
-pub(super) fn codex_forks_to_withhold(cache: &CostUsageCache) -> BTreeSet<String> {
-    let owners = codex_session_owners(cache);
-    if owners.values().all(|paths| paths.len() < 2) {
-        return BTreeSet::new();
+/// Archived forks whose baseline comes from a session that two logs claim, and
+/// what the logs above them say.
+/// Their usage cannot be trusted while both claims stand, but the saved entry
+/// may be the only copy of it, so it stays in the cache and is only left out of
+/// the totals. A fork that is already withheld is let back in only once the
+/// files on disk show that its claim ended. `history_read` says that every log
+/// in range has been read.
+pub(super) fn codex_forks_to_withhold(
+    cache: &CostUsageCache,
+    history_read: bool,
+) -> (BTreeSet<String>, BTreeMap<String, CodexLogLineage>) {
+    let saved_forks = &cache.codex_withheld_forks;
+    let logs = CodexKnownLogs::new(cache);
+    let mut withheld = BTreeSet::new();
+    let mut lineage = BTreeMap::new();
+    if saved_forks.is_empty() && logs.owners.values().all(|paths| paths.len() < 2) {
+        return (withheld, lineage);
     }
-    cache
-        .files
-        .iter()
-        .filter(|(path, usage)| {
-            !usage.codex_unresolved_fork_parent
-                && codex_parent_chain_is_ambiguous(cache, &owners, usage)
-                && codex_archive_state(Path::new(path)) == CodexArchiveState::Archived
-        })
-        .map(|(path, _)| path.clone())
-        .collect()
+    let mut seen_sessions = HashSet::new();
+    for (path, usage) in &cache.files {
+        let Some(parent) = codex_parent_session(usage) else {
+            continue;
+        };
+        if usage.codex_unresolved_fork_parent {
+            continue;
+        }
+        let was_withheld = saved_forks.contains(path);
+        let claim = logs.claim_above(parent, was_withheld, history_read);
+        if claim == CodexForkClaim::Settled {
+            continue;
+        }
+        let withhold = match codex_archive_state(Path::new(path)) {
+            CodexArchiveState::Archived => true,
+            CodexArchiveState::Unknown => was_withheld,
+            CodexArchiveState::NotArchived => false,
+        };
+        if !withhold {
+            continue;
+        }
+        withheld.insert(path.clone());
+        // An unread claim leaves nothing to save: the read that ends the wait
+        // finds its logs again.
+        if claim == CodexForkClaim::Contested {
+            logs.collect_lineage_above(parent, history_read, &mut seen_sessions, &mut lineage);
+        }
+    }
+    (withheld, lineage)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CodexForkClaim {
+    /// Two logs on disk claim a session above the fork.
+    Contested,
+    /// The fork was withheld, and the logs that show why are not read yet.
+    Unread,
+    /// Nothing above the fork is contested.
+    Settled,
+}
+
+/// The session a log takes its baseline from.
+fn codex_parent_session(usage: &CostUsageFileUsage) -> Option<&str> {
+    usage
+        .codex_forked_from_id
+        .as_deref()
+        .filter(|_| codex_usage_uses_parent(usage))
+}
+
+struct CodexKnownLog<'a> {
+    parent: Option<&'a str>,
+    file_identity: Option<&'a str>,
+}
+
+/// Every log whose session is known: the cached ones, and the saved lineage of
+/// logs that are not cached now.
+struct CodexKnownLogs<'a> {
+    logs: HashMap<&'a str, CodexKnownLog<'a>>,
+    owners: HashMap<&'a str, Vec<&'a str>>,
+    /// Sessions whose claims were all read when their lineage was saved.
+    complete_sessions: HashSet<&'a str>,
+}
+
+impl<'a> CodexKnownLogs<'a> {
+    fn new(cache: &'a CostUsageCache) -> Self {
+        let mut logs = HashMap::new();
+        let mut owners = codex_session_owners(cache);
+        for paths in owners.values() {
+            for path in paths {
+                let usage = &cache.files[*path];
+                logs.insert(
+                    *path,
+                    CodexKnownLog {
+                        parent: codex_parent_session(usage),
+                        file_identity: usage.codex_file_identity.as_deref(),
+                    },
+                );
+            }
+        }
+        for (path, saved) in &cache.codex_withheld_lineage {
+            if logs.contains_key(path.as_str()) {
+                continue;
+            }
+            owners
+                .entry(saved.session_id.as_str())
+                .or_default()
+                .push(path);
+            logs.insert(
+                path,
+                CodexKnownLog {
+                    parent: saved.parent_session_id.as_deref(),
+                    file_identity: saved.file_identity.as_deref(),
+                },
+            );
+        }
+        let complete_sessions = cache
+            .codex_withheld_lineage
+            .values()
+            .filter(|saved| saved.session_complete)
+            .map(|saved| saved.session_id.as_str())
+            .collect();
+        Self {
+            logs,
+            owners,
+            complete_sessions,
+        }
+    }
+
+    /// Logs that claim `session` and are not known to be gone. A log whose state
+    /// cannot be read counts as present.
+    fn present_owners(&self, session: &str) -> Vec<&'a str> {
+        let mut present: Vec<&str> = self
+            .owners
+            .get(session)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|path| codex_rollout_presence(Path::new(path)) != CodexRolloutPresence::Absent)
+            .collect();
+        if present.len() > 1 {
+            // Two paths can lead to one file once a root becomes a link to another.
+            let mut files = HashSet::new();
+            present.retain(|path| {
+                files.insert(std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path)))
+            });
+        }
+        present
+    }
+
+    /// Walk up from a fork's `parent` session to the nearest contested one. The
+    /// walk ends at a parent without a plain file: `resolve_parent` treats that
+    /// one as absent, so nothing above it reaches the fork.
+    fn claim_above(
+        &self,
+        parent: &'a str,
+        was_withheld: bool,
+        history_read: bool,
+    ) -> CodexForkClaim {
+        let mut seen = HashSet::new();
+        let mut next = Some(parent);
+        while let Some(session) = next.filter(|session| seen.insert(*session)) {
+            let present = self.present_owners(session);
+            if present.len() > 1 {
+                return CodexForkClaim::Contested;
+            }
+            if was_withheld && !history_read && !self.complete_sessions.contains(session) {
+                return CodexForkClaim::Unread;
+            }
+            let Some(owner) = present.first() else {
+                break;
+            };
+            match codex_rollout_presence(Path::new(owner)) {
+                CodexRolloutPresence::Plain => {}
+                CodexRolloutPresence::Unknown if was_withheld => {}
+                _ => break,
+            }
+            next = self.logs[owner].parent;
+        }
+        CodexForkClaim::Settled
+    }
+
+    /// Save every known log above `parent`, through each log that claims a
+    /// session, so any one claim can end without losing the others.
+    fn collect_lineage_above(
+        &self,
+        parent: &'a str,
+        history_read: bool,
+        seen_sessions: &mut HashSet<&'a str>,
+        lineage: &mut BTreeMap<String, CodexLogLineage>,
+    ) {
+        let mut sessions = vec![parent];
+        while let Some(session) = sessions.pop() {
+            if !seen_sessions.insert(session) {
+                continue;
+            }
+            let session_complete = history_read || self.complete_sessions.contains(session);
+            for path in self.present_owners(session) {
+                let log = &self.logs[path];
+                lineage.insert(
+                    path.to_string(),
+                    CodexLogLineage {
+                        session_id: session.to_string(),
+                        parent_session_id: log.parent.map(str::to_string),
+                        file_identity: log.file_identity.map(str::to_string),
+                        session_complete,
+                    },
+                );
+                sessions.extend(log.parent);
+            }
+        }
+    }
 }
 
 fn codex_session_owners(cache: &CostUsageCache) -> HashMap<&str, Vec<&str>> {
@@ -922,34 +1112,6 @@ fn codex_session_owners(cache: &CostUsageCache) -> HashMap<&str, Vec<&str>> {
         }
     }
     owners
-}
-
-/// The walk ends at a parent without a plain file: `resolve_parent` treats that
-/// one as absent, so nothing above it reaches the fork.
-fn codex_parent_chain_is_ambiguous(
-    cache: &CostUsageCache,
-    owners: &HashMap<&str, Vec<&str>>,
-    fork: &CostUsageFileUsage,
-) -> bool {
-    let mut visited = HashSet::new();
-    let mut current = fork;
-    while codex_usage_uses_parent(current) {
-        let Some(parent_id) = current.codex_forked_from_id.as_deref() else {
-            return false;
-        };
-        let parent = match owners.get(parent_id).map(Vec::as_slice) {
-            None | Some([]) => return false,
-            Some([path]) => *path,
-            Some(_) => return true,
-        };
-        if !visited.insert(parent)
-            || codex_rollout_presence(Path::new(parent)) != CodexRolloutPresence::Plain
-        {
-            return false;
-        }
-        current = &cache.files[parent];
-    }
-    false
 }
 
 /// Drop cached logs that are gone from disk while another log on disk claims the
