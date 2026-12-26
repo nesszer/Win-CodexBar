@@ -499,9 +499,15 @@ fn scan_past_retained_report(
     );
     assert!(!summary.history_coverage_established);
 
-    let saved = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root))
-        .previous_report
-        .expect("previous report stays saved");
+    let cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    let saved = cache.previous_report.expect("previous report stays saved");
+    if saved.input_tokens != retained_tokens {
+        assert_eq!(
+            cache.codex_previous_report_since_key,
+            Some(day_key_days_ago(6)),
+            "a replaced report is saved with its own first day"
+        );
+    }
     (summary, saved)
 }
 
@@ -604,4 +610,29 @@ fn paused_scan_ignores_a_saved_report_that_starts_before_the_window() {
             expected == 99_000
         );
     }
+}
+
+#[test]
+fn a_scan_that_turns_incomplete_saves_the_first_day_of_its_report() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    write_codex_session_fixture(&sessions, "done.jsonl", 200);
+    let (_, _, complete) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert!(!complete.codex_scan_incomplete);
+    assert!(complete.previous_report.is_none());
+
+    write_codex_session_fixture_with_inputs(&sessions, "backlog.jsonl", &[100_u64; 10]);
+    let mut options = CostScanOptions::app_driven();
+    options.codex_max_session_file_bytes = 400;
+    options.codex_max_scan_bytes_per_refresh = 400;
+    let (_, _, cache) = app_scanner(7, &cache_root, &sessions)
+        .with_options(options)
+        .scan_codex_detailed_with_cache(None);
+    assert!(cache.codex_scan_incomplete);
+    assert!(cache.previous_report.is_some());
+    assert_eq!(cache.codex_previous_report_window_days, Some(6));
+    assert_eq!(
+        cache.codex_previous_report_since_key,
+        Some(day_key_days_ago(6))
+    );
 }
