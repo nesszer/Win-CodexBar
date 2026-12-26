@@ -15,11 +15,25 @@ pub(super) fn paused_codex_summary(
 
     // Without a retained report, rebuild one for the requested days only; the
     // cache can hold days outside this window (#755: Today showed 30d totals).
-    let report = cache
-        .previous_report
-        .clone()
+    let report = retained_report_for_window(cache, start_date, today)
+        .cloned()
         .unwrap_or_else(|| JsonlScanner::cached_cost_report_for_range(cache, range));
     summary_from_cached_report(&report, start_date, today)
+}
+
+/// The retained report, unless it is known to cover a window of another length:
+/// a 30-day total must not stand in for a 7-day one.
+pub(super) fn retained_report_for_window(
+    cache: &CostUsageCache,
+    start_date: NaiveDate,
+    today: NaiveDate,
+) -> Option<&crate::core::CachedCostReport> {
+    let window_days = (today - start_date).num_days();
+    cache.previous_report.as_ref().filter(|_| {
+        cache
+            .codex_previous_report_window_days
+            .is_none_or(|days| days == window_days)
+    })
 }
 
 /// Whether incomplete Codex work is confined to history older than the
