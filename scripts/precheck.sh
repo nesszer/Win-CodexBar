@@ -171,7 +171,6 @@ fmt_side_by_side() {
   local -a words roots opts
   cmd="$(RUSTFMT=echo cargo fmt --all --check)" || return 1
   [ -n "$cmd" ] || return 1
-  case "$cmd" in *\\*) return 1 ;; esac # xargs would drop the backslash
   # Newer cargo fmt runs the rustfmt beside it, older ones the first on PATH.
   if [ -z "${RUSTFMT:-}" ]; then
     [ "$(cargo fmt --version)" = "$(rustfmt --version)" ] || return 1
@@ -186,7 +185,7 @@ fmt_side_by_side() {
       esac
     done
     [ "${#roots[@]}" -gt 0 ] && [ "${#opts[@]}" -gt 0 ] || return 1
-    printf '%s\n' "${roots[@]}" | xargs -P 8 -n 1 "${RUSTFMT:-rustfmt}" "${opts[@]}" || return 1
+    printf '%s\0' "${roots[@]}" | xargs -0 -P 8 -n 1 "${RUSTFMT:-rustfmt}" "${opts[@]}" || return 1
   done <<<"$cmd"
 }
 

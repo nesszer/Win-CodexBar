@@ -125,6 +125,16 @@ sed -i.bak 's/^name = .*/name = "backslash"/' "$test_root/back\\slash/Cargo.toml
 write_crate "$test_root/backslash" 2024
 same_result "folder with a backslash" "$test_root/back\\slash"
 
+# The same with quotes in the path.
+for mark in "'" '"'; do
+  odd="$test_root/quo${mark}t${mark}ed"
+  write_crate "$odd" 2024
+  printf 'pub fn   value( ) -> u8{1}\n' > "$odd/src/lib.rs"
+  sed -i.bak 's/^name = .*/name = "quoted"/' "$odd/Cargo.toml"
+  write_crate "$test_root/quoted" 2024
+  same_result "folder with two $mark marks" "$odd"
+done
+
 # Another rustfmt first on PATH, one that accepts anything.
 mkdir -p "$test_root/other-rustfmt"
 printf '#!/bin/sh\n[ "$1" != --version ] || echo "rustfmt 0.0.0-other"\nexit 0\n' > "$test_root/other-rustfmt/rustfmt"
