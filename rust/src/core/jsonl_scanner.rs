@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::{BufReader, Seek, SeekFrom};
@@ -293,9 +293,11 @@ pub struct CostUsageCache {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub codex_fork_rows: HashMap<String, Vec<CodexSourceUsageRow>>,
     /// Archived forks kept in `files` but left out of `days` and every count,
-    /// because two logs claim a session their baseline comes from.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub codex_withheld_forks: BTreeSet<String>,
+    /// because two logs claim a session their baseline comes from. Each keeps
+    /// the claim it was withheld for, so a scan that has not read those logs
+    /// again can still tell whether the claim stands.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub codex_withheld_fork_claims: BTreeMap<String, CodexContestedSession>,
     /// Priority (Fast) turn evidence read from the Codex trace database.
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -330,8 +332,19 @@ impl CostUsageCache {
     pub(crate) fn counted_files(&self) -> impl Iterator<Item = (&String, &CostUsageFileUsage)> {
         self.files
             .iter()
-            .filter(|(path, _)| !self.codex_withheld_forks.contains(*path))
+            .filter(|(path, _)| !self.codex_withheld_fork_claims.contains_key(*path))
     }
+}
+
+/// A session that several Codex logs claim, as reached from one fork.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexContestedSession {
+    pub session_id: String,
+    /// Logs that claim the session.
+    pub owners: Vec<String>,
+    /// Logs between the fork and the session, nearest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<String>,
 }
 
 /// Pricing evidence attached to one cached Codex request row.

@@ -3253,4 +3253,82 @@ fn a_second_grandparent_keeps_an_archived_fork_of_an_archived_fork() {
     write_parent_copy(&codex, fork_at);
     let (_, _, cache) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
     assert_eq!(cached_input_total(cached_file(&cache, &grandchild)), 40);
+    assert!(is_counted(&cache, &grandchild));
+}
+
+fn is_counted(cache: &CostUsageCache, path: &Path) -> bool {
+    cache.counted_files().any(|(file, _)| *file == key(path))
+}
+
+/// An archived fork withheld because two logs claim its parent.
+fn withheld_fork(codex: &CodexHome) -> (PathBuf, PathBuf, PathBuf) {
+    let fork_at = recent_codex_fixture_time();
+    let (parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    archive_as_zst(codex, &child);
+    explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    let copy = write_parent_copy(codex, fork_at);
+    let (_, _, cache) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert!(!is_counted(&cache, &child));
+    (parent, copy, child)
+}
+
+/// Saves the cache the way an oversized one is saved: without its live logs.
+fn save_reduced_cache(codex: &CodexHome) {
+    let full = JsonlScanner::load_cache(ProviderId::Codex, Some(&codex.cache_root));
+    let mut reduced = reduced_codex_cache(&full).unwrap();
+    JsonlScanner::save_cache(ProviderId::Codex, &mut reduced, Some(&codex.cache_root));
+    let saved = JsonlScanner::load_cache(ProviderId::Codex, Some(&codex.cache_root));
+    assert_eq!(saved.files.len(), 1);
+}
+
+#[test]
+fn a_withheld_fork_stays_out_while_its_parents_are_not_read_again() {
+    let codex = CodexHome::new();
+    let (parent, copy, child) = withheld_fork(&codex);
+    save_reduced_cache(&codex);
+
+    // Cancelled at once, then with too few bytes to read either parent.
+    for (cancel, limit) in [(true, 0), (false, 1)] {
+        let mut options = CostScanOptions::app_driven();
+        options.codex_max_scan_bytes_per_refresh = limit;
+        let (_, _, cache) = CostScanner::new(90)
+            .with_cache_root(&codex.cache_root)
+            .with_sessions_dirs(codex.dirs())
+            .with_options(options)
+            .scan_codex_detailed_with_cache(Some(&AtomicBool::new(cancel)));
+        assert!(!is_counted(&cache, &child), "cancelled: {cancel}");
+        assert!(cache.codex_scan_incomplete);
+    }
+
+    std::fs::remove_file(parent).unwrap();
+    std::fs::remove_file(copy).unwrap();
+    let (after, _, cache) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert!(is_counted(&cache, &child));
+    assert_eq!(after.input_tokens, 30);
+}
+
+#[test]
+fn a_withheld_fork_returns_once_one_unread_parent_is_gone() {
+    let codex = CodexHome::new();
+    let (_parent, copy, child) = withheld_fork(&codex);
+    save_reduced_cache(&codex);
+
+    std::fs::remove_file(copy).unwrap();
+    let (after, _, cache) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert!(is_counted(&cache, &child));
+    assert_eq!(after.input_tokens, 180);
+}
+
+/// A link to itself makes every metadata call on the path fail with an error
+/// other than `NotFound`.
+#[cfg(unix)]
+#[test]
+fn a_withheld_fork_stays_out_while_its_archive_state_is_unknown() {
+    let codex = CodexHome::new();
+    let (_parent, _copy, child) = withheld_fork(&codex);
+
+    std::os::unix::fs::symlink(&child, &child).unwrap();
+    let (_, _, cache) = explicit_scan(90, &codex.dirs(), &codex.cache_root);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 30);
+    assert!(!is_counted(&cache, &child));
 }

@@ -793,12 +793,15 @@ pub(super) fn scan_codex_detailed_with_cache(
         cache.codex_priority_metadata_key = priority_metadata_key;
     }
     let withheld_forks = codex_forks_to_withhold(&cache);
-    if !withheld_forks.is_subset(&cache.codex_withheld_forks) {
+    if withheld_forks
+        .keys()
+        .any(|path| !cache.codex_withheld_fork_claims.contains_key(path))
+    {
         // The saved report still counts a fork that is left out from here on.
         invalidated_unsafe_lineage = true;
         cache.previous_report = None;
     }
-    cache.codex_withheld_forks = withheld_forks;
+    cache.codex_withheld_fork_claims = withheld_forks;
     rebuild_cache_days(&mut cache);
     cache.last_scan_unix_ms = now_ms;
     if cache.codex_scan_incomplete {
