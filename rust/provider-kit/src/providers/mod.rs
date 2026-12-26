@@ -247,18 +247,6 @@ pub fn browser_cookies_for_domain(
     crate::browser::cookies::get_cookies_for_domain(domain).map_err(map_browser_cookie_error)
 }
 
-/// Cookies for `domain` from one browser only, so a provider can avoid
-/// touching unrelated browsers (and their credential prompts).
-pub fn browser_cookies_from_browser(
-    browser_type: crate::browser::detection::BrowserType,
-    domain: &str,
-) -> Result<Vec<crate::browser::cookies::Cookie>, crate::core::ProviderError> {
-    let browser = crate::browser::detection::BrowserDetector::detect(browser_type)
-        .ok_or(crate::core::ProviderError::NoCookies)?;
-    crate::browser::cookies::CookieExtractor::extract_for_domain(&browser, domain)
-        .map_err(map_browser_cookie_error)
-}
-
 pub fn map_browser_cookie_error(
     error: crate::browser::cookies::CookieError,
 ) -> crate::core::ProviderError {

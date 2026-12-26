@@ -32,13 +32,6 @@ enum MoonshotRegion {
 }
 
 impl MoonshotRegion {
-    fn base_url(self) -> &'static str {
-        match self {
-            MoonshotRegion::International => KIMIK2_API_BASE_INTERNATIONAL,
-            MoonshotRegion::China => KIMIK2_API_BASE_CHINA,
-        }
-    }
-
     fn currency_code(self) -> &'static str {
         match self {
             MoonshotRegion::International => "USD",
