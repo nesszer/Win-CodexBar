@@ -23,6 +23,16 @@ pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     write_atomic_inner(path, bytes, true)
 }
 
+/// [`write_atomic_private`] through a sibling the caller names, so the caller can
+/// remove that sibling after a failure.
+pub(crate) fn write_atomic_private_via(
+    staged: &Path,
+    path: &Path,
+    bytes: &[u8],
+) -> anyhow::Result<()> {
+    stage_and_replace(staged, path, bytes, true)
+}
+
 fn write_atomic_inner(path: &Path, bytes: &[u8], private: bool) -> anyhow::Result<()> {
     let parent = path
         .parent()
@@ -40,7 +50,11 @@ fn write_atomic_inner(path: &Path, bytes: &[u8], private: bool) -> anyhow::Resul
         std::process::id(),
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    let temp = PathBuf::from(temp_name);
+    stage_and_replace(&PathBuf::from(temp_name), path, bytes, private)
+}
+
+/// Write `bytes` to the new file `temp`, flush it once, then publish it at `path`.
+fn stage_and_replace(temp: &Path, path: &Path, bytes: &[u8], private: bool) -> anyhow::Result<()> {
     let result = (|| -> anyhow::Result<()> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -49,7 +63,7 @@ fn write_atomic_inner(path: &Path, bytes: &[u8], private: bool) -> anyhow::Resul
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let mut file = options.open(&temp)?;
+        let mut file = options.open(temp)?;
         #[cfg(unix)]
         if private {
             use std::os::unix::fs::PermissionsExt;
@@ -63,11 +77,11 @@ fn write_atomic_inner(path: &Path, bytes: &[u8], private: bool) -> anyhow::Resul
         file.sync_all()?;
         drop(file);
         // Flushed above, so [`replace_staged`] would only repeat the flush.
-        replace_staged_platform(&temp, path)?;
+        replace_staged_platform(temp, path)?;
         Ok(())
     })();
     if result.is_err()
-        && let Ok(file) = std::fs::OpenOptions::new().write(true).open(&temp)
+        && let Ok(file) = std::fs::OpenOptions::new().write(true).open(temp)
     {
         let _truncated = file.set_len(0);
     }

@@ -23,9 +23,9 @@ use sha2::{Digest, Sha256};
 use super::{NotificationManager, SessionTransitionKey, session_transition_key};
 use crate::core::{ProviderId, WeeklyResetRule};
 use crate::locale::{self, LocaleKey};
+use crate::secure_file;
 use crate::settings::Settings;
 use crate::sound::NotificationSoundEvent;
-use crate::{atomic_file, secure_file};
 
 const LIMIT_RESET_THRESHOLD: f64 = 1.0;
 const RESET_BOUNDARY_TOLERANCE_SECONDS: i64 = 2 * 60;
@@ -560,8 +560,7 @@ pub(super) fn write_atomically(path: &Path, contents: &str) -> std::io::Result<(
         .and_then(|name| name.to_str())
         .unwrap_or("limit-reset-state-v1.json");
     let temp = path.with_file_name(format!(".{file_name}.tmp-{}", uuid::Uuid::new_v4()));
-    let result = secure_file::write_string(&temp, contents)
-        .and_then(|()| atomic_file::replace_staged(&temp, path));
+    let result = secure_file::write_string_via(&temp, path, contents);
     if result.is_err()
         && let Err(cleanup_error) = std::fs::remove_file(&temp)
         && cleanup_error.kind() != std::io::ErrorKind::NotFound
