@@ -38,14 +38,23 @@ while (($#)); do
     --what-if) what_if=1; shift ;;
     --) shift; break ;;
     -h|--help) usage; exit 0 ;;
-    *) echo "Unknown wrapper argument: $1" >&2; usage >&2; exit 2 ;;
+    *)
+      echo "Unknown wrapper argument: $1" >&2
+      case "$1" in
+        --match-head-commit) echo "Next: put it after the PR number: -- pr enqueue <n> --match-head-commit <sha>" >&2 ;;
+        -*) ;;
+        *) echo "Next: put -- before the gh command: --repo owner/repo --verify-kind repo|pr|issue|release [--target id-or-tag] -- $1 ${2:-} ..." >&2 ;;
+      esac
+      usage >&2
+      exit 2
+      ;;
   esac
 done
 
 gh_args=("$@")
 
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Invalid --repo '$repo'; expected owner/repo." >&2; exit 2; }
-case "$verify_kind" in repo|pr|issue|release) ;; *) echo "Invalid --verify-kind '$verify_kind'." >&2; exit 2 ;; esac
+case "$verify_kind" in repo|pr|issue|release) ;; *) echo "Invalid --verify-kind '$verify_kind'; expected repo, pr, issue or release. Next: use repo for a create, the object's own kind for anything else." >&2; exit 2 ;; esac
 ((${#gh_args[@]} > 0)) || { echo 'No gh command supplied after --.' >&2; exit 2; }
 
 if [[ "${repo,,}" == "steipete/codexbar" ]]; then
@@ -59,12 +68,24 @@ else
 fi
 
 for arg in "${gh_args[@]}"; do
-  case "$arg" in --repo|-R|--repo=*) echo 'Forwarded gh args may not override the repository.' >&2; exit 3 ;; esac
+  case "$arg" in --repo|-R|--repo=*) echo "Forwarded gh args may not override the repository. Next: remove '$arg' (the wrapper binds $repo itself; --repo goes before --, not after it)." >&2; exit 3 ;; esac
 done
 
 if [[ "$verify_kind" != repo ]]; then
-  [[ -n "$target" ]] || { echo "--target is required for verify kind '$verify_kind'." >&2; exit 2; }
-  [[ "${gh_args[0]}" == "$verify_kind" ]] || { echo "Forwarded command must target '$verify_kind'." >&2; exit 3; }
+  [[ -n "$target" ]] || { echo "--target is required for verify kind '$verify_kind'. Next: add --target <id-or-tag>, or use --verify-kind repo for a create." >&2; exit 2; }
+  [[ "${gh_args[0]}" == "$verify_kind" ]] || {
+    echo "Forwarded command must target '$verify_kind'." >&2
+    if [[ "${gh_args[0]}" == api && "${gh_args[1]:-}" == graphql ]]; then
+      echo "Next: the wrapper sends GraphQL only for pr enqueue: -- pr enqueue <n> --match-head-commit <sha>" >&2
+    elif [[ "${gh_args[0]}" == api ]]; then
+      echo "Next: for a REST write use --verify-kind repo without --target: -- api repos/$repo/<path> -X <METHOD> ..." >&2
+    elif [[ "${gh_args[0]}" == pr || "${gh_args[0]}" == issue || "${gh_args[0]}" == release ]]; then
+      echo "Next: use --verify-kind ${gh_args[0]} --target <id-or-tag> to change an existing ${gh_args[0]}, or --verify-kind repo without --target for a create." >&2
+    else
+      echo "Next: use --verify-kind repo without --target for gh ${gh_args[0]}." >&2
+    fi
+    exit 3
+  }
   ((${#gh_args[@]} >= 3)) || { echo "Forwarded command must carry its object as the third token (gh <object> <verb> <number>)." >&2; exit 3; }
   [[ "${gh_args[2]}" == "$target" ]] || { echo "Forwarded command object '${gh_args[2]:-}' is not the verified target '$target'." >&2; exit 3; }
 fi
@@ -73,7 +94,7 @@ if [[ "$verify_kind" == pr && "${gh_args[0]}" == pr && "${gh_args[1]}" == enqueu
   expected_head=""
   if ((${#gh_args[@]} == 5)) && [[ "${gh_args[3]}" == --match-head-commit ]]; then
     expected_head="${gh_args[4]}"
-    [[ "$expected_head" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { echo '--match-head-commit needs the full commit hash.' >&2; exit 3; }
+    [[ "$expected_head" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { echo '--match-head-commit needs the full commit hash. Next: git rev-parse <the commit you reviewed>' >&2; exit 3; }
   else
     ((${#gh_args[@]} == 3)) || { echo 'pr enqueue takes the PR number and optionally --match-head-commit <sha>.' >&2; exit 3; }
   fi
@@ -88,6 +109,10 @@ if [[ "$verify_kind" == repo && "${gh_args[0]}" == api ]]; then
   [[ "$api_path" == "$expected_api_prefix"* ]] || {
     shopt -u nocasematch
     echo "Repository API write path '$api_path' is outside '$expected_api_prefix'." >&2
+    case "$api_path" in
+      graphql) echo 'Next: use a REST path; the wrapper sends GraphQL only for pr enqueue.' >&2 ;;
+      -*) echo "Next: put the path right after api: -- api ${expected_api_prefix}<path> -X <METHOD> ..." >&2 ;;
+    esac
     exit 3
   }
   shopt -u nocasematch
@@ -139,7 +164,11 @@ if ((enqueue == 1)); then
     -f query='mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) { mergeQueueEntry { state position pullRequest { url } } } }' \
     -f id="$pr_id" \
     -f head="$head_oid" \
-    --jq '.data.enqueuePullRequest.mergeQueueEntry | "\(.pullRequest.url)|\(.state)|\(.position)"')"
+    --jq '.data.enqueuePullRequest.mergeQueueEntry | "\(.pullRequest.url)|\(.state)|\(.position)"')" || {
+    rc=$?
+    echo "Not enqueued. Next: if a required check is still pending, wait for it (gh pr checks $target --repo $repo --watch), then run this command again." >&2
+    exit "$rc"
+  }
   [[ "${entry%%|*}" == "$verified_url" ]] || { echo "Merge queue entry '$entry' does not belong to $verified_url." >&2; exit 4; }
   echo "Enqueued: $entry"
   exit 0
@@ -157,5 +186,11 @@ fi
 if ((api_passthrough == 1)); then
   gh "${gh_args[@]}"
 else
-  gh "${gh_args[@]}" --repo "$repo"
+  gh "${gh_args[@]}" --repo "$repo" || {
+    rc=$?
+    if [[ "${repo,,}" == nesszer/win-codexbar && "${gh_args[0]}" == pr && "${gh_args[1]:-}" == merge ]]; then
+      echo "Next: main merges through a queue. If GitHub refused because auto-merge is off, use --verify-kind pr --target <n> -- pr enqueue <n> --match-head-commit <sha>" >&2
+    fi
+    exit "$rc"
+  }
 fi
