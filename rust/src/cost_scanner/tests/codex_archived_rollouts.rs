@@ -82,7 +82,7 @@ fn archive_with_zst(plain: &Path, zst: &[u8], graveyard: &Path) {
     std::fs::rename(plain, graveyard.join(plain.file_name().unwrap())).unwrap();
 }
 
-fn explicit_scan(
+pub(super) fn explicit_scan(
     days: u32,
     sessions_dirs: &[PathBuf],
     cache_root: &Path,
@@ -95,7 +95,7 @@ fn explicit_scan(
 }
 
 /// A later background refresh: default options, outside the debounce.
-fn background_scan(
+pub(super) fn background_scan(
     days: u32,
     sessions_dirs: &[PathBuf],
     cache_root: &Path,
@@ -109,17 +109,17 @@ fn background_scan(
         .scan_codex_detailed_with_cache(None)
 }
 
-struct CodexHome {
+pub(super) struct CodexHome {
     _root: tempfile::TempDir,
     base: PathBuf,
-    sessions: PathBuf,
+    pub(super) sessions: PathBuf,
     archived: PathBuf,
     graveyard: PathBuf,
-    cache_root: PathBuf,
+    pub(super) cache_root: PathBuf,
 }
 
 impl CodexHome {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let base = root.path().to_path_buf();
         let home = base.join("codex-home");
@@ -135,7 +135,7 @@ impl CodexHome {
         }
     }
 
-    fn dirs(&self) -> Vec<PathBuf> {
+    pub(super) fn dirs(&self) -> Vec<PathBuf> {
         vec![self.sessions.clone()]
     }
 }
@@ -358,7 +358,7 @@ fn an_archived_child_keeps_its_days_when_its_parent_is_gone() {
 }
 
 /// A parent and a fork child: the child inherits the parent's totals up to the fork.
-fn write_fork_pair(sessions: &Path, fork_at: DateTime<Utc>) -> (PathBuf, PathBuf) {
+pub(super) fn write_fork_pair(sessions: &Path, fork_at: DateTime<Utc>) -> (PathBuf, PathBuf) {
     let parent = write_codex_fork_session_fixture(
         sessions,
         "rollout-parent.jsonl",
@@ -3127,7 +3127,7 @@ fn a_cache_entry_without_the_marker_is_decoded_once_more() {
     assert_eq!(decode_count(), 2);
 }
 
-fn archive_as_zst(codex: &CodexHome, plain: &Path) {
+pub(super) fn archive_as_zst(codex: &CodexHome, plain: &Path) {
     let zst = ruzstd::encoding::compress_to_vec(
         std::fs::read(plain).unwrap().as_slice(),
         ruzstd::encoding::CompressionLevel::Fastest,
@@ -3136,7 +3136,7 @@ fn archive_as_zst(codex: &CodexHome, plain: &Path) {
 }
 
 /// A second rollout that claims `parent-session`.
-fn write_parent_copy(codex: &CodexHome, fork_at: DateTime<Utc>) -> PathBuf {
+pub(super) fn write_parent_copy(codex: &CodexHome, fork_at: DateTime<Utc>) -> PathBuf {
     write_codex_fork_session_fixture(
         &codex.sessions,
         "rollout-parent-copy.jsonl",

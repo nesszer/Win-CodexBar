@@ -77,6 +77,10 @@ mod codex_symlink;
 #[cfg(test)]
 #[path = "tests/codex_archived_rollouts.rs"]
 mod codex_archived_rollouts;
+#[path = "tests/codex_session_copies.rs"]
+mod codex_session_copies;
+#[path = "tests/codex_session_copies_limits.rs"]
+mod codex_session_copies_limits;
 
 #[path = "tests/claude_rates.rs"]
 mod claude_rates;

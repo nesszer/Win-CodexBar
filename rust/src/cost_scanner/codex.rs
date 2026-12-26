@@ -17,6 +17,7 @@ mod pending_range;
 mod priority_trace;
 mod reconciliation;
 mod scan;
+mod session_copies;
 pub(crate) use cache_days::archived_only_cache;
 use cache_days::rebuild_cache_days;
 use flat_sources::{
@@ -30,6 +31,9 @@ use pending_range::{
     CodexPendingScanContext, CodexPendingScanDisposition, codex_cache_has_validated_state,
 };
 use reconciliation::*;
+use session_copies::{
+    drop_codex_session_copies, queue_logs_to_reread, skip_known_codex_session_copies,
+};
 
 #[cfg(test)]
 thread_local! {

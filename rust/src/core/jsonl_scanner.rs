@@ -304,6 +304,19 @@ pub struct CostUsageCache {
     /// two of them claim one session. A cached log's own entry comes first.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub codex_withheld_lineage: BTreeMap<String, CodexLogLineage>,
+    /// Logs that only repeat another log of the same session, by path. They
+    /// have no entry in `files`, so the session is counted once.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub codex_session_copies: BTreeMap<String, CodexSessionCopy>,
+    /// Pairs of logs that claim one session but were read and found to differ,
+    /// so an unchanged pair is not read again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codex_different_logs: Vec<CodexDifferentLogs>,
+    /// Logs that must be read again although their folder may lie outside the
+    /// scan window. Discovery only looks inside the window, so an unfinished
+    /// one is remembered here until it has been read.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub codex_logs_to_reread: BTreeSet<String>,
     /// Priority (Fast) turn evidence read from the Codex trace database.
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -355,6 +368,35 @@ pub struct CodexLogLineage {
     /// no other claim on the session is still unread.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub session_complete: bool,
+}
+
+/// Proof that one log repeats another log of its session from the start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexSessionCopy {
+    /// Path of the log that is counted.
+    pub copy_of: String,
+    pub stamp: CodexLogStamp,
+    pub copy_of_stamp: CodexLogStamp,
+}
+
+/// Two logs of one session that are not copies as far as they can be read, and
+/// what their files looked like then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexDifferentLogs {
+    pub paths: [String; 2],
+    pub stamps: [CodexLogStamp; 2],
+    /// One archive is damaged, so the verdict ends when either file changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub damaged: bool,
+}
+
+/// What a log's file looked like when it was compared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexLogStamp {
+    pub size: i64,
+    pub mtime_unix_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_identity: Option<String>,
 }
 
 /// Pricing evidence attached to one cached Codex request row.
@@ -763,9 +805,9 @@ pub use codex::priority::{
     CodexPriorityTurnMetadata, CodexPriorityTurnsCursor,
 };
 pub(crate) use codex::{
-    CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_fork_inherited_totals,
-    codex_listing_rollout_path, codex_paginated_implied_baseline, codex_rollout_presence,
-    codex_rollout_source, open_codex_rollout,
+    CodexArchiveState, CodexRolloutPresence, CodexRolloutReader, codex_archive_state,
+    codex_fork_inherited_totals, codex_listing_rollout_path, codex_paginated_implied_baseline,
+    codex_rollout_presence, codex_rollout_source, open_codex_rollout,
 };
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
 mod persistence;

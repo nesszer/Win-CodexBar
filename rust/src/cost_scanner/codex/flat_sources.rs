@@ -546,6 +546,9 @@ fn move_codex_cache_path(cache: &mut CostUsageCache, from: &str, to: &str) {
     if cache.codex_withheld_forks.remove(from) {
         cache.codex_withheld_forks.insert(to.to_string());
     }
+    if cache.codex_logs_to_reread.remove(from) {
+        cache.codex_logs_to_reread.insert(to.to_string());
+    }
     if let Some(lineage) = cache.codex_withheld_lineage.remove(from) {
         cache.codex_withheld_lineage.insert(to.to_string(), lineage);
     }
@@ -565,6 +568,7 @@ pub(super) fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
     cache.codex_source_rows.remove(path);
     cache.codex_fork_rows.remove(path);
     cache.codex_withheld_forks.remove(path);
+    cache.codex_logs_to_reread.remove(path);
     cache.codex_withheld_lineage.remove(path);
     cache.codex_pending_paths.retain(|pending| pending != path);
 }
@@ -704,6 +708,7 @@ mod tests {
         cache.codex_fork_rows.insert("from".to_string(), Vec::new());
         cache.codex_pending_paths = keys(&["from", "other"]);
         cache.codex_withheld_forks.insert("from".to_string());
+        cache.codex_logs_to_reread.insert("from".to_string());
         cache
             .codex_withheld_lineage
             .insert("from".to_string(), CodexLogLineage::default());
@@ -717,6 +722,7 @@ mod tests {
         assert!(!cache.codex_fork_rows.contains_key("from"));
         assert_eq!(cache.codex_pending_paths, keys(&["to", "other"]));
         assert!(cache.codex_withheld_forks.iter().eq(["to"]));
+        assert!(cache.codex_logs_to_reread.iter().eq(["to"]));
         assert!(cache.codex_withheld_lineage.keys().eq(["to"]));
 
         let mut queued = cache_with(&[("from", None)]);
@@ -728,6 +734,7 @@ mod tests {
         assert!(cache.files.is_empty() && cache.codex_source_rows.is_empty());
         assert!(cache.codex_fork_rows.is_empty());
         assert!(cache.codex_withheld_forks.is_empty());
+        assert!(cache.codex_logs_to_reread.is_empty());
         assert!(cache.codex_withheld_lineage.is_empty());
         assert_eq!(cache.codex_pending_paths, keys(&["other"]));
     }
