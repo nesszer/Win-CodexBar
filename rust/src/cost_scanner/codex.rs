@@ -31,9 +31,7 @@ use pending_range::{
     CodexPendingScanContext, CodexPendingScanDisposition, codex_cache_has_validated_state,
 };
 use reconciliation::*;
-use session_copies::{
-    drop_codex_session_copies, queue_logs_to_reread, skip_known_codex_session_copies,
-};
+use session_copies::{CodexCopyScope, drop_codex_session_copies, skip_known_codex_session_copies};
 
 #[cfg(test)]
 thread_local! {

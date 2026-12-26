@@ -5,7 +5,6 @@
 //! owns the session. Logs that claim one session but say different things all
 //! stay: each is counted, and the lineage planner withholds the session's forks.
 
-use std::collections::BTreeSet;
 use std::io::{BufRead, Read, Seek, SeekFrom};
 
 use super::*;
@@ -41,12 +40,36 @@ fn continues(now: &CodexLogStamp, then: &CodexLogStamp) -> bool {
             && now.size > then.size)
 }
 
+/// What one scan looks at.
+pub(super) struct CodexCopyScope<'a> {
+    pub(super) planner: &'a CodexLineagePlanner,
+    pub(super) window: &'a CodexScanWindow<'a>,
+    pub(super) range: &'a CostUsageDayRange,
+}
+
+impl CodexCopyScope<'_> {
+    fn contains(&self, path: &str) -> bool {
+        self.window.contains(Path::new(path))
+    }
+
+    /// Whether this scan cannot bring a cached log up to date. Discovery only
+    /// looks inside the window, so a log outside it that has changed since it
+    /// was read stays as it is until a wider scan.
+    fn leaves_outdated(&self, cache: &CostUsageCache, path: &str) -> bool {
+        !self.contains(path)
+            && cache.files.contains_key(path)
+            && codex_cache_path_present(path)
+            && !cached_codex_file_is_complete_for_range(cache, self.planner, path, self.range)
+    }
+}
+
 /// Take copies proven by an earlier scan out of `candidates` and `pending`
 /// while the proof holds. Every other proof is forgotten.
 pub(super) fn skip_known_codex_session_copies(
     cache: &mut CostUsageCache,
     candidates: &mut Vec<CodexScanCandidate>,
     pending: &mut Vec<String>,
+    scope: &CodexCopyScope,
     can_drop_missing: bool,
 ) {
     if cache.codex_session_copies.is_empty() {
@@ -63,6 +86,10 @@ pub(super) fn skip_known_codex_session_copies(
         let keeper_is_counted = !known.contains_key(keeper)
             && (cache.files.contains_key(keeper) || queued.contains(keeper));
         if !keeper_is_counted || log_stamp(Path::new(path)).as_ref() != Some(&copy.stamp) {
+            continue;
+        }
+        // The copy is compared again, which leaves the outdated log out.
+        if scope.contains(path) && scope.leaves_outdated(cache, keeper) {
             continue;
         }
         let holds = match log_stamp(Path::new(keeper)) {
@@ -95,8 +122,8 @@ struct Claim {
 /// What one pass learned about logs that share a session.
 #[derive(Default)]
 pub(super) struct CodexSessionCopyPass {
-    /// The saved totals counted a session twice.
-    pub(super) counted_twice: bool,
+    /// The saved report counts usage that is left out from here on.
+    pub(super) report_is_wrong: bool,
     /// A verdict was saved, so the next pass has less to compare.
     pub(super) made_progress: bool,
     /// Bytes read for saved verdicts. They count against the refresh budget.
@@ -107,10 +134,14 @@ pub(super) struct CodexSessionCopyPass {
 
 /// Find logs that only repeat another log of their session, and leave them out
 /// of the queue and the cache. Nothing changes when the scan is cancelled.
+///
+/// Cached logs outside the window that this makes wrong are forgotten, as if
+/// only this window had ever been scanned. A wider scan reads them again.
 pub(super) fn drop_codex_session_copies(
     cache: &mut CostUsageCache,
     work_queue: &mut Vec<CodexPreparedCandidate>,
     pending: &mut Vec<String>,
+    scope: &CodexCopyScope,
     mut byte_budget: i64,
     cancel: Option<&AtomicBool>,
     stats: &mut CostScanStats,
@@ -118,9 +149,20 @@ pub(super) fn drop_codex_session_copies(
     let mut pass = CodexSessionCopyPass::default();
     let mut proven: Vec<(String, CodexSessionCopy)> = Vec::new();
     let mut different: Vec<CodexDifferentLogs> = Vec::new();
-    // Sessions whose counted log was a shorter copy.
+    // Sessions whose counted log was a shorter copy or is forgotten.
     let mut extended = HashSet::new();
-    for (session_id, claims) in contested_sessions(cache, work_queue) {
+    let mut outdated: Vec<String> = Vec::new();
+    for (session_id, mut claims) in contested_sessions(cache, work_queue) {
+        if claims.iter().any(|claim| scope.contains(&claim.path)) {
+            claims.retain(|claim| {
+                let keep = !scope.leaves_outdated(cache, &claim.path);
+                if !keep {
+                    outdated.push(claim.path.clone());
+                    extended.insert(session_id.clone());
+                }
+                keep
+            });
+        }
         let mut distinct: Vec<Claim> = Vec::new();
         'claims: for current in claims {
             let mut index = 0;
@@ -205,7 +247,7 @@ pub(super) fn drop_codex_session_copies(
     }
     cache.codex_different_logs = different;
     pass.made_progress |= !proven.is_empty();
-    pass.counted_twice = proven.iter().any(|(path, copy)| {
+    pass.report_is_wrong = proven.iter().any(|(path, copy)| {
         cache.files.contains_key(path) && cache.files.contains_key(&copy.copy_of)
     });
     let left_out: HashSet<&str> = proven
@@ -214,22 +256,37 @@ pub(super) fn drop_codex_session_copies(
         .chain(pass.uncompared.iter().map(String::as_str))
         .collect();
     work_queue.retain(|candidate| !left_out.contains(candidate.path.to_string_lossy().as_ref()));
+    pass.report_is_wrong |= !outdated.is_empty();
+    for path in outdated {
+        forget_log(cache, pending, &path);
+    }
     for (path, copy) in proven {
-        drop_codex_cache_path(cache, &path);
-        pending.retain(|pending| pending != &path);
+        forget_log(cache, pending, &path);
         cache.codex_session_copies.insert(path, copy);
     }
-    reread_forks_of(cache, &extended);
+    reread_forks_of(cache, &extended, work_queue, pending, scope);
     pass
 }
 
+fn forget_log(cache: &mut CostUsageCache, pending: &mut Vec<String>, path: &str) {
+    drop_codex_cache_path(cache, path);
+    pending.retain(|pending| pending != path);
+}
+
 /// Read the cached forks of `sessions` again. Their baseline came from a log
-/// that stopped early. A fork whose own log is gone keeps its saved usage.
-fn reread_forks_of(cache: &mut CostUsageCache, sessions: &HashSet<String>) {
+/// that stopped early. A fork outside the window is forgotten instead, and one
+/// whose own log is gone keeps its saved usage.
+fn reread_forks_of(
+    cache: &mut CostUsageCache,
+    sessions: &HashSet<String>,
+    work_queue: &mut Vec<CodexPreparedCandidate>,
+    pending: &mut Vec<String>,
+    scope: &CodexCopyScope,
+) {
     if sessions.is_empty() {
         return;
     }
-    let forks: Vec<String> = cache
+    let (inside, outside): (Vec<String>, Vec<String>) = cache
         .files
         .iter()
         .filter(|(path, usage)| {
@@ -237,43 +294,14 @@ fn reread_forks_of(cache: &mut CostUsageCache, sessions: &HashSet<String>) {
                 && codex_cache_path_present(path)
         })
         .map(|(path, _)| path.clone())
-        .collect();
-    invalidate_codex_unsafe_lineage(cache, &forks);
-    cache.codex_logs_to_reread.extend(forks);
-}
-
-/// Queue every log that must be read again, also those outside the scan window.
-/// Besides the saved ones that is the counted log of a copy in the window, when
-/// that log lies outside and has changed since it was read. Discovery only
-/// looks inside the window, so nothing else would read them.
-pub(super) fn queue_logs_to_reread(
-    cache: &mut CostUsageCache,
-    planner: &CodexLineagePlanner,
-    work_queue: &mut Vec<CodexPreparedCandidate>,
-    sessions_dirs: &[PathBuf],
-    range: &CostUsageDayRange,
-) {
-    if cache.codex_session_copies.is_empty() && cache.codex_logs_to_reread.is_empty() {
-        return;
+        .partition(|path| scope.contains(path));
+    for path in &outside {
+        forget_log(cache, pending, path);
     }
-    let window = CodexScanWindow::new(sessions_dirs, range);
-    let counted = cache
-        .codex_session_copies
-        .iter()
-        .filter(|(path, copy)| {
-            window.contains(Path::new(path)) && !window.contains(Path::new(&copy.copy_of))
-        })
-        .map(|(_, copy)| copy.copy_of.clone());
-    let mut rereads: BTreeSet<String> = counted.collect();
-    rereads.append(&mut cache.codex_logs_to_reread);
-    rereads.retain(|path| {
-        codex_cache_path_present(path)
-            && !cached_codex_file_is_complete_for_range(cache, planner, path, range)
-    });
-    for path in &rereads {
+    invalidate_codex_unsafe_lineage(cache, &inside);
+    for path in &inside {
         queue_log(work_queue, path);
     }
-    cache.codex_logs_to_reread = rereads;
 }
 
 fn queue_log(work_queue: &mut Vec<CodexPreparedCandidate>, path: &str) {

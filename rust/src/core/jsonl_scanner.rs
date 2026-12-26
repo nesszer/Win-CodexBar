@@ -312,11 +312,6 @@ pub struct CostUsageCache {
     /// so an unchanged pair is not read again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codex_different_logs: Vec<CodexDifferentLogs>,
-    /// Logs that must be read again although their folder may lie outside the
-    /// scan window. Discovery only looks inside the window, so an unfinished
-    /// one is remembered here until it has been read.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub codex_logs_to_reread: BTreeSet<String>,
     /// Priority (Fast) turn evidence read from the Codex trace database.
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]

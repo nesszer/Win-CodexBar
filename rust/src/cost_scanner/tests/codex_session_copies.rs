@@ -347,7 +347,7 @@ fn a_copy_the_byte_budget_leaves_uncompared_is_not_counted_yet() {
 }
 
 #[test]
-fn a_counted_log_outside_the_window_is_read_again_when_it_grew() {
+fn a_copy_of_a_grown_log_outside_the_window_is_counted() {
     let logs = logs(Fork::None);
     let old_day = (Local::now() - Duration::days(20)).date_naive();
     let old_dir = partition_dir(&logs.codex.sessions, old_day);
@@ -435,12 +435,12 @@ fn assert_settles_after_a_limited_scan(codex: &CodexHome, expected: u64, case: &
         let (total, cache) = scan_with_limit(codex, 7, true, None);
         assert_eq!(total, expected, "{case} pass {pass}");
         assert!(!cache.codex_scan_incomplete, "{case} pass {pass}");
-        assert!(cache.codex_logs_to_reread.is_empty(), "{case} pass {pass}");
     }
 }
 
-#[test]
-fn a_fork_outside_the_window_is_reread_after_a_limited_scan() {
+/// A fork outside the 7-day window whose parent has a longer log inside it,
+/// after a 90-day and a 7-day scan that saw only the shorter one.
+fn fork_outside_the_window() -> (CodexHome, PathBuf, PathBuf) {
     let codex = CodexHome::new();
     let (parent, child) = write_fork_pair(&codex.sessions, recent_codex_fixture_time());
     move_out_of_window(&codex, &child);
@@ -449,16 +449,80 @@ fn a_fork_outside_the_window_is_reread_after_a_limited_scan() {
     std::fs::write(&parent, format!("{shorter}\n")).unwrap();
     let before = scan_with_limit(&codex, 90, true, None).0;
     assert_eq!(scan_with_limit(&codex, 7, true, None).0, before);
-    std::fs::write(parent.with_file_name("rollout-parent-copy.jsonl"), whole).unwrap();
-    assert_settles_after_a_limited_scan(&codex, PARENT_AND_FORK, "fork");
+    let copy = parent.with_file_name("rollout-parent-copy.jsonl");
+    std::fs::write(&copy, whole).unwrap();
+    (codex, parent, copy)
+}
+
+fn assert_wide_scan_counts_the_fork(codex: &CodexHome) {
+    let (total, cache) = scan_with_limit(codex, 90, true, None);
+    assert_eq!(total, PARENT_AND_FORK);
+    assert!(!cache.codex_scan_incomplete);
 }
 
 #[test]
-fn a_counted_log_outside_the_window_stays_pending_after_a_limited_scan() {
+fn a_fork_outside_the_window_waits_for_a_wider_scan() {
+    let (codex, ..) = fork_outside_the_window();
+    assert_settles_after_a_limited_scan(&codex, PARENT_ONLY, "fork");
+    assert_wide_scan_counts_the_fork(&codex);
+}
+
+#[test]
+fn a_missing_sessions_folder_does_not_lose_a_fork_outside_the_window() {
+    let (codex, ..) = fork_outside_the_window();
+    scan_with_limit(&codex, 7, true, Some(1));
+    let away = codex.sessions.with_file_name("away");
+    std::fs::rename(&codex.sessions, &away).unwrap();
+    scan_with_limit(&codex, 7, true, None);
+    std::fs::rename(&away, &codex.sessions).unwrap();
+    assert_settles_after_a_limited_scan(&codex, PARENT_ONLY, "folder back");
+    assert_wide_scan_counts_the_fork(&codex);
+}
+
+#[test]
+fn a_fork_outside_the_window_settles_when_its_parent_is_deleted() {
+    let (codex, parent, copy) = fork_outside_the_window();
+    scan_with_limit(&codex, 7, true, Some(1));
+    std::fs::remove_file(parent).unwrap();
+    std::fs::remove_file(copy).unwrap();
+    assert_settles_after_a_limited_scan(&codex, 0, "parent deleted");
+}
+
+#[test]
+fn a_fork_outside_the_window_settles_with_an_archived_parent() {
+    let (codex, _, copy) = fork_outside_the_window();
+    archive_as_zst(&codex, &copy);
+    for pass in 0..2 {
+        let (total, cache) = scan_with_limit(&codex, 7, true, None);
+        assert_eq!(total, PARENT_ONLY, "pass {pass}");
+        assert!(!cache.codex_scan_incomplete, "pass {pass}");
+    }
+    // An archive gives a fork read for the first time no baseline.
+    let (total, cache) = scan_with_limit(&codex, 90, true, None);
+    assert_eq!(total, PARENT_ONLY);
+    assert!(cache.codex_scan_incomplete);
+}
+
+#[test]
+fn a_grown_log_outside_the_window_gives_way_to_its_copy() {
     let logs = logs(Fork::None);
     let old = move_out_of_window(&logs.codex, &logs.parent);
     assert_eq!(scan_with_limit(&logs.codex, 90, true, None).0, PARENT_ONLY);
     append(&old, &later_line(&logs));
     std::fs::copy(&old, &logs.copy).unwrap();
     assert_settles_after_a_limited_scan(&logs.codex, LONGER_PARENT.unsigned_abs(), "counted log");
+}
+
+#[test]
+fn a_known_copy_counts_when_its_grown_log_was_not_read_again() {
+    let logs = logs(Fork::None);
+    let old = move_out_of_window(&logs.codex, &logs.parent);
+    scan_with_limit(&logs.codex, 90, true, None);
+    append(&old, &later_line(&logs));
+    std::fs::copy(&old, &logs.copy).unwrap();
+    // The limit is spent on comparing the logs.
+    let cache = scan_with_limit(&logs.codex, 90, true, Some(1)).1;
+    assert_eq!(cache.codex_session_copies.len(), 1);
+    assert!(cache.codex_scan_incomplete);
+    assert_settles_after_a_limited_scan(&logs.codex, LONGER_PARENT.unsigned_abs(), "known copy");
 }

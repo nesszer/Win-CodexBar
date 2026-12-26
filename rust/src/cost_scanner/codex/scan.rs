@@ -536,10 +536,17 @@ pub(super) fn scan_codex_detailed_with_cache(
     let mut pending_next = cache.codex_pending_paths.clone();
     let pending_paths_before_pass = cache.codex_pending_paths.clone();
     let mut invalidated_unsafe_lineage = false;
+    let scan_window = CodexScanWindow::new(&sessions_dirs, scan_range);
+    let copy_scope = CodexCopyScope {
+        planner: &cached_lineage,
+        window: &scan_window,
+        range: scan_range,
+    };
     skip_known_codex_session_copies(
         &mut cache,
         &mut candidates,
         &mut pending_next,
+        &copy_scope,
         scanner.options.is_app_driven() && discovery_complete && !is_cancelled(cancel),
     );
     prioritize_codex_pending_candidates(&mut candidates, &pending_paths_before_pass);
@@ -617,25 +624,18 @@ pub(super) fn scan_codex_detailed_with_cache(
             &mut cache,
             &mut work_queue,
             &mut pending_next,
+            &copy_scope,
             refresh_byte_limit,
             cancel,
             &mut stats,
         );
-        if copies.counted_twice {
-            // The saved report counted a session twice.
+        if copies.report_is_wrong {
             invalidated_unsafe_lineage = true;
             cache.previous_report = None;
         }
         made_progress |= copies.made_progress;
         bytes_read_this_refresh = bytes_read_this_refresh.saturating_add(copies.settled_bytes);
         unprocessed.extend(copies.uncompared.into_iter().map(PathBuf::from));
-        queue_logs_to_reread(
-            &mut cache,
-            &cached_lineage,
-            &mut work_queue,
-            &sessions_dirs,
-            scan_range,
-        );
     }
     let cancelled_before_plan = !cancelled_during_preparation.is_empty() || is_cancelled(cancel);
     if discovery_complete && !cancelled_before_plan && scanner.options.is_app_driven() {
@@ -781,7 +781,6 @@ pub(super) fn scan_codex_detailed_with_cache(
             }
         }
     }
-    let scan_window = CodexScanWindow::new(&sessions_dirs, scan_range);
     pending_next.retain(|path| {
         // An incomplete discovery is a source failure, not proof that a
         // queued path was pruned. Preserve the priority cursor verbatim so
@@ -793,8 +792,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         {
             return true;
         }
-        codex_cache_path_present(path)
-            && (scan_window.contains(Path::new(path)) || cache.codex_logs_to_reread.contains(path))
+        codex_cache_path_present(path) && scan_window.contains(Path::new(path))
     });
     if discovery_complete
         && !is_cancelled(cancel)
@@ -808,9 +806,6 @@ pub(super) fn scan_codex_detailed_with_cache(
         let mut seen_pending = HashSet::new();
         pending_next.retain(|path| seen_pending.insert(path.clone()));
     }
-    cache
-        .codex_logs_to_reread
-        .retain(|path| pending_next.contains(path));
     cache.codex_pending_paths = pending_next;
     cache.codex_scan_incomplete =
         !discovery_complete || is_cancelled(cancel) || !cache.codex_pending_paths.is_empty();
