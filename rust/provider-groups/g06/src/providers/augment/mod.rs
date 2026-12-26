@@ -3,15 +3,6 @@
 //! Fetches usage data from Augment Code AI
 //! Augment stores auth tokens and config locally
 
-mod keepalive;
-
-// Re-exports for future session management
-#[allow(
-    unused_imports,
-    reason = "keepalive API re-exported for upcoming session-management wiring"
-)]
-pub use keepalive::{AugmentSessionKeepalive, KeepaliveConfig};
-
 use async_trait::async_trait;
 use regex_lite::Regex;
 use std::path::PathBuf;
