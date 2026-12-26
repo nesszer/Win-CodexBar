@@ -44,6 +44,7 @@ mod claude_transcript_cache;
 mod claude_transcript_store;
 mod claude_usage;
 mod codex;
+mod codex_spend_windows;
 pub(crate) use codex::archived_only_cache as reduced_codex_cache;
 pub use codex::hydrate_request_splits as hydrate_codex_request_splits;
 mod daily_history;
@@ -67,6 +68,7 @@ use claude_scan::{
 };
 use claude_transcript_cache::{TranscriptPersistence, prune_existing_store};
 use claude_usage::ClaudeUsageDedupKey;
+pub use codex_spend_windows::{CodexSpendWindows, scan_codex_spend_windows};
 pub use daily_history::{
     ClaudeDailyAndHourlyCosts, DailyCostAndIncomplete, add_opencode_history_to_codex_daily,
     get_claude_daily_and_hourly_cost_history, get_daily_cost_and_incomplete_history,

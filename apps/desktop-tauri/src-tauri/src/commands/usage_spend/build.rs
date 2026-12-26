@@ -1,5 +1,6 @@
 use super::*;
 use codexbar::cost_scanner::CostSummary;
+use codexbar::cost_scanner::scan_codex_spend_windows;
 use codexbar::spend_model_ranking::{
     SpendModelCurrencyGroup, SpendModelSource, build_model_currency_groups,
 };
@@ -35,19 +36,9 @@ pub(super) fn build_usage_spend_summary(
         (pi_7_summary, pi_30_summary, pi_period_summary),
     ) = std::thread::scope(|scope| {
         let codex = scope.spawn(move || {
-            let seven = CostScanner::new(7)
-                .with_options(codex_scan_options)
-                .scan_codex();
-            let thirty = CostScanner::new(30)
-                .with_options(codex_scan_options)
-                .scan_codex();
-            let selected = selected_period_scan(period, &seven, &thirty, || {
-                CostScanner::for_period(period)
-                    .with_options(codex_scan_options)
-                    .scan_codex()
-            });
+            let windows = scan_codex_spend_windows(period, codex_scan_options);
             let activity = daily_token_activity("codex", TOKEN_ACTIVITY_DAYS);
-            (seven, thirty, selected, activity)
+            (windows.seven, windows.thirty, windows.selected, activity)
         });
         let claude = scope.spawn(|| {
             let seven = CostScanner::new(7)

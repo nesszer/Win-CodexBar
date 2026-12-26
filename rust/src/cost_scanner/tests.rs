@@ -67,6 +67,10 @@ mod support;
 mod period;
 
 #[cfg(test)]
+#[path = "tests/spend_windows.rs"]
+mod spend_windows;
+
+#[cfg(test)]
 #[path = "tests/archived.rs"]
 mod archived;
 
