@@ -6,7 +6,7 @@
 //! the same format byte. Other keys in the database (`VERSION`, `META:<origin>`,
 //! `METAACCESS:<origin>`) are bookkeeping and are ignored.
 
-use super::{Entry, LevelDbError, read_entries_with_budget};
+use super::{Entry, FileStamp, LevelDbError, read_entries_with_budget};
 use std::path::{Path, PathBuf};
 
 const KEY_PREFIX: u8 = b'_';
@@ -58,15 +58,26 @@ pub fn read_local_storage_entries_for_origins(
         .collect())
 }
 
+/// One finished read of a Local Storage directory for one origin.
+pub struct LocalStorageScan {
+    pub entries: Vec<LocalStorageEntry>,
+    pub scanned_bytes: u64,
+    /// The files read, for [`super::files_unchanged`]. `None` when this read cannot be reused.
+    pub files: Option<Vec<FileStamp>>,
+}
+
 pub fn read_local_storage_entries_with_budget(
     dir: &Path,
     origin: &str,
     max_total_bytes: u64,
-) -> Result<(Vec<LocalStorageEntry>, u64), LevelDbError> {
+) -> Result<LocalStorageScan, LevelDbError> {
     let prefix = origin_key_prefix(origin);
-    let (entries, scanned_bytes) =
-        read_entries_with_budget(dir, max_total_bytes, Some(prefix.as_slice()))?;
-    Ok((decode_origin_entries(&entries, origin), scanned_bytes))
+    let scan = read_entries_with_budget(dir, max_total_bytes, Some(prefix.as_slice()))?;
+    Ok(LocalStorageScan {
+        entries: decode_origin_entries(&scan.entries, origin),
+        scanned_bytes: scan.scanned_bytes,
+        files: scan.files,
+    })
 }
 
 pub(super) fn decode_origin_entries(entries: &[Entry], origin: &str) -> Vec<LocalStorageEntry> {

@@ -31,9 +31,10 @@ mod varint;
 mod tests;
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::Path;
+use std::time::SystemTime;
 
 /// Largest single log or table file that will be read into memory.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -41,7 +42,8 @@ pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_TOTAL_SCAN_BYTES: u64 = 256 * 1024 * 1024;
 /// Largest decompressed table block accepted.
 pub const MAX_BLOCK_BYTES: usize = 16 * 1024 * 1024;
-const MAX_DIRECTORY_ENTRIES: usize = 8192;
+/// Largest number of directory entries listed, database files or not.
+pub const MAX_DIRECTORY_ENTRIES: usize = 8192;
 const MAX_RECORDS_PER_DIRECTORY: usize = 250_000;
 const MAX_LIVE_ENTRIES: usize = 100_000;
 const MAX_LIVE_ENTRY_BYTES: usize = 64 * 1024 * 1024;
@@ -168,36 +170,182 @@ impl<'a> EntryAccumulator<'a> {
 /// Keys that were deleted (or whose newest record is a delete) are omitted. Unreadable or corrupt
 /// files are skipped with a debug log; scans over the configured resource limits fail as a whole.
 pub fn read_entries(dir: &Path) -> Result<Vec<Entry>, LevelDbError> {
-    read_entries_with_budget(dir, MAX_TOTAL_SCAN_BYTES, None).map(|(entries, _)| entries)
+    read_entries_with_budget(dir, MAX_TOTAL_SCAN_BYTES, None).map(|scan| scan.entries)
+}
+
+/// One finished read of a LevelDB directory.
+pub(crate) struct DirectoryScan {
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) scanned_bytes: u64,
+    /// Every database file as it was when it was read, for [`files_unchanged`]. `None` when any
+    /// file, block or record was skipped, or a file system does not tell replaced files apart.
+    pub(crate) files: Option<Vec<FileStamp>>,
+}
+
+/// What tells a database file apart from a changed or replaced one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    name: OsString,
+    len: u64,
+    modified: SystemTime,
+    created: SystemTime,
+    /// Differs when another file took this name. Windows can give that file the old creation time.
+    identity: FileIdentity,
+}
+
+/// Volume and file number.
+type FileIdentity = (u64, u64);
+
+impl FileStamp {
+    /// Taken from the open file: a Windows directory listing can show an old size for a file the
+    /// browser still has open.
+    fn of(path: &Path, file: &std::fs::File) -> Option<Self> {
+        let metadata = file.metadata().ok()?;
+        Self::new(
+            path.file_name()?,
+            metadata.len(),
+            metadata.modified().ok(),
+            metadata.created().ok(),
+            file_identity(file),
+        )
+    }
+
+    fn new(
+        name: &OsStr,
+        len: u64,
+        modified: Option<SystemTime>,
+        created: Option<SystemTime>,
+        identity: Option<FileIdentity>,
+    ) -> Option<Self> {
+        Some(Self {
+            name: name.to_os_string(),
+            len,
+            modified: modified?,
+            created: created?,
+            identity: identity?,
+        })
+    }
+}
+
+#[cfg(windows)]
+fn file_identity(file: &std::fs::File) -> Option<FileIdentity> {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `file` is an open file handle and `info` is valid for writes for the duration of
+    // the call.
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some((u64::from(info.dwVolumeSerialNumber), index))
+}
+
+#[cfg(unix)]
+fn file_identity(file: &std::fs::File) -> Option<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = file.metadata().ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn file_identity(_file: &std::fs::File) -> Option<FileIdentity> {
+    None
+}
+
+/// Whether the database files of `dir` are still exactly `files` and can all be opened.
+///
+/// Names are compared before any file is opened, and the first difference ends the check, so a
+/// new file is left to the reader and its limits.
+pub fn files_unchanged(dir: &Path, files: &[FileStamp]) -> bool {
+    let Ok(listing) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut paths = Vec::new();
+    for (count, dir_entry) in listing.enumerate() {
+        let Ok(dir_entry) = dir_entry else {
+            return false;
+        };
+        if count == MAX_DIRECTORY_ENTRIES {
+            return false;
+        }
+        let path = dir_entry.path();
+        if FileKind::of(&path).is_some() {
+            paths.push(path);
+        }
+    }
+    if paths.len() != files.len() {
+        return false;
+    }
+    let by_name: BTreeMap<&OsStr, &FileStamp> = files
+        .iter()
+        .map(|file| (file.name.as_os_str(), file))
+        .collect();
+    let Some(expected) = paths
+        .iter()
+        .map(|path| by_name.get(path.file_name()?).copied())
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    paths.iter().zip(expected).all(|(path, expected)| {
+        std::fs::File::open(path)
+            .ok()
+            .and_then(|file| FileStamp::of(path, &file))
+            .is_some_and(|found| found == *expected)
+    })
 }
 
 pub(crate) fn read_entries_with_budget(
     dir: &Path,
     max_total_bytes: u64,
     key_prefix: Option<&[u8]>,
-) -> Result<(Vec<Entry>, u64), LevelDbError> {
+) -> Result<DirectoryScan, LevelDbError> {
     let mut entries = EntryAccumulator {
         key_prefix,
         ..EntryAccumulator::default()
     };
     let mut scanned_bytes = 0u64;
+    let mut files = Some(Vec::new());
 
     for (directory_entry_count, dir_entry) in std::fs::read_dir(dir)?.enumerate() {
         if directory_entry_count == MAX_DIRECTORY_ENTRIES {
             return Err(LevelDbError::ResourceLimit);
         }
-        let Ok(dir_entry) = dir_entry else { continue };
+        let Ok(dir_entry) = dir_entry else {
+            files = None;
+            continue;
+        };
         let path = dir_entry.path();
         let Some(kind) = FileKind::of(&path) else {
             continue;
         };
         let remaining_bytes = max_total_bytes.saturating_sub(scanned_bytes);
-        let data = match read_bounded_file(&path, remaining_bytes) {
+        let read = std::fs::File::open(&path)
+            .map_err(BoundedReadError::Io)
+            .and_then(|file| {
+                // Taken before the read: a write during it makes the next stamp differ.
+                let stamp = FileStamp::of(&path, &file);
+                files = files.take().zip(stamp).map(|(mut files, stamp)| {
+                    files.push(stamp);
+                    files
+                });
+                read_bounded_open_file(file, remaining_bytes)
+            });
+        let data = match read {
             Ok(data) => data,
-            Err(BoundedReadError::FileTooLarge) => continue,
+            Err(BoundedReadError::FileTooLarge) => {
+                files = None;
+                continue;
+            }
             Err(BoundedReadError::BudgetExceeded) => return Err(LevelDbError::ResourceLimit),
             Err(BoundedReadError::Io(error)) => {
                 tracing::debug!(file = ?path.file_name(), %error, "skipping unreadable LevelDB file");
+                files = None;
                 continue;
             }
         };
@@ -205,30 +353,39 @@ pub(crate) fn read_entries_with_budget(
         scanned_bytes = scanned_bytes
             .checked_add(file_bytes)
             .ok_or(LevelDbError::ResourceLimit)?;
-        match kind {
-            FileKind::Log => {
-                let _ = log::read_log_until(&data, &mut |record| entries.absorb(record));
-            }
+        let complete = match kind {
+            FileKind::Log => log::read_log_until(&data, &mut |record| entries.absorb(record)),
             FileKind::Table => {
                 match table::read_table_until(&data, &mut |record| entries.absorb(record)) {
-                    Ok((0, _)) => {}
-                    Ok((skipped, _)) => tracing::debug!(
-                        file = ?path.file_name(),
-                        skipped,
-                        "skipped undecodable LevelDB table blocks"
-                    ),
+                    Ok((0, finished)) => finished,
+                    Ok((skipped, _)) => {
+                        tracing::debug!(
+                            file = ?path.file_name(),
+                            skipped,
+                            "skipped undecodable LevelDB table blocks"
+                        );
+                        false
+                    }
                     Err(error) => {
                         tracing::debug!(file = ?path.file_name(), %error, "skipping malformed LevelDB table");
+                        false
                     }
                 }
             }
+        };
+        if !complete {
+            files = None;
         }
         if entries.resource_limit_exceeded {
             return Err(LevelDbError::ResourceLimit);
         }
     }
 
-    Ok((entries.into_entries(), scanned_bytes))
+    Ok(DirectoryScan {
+        entries: entries.into_entries(),
+        scanned_bytes,
+        files,
+    })
 }
 
 /// Newest live value of exactly `key` in the LevelDB directory `dir`, or `None` when the key is
@@ -360,11 +517,6 @@ enum BoundedReadError {
     Io(std::io::Error),
     FileTooLarge,
     BudgetExceeded,
-}
-
-fn read_bounded_file(path: &Path, remaining_bytes: u64) -> Result<Vec<u8>, BoundedReadError> {
-    let file = std::fs::File::open(path).map_err(BoundedReadError::Io)?;
-    read_bounded_open_file(file, remaining_bytes)
 }
 
 fn read_bounded_open_file(
