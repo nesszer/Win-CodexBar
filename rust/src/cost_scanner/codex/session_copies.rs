@@ -9,8 +9,8 @@ use std::io::{BufRead, Read, Seek, SeekFrom};
 
 use super::*;
 use crate::core::{
-    CodexArchiveState, CodexDifferentLogs, CodexLogStamp, CodexSessionCopy, codex_archive_state,
-    open_codex_rollout,
+    CodexArchiveState, CodexDifferentLogs, CodexLogStamp, CodexRolloutReader, CodexSessionCopy,
+    codex_archive_state, open_codex_rollout,
 };
 
 /// Bytes checked at the end of the shorter log before the full comparison, so
@@ -31,7 +31,8 @@ fn is_plain(path: &str) -> bool {
 }
 
 /// Whether a log measured as `now` still starts with what it said at `then`.
-/// Codex only appends to a log.
+/// Codex only appends to a log, so the same file at a larger size is taken to
+/// have kept its start. A replaced or shortened log is compared again.
 fn continues(now: &CodexLogStamp, then: &CodexLogStamp) -> bool {
     now == then
         || (now.file_identity.is_some()
@@ -97,6 +98,8 @@ pub(super) struct CodexSessionCopyPass {
     pub(super) counted_twice: bool,
     /// A verdict was saved, so the next pass has less to compare.
     pub(super) made_progress: bool,
+    /// Bytes read for saved verdicts. They count against the refresh budget.
+    pub(super) settled_bytes: i64,
     /// Logs the byte budget left uncompared. They must stay pending.
     pub(super) uncompared: Vec<String>,
 }
@@ -132,13 +135,18 @@ pub(super) fn drop_codex_session_copies(
                     continue 'claims;
                 }
                 let comparison = compare_logs(&current.path, &other.path, cancel);
-                byte_budget = byte_budget.saturating_sub_unsigned(comparison.bytes_read);
                 stats.codex_bytes_read =
                     stats.codex_bytes_read.saturating_add(comparison.bytes_read);
                 let Some((relation, current_stamp, other_stamp)) = comparison.verdict else {
                     index += 1;
                     continue;
                 };
+                // Only a saved verdict uses up the budget. A damaged log is
+                // compared again by every scan and must not starve the others.
+                byte_budget = byte_budget.saturating_sub_unsigned(comparison.bytes_read);
+                pass.settled_bytes = pass
+                    .settled_bytes
+                    .saturating_add_unsigned(comparison.bytes_read);
                 let LogRelation::Copy(length) = relation else {
                     different.push(CodexDifferentLogs {
                         paths: [current.path.clone(), other.path.clone()],
@@ -172,12 +180,20 @@ pub(super) fn drop_codex_session_copies(
                     proven.push((current.path, copy));
                     continue 'claims;
                 }
+                let displaced = distinct.remove(index).path;
+                // Copies of the displaced log are copies of the longer one too.
+                for (_, copy) in &mut proven {
+                    if copy.copy_of == displaced {
+                        copy.copy_of.clone_from(&current.path);
+                        copy.copy_of_stamp = current_stamp.clone();
+                    }
+                }
                 let copy = CodexSessionCopy {
                     copy_of: current.path.clone(),
                     stamp: other_stamp,
                     copy_of_stamp: current_stamp,
                 };
-                proven.push((distinct.remove(index).path, copy));
+                proven.push((displaced, copy));
             }
             distinct.push(current);
         }
@@ -382,6 +398,26 @@ fn plain_tails_differ(lhs: &Path, rhs: &Path) -> bool {
     probe().unwrap_or(false)
 }
 
+/// Read the rest of an archive, so damage further on is found.
+fn drain_archive(
+    log: &mut CodexRolloutReader,
+    cancel: Option<&AtomicBool>,
+    bytes_read: &mut u64,
+) -> std::io::Result<()> {
+    if matches!(log, CodexRolloutReader::Plain(_)) {
+        return Ok(());
+    }
+    while !is_cancelled(cancel) {
+        let length = log.fill_buf()?.len();
+        if length == 0 {
+            break;
+        }
+        log.consume(length);
+        *bytes_read = bytes_read.saturating_add(length as u64);
+    }
+    Ok(())
+}
+
 fn compare_content(
     lhs: &Path,
     rhs: &Path,
@@ -397,6 +433,13 @@ fn compare_content(
         let shared = left.len().min(right.len());
         if shared == 0 {
             let relation = LogRelation::Copy(left.len().cmp(&right.len()));
+            // A longer archive that breaks off later must not replace a log
+            // that can be read.
+            drain_archive(&mut lhs, cancel, bytes_read)?;
+            drain_archive(&mut rhs, cancel, bytes_read)?;
+            if is_cancelled(cancel) {
+                return Ok(None);
+            }
             // A log cut at the decoding limit did not really end there.
             let cut = lhs.truncated() || rhs.truncated();
             return Ok(Some(if cut {

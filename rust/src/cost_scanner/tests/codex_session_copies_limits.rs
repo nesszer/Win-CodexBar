@@ -177,11 +177,20 @@ fn control(options: CostScanOptions, window: Window, logs: &[Log]) -> u64 {
 fn a_shorter_log_can_replace_the_counted_one() {
     let codex = CodexHome::new();
     let copy = rollout(0, COPY, SESSION, &[100, 150, 180]);
-    put(
-        &codex.sessions,
-        &[rollout(0, PARENT, SESSION, &[100, 150, 180]), copy.clone()],
-    );
+    let parent = rollout(0, PARENT, SESSION, &[100, 150, 180]);
+    // Scanned first, so it is the counted one of the two equal logs.
+    put(&codex.sessions, std::slice::from_ref(&parent));
     rescan(&codex);
+    put(&codex.sessions, std::slice::from_ref(&copy));
+    let cache = rescan(&codex).2;
+    let counted = parent.path(&codex.sessions).to_string_lossy().to_string();
+    assert!(
+        cache
+            .codex_session_copies
+            .values()
+            .all(|proof| proof.copy_of == counted)
+    );
+    assert_eq!(cache.codex_session_copies.len(), 1);
     let smaller = rollout(0, PARENT, SESSION, &[100, 150]);
     put(&codex.sessions, std::slice::from_ref(&smaller));
     let actual = rescan(&codex).0.input_tokens;
@@ -364,7 +373,9 @@ fn logs_that_differ_settle_under_a_tiny_read_limit() {
         rollout(1, "rollout-differs.jsonl", SESSION, &[100, 160]),
     ];
     put(&codex.sessions, &logs);
-    let expected = control(opts(), WINDOW, &logs);
+    // Without a fork, logs that differ are both counted.
+    let expected = 150 + 160;
+    assert_eq!(control(opts(), WINDOW, &logs), expected);
     let mut totals = Vec::new();
     for _ in 0..12 {
         let mut options = opts();
@@ -380,4 +391,66 @@ fn logs_that_differ_settle_under_a_tiny_read_limit() {
         Some(expected),
         "totals per scan {totals:?}"
     );
+}
+
+#[test]
+fn a_longer_archive_that_breaks_off_does_not_hide_a_readable_log() {
+    let codex = CodexHome::new();
+    let readable = rollout(0, PARENT, SESSION, &[100, 150]);
+    let mut totals = vec![100, 150];
+    totals.extend(200..4200);
+    let longer = rollout(0, "rollout-damaged.jsonl", SESSION, &totals).zst();
+    put(&codex.sessions, &[readable.clone(), longer.clone()]);
+    let whole = longer.bytes();
+    std::fs::write(longer.path(&codex.sessions), &whole[..whole.len() - 40]).unwrap();
+    let expected = control(opts(), WINDOW, &[readable]);
+    for pass in 0..2 {
+        let (summary, _, cache) = rescan(&codex);
+        assert!(cache.codex_session_copies.is_empty(), "pass {pass}");
+        assert_eq!(summary.input_tokens, expected, "pass {pass}");
+    }
+}
+
+#[test]
+fn copies_point_at_the_longest_of_three_logs() {
+    let codex = CodexHome::new();
+    let logs = [
+        rollout(0, "rollout-a.jsonl", SESSION, &[100]),
+        rollout(0, "rollout-b.jsonl", SESSION, &[100, 150]),
+        rollout(0, "rollout-c.jsonl", SESSION, &[100, 150, 180]),
+    ];
+    put(&codex.sessions, &logs);
+    let longest = logs[2].path(&codex.sessions).to_string_lossy().to_string();
+    let (summary, _, cache) = rescan(&codex);
+    assert_eq!(summary.input_tokens, 180);
+    assert_eq!(cache.codex_session_copies.len(), 2);
+    assert!(
+        cache
+            .codex_session_copies
+            .values()
+            .all(|proof| proof.copy_of == longest)
+    );
+    assert_eq!(rescan(&codex).1.codex_bytes_read, 0);
+}
+
+#[test]
+fn a_cache_cut_down_to_archives_forgets_what_was_compared() {
+    let codex = CodexHome::new();
+    let archive = rollout(0, "rollout-archive.jsonl", "other", &[70]).zst();
+    let logs = [
+        archive.clone(),
+        rollout(0, PARENT, SESSION, &[100, 150]),
+        rollout(0, COPY, SESSION, &[100, 150]),
+        rollout(0, "rollout-x.jsonl", "differs", &[100]),
+        rollout(0, "rollout-y.jsonl", "differs", &[200]).zst(),
+    ];
+    put(&codex.sessions, &logs);
+    let (summary, _, cache) = rescan(&codex);
+    assert_eq!(cache.codex_session_copies.len(), 1);
+    assert_eq!(cache.codex_different_logs.len(), 1);
+    let mut reduced = crate::cost_scanner::reduced_codex_cache(&cache).unwrap();
+    assert!(reduced.codex_session_copies.is_empty());
+    assert!(reduced.codex_different_logs.is_empty());
+    JsonlScanner::save_cache(ProviderId::Codex, &mut reduced, Some(&codex.cache_root));
+    assert_eq!(rescan(&codex).0.input_tokens, summary.input_tokens);
 }

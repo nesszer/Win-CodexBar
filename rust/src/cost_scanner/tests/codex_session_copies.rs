@@ -331,12 +331,18 @@ fn a_copy_the_byte_budget_leaves_uncompared_is_not_counted_yet() {
             })
             .scan_codex_detailed_with_cache(None)
     };
-    let (summary, _, cache) = scan();
-    assert_eq!(summary.input_tokens, 1100);
-    assert!(cache.codex_scan_incomplete);
-    let (summary, _, cache) = scan();
-    assert_eq!(summary.input_tokens, 1100);
-    assert!(!cache.codex_scan_incomplete);
+    let mut totals = Vec::new();
+    let cache = loop {
+        let (summary, _, cache) = scan();
+        totals.push(summary.input_tokens);
+        if !cache.codex_scan_incomplete || totals.len() == 8 {
+            break cache;
+        }
+    };
+    assert!(!cache.codex_scan_incomplete, "{totals:?}");
+    assert!(totals.len() > 1, "the budget left nothing uncompared");
+    assert!(totals.iter().all(|total| *total <= 1100), "{totals:?}");
+    assert_eq!(totals.last(), Some(&1100), "{totals:?}");
     assert_eq!(cache.codex_session_copies.len(), 2);
 }
 
@@ -371,6 +377,7 @@ fn archived_logs_that_differ_are_compared_once() {
     archive_as_zst(&logs.codex, &logs.copy);
     let (first, _, cache) = Scan::Explicit.run(&logs.codex);
     assert_eq!(cache.codex_different_logs.len(), 1);
+    assert_eq!(first.input_tokens, 500 + 700, "without a fork both count");
     for _ in 0..2 {
         let (summary, stats, cache) = Scan::Explicit.run(&logs.codex);
         assert_eq!(summary.input_tokens, first.input_tokens);

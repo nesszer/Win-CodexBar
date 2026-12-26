@@ -11,7 +11,7 @@ mod zst_prefix;
 
 use self::codex_zst::{CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexZstReader, codex_zst_twin_path};
 pub(crate) use self::codex_zst::{
-    codex_listing_rollout_path, codex_rollout_source, open_codex_rollout,
+    CodexRolloutReader, codex_listing_rollout_path, codex_rollout_source, open_codex_rollout,
 };
 use helpers::{
     BoundedJsonlLine, CODEX_JSONL_MAX_LINE_BYTES, nonempty_json_string, parse_rfc3339_timestamp,

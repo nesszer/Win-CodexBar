@@ -627,6 +627,7 @@ pub(super) fn scan_codex_detailed_with_cache(
             cache.previous_report = None;
         }
         made_progress |= copies.made_progress;
+        bytes_read_this_refresh = bytes_read_this_refresh.saturating_add(copies.settled_bytes);
         unprocessed.extend(copies.uncompared.into_iter().map(PathBuf::from));
         queue_outdated_counted_logs(
             &cache,
