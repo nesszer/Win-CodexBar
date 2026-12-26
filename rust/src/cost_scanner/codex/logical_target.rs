@@ -953,7 +953,7 @@ enum CodexForkClaim {
 }
 
 /// The session a log takes its baseline from.
-fn codex_parent_session(usage: &CostUsageFileUsage) -> Option<&str> {
+pub(super) fn codex_parent_session(usage: &CostUsageFileUsage) -> Option<&str> {
     usage
         .codex_forked_from_id
         .as_deref()

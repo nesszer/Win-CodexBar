@@ -536,6 +536,19 @@ pub(super) fn scan_codex_detailed_with_cache(
     let mut pending_next = cache.codex_pending_paths.clone();
     let pending_paths_before_pass = cache.codex_pending_paths.clone();
     let mut invalidated_unsafe_lineage = false;
+    let scan_window = CodexScanWindow::new(&sessions_dirs, scan_range);
+    let copy_scope = CodexCopyScope {
+        planner: &cached_lineage,
+        window: &scan_window,
+        range: scan_range,
+    };
+    skip_known_codex_session_copies(
+        &mut cache,
+        &mut candidates,
+        &mut pending_next,
+        &copy_scope,
+        scanner.options.is_app_driven() && discovery_complete && !is_cancelled(cancel),
+    );
     prioritize_codex_pending_candidates(&mut candidates, &pending_paths_before_pass);
     defer_codex_locally_inferred_candidates(&mut candidates, &cache);
     // Live candidates (modified within the last 48 h) are scheduled ahead of
@@ -606,6 +619,24 @@ pub(super) fn scan_codex_detailed_with_cache(
         });
     }
     let mut unprocessed = Vec::new();
+    if cancelled_during_preparation.is_empty() {
+        let copies = drop_codex_session_copies(
+            &mut cache,
+            &mut work_queue,
+            &mut pending_next,
+            &copy_scope,
+            refresh_byte_limit,
+            cancel,
+            &mut stats,
+        );
+        if copies.report_is_wrong {
+            invalidated_unsafe_lineage = true;
+            cache.previous_report = None;
+        }
+        made_progress |= copies.made_progress;
+        bytes_read_this_refresh = bytes_read_this_refresh.saturating_add(copies.settled_bytes);
+        unprocessed.extend(copies.uncompared.into_iter().map(PathBuf::from));
+    }
     let cancelled_before_plan = !cancelled_during_preparation.is_empty() || is_cancelled(cancel);
     if discovery_complete && !cancelled_before_plan && scanner.options.is_app_driven() {
         drop_vanished_codex_session_copies(&mut cache, &sessions_dirs, scan_range);
@@ -621,8 +652,8 @@ pub(super) fn scan_codex_detailed_with_cache(
             &sessions_dirs,
             scan_range,
         );
-        invalidated_unsafe_lineage = !unsafe_cached_paths.is_empty();
-        if invalidated_unsafe_lineage {
+        if !unsafe_cached_paths.is_empty() {
+            invalidated_unsafe_lineage = true;
             cache.previous_report = None;
         }
         invalidate_codex_unsafe_lineage(&mut cache, &unsafe_cached_paths);
@@ -750,7 +781,6 @@ pub(super) fn scan_codex_detailed_with_cache(
             }
         }
     }
-    let scan_window = CodexScanWindow::new(&sessions_dirs, scan_range);
     pending_next.retain(|path| {
         // An incomplete discovery is a source failure, not proof that a
         // queued path was pruned. Preserve the priority cursor verbatim so

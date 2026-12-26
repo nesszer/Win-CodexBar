@@ -116,6 +116,9 @@ pub(crate) fn archived_only_cache(cache: &CostUsageCache) -> Option<CostUsageCac
     if reduced.codex_withheld_forks.is_empty() {
         reduced.codex_withheld_lineage.clear();
     }
+    // The next scan compares the logs again.
+    reduced.codex_session_copies.clear();
+    reduced.codex_different_logs.clear();
     // Subtracting plain file days cannot undo a Priority overlay, so the day
     // totals are added up again.
     rebuild_cache_days(&mut reduced);
