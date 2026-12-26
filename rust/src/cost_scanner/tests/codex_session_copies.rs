@@ -3,7 +3,9 @@
 use super::codex_archived_rollouts::{
     CodexHome, archive_as_zst, background_scan, explicit_scan, write_fork_pair, write_parent_copy,
 };
+use super::support::partition_dir;
 use super::*;
+use chrono::Local;
 
 const PARENT_ONLY: u64 = 150;
 const PARENT_AND_FORK: u64 = 180;
@@ -284,5 +286,95 @@ fn logs_that_differ_still_fail_closed() {
         let (summary, _, cache) = Scan::Explicit.run(&logs.codex);
         assert_eq!(summary.input_tokens, 0);
         assert!(cache.codex_session_copies.is_empty());
+    }
+}
+
+#[test]
+fn a_fork_follows_when_a_longer_parent_log_turns_up_later() {
+    every_case(|fork, scan, scanned_before| {
+        if fork == Fork::None {
+            return;
+        }
+        let logs = logs(fork);
+        let case = format!("{fork:?} {scan:?} {scanned_before}");
+        let whole = std::fs::read_to_string(&logs.parent).unwrap();
+        let (shorter, _) = whole.trim_end().rsplit_once('\n').unwrap();
+        std::fs::write(&logs.parent, format!("{shorter}\n")).unwrap();
+        scan.total(&logs.codex);
+        std::fs::write(&logs.copy, &whole).unwrap();
+        for pass in 0..3 {
+            assert_eq!(scan.total(&logs.codex), logs.alone, "{case} pass {pass}");
+        }
+    });
+}
+
+#[test]
+fn a_copy_the_byte_budget_leaves_uncompared_is_not_counted_yet() {
+    let codex = CodexHome::new();
+    let at = recent_codex_fixture_time();
+    let write = |name: &str, session: &str, totals: &[i64]| {
+        write_codex_fork_session_fixture(&codex.sessions, name, session, None, at, at, totals)
+    };
+    let rising: Vec<i64> = (1..=100).collect();
+    let large = write("rollout-a1.jsonl", "a", &rising);
+    write("rollout-a2.jsonl", "a", &rising);
+    write("rollout-b1.jsonl", "b", &[1000]);
+    write("rollout-b2.jsonl", "b", &[1000]);
+    let size = std::fs::metadata(large).unwrap().len();
+    let scan = || {
+        CostScanner::new(90)
+            .with_cache_root(&codex.cache_root)
+            .with_sessions_dirs(codex.dirs())
+            .with_options(CostScanOptions {
+                codex_max_scan_bytes_per_refresh: i64::try_from(size * 2).unwrap(),
+                ..CostScanOptions::app_driven()
+            })
+            .scan_codex_detailed_with_cache(None)
+    };
+    let (summary, _, cache) = scan();
+    assert_eq!(summary.input_tokens, 1100);
+    assert!(cache.codex_scan_incomplete);
+    let (summary, _, cache) = scan();
+    assert_eq!(summary.input_tokens, 1100);
+    assert!(!cache.codex_scan_incomplete);
+    assert_eq!(cache.codex_session_copies.len(), 2);
+}
+
+#[test]
+fn a_counted_log_outside_the_window_is_read_again_when_it_grew() {
+    let logs = logs(Fork::None);
+    let old_day = (Local::now() - Duration::days(20)).date_naive();
+    let old_dir = partition_dir(&logs.codex.sessions, old_day);
+    std::fs::create_dir_all(&old_dir).unwrap();
+    let old = old_dir.join("rollout-old.jsonl");
+    std::fs::rename(&logs.parent, &old).unwrap();
+    let total = |days| {
+        explicit_scan(days, &logs.codex.dirs(), &logs.codex.cache_root)
+            .0
+            .input_tokens
+    };
+    assert_eq!(total(90), PARENT_ONLY);
+    append(&old, &later_line(&logs));
+    std::fs::copy(&old, &logs.copy).unwrap();
+    for days in [7, 7, 90, 7] {
+        assert_eq!(total(days), LONGER_PARENT.unsigned_abs(), "{days} days");
+    }
+}
+
+#[test]
+fn archived_logs_that_differ_are_compared_once() {
+    let logs = logs(Fork::None);
+    std::fs::copy(&logs.parent, &logs.copy).unwrap();
+    append(&logs.parent, &later_line(&logs));
+    append(&logs.copy, &later_line(&logs).replace("500", "700"));
+    archive_as_zst(&logs.codex, &logs.parent);
+    archive_as_zst(&logs.codex, &logs.copy);
+    let (first, _, cache) = Scan::Explicit.run(&logs.codex);
+    assert_eq!(cache.codex_different_logs.len(), 1);
+    for _ in 0..2 {
+        let (summary, stats, cache) = Scan::Explicit.run(&logs.codex);
+        assert_eq!(summary.input_tokens, first.input_tokens);
+        assert_eq!(stats.codex_bytes_read, 0);
+        assert_eq!(cache.codex_different_logs.len(), 1);
     }
 }

@@ -611,21 +611,31 @@ pub(super) fn scan_codex_detailed_with_cache(
             parent_owner_expected: false,
         });
     }
-    if cancelled_during_preparation.is_empty()
-        && drop_codex_session_copies(
+    let mut unprocessed = Vec::new();
+    if cancelled_during_preparation.is_empty() {
+        let copies = drop_codex_session_copies(
             &mut cache,
             &mut work_queue,
             &mut pending_next,
             refresh_byte_limit,
             cancel,
             &mut stats,
-        )
-    {
-        // The saved report counted a session twice.
-        invalidated_unsafe_lineage = true;
-        cache.previous_report = None;
+        );
+        if copies.counted_twice {
+            // The saved report counted a session twice.
+            invalidated_unsafe_lineage = true;
+            cache.previous_report = None;
+        }
+        made_progress |= copies.made_progress;
+        unprocessed.extend(copies.uncompared.into_iter().map(PathBuf::from));
+        queue_outdated_counted_logs(
+            &cache,
+            &cached_lineage,
+            &mut work_queue,
+            &sessions_dirs,
+            scan_range,
+        );
     }
-    let mut unprocessed = Vec::new();
     let cancelled_before_plan = !cancelled_during_preparation.is_empty() || is_cancelled(cancel);
     if discovery_complete && !cancelled_before_plan && scanner.options.is_app_driven() {
         drop_vanished_codex_session_copies(&mut cache, &sessions_dirs, scan_range);

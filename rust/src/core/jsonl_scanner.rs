@@ -308,6 +308,10 @@ pub struct CostUsageCache {
     /// have no entry in `files`, so the session is counted once.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub codex_session_copies: BTreeMap<String, CodexSessionCopy>,
+    /// Pairs of logs that claim one session but were read and found to differ,
+    /// so an unchanged pair is not read again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codex_different_logs: Vec<CodexDifferentLogs>,
     /// Priority (Fast) turn evidence read from the Codex trace database.
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -368,6 +372,13 @@ pub struct CodexSessionCopy {
     pub copy_of: String,
     pub stamp: CodexLogStamp,
     pub copy_of_stamp: CodexLogStamp,
+}
+
+/// Two logs of one session that differ, and what their files looked like then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexDifferentLogs {
+    pub paths: [String; 2],
+    pub stamps: [CodexLogStamp; 2],
 }
 
 /// What a log's file looked like when it was compared.

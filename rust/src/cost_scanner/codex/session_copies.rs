@@ -2,14 +2,15 @@
 //!
 //! Two files can hold the same log: one repeats the other byte for byte, or
 //! stops earlier. The longest one says everything, so it alone is counted and
-//! owns the session. Logs that claim one session but say different things are
-//! left to the lineage planner, which fails closed on them.
+//! owns the session. Logs that claim one session but say different things all
+//! stay: each is counted, and the lineage planner withholds the session's forks.
 
 use std::io::{BufRead, Read, Seek, SeekFrom};
 
 use super::*;
 use crate::core::{
-    CodexArchiveState, CodexLogStamp, CodexSessionCopy, codex_archive_state, open_codex_rollout,
+    CodexArchiveState, CodexDifferentLogs, CodexLogStamp, CodexSessionCopy, codex_archive_state,
+    open_codex_rollout,
 };
 
 /// Bytes checked at the end of the shorter log before the full comparison, so
@@ -89,9 +90,19 @@ struct Claim {
     cached: bool,
 }
 
+/// What one pass learned about logs that share a session.
+#[derive(Default)]
+pub(super) struct CodexSessionCopyPass {
+    /// The saved totals counted a session twice.
+    pub(super) counted_twice: bool,
+    /// A verdict was saved, so the next pass has less to compare.
+    pub(super) made_progress: bool,
+    /// Logs the byte budget left uncompared. They must stay pending.
+    pub(super) uncompared: Vec<String>,
+}
+
 /// Find logs that only repeat another log of their session, and leave them out
-/// of the queue and the cache. Returns whether the saved totals counted a
-/// session twice. Nothing changes when the scan is cancelled.
+/// of the queue and the cache. Nothing changes when the scan is cancelled.
 pub(super) fn drop_codex_session_copies(
     cache: &mut CostUsageCache,
     work_queue: &mut Vec<CodexPreparedCandidate>,
@@ -99,29 +110,59 @@ pub(super) fn drop_codex_session_copies(
     mut byte_budget: i64,
     cancel: Option<&AtomicBool>,
     stats: &mut CostScanStats,
-) -> bool {
+) -> CodexSessionCopyPass {
+    let mut pass = CodexSessionCopyPass::default();
     let mut proven: Vec<(String, CodexSessionCopy)> = Vec::new();
-    for claims in contested_sessions(cache, work_queue) {
+    let mut different: Vec<CodexDifferentLogs> = Vec::new();
+    // Sessions whose counted log was a shorter copy.
+    let mut extended = HashSet::new();
+    for (session_id, claims) in contested_sessions(cache, work_queue) {
         let mut distinct: Vec<Claim> = Vec::new();
         'claims: for current in claims {
             let mut index = 0;
-            while index < distinct.len() && byte_budget > 0 {
+            while index < distinct.len() {
                 let other = &distinct[index];
+                if let Some(known) = known_difference(cache, &current.path, &other.path) {
+                    different.push(known);
+                    index += 1;
+                    continue;
+                }
+                if byte_budget <= 0 {
+                    pass.uncompared.push(current.path);
+                    continue 'claims;
+                }
                 let comparison = compare_logs(&current.path, &other.path, cancel);
                 byte_budget = byte_budget.saturating_sub_unsigned(comparison.bytes_read);
                 stats.codex_bytes_read =
                     stats.codex_bytes_read.saturating_add(comparison.bytes_read);
-                let Some((relation, current_stamp, other_stamp)) = comparison.relation else {
+                let Some((relation, current_stamp, other_stamp)) = comparison.verdict else {
+                    index += 1;
+                    continue;
+                };
+                let LogRelation::Copy(length) = relation else {
+                    different.push(CodexDifferentLogs {
+                        paths: [current.path.clone(), other.path.clone()],
+                        stamps: [current_stamp, other_stamp],
+                    });
+                    pass.made_progress = true;
                     index += 1;
                     continue;
                 };
                 // Of two equal logs the one still in its plain form stays, then
                 // the cached one, then the first path.
-                let current_is_copy = relation
+                let current_is_copy = length
                     .then_with(|| is_plain(&current.path).cmp(&is_plain(&other.path)))
                     .then_with(|| current.cached.cmp(&other.cached))
                     .then_with(|| other.path.cmp(&current.path))
                     .is_lt();
+                let shorter_was_counted = match length {
+                    std::cmp::Ordering::Less => current.cached,
+                    std::cmp::Ordering::Equal => false,
+                    std::cmp::Ordering::Greater => other.cached,
+                };
+                if shorter_was_counted {
+                    extended.insert(session_id.clone());
+                }
                 if current_is_copy {
                     let copy = CodexSessionCopy {
                         copy_of: other.path.clone(),
@@ -141,26 +182,116 @@ pub(super) fn drop_codex_session_copies(
             distinct.push(current);
         }
     }
-    if proven.is_empty() || is_cancelled(cancel) {
-        return false;
+    if is_cancelled(cancel) {
+        return CodexSessionCopyPass::default();
     }
-    let counted_twice = proven.iter().any(|(path, copy)| {
+    cache.codex_different_logs = different;
+    pass.made_progress |= !proven.is_empty();
+    pass.counted_twice = proven.iter().any(|(path, copy)| {
         cache.files.contains_key(path) && cache.files.contains_key(&copy.copy_of)
     });
+    let left_out: HashSet<&str> = proven
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .chain(pass.uncompared.iter().map(String::as_str))
+        .collect();
+    work_queue.retain(|candidate| !left_out.contains(candidate.path.to_string_lossy().as_ref()));
     for (path, copy) in proven {
         drop_codex_cache_path(cache, &path);
         pending.retain(|pending| pending != &path);
-        work_queue.retain(|candidate| candidate.path.to_string_lossy() != path.as_str());
         cache.codex_session_copies.insert(path, copy);
     }
-    counted_twice
+    reread_forks_of(cache, work_queue, &extended);
+    pass
+}
+
+/// Read the cached forks of `sessions` again. Their baseline came from a log
+/// that stopped early. A fork whose own log is gone keeps its saved usage.
+fn reread_forks_of(
+    cache: &mut CostUsageCache,
+    work_queue: &mut Vec<CodexPreparedCandidate>,
+    sessions: &HashSet<String>,
+) {
+    if sessions.is_empty() {
+        return;
+    }
+    let forks: Vec<String> = cache
+        .files
+        .iter()
+        .filter(|(path, usage)| {
+            codex_parent_session(usage).is_some_and(|parent| sessions.contains(parent))
+                && codex_cache_path_present(path)
+        })
+        .map(|(path, _)| path.clone())
+        .collect();
+    invalidate_codex_unsafe_lineage(cache, &forks);
+    for path in &forks {
+        queue_log(work_queue, path);
+    }
+}
+
+/// Queue the counted log of a copy in the scan window when that log itself lies
+/// outside the window and has changed since it was read. Discovery only looks
+/// inside the window, so nothing else would read it.
+pub(super) fn queue_outdated_counted_logs(
+    cache: &CostUsageCache,
+    planner: &CodexLineagePlanner,
+    work_queue: &mut Vec<CodexPreparedCandidate>,
+    sessions_dirs: &[PathBuf],
+    range: &CostUsageDayRange,
+) {
+    if cache.codex_session_copies.is_empty() {
+        return;
+    }
+    let window = CodexScanWindow::new(sessions_dirs, range);
+    for (path, copy) in &cache.codex_session_copies {
+        let keeper = &copy.copy_of;
+        if window.contains(Path::new(path))
+            && !window.contains(Path::new(keeper))
+            && codex_cache_path_present(keeper)
+            && !cached_codex_file_is_complete_for_range(cache, planner, keeper, range)
+        {
+            queue_log(work_queue, keeper);
+        }
+    }
+}
+
+fn queue_log(work_queue: &mut Vec<CodexPreparedCandidate>, path: &str) {
+    let path = PathBuf::from(path);
+    if work_queue.iter().any(|candidate| candidate.path == path) {
+        return;
+    }
+    work_queue.push(CodexPreparedCandidate {
+        session_metadata: JsonlScanner::read_codex_session_metadata(&path).unwrap_or_default(),
+        path,
+        lineage_gate: CodexLineageGate::Eligible,
+        parent_owner_expected: false,
+    });
+}
+
+/// The saved verdict that two logs differ, while it still holds. Appending to
+/// either log cannot make them equal again.
+fn known_difference(cache: &CostUsageCache, lhs: &str, rhs: &str) -> Option<CodexDifferentLogs> {
+    cache
+        .codex_different_logs
+        .iter()
+        .find(|known| {
+            let [first, second] = &known.paths;
+            (first == lhs && second == rhs) || (first == rhs && second == lhs)
+        })
+        .filter(|known| {
+            known.paths.iter().zip(&known.stamps).all(|(path, then)| {
+                log_stamp(Path::new(path)).is_some_and(|now| continues(&now, then))
+            })
+        })
+        .cloned()
 }
 
 /// The logs of every session that more than one cached or queued log claims.
 fn contested_sessions(
     cache: &CostUsageCache,
     work_queue: &[CodexPreparedCandidate],
-) -> Vec<Vec<Claim>> {
+) -> Vec<(String, Vec<Claim>)> {
     let queued: HashMap<String, Option<&str>> = work_queue
         .iter()
         .map(|candidate| {
@@ -187,21 +318,34 @@ fn contested_sessions(
         }
     }
     sessions
-        .into_values()
-        .filter(|claims| claims.len() > 1)
-        .map(|mut claims| {
-            claims.sort_by(|lhs, rhs| lhs.path.cmp(&rhs.path));
-            claims
+        .into_iter()
+        .filter(|(_, claims)| claims.len() > 1)
+        .map(|(session_id, mut claims)| {
+            // Counted logs come first, so a log the budget leaves uncompared is
+            // one that is not counted yet.
+            claims.sort_by(|lhs, rhs| {
+                rhs.cached
+                    .cmp(&lhs.cached)
+                    .then_with(|| lhs.path.cmp(&rhs.path))
+            });
+            (session_id.to_string(), claims)
         })
         .collect()
 }
 
+enum LogRelation {
+    /// `Less` when the first log is a shorter copy of the second, `Greater` the
+    /// other way round, `Equal` when both say the same.
+    Copy(std::cmp::Ordering),
+    /// The logs differ, or one is cut at the decoding limit before they do.
+    Different,
+}
+
 #[derive(Default)]
 struct LogComparison {
-    /// `Less` when the first log is a shorter copy of the second, `Greater` the
-    /// other way round, `Equal` when both say the same. `None` when they differ
-    /// or it cannot be told.
-    relation: Option<(std::cmp::Ordering, CodexLogStamp, CodexLogStamp)>,
+    /// `None` when a log could not be read, the scan was cancelled, or a cheap
+    /// look at the ends already showed a difference.
+    verdict: Option<(LogRelation, CodexLogStamp, CodexLogStamp)>,
     bytes_read: u64,
 }
 
@@ -215,7 +359,7 @@ fn compare_logs(lhs: &str, rhs: &str, cancel: Option<&AtomicBool>) -> LogCompari
     if plain_tails_differ(lhs, rhs) {
         return comparison;
     }
-    comparison.relation = compare_content(lhs, rhs, cancel, &mut comparison.bytes_read)
+    comparison.verdict = compare_content(lhs, rhs, cancel, &mut comparison.bytes_read)
         .ok()
         .flatten()
         .map(|relation| (relation, lhs_stamp, rhs_stamp));
@@ -243,7 +387,7 @@ fn compare_content(
     rhs: &Path,
     cancel: Option<&AtomicBool>,
     bytes_read: &mut u64,
-) -> std::io::Result<Option<std::cmp::Ordering>> {
+) -> std::io::Result<Option<LogRelation>> {
     let (mut lhs, mut rhs) = (open_codex_rollout(lhs)?, open_codex_rollout(rhs)?);
     loop {
         if is_cancelled(cancel) {
@@ -252,13 +396,17 @@ fn compare_content(
         let (left, right) = (lhs.fill_buf()?, rhs.fill_buf()?);
         let shared = left.len().min(right.len());
         if shared == 0 {
-            let relation = left.len().cmp(&right.len());
+            let relation = LogRelation::Copy(left.len().cmp(&right.len()));
             // A log cut at the decoding limit did not really end there.
             let cut = lhs.truncated() || rhs.truncated();
-            return Ok((!cut).then_some(relation));
+            return Ok(Some(if cut {
+                LogRelation::Different
+            } else {
+                relation
+            }));
         }
         if left[..shared] != right[..shared] {
-            return Ok(None);
+            return Ok(Some(LogRelation::Different));
         }
         lhs.consume(shared);
         rhs.consume(shared);
