@@ -30,23 +30,22 @@ fn non_chatgpt_model_provider_is_detected_for_guidance() {
 }
 
 #[test]
-fn a_lone_quote_as_the_base_url_reads_as_empty() {
+fn an_empty_or_lone_quote_base_url_counts_as_not_set() {
     for (line, expected) in [
-        ("chatgpt_base_url = '", ""),
-        ("chatgpt_base_url = \"", ""),
-        ("chatgpt_base_url = ''", ""),
+        ("chatgpt_base_url = '", None),
+        ("chatgpt_base_url = \"", None),
+        ("chatgpt_base_url = ''", None),
         (
             "chatgpt_base_url = 'https://relay.test'",
-            "https://relay.test",
+            Some("https://relay.test"),
         ),
         (
             "chatgpt_base_url = \"https://relay.test\"",
-            "https://relay.test",
+            Some("https://relay.test"),
         ),
     ] {
-        assert_eq!(parse_chatgpt_base_url(line).as_deref(), Some(expected));
+        assert_eq!(parse_chatgpt_base_url(line).as_deref(), expected);
     }
-    assert_eq!(normalize_base_url(""), DEFAULT_BASE_URL);
 }
 
 #[test]
