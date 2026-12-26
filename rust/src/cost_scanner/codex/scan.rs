@@ -536,6 +536,12 @@ pub(super) fn scan_codex_detailed_with_cache(
     let mut pending_next = cache.codex_pending_paths.clone();
     let pending_paths_before_pass = cache.codex_pending_paths.clone();
     let mut invalidated_unsafe_lineage = false;
+    skip_known_codex_session_copies(
+        &mut cache,
+        &mut candidates,
+        &mut pending_next,
+        scanner.options.is_app_driven() && discovery_complete && !is_cancelled(cancel),
+    );
     prioritize_codex_pending_candidates(&mut candidates, &pending_paths_before_pass);
     defer_codex_locally_inferred_candidates(&mut candidates, &cache);
     // Live candidates (modified within the last 48 h) are scheduled ahead of
@@ -605,6 +611,20 @@ pub(super) fn scan_codex_detailed_with_cache(
             parent_owner_expected: false,
         });
     }
+    if cancelled_during_preparation.is_empty()
+        && drop_codex_session_copies(
+            &mut cache,
+            &mut work_queue,
+            &mut pending_next,
+            refresh_byte_limit,
+            cancel,
+            &mut stats,
+        )
+    {
+        // The saved report counted a session twice.
+        invalidated_unsafe_lineage = true;
+        cache.previous_report = None;
+    }
     let mut unprocessed = Vec::new();
     let cancelled_before_plan = !cancelled_during_preparation.is_empty() || is_cancelled(cancel);
     if discovery_complete && !cancelled_before_plan && scanner.options.is_app_driven() {
@@ -621,8 +641,8 @@ pub(super) fn scan_codex_detailed_with_cache(
             &sessions_dirs,
             scan_range,
         );
-        invalidated_unsafe_lineage = !unsafe_cached_paths.is_empty();
-        if invalidated_unsafe_lineage {
+        if !unsafe_cached_paths.is_empty() {
+            invalidated_unsafe_lineage = true;
             cache.previous_report = None;
         }
         invalidate_codex_unsafe_lineage(&mut cache, &unsafe_cached_paths);

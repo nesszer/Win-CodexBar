@@ -135,8 +135,9 @@ pub fn estimated_cache_bytes(
     bytes
 }
 
-/// Conservative size of the withheld forks and the evidence kept for them. Paths
-/// count twice because JSON escapes each Windows separator.
+/// Conservative size of the withheld forks, the evidence kept for them and the
+/// known session copies. Paths count twice because JSON escapes each Windows
+/// separator.
 pub fn estimated_withheld_bytes(cache: &CostUsageCache) -> usize {
     let forks = cache.codex_withheld_forks.iter();
     let lineage = cache.codex_withheld_lineage.iter();
@@ -148,7 +149,12 @@ pub fn estimated_withheld_bytes(cache: &CostUsageCache) -> usize {
             path.len() * 2 + log.session_id.len() + parent + identity + 80
         })
         .sum();
-    forks + lineage
+    let copies: usize = cache
+        .codex_session_copies
+        .iter()
+        .map(|(path, copy)| (path.len() + copy.copy_of.len()) * 2 + 320)
+        .sum();
+    forks + lineage + copies
 }
 
 /// Prune out-of-window file entries from the cache to bring it under budget.

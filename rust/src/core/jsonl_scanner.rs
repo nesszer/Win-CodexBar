@@ -304,6 +304,10 @@ pub struct CostUsageCache {
     /// two of them claim one session. A cached log's own entry comes first.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub codex_withheld_lineage: BTreeMap<String, CodexLogLineage>,
+    /// Logs that only repeat another log of the same session, by path. They
+    /// have no entry in `files`, so the session is counted once.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub codex_session_copies: BTreeMap<String, CodexSessionCopy>,
     /// Priority (Fast) turn evidence read from the Codex trace database.
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -355,6 +359,24 @@ pub struct CodexLogLineage {
     /// no other claim on the session is still unread.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub session_complete: bool,
+}
+
+/// Proof that one log repeats another log of its session from the start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexSessionCopy {
+    /// Path of the log that is counted.
+    pub copy_of: String,
+    pub stamp: CodexLogStamp,
+    pub copy_of_stamp: CodexLogStamp,
+}
+
+/// What a log's file looked like when it was compared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexLogStamp {
+    pub size: i64,
+    pub mtime_unix_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_identity: Option<String>,
 }
 
 /// Pricing evidence attached to one cached Codex request row.
