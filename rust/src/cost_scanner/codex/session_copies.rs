@@ -53,13 +53,13 @@ impl CodexCopyScope<'_> {
     }
 
     /// Whether this scan cannot bring a cached log up to date. Discovery only
-    /// looks inside the window, so a log outside it that has changed since it
-    /// was read stays as it is until a wider scan.
+    /// looks inside the window, so a log outside it that has changed or gone
+    /// since it was read stays as it is until a wider scan.
     fn leaves_outdated(&self, cache: &CostUsageCache, path: &str) -> bool {
         !self.contains(path)
             && cache.files.contains_key(path)
-            && codex_cache_path_present(path)
-            && !cached_codex_file_is_complete_for_range(cache, self.planner, path, self.range)
+            && (!codex_cache_path_present(path)
+                || !cached_codex_file_is_complete_for_range(cache, self.planner, path, self.range))
     }
 }
 
@@ -174,7 +174,13 @@ pub(super) fn drop_codex_session_copies(
                     continue;
                 }
                 if byte_budget <= 0 {
-                    pass.uncompared.push(current.path);
+                    if current.cached && !scope.contains(&current.path) {
+                        // No later scan of this window would compare it.
+                        extended.insert(session_id.clone());
+                        outdated.push(current.path);
+                    } else {
+                        pass.uncompared.push(current.path);
+                    }
                     continue 'claims;
                 }
                 let comparison = compare_logs(&current.path, &other.path, cancel);
@@ -274,8 +280,8 @@ fn forget_log(cache: &mut CostUsageCache, pending: &mut Vec<String>, path: &str)
 }
 
 /// Read the cached forks of `sessions` again. Their baseline came from a log
-/// that stopped early. A fork outside the window is forgotten instead, and one
-/// whose own log is gone keeps its saved usage.
+/// that stopped early. A fork this scan cannot read, because it is outside the
+/// window or its log is gone, is forgotten instead.
 fn reread_forks_of(
     cache: &mut CostUsageCache,
     sessions: &HashSet<String>,
@@ -286,20 +292,19 @@ fn reread_forks_of(
     if sessions.is_empty() {
         return;
     }
-    let (inside, outside): (Vec<String>, Vec<String>) = cache
+    let (readable, unreadable): (Vec<String>, Vec<String>) = cache
         .files
         .iter()
-        .filter(|(path, usage)| {
+        .filter(|(_, usage)| {
             codex_parent_session(usage).is_some_and(|parent| sessions.contains(parent))
-                && codex_cache_path_present(path)
         })
         .map(|(path, _)| path.clone())
-        .partition(|path| scope.contains(path));
-    for path in &outside {
+        .partition(|path| scope.contains(path) && codex_cache_path_present(path));
+    for path in &unreadable {
         forget_log(cache, pending, path);
     }
-    invalidate_codex_unsafe_lineage(cache, &inside);
-    for path in &inside {
+    invalidate_codex_unsafe_lineage(cache, &readable);
+    for path in &readable {
         queue_log(work_queue, path);
     }
 }
