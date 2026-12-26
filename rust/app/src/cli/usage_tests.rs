@@ -672,6 +672,149 @@ fn usage_context_never_reaches_a_browser_read_without_a_saved_manual_cookie() {
 }
 
 #[test]
+fn usage_claude_auto_without_a_saved_cookie_reads_no_browser() {
+    let id = ProviderId::Claude;
+    let accounts = |token: &str| {
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("Work", token));
+        data.set_active(0);
+        data
+    };
+    let cookie_account = accounts("sessionKey=fixture");
+    let oauth_account = accounts("sk-ant-oat-fixture");
+    let auto = SourceMode::Auto;
+    let pasted = Some("sessionKey=pasted");
+    for (cookie_source, source, saved, data, account, all, no_browser) in [
+        (None, auto, None, None, None, false, true),
+        (Some("manual"), auto, None, None, None, false, true),
+        (Some("manual"), auto, Some("  "), None, None, false, true),
+        (None, auto, None, None, None, true, true),
+        (None, auto, pasted, None, None, false, false),
+        // `--all-accounts` never sends the pasted cookie, so it counts as none.
+        (None, auto, pasted, None, None, true, true),
+        (Some("auto"), auto, pasted, None, None, true, false),
+        (None, auto, pasted, Some(&cookie_account), None, true, false),
+        (Some("auto"), auto, None, None, None, false, false),
+        (Some("off"), auto, None, None, None, false, false),
+        (None, SourceMode::OAuth, None, None, None, false, false),
+        (None, SourceMode::Web, None, None, None, false, false),
+        (None, SourceMode::Cli, None, None, None, false, false),
+        // A token account keeps its own sources.
+        (None, auto, None, Some(&cookie_account), None, false, false),
+        (None, auto, None, Some(&oauth_account), None, false, false),
+        (
+            None,
+            auto,
+            None,
+            Some(&oauth_account),
+            Some("Work"),
+            false,
+            false,
+        ),
+    ] {
+        let mut settings = Settings::default();
+        if let Some(cookie_source) = cookie_source {
+            settings.set_cookie_source(id, cookie_source);
+        }
+        let ctx = super::fetch_helpers::usage_fetch_context(
+            id,
+            &usage_command(id, source, account, all),
+            &settings,
+            data,
+            || None,
+            || {
+                let mut cookies = crate::settings::ManualCookies::default();
+                if let Some(saved) = saved {
+                    cookies.set(id.cli_name(), saved);
+                }
+                cookies
+            },
+        )
+        .unwrap();
+        let case = format!(
+            "{cookie_source:?} {source:?} {saved:?} account={} {account:?} all={all}",
+            data.is_some()
+        );
+        assert_eq!(ctx.source_mode, source, "{case}");
+        assert_eq!(ctx.manual_cookie_missing, no_browser, "{case}");
+    }
+}
+
+#[test]
+fn usage_header_and_no_browser_step_share_one_cookie_read() {
+    let id = ProviderId::Claude;
+    let reads = std::cell::Cell::new(0);
+    let ctx = super::fetch_helpers::usage_fetch_context(
+        id,
+        &usage_command(id, SourceMode::Auto, None, false),
+        &Settings::default(),
+        None,
+        || None,
+        || {
+            reads.set(reads.get() + 1);
+            let mut cookies = crate::settings::ManualCookies::default();
+            if reads.get() > 1 {
+                cookies.set(id.cli_name(), "sessionKey=saved-later");
+            }
+            cookies
+        },
+    )
+    .unwrap();
+    assert_eq!(ctx.manual_cookie_header, None);
+    assert!(ctx.manual_cookie_missing);
+}
+
+/// `serve` `/usage` reads the accounts itself; `guard` and the dashboard do not.
+#[test]
+fn polls_read_no_browser_for_claude_auto_without_a_saved_cookie() {
+    crate::cli::fetch_context::test_support::with_empty_config(|| {
+        let id = ProviderId::Claude;
+        let settings = Settings::default();
+        let missing = |source_mode: SourceMode| {
+            let mut ctx = FetchContext {
+                source_mode,
+                ..FetchContext::default()
+            };
+            let mut serve = ctx.clone();
+            super::scope_key_lane(
+                id,
+                &settings,
+                crate::settings::ManualCookies::load,
+                &mut ctx,
+            );
+            let accounts = super::load_cli_accounts(id, &settings, None);
+            super::scope_key_lane_to(
+                id,
+                &settings,
+                &accounts,
+                crate::settings::ManualCookies::load,
+                &mut serve,
+            );
+            assert_eq!(ctx.manual_cookie_missing, serve.manual_cookie_missing);
+            ctx.manual_cookie_missing
+        };
+        assert!(missing(SourceMode::Auto));
+        assert!(!missing(SourceMode::OAuth));
+
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("Work", "sessionKey=fixture"));
+        data.set_active(0);
+        let store = crate::core::TokenAccountStore::new();
+        store.save_provider(id, &data).unwrap();
+        assert!(!missing(SourceMode::Auto), "a selected token account");
+        store
+            .save_provider(id, &ProviderAccountData::new())
+            .unwrap();
+        assert!(missing(SourceMode::Auto));
+
+        let mut cookies = crate::settings::ManualCookies::default();
+        cookies.set(id.cli_name(), "sessionKey=fixture");
+        cookies.save().unwrap();
+        assert!(!missing(SourceMode::Auto), "a saved cookie");
+    });
+}
+
+#[test]
 fn usage_sends_the_saved_openai_organization() {
     let mut settings = Settings::default();
     settings.set_organization_id(ProviderId::OpenAIApi, " org-fixture ");
@@ -1802,7 +1945,12 @@ fn polls_apply_cookies_off_only_to_a_provider_with_a_key_lane() {
         let mut settings = Settings::default();
         settings.set_cookie_source(provider, "off");
         let mut ctx = FetchContext::default();
-        super::scope_key_lane(provider, &settings, &mut ctx);
+        super::scope_key_lane(
+            provider,
+            &settings,
+            crate::settings::ManualCookies::load,
+            &mut ctx,
+        );
         assert_eq!(ctx.manual_cookie_missing, missing, "{provider:?}");
     }
 }
@@ -1829,7 +1977,13 @@ fn an_unreadable_account_store_never_lets_the_mistral_key_answer() {
         ..FetchContext::default()
     };
     let unreadable = load(ProviderId::Mistral, &settings, None, broken());
-    super::scope_key_lane_to(ProviderId::Mistral, &settings, &unreadable, &mut poll);
+    super::scope_key_lane_to(
+        ProviderId::Mistral,
+        &settings,
+        &unreadable,
+        crate::settings::ManualCookies::load,
+        &mut poll,
+    );
     assert!(poll.api_key.is_none() && poll.manual_cookie_missing && poll.token_account_isolated);
     assert!(!poll.key_lane_allowed);
 
@@ -1866,7 +2020,12 @@ fn mistral_commands_follow_the_saved_usage_source() {
             source_mode: asked,
             ..FetchContext::default()
         };
-        super::scope_key_lane(ProviderId::Mistral, &settings, &mut poll);
+        super::scope_key_lane(
+            ProviderId::Mistral,
+            &settings,
+            crate::settings::ManualCookies::load,
+            &mut poll,
+        );
         assert_eq!(usage.source_mode, expected, "usage {saved}");
         assert_eq!(poll.source_mode, expected, "poll {saved}");
         assert!(usage.key_lane_allowed && poll.key_lane_allowed, "{saved}");

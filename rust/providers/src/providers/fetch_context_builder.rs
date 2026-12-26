@@ -198,6 +198,12 @@ pub fn build_fetch_context(
                     cookie_header.as_deref(),
                     usage_source,
                 );
+                let keeps_auto_without_cookie = manual_cookie_keeps_auto(
+                    provider.as_ref(),
+                    cookie_source,
+                    cookie_header.as_deref(),
+                    usage_source,
+                );
                 let source_mode = if has_kimi_code_api_key && usage_source == SourceMode::Auto {
                     SourceMode::Auto
                 } else if let Some(mode) = grok_source_mode_for_manual_cookie(id, usage_source) {
@@ -209,6 +215,8 @@ pub fn build_fetch_context(
                     && provider.available_sources().contains(&usage_source)
                 {
                     usage_source
+                } else if keeps_auto_without_cookie {
+                    SourceMode::Auto
                 } else if cookie_header.is_some() {
                     SourceMode::Web
                 } else if fails_closed_without_cookie {
@@ -221,7 +229,11 @@ pub fn build_fetch_context(
                 } else {
                     SourceMode::Cli
                 };
-                (source_mode, cookie_header, fails_closed_without_cookie)
+                (
+                    source_mode,
+                    cookie_header,
+                    fails_closed_without_cookie || keeps_auto_without_cookie,
+                )
             }
             // `browser` is accepted as a legacy alias from older settings.
             "auto" | "browser" | "web" => {
@@ -414,6 +426,21 @@ pub fn manual_cookie_fails_closed(
         && !(provider.web_is_opt_in() && source_mode != SourceMode::Web)
 }
 
+/// Whether a Manual cookie source without a usable cookie keeps Auto but reads
+/// no browser (`ManualEmptyCookiePolicy::KeepAuto`). The app, `usage`, `hooks`,
+/// `guard`, `diagnose` and `serve` use this rule.
+pub fn manual_cookie_keeps_auto(
+    provider: &dyn Provider,
+    cookie_source: &str,
+    cookie_header: Option<&str>,
+    source_mode: SourceMode,
+) -> bool {
+    cookie_source == "manual"
+        && source_mode == SourceMode::Auto
+        && cookie_header.is_none_or(|header| header.trim().is_empty())
+        && provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::KeepAuto
+}
+
 /// Whether the per-provider browser picker applies to `id` under `settings`:
 /// a fetch would read a browser. An empty Manual source can (see
 /// `build_fetch_context`); one with a saved cookie, which
@@ -434,7 +461,7 @@ pub fn browser_choice_applies(
     match settings.cookie_source(id) {
         "auto" | "browser" | "web" => true,
         "manual" => {
-            provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::Fallback
+            provider.manual_empty_cookie_policy() != ManualEmptyCookiePolicy::FailClosedWeb
                 && !provider.cookie_source_scopes_session_only()
                 && !provider.cookies_only_enrich_usage()
                 && !provider_uses_oauth_without_cookies(id, usage)
@@ -633,6 +660,37 @@ mod tests {
             let mut settings = Settings::default();
             settings.set_cookie_source(id, "auto");
             assert!(!picker_applies(id, &settings), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn claude_auto_without_a_pasted_cookie_stays_auto_and_reads_no_browser() {
+        use SourceMode::{Auto, Cli, OAuth, Web};
+        // (cookie source, pasted cookie, usage source, fetched source, no browser)
+        let cases = [
+            ("manual", None, "auto", Auto, true),
+            ("manual", Some("  "), "auto", Auto, true),
+            ("manual", None, "oauth", OAuth, false),
+            ("manual", None, "web", OAuth, false),
+            ("manual", None, "cli", Cli, false),
+            ("manual", Some("sessionKey=pasted"), "auto", Web, false),
+            ("off", None, "auto", OAuth, false),
+            ("auto", None, "auto", Auto, false),
+        ];
+        for (cookie_source, pasted, usage_source, expected, no_browser) in cases {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(ProviderId::Claude, cookie_source);
+            settings.set_usage_source(ProviderId::Claude, usage_source);
+            let mut cookies = ManualCookies::default();
+            if let Some(pasted) = pasted {
+                cookies.set("claude", pasted);
+            }
+            let keys = ApiKeys::default();
+            let ctx = build_fetch_context(ProviderId::Claude, &settings, &cookies, &keys, None);
+            let case = format!("{cookie_source} {pasted:?} {usage_source}");
+            assert_eq!(ctx.source_mode, expected, "{case}");
+            assert_eq!(ctx.manual_cookie_header.as_deref(), pasted, "{case}");
+            assert_eq!(ctx.manual_cookie_missing, no_browser, "{case}");
         }
     }
 

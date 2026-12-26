@@ -43,6 +43,10 @@ pub enum ManualEmptyCookiePolicy {
     /// Keep `SourceMode::Web` with no header so the provider fails closed
     /// instead of importing a browser account the user did not select.
     FailClosedWeb,
+    /// Keep an Auto usage source and set [`FetchContext::manual_cookie_missing`],
+    /// so the provider tries its other sources and reads no browser. Any other
+    /// usage source is treated as `Fallback`.
+    KeepAuto,
 }
 
 /// Trait that all providers must implement
@@ -143,7 +147,7 @@ pub trait Provider: Send + Sync {
     /// `Fallback` lets the shell remap to its generic browser-cookie attempt.
     /// `FailClosedWeb` keeps `SourceMode::Web` without any header, so the
     /// provider fails closed instead of importing a browser account the user
-    /// did not select.
+    /// did not select. `KeepAuto` keeps an Auto usage source without the browser.
     fn manual_empty_cookie_policy(&self) -> ManualEmptyCookiePolicy {
         ManualEmptyCookiePolicy::Fallback
     }

@@ -35,8 +35,8 @@ use std::time::{Duration, Instant};
 
 use crate::agent_sessions::AgentSessionProvider;
 use crate::core::{
-    AccountList, AutoResumeRules, FetchContext, LastGoodFailurePolicy, Provider,
-    ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
+    AccountList, AutoResumeRules, FetchContext, LastGoodFailurePolicy, ManualEmptyCookiePolicy,
+    Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
     ResumeSource, SourceMode, UsageSnapshot,
 };
 use crate::tty::runner::TtyCommandRunner;
@@ -430,6 +430,11 @@ impl Provider for ClaudeProvider {
         true
     }
 
+    /// Auto goes on to OAuth and Claude Code, which need no cookie.
+    fn manual_empty_cookie_policy(&self) -> ManualEmptyCookiePolicy {
+        ManualEmptyCookiePolicy::KeepAuto
+    }
+
     fn dashboard_url_for_login_method(&self, login_method: Option<&str>) -> Option<&'static str> {
         if is_subscription_login_method(login_method) {
             Some(CLAUDE_SUBSCRIPTION_DASHBOARD_URL)
@@ -565,6 +570,59 @@ impl ClaudeProvider {
         Err(ProviderError::AuthRequired)
     }
 
+    /// Auto's Admin API step, when a key is set. It runs first, or after
+    /// Claude Code for an empty Manual cookie source.
+    async fn fetch_auto_admin(
+        &self,
+        ctx: &FetchContext,
+        failures: &mut Vec<(&'static str, ProviderError)>,
+    ) -> Result<Option<ProviderFetchResult>, ProviderError> {
+        if !self.admin_fetcher.has_credentials(ctx) {
+            return Ok(None);
+        }
+        tracing::debug!("Attempting Admin API fetch for Claude");
+        record_auto_source(failures, "Admin API", self.admin_fetcher.fetch(ctx).await)
+    }
+
+    /// Auto's last sources for an empty Manual cookie source: a configured Admin
+    /// API key, then an env-var session key. Neither reads a browser.
+    async fn fetch_auto_configured_keys(
+        &self,
+        ctx: &FetchContext,
+        failures: &mut Vec<(&'static str, ProviderError)>,
+    ) -> Result<Option<ProviderFetchResult>, ProviderError> {
+        if let Some(result) = self.fetch_auto_admin(ctx, failures).await? {
+            return Ok(Some(result));
+        }
+        let Some(web) = self
+            .web_fetcher
+            .fetch_with_env_session_key(ctx.include_credits)
+            .await
+        else {
+            return Ok(None);
+        };
+        Ok(record_auto_source(failures, "Session key", web)?.map(live_auto_success))
+    }
+
+    /// Auto's sources ahead of OAuth. An empty Manual cookie source has none:
+    /// it reads no browser, and Auto starts at OAuth.
+    async fn fetch_auto_before_oauth(
+        &self,
+        ctx: &FetchContext,
+        failures: &mut Vec<(&'static str, ProviderError)>,
+    ) -> Result<Option<ProviderFetchResult>, ProviderError> {
+        if ctx.manual_cookie_missing {
+            return Ok(None);
+        }
+
+        if let Some(result) = self.fetch_auto_admin(ctx, failures).await? {
+            return Ok(Some(result));
+        }
+
+        let web = record_auto_source(failures, "Web", self.fetch_via_web(ctx).await)?;
+        Ok(web.map(live_auto_success))
+    }
+
     async fn fetch_via_auto(
         &self,
         ctx: &FetchContext,
@@ -572,18 +630,8 @@ impl ClaudeProvider {
     ) -> Result<ProviderFetchResult, ProviderError> {
         let mut failures = Vec::new();
 
-        if self.admin_fetcher.has_credentials(ctx) {
-            tracing::debug!("Attempting Admin API fetch for Claude");
-            let admin = self.admin_fetcher.fetch(ctx).await;
-            if let Some(result) = record_auto_source(&mut failures, "Admin API", admin)? {
-                return Ok(result);
-            }
-        }
-
-        if let Some(result) =
-            record_auto_source(&mut failures, "Web", self.fetch_via_web(ctx).await)?
-        {
-            return Ok(live_auto_success(result));
+        if let Some(result) = self.fetch_auto_before_oauth(ctx, &mut failures).await? {
+            return Ok(result);
         }
 
         // Upstream 0.50.1 #2516: track whether OAuth failed with a revocation.
@@ -623,6 +671,12 @@ impl ClaudeProvider {
             if use_cli_cache {
                 cache_cli_result(result.clone());
             }
+            return Ok(result);
+        }
+
+        if ctx.manual_cookie_missing
+            && let Some(result) = self.fetch_auto_configured_keys(ctx, &mut failures).await?
+        {
             return Ok(result);
         }
 
@@ -965,8 +1019,10 @@ fn claude_auto_fetch_error(failures: Vec<(&'static str, ProviderError)>) -> Prov
     let signed_out = if !browser_sign_in
         && failures
             .iter()
-            .any(|(source, error)| *source == "Web" && matches!(error, ProviderError::NoCookies))
-        && !failures.iter().any(|(source, _)| *source == "Admin API")
+            .all(|(source, error)| *source != "Web" || matches!(error, ProviderError::NoCookies))
+        && !failures
+            .iter()
+            .any(|(source, _)| matches!(*source, "Admin API" | "Session key"))
     {
         failures
             .iter()
@@ -1050,6 +1106,8 @@ fn oauth_fallback_result(
     })
 }
 
+#[cfg(all(test, unix))]
+mod auto_order_tests;
 #[cfg(test)]
 mod tests;
 

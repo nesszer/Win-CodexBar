@@ -512,12 +512,13 @@ fn fetch_context_resolves_each_case() {
             },
         ),
         (
-            "fetch_context_claude_uses_oauth_without_manual_cookie",
+            "fetch_context_claude_auto_without_manual_cookie_stays_auto",
             ProviderId::Claude,
             CtxInput::default(),
             Expect {
-                source: Some(OAuth),
+                source: Some(Auto),
                 cookie: Some(None),
+                missing: Some(true),
                 ..Default::default()
             },
         ),

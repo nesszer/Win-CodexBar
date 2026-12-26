@@ -300,6 +300,31 @@ fn hooks_fetch_context(
     ctx
 }
 
+/// [`hooks_fetch_context`] with the rules of `codexbar usage` applied, both
+/// from one read of the saved cookies.
+fn scoped_hooks_context(
+    provider_id: ProviderId,
+    settings: &Settings,
+    api_key: Option<String>,
+    source_mode: SourceMode,
+    web_timeout: u64,
+    verbose: bool,
+    load_cookies: impl FnOnce() -> ManualCookies,
+) -> FetchContext {
+    let cookies = load_cookies();
+    let mut ctx = hooks_fetch_context(
+        provider_id,
+        settings,
+        api_key,
+        source_mode,
+        web_timeout,
+        verbose,
+        || cookies.clone(),
+    );
+    super::usage::scope_key_lane(provider_id, settings, || cookies, &mut ctx);
+    ctx
+}
+
 async fn hooks_watch_observation(
     provider_id: ProviderId,
     settings: &Settings,
@@ -315,7 +340,7 @@ async fn hooks_watch_observation(
     let api_key = ApiKeys::load()
         .get(provider_id.cli_name())
         .map(|s| s.to_string());
-    let mut ctx = hooks_fetch_context(
+    let ctx = scoped_hooks_context(
         provider_id,
         settings,
         api_key,
@@ -324,7 +349,6 @@ async fn hooks_watch_observation(
         verbose,
         ManualCookies::load,
     );
-    super::usage::scope_key_lane(provider_id, settings, &mut ctx);
 
     let provider = instantiate_provider(provider_id);
     match crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await {
@@ -795,6 +819,22 @@ mod tests {
                 assert!(ctx.manual_cookie_missing, "{saved:?} {requested:?}");
             }
         }
+    }
+
+    #[test]
+    fn hooks_claude_auto_without_a_saved_cookie_reads_no_browser() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let id = ProviderId::Claude;
+            let settings = Settings::default();
+            for (source, no_browser) in [(SourceMode::Auto, true), (SourceMode::OAuth, false)] {
+                let ctx = scoped_hooks_context(id, &settings, None, source, 30, false, || {
+                    crate::cli::fetch_context::test_support::cookies_then_save_one(id)
+                });
+                assert_eq!(ctx.source_mode, source);
+                assert_eq!(ctx.manual_cookie_header, None, "{source:?}");
+                assert_eq!(ctx.manual_cookie_missing, no_browser, "{source:?}");
+            }
+        });
     }
 
     #[test]

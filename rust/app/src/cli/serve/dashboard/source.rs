@@ -261,7 +261,7 @@ impl SnapshotProducer {
 fn ordinary_context(provider_id: ProviderId, settings: &Settings) -> FetchContext {
     let mut ctx = FetchContext::default();
     populate_api_region_from_settings(provider_id, settings, &mut ctx);
-    scope_key_lane(provider_id, settings, &mut ctx);
+    scope_key_lane(provider_id, settings, ManualCookies::load, &mut ctx);
     ctx
 }
 
@@ -1626,6 +1626,20 @@ mod usage_account_tests {
             assert_eq!(ctx.manual_cookie_missing, missing, "{source}");
             assert!(ctx.key_lane_allowed, "{source}");
         }
+    }
+
+    #[test]
+    fn an_ordinary_claude_row_without_a_saved_cookie_reads_no_browser() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let id = ProviderId::Claude;
+            for (cookies, no_browser) in [("manual", true), ("auto", false), ("off", false)] {
+                let mut settings = Settings::default();
+                settings.set_cookie_source(id, cookies);
+                let ctx = ordinary_context(id, &settings);
+                assert_eq!(ctx.source_mode, crate::core::SourceMode::Auto, "{cookies}");
+                assert_eq!(ctx.manual_cookie_missing, no_browser, "{cookies}");
+            }
+        });
     }
 
     /// Only a provider row with no active account may use the key; a row that

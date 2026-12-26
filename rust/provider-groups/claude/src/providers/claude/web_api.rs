@@ -456,7 +456,7 @@ impl ClaudeWebApiFetcher {
     }
 
     #[cfg(test)]
-    fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
+    pub(super) fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into();
         self
     }
@@ -466,18 +466,28 @@ impl ClaudeWebApiFetcher {
         self.fetch_with_cookies_with_credits(true).await
     }
 
+    /// Fetch usage with the env-var session key alone, if one is set.
+    pub(super) async fn fetch_with_env_session_key(
+        &self,
+        include_credits: bool,
+    ) -> Option<Result<ProviderFetchResult, ProviderError>> {
+        let session_key = Self::resolve_session_key_from_env()?;
+        tracing::debug!("Using Claude session key from environment variable");
+        let cookie_header = format!("sessionKey={session_key}");
+        Some(
+            self.fetch_with_cookie_header_with_credits(&cookie_header, include_credits)
+                .await,
+        )
+    }
+
     /// Fetch usage using browser cookies or env-var session key, optionally
     /// including optional credit rows such as the weekly Duet credit.
     pub async fn fetch_with_cookies_with_credits(
         &self,
         include_credits: bool,
     ) -> Result<ProviderFetchResult, ProviderError> {
-        if let Some(session_key) = Self::resolve_session_key_from_env() {
-            tracing::debug!("Using Claude session key from environment variable");
-            let cookie_header = format!("sessionKey={session_key}");
-            return self
-                .fetch_with_cookie_header_with_credits(&cookie_header, include_credits)
-                .await;
+        if let Some(result) = self.fetch_with_env_session_key(include_credits).await {
+            return result;
         }
 
         let domains = [

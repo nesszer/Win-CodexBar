@@ -190,6 +190,6 @@ pub use dispatch::{
 pub(crate) use fetch_context_builder::test_browser_cookie;
 pub use fetch_context_builder::{
     admit_key_lane, browser_choice_applies, build_fetch_context, close_unknown_account_lanes,
-    manual_cookie_fails_closed, manual_cookie_saved, provider_cookie_domain,
-    token_account_session_is_passive, unreadable_accounts_fail_closed,
+    manual_cookie_fails_closed, manual_cookie_keeps_auto, manual_cookie_saved,
+    provider_cookie_domain, token_account_session_is_passive, unreadable_accounts_fail_closed,
 };

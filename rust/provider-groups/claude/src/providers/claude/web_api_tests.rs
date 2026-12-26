@@ -116,6 +116,33 @@ fn resolves_session_key_from_env_vars() {
 }
 
 #[test]
+fn auto_with_an_empty_manual_cookie_source_starts_at_oauth() {
+    let _guard = env_lock().lock().expect("env lock");
+    let mut server = mockito::Server::new();
+    let web = server.mock("GET", mockito::Matcher::Any).expect(0).create();
+    let mut provider = crate::providers::claude::ClaudeProvider::new();
+    provider.web_fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    let ctx = crate::core::FetchContext {
+        manual_cookie_missing: true,
+        ..Default::default()
+    };
+    let mut failures = Vec::new();
+    // A session key is read before any cached cookie or browser.
+    // SAFETY: env_lock() held for this whole test, so set_var/remove_var
+    // cannot race another thread's environment access.
+    unsafe { std::env::set_var("CLAUDE_AI_SESSION_KEY", "sk-ant-unused") };
+    let result = tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(provider.fetch_auto_before_oauth(&ctx, &mut failures));
+    // SAFETY: cleanup while still holding the env_lock() guard.
+    unsafe { std::env::remove_var("CLAUDE_AI_SESSION_KEY") };
+
+    assert!(matches!(result, Ok(None)));
+    assert!(failures.is_empty(), "{failures:?}");
+    web.assert();
+}
+
+#[test]
 fn build_headers_include_required_browser_context() {
     let headers = ClaudeWebApiFetcher::build_headers("sessionKey=sk-ant-cookie-format");
 
