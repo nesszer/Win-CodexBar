@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::{BufReader, Seek, SeekFrom};
@@ -292,6 +292,10 @@ pub struct CostUsageCache {
     /// is what lets Priority trace evidence reach forked sessions.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub codex_fork_rows: HashMap<String, Vec<CodexSourceUsageRow>>,
+    /// Archived forks kept in `files` but left out of `days` and every count,
+    /// because two logs claim a session their baseline comes from.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub codex_withheld_forks: BTreeSet<String>,
     /// Priority (Fast) turn evidence read from the Codex trace database.
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -319,6 +323,15 @@ pub struct CostUsageCache {
     /// rows on load and in `rebuild_cache_days`. Never persisted.
     #[serde(skip)]
     pub codex_request_splits: CodexRequestSplits,
+}
+
+impl CostUsageCache {
+    /// The files whose usage is part of the totals.
+    pub(crate) fn counted_files(&self) -> impl Iterator<Item = (&String, &CostUsageFileUsage)> {
+        self.files
+            .iter()
+            .filter(|(path, _)| !self.codex_withheld_forks.contains(*path))
+    }
 }
 
 /// Pricing evidence attached to one cached Codex request row.
@@ -445,8 +458,8 @@ pub struct CostUsageFileUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_archived: Option<bool>,
     /// Request-level long-context split of `days`, built from the same parsed
-    /// records. Pricing uses it only when the file has no stored source rows (a
-    /// file still being written) and only for buckets it matches exactly. Forks
+    /// records. Pricing uses it where the stored source rows are missing or lag
+    /// behind a file still being written, and only for buckets it matches exactly. Forks
     /// record only requests whose full input is known. Old caches load without it and keep the aggregate rule.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub codex_request_split: CodexFileRequestSplits,
@@ -841,9 +854,8 @@ impl JsonlScanner {
 
         let sessions_count = i32::try_from(
             cache
-                .files
-                .values()
-                .filter(|usage| usage.days.keys().any(|day| day_is_included(day)))
+                .counted_files()
+                .filter(|(_, usage)| usage.days.keys().any(|day| day_is_included(day)))
                 .count(),
         )
         .unwrap_or(i32::MAX);

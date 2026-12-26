@@ -607,6 +607,9 @@ pub(super) fn scan_codex_detailed_with_cache(
     }
     let mut unprocessed = Vec::new();
     let cancelled_before_plan = !cancelled_during_preparation.is_empty() || is_cancelled(cancel);
+    if discovery_complete && !cancelled_before_plan && scanner.options.is_app_driven() {
+        drop_vanished_codex_session_copies(&mut cache, &sessions_dirs, scan_range);
+    }
     let lineage_planner = if cancelled_before_plan {
         unprocessed.extend(work_queue.drain(..).map(|candidate| candidate.path));
         unprocessed.extend(cancelled_during_preparation);
@@ -789,6 +792,13 @@ pub(super) fn scan_codex_detailed_with_cache(
     if !is_cancelled(cancel) && !priority_validation_pending {
         cache.codex_priority_metadata_key = priority_metadata_key;
     }
+    let withheld_forks = codex_forks_to_withhold(&cache);
+    if !withheld_forks.is_subset(&cache.codex_withheld_forks) {
+        // The saved report still counts a fork that is left out from here on.
+        invalidated_unsafe_lineage = true;
+        cache.previous_report = None;
+    }
+    cache.codex_withheld_forks = withheld_forks;
     rebuild_cache_days(&mut cache);
     cache.last_scan_unix_ms = now_ms;
     if cache.codex_scan_incomplete {
@@ -901,9 +911,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         let mut summary = summary_from_cached_report(&report, start_date, today);
         summary.history_coverage_established = true;
         summary
-    } else if let Some(report) = cache
-        .previous_report
-        .as_ref()
+    } else if let Some(report) = retained_report_for_window(&cache, start_date, today)
         .filter(|_| preserving_previous_report && !advances_retained_report)
     {
         summary_from_cached_report(report, start_date, today)

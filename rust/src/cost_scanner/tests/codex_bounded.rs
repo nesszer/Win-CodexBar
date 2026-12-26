@@ -419,7 +419,10 @@ fn live_session_is_admitted_ahead_of_history_backlog_under_budget() {
     assert!(!summary.history_coverage_established);
 }
 
-fn advance_past_retained_report(window_days: Option<i64>) -> (CostSummary, CachedCostReport) {
+fn scan_past_retained_report(
+    window_days: Option<i64>,
+    retained_tokens: i64,
+) -> (CostSummary, CachedCostReport) {
     let root = tempfile::tempdir().unwrap();
     let sessions = root.path().join("sessions");
     let cache_root = root.path().join("advance-cache");
@@ -456,11 +459,10 @@ fn advance_past_retained_report(window_days: Option<i64>) -> (CostSummary, Cache
     let (_, _, first_cache) = bounded.scan_codex_detailed_with_cache(None);
     assert!(first_cache.codex_pending_paths.contains(&history_key));
 
-    // A saved report that the pending scan has already outgrown.
     let mut preset = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
     preset.previous_report = Some(CachedCostReport {
         total_cost_usd: 0.0,
-        input_tokens: 1,
+        input_tokens: retained_tokens,
         cached_tokens: 0,
         output_tokens: 0,
         reasoning_tokens: None,
@@ -499,7 +501,7 @@ fn advance_past_retained_report(window_days: Option<i64>) -> (CostSummary, Cache
 #[test]
 fn incomplete_scan_publishes_advanced_totals_past_pending_history() {
     // A 7-day scan is today minus 6.
-    let (summary, saved) = advance_past_retained_report(Some(6));
+    let (summary, saved) = scan_past_retained_report(Some(6), 1);
     assert_eq!(
         saved.input_tokens,
         i64::try_from(summary.input_tokens).unwrap(),
@@ -511,10 +513,70 @@ fn incomplete_scan_publishes_advanced_totals_past_pending_history() {
 #[test]
 fn incomplete_scan_keeps_a_report_retained_for_another_window() {
     for window_days in [Some(29), None] {
-        let (_, saved) = advance_past_retained_report(window_days);
+        let (_, saved) = scan_past_retained_report(window_days, 1);
         assert_eq!(
             saved.input_tokens, 1,
             "a report built for another window ({window_days:?}) stays as saved"
         );
     }
+}
+
+#[test]
+fn running_scan_ignores_previous_report_of_a_longer_window() {
+    let (summary, saved) = scan_past_retained_report(Some(29), 99_000);
+    // The measured total, as published once it passes a small saved report.
+    let (measured, _) = scan_past_retained_report(Some(6), 1);
+    assert_eq!(
+        summary.input_tokens, measured.input_tokens,
+        "a 7d scan must return its own total, not a 30d retained report"
+    );
+    assert_eq!(saved.input_tokens, 99_000);
+    // One built for this window, or for yesterday's shorter all-time one, stands in.
+    for window_days in [6, 5] {
+        let (summary, _) = scan_past_retained_report(Some(window_days), 99_000);
+        assert_eq!(summary.input_tokens, 99_000);
+    }
+}
+
+#[test]
+fn paused_scan_ignores_previous_report_of_a_longer_window() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let cache_root = root.path().join("cache");
+    let today = crate::cost_reporting_period::cost_bucket_zone().date(Utc::now());
+    let today_key = CostUsageDayRange::day_key(today);
+    let mut cache = CostUsageCache {
+        files: HashMap::from([(
+            "today".to_string(),
+            cached_usage_with_packed(&today_key, "gpt-5.6-sol", vec![1_000, 0, 10]),
+        )]),
+        previous_report: Some(CachedCostReport {
+            total_cost_usd: 999.0,
+            input_tokens: 99_000,
+            cached_tokens: 0,
+            output_tokens: 990,
+            reasoning_tokens: None,
+            sessions_count: 10,
+            updated_at: None,
+            partial: false,
+        }),
+        codex_previous_report_window_days: Some(29),
+        codex_pending_paths: vec![root.path().join("gone.jsonl").to_string_lossy().to_string()],
+        codex_scan_incomplete: true,
+        codex_scan_pause_reason: Some(CodexScanPauseReason::NoProgress),
+        ..Default::default()
+    };
+    rebuild_cache_days(&mut cache);
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+
+    let (summary, stats, _) = CostScanner::new(7)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions])
+        .scan_codex_detailed_with_cache(None);
+    assert_eq!(stats.files_parsed, 0);
+    assert_eq!(
+        summary.input_tokens, 1_000,
+        "paused 7d scan must not return a 30d retained report"
+    );
 }

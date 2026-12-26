@@ -5,7 +5,7 @@ use crate::core::{
 };
 #[cfg(test)]
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 #[cfg(test)]
 thread_local! { static CODEX_LINEAGE_GRAPH_BUILDS: Cell<usize> = const { Cell::new(0) }; }
@@ -890,6 +890,92 @@ pub(super) fn invalidate_codex_unsafe_lineage(cache: &mut CostUsageCache, paths:
         usage.codex_last_token_timestamp = None;
         usage.codex_fork_accounting_state = None;
         usage.codex_unresolved_fork_parent = true;
+    }
+}
+
+/// Archived forks whose baseline comes from a session that two cached logs
+/// claim. Their usage cannot be trusted while both claims stand, but the saved
+/// entry may be the only copy of it, so it stays in the cache and is only left
+/// out of the totals.
+pub(super) fn codex_forks_to_withhold(cache: &CostUsageCache) -> BTreeSet<String> {
+    let owners = codex_session_owners(cache);
+    if owners.values().all(|paths| paths.len() < 2) {
+        return BTreeSet::new();
+    }
+    cache
+        .files
+        .iter()
+        .filter(|(path, usage)| {
+            !usage.codex_unresolved_fork_parent
+                && codex_parent_chain_is_ambiguous(cache, &owners, usage)
+                && codex_archive_state(Path::new(path)) == CodexArchiveState::Archived
+        })
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
+fn codex_session_owners(cache: &CostUsageCache) -> HashMap<&str, Vec<&str>> {
+    let mut owners = HashMap::<&str, Vec<&str>>::new();
+    for (path, usage) in &cache.files {
+        if let Some(session_id) = usage.codex_session_id.as_deref() {
+            owners.entry(session_id).or_default().push(path);
+        }
+    }
+    owners
+}
+
+/// The walk ends at a parent without a plain file: `resolve_parent` treats that
+/// one as absent, so nothing above it reaches the fork.
+fn codex_parent_chain_is_ambiguous(
+    cache: &CostUsageCache,
+    owners: &HashMap<&str, Vec<&str>>,
+    fork: &CostUsageFileUsage,
+) -> bool {
+    let mut visited = HashSet::new();
+    let mut current = fork;
+    while codex_usage_uses_parent(current) {
+        let Some(parent_id) = current.codex_forked_from_id.as_deref() else {
+            return false;
+        };
+        let parent = match owners.get(parent_id).map(Vec::as_slice) {
+            None | Some([]) => return false,
+            Some([path]) => *path,
+            Some(_) => return true,
+        };
+        if !visited.insert(parent)
+            || codex_rollout_presence(Path::new(parent)) != CodexRolloutPresence::Plain
+        {
+            return false;
+        }
+        current = &cache.files[parent];
+    }
+    false
+}
+
+/// Drop cached logs that are gone from disk while another log on disk claims the
+/// same session, so the remaining one is its only owner before lineage is
+/// planned. Any other missing file waits for the reconciliation after the scan.
+pub(super) fn drop_vanished_codex_session_copies(
+    cache: &mut CostUsageCache,
+    sessions_dirs: &[PathBuf],
+    range: &CostUsageDayRange,
+) {
+    let owners = codex_session_owners(cache);
+    if owners.values().all(|paths| paths.len() < 2) {
+        return;
+    }
+    let vanished: Vec<String> = missing_codex_cache_paths(cache, sessions_dirs, range)
+        .into_iter()
+        .filter(|path| {
+            cache.files[path]
+                .codex_session_id
+                .as_deref()
+                .and_then(|session_id| owners.get(session_id))
+                .is_some_and(|paths| paths.iter().any(|path| codex_cache_path_present(path)))
+        })
+        .collect();
+    for path in &vanished {
+        drop_codex_cache_path(cache, path);
     }
 }
 

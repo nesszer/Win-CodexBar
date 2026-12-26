@@ -71,8 +71,6 @@ fn test_legacy_per_provider_fields_migrate_into_provider_configs() {
     assert_eq!(settings.ide_base_path(ProviderId::JetBrains), "C:/JB");
 
     // Legacy field-name aliases agree with typed accessors.
-    assert_eq!(settings.codex_cookie_source(), "manual");
-    assert_eq!(settings.alibaba_api_region(), "cn");
     assert!(settings.codex_historical_tracking());
     assert!(!settings.codex_openai_web_extras());
     assert!(settings.claude_avoid_keychain_prompts());

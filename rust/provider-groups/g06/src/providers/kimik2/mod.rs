@@ -10,7 +10,7 @@ use crate::core::{
     CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId,
     RateWindow, SourceMode, UsageSnapshot,
 };
-use crate::providers::json;
+use crate::providers::{clean_setting, json};
 
 const KIMIK2_API_BASE_INTERNATIONAL: &str = "https://api.moonshot.ai";
 const KIMIK2_API_BASE_CHINA: &str = "https://api.moonshot.cn";
@@ -90,24 +90,6 @@ fn effective_region(ctx: &FetchContext, env: &HashMap<String, String>) -> Moonsh
         .unwrap_or_else(|| region_from_env(env))
 }
 
-fn cleaned_value(raw: &str) -> Option<String> {
-    let mut value = raw.trim();
-    if value.is_empty() {
-        return None;
-    }
-    if value.len() >= 2
-        && ((value.starts_with('"') && value.ends_with('"'))
-            || (value.starts_with('\'') && value.ends_with('\'')))
-    {
-        value = value[1..value.len() - 1].trim();
-    }
-    if value.is_empty() {
-        None
-    } else {
-        Some(value.to_string())
-    }
-}
-
 /// Upstream `MoonshotSettingsReader.apiKey(for:)`:
 /// 1. `CODEXBAR_MOONSHOT_API_KEY` only when
 ///    `CODEXBAR_MOONSHOT_API_KEY_REGION` names this region.
@@ -116,7 +98,7 @@ fn cleaned_value(raw: &str) -> Option<String> {
 fn api_key_for_region(env: &HashMap<String, String>, region: MoonshotRegion) -> Option<String> {
     let config_key = env
         .get(MOONSHOT_CONFIG_API_KEY_ENV)
-        .and_then(|raw| cleaned_value(raw));
+        .and_then(|raw| clean_setting(raw));
     if let Some(config_key) = config_key {
         let bound = env
             .get(MOONSHOT_CONFIG_API_KEY_REGION_ENV)
@@ -131,7 +113,7 @@ fn api_key_for_region(env: &HashMap<String, String>, region: MoonshotRegion) -> 
     }
     MOONSHOT_API_KEY_KEYS
         .iter()
-        .find_map(|key| env.get(*key).and_then(|raw| cleaned_value(raw)))
+        .find_map(|key| env.get(*key).and_then(|raw| clean_setting(raw)))
 }
 
 /// Kimi K2 provider (API-based credits)
@@ -152,7 +134,7 @@ impl KimiK2Provider {
         region: MoonshotRegion,
         env: &HashMap<String, String>,
     ) -> Option<String> {
-        if let Some(key) = api_key.and_then(cleaned_value) {
+        if let Some(key) = api_key.and_then(clean_setting) {
             return Some(key);
         }
 
@@ -172,7 +154,7 @@ impl KimiK2Provider {
                 && let Some(key) = json
                     .get("api_key")
                     .and_then(|v| v.as_str())
-                    .and_then(cleaned_value)
+                    .and_then(clean_setting)
             {
                 return Some(key);
             }

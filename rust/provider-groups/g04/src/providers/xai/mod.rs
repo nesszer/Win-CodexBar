@@ -27,6 +27,7 @@ use crate::core::{
     CostDailyPoint, CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult,
     ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
+use crate::providers::clean_api_key;
 
 const BASE_URL: &str = "https://management-api.x.ai";
 const CREDENTIAL_TARGET: &str = "codexbar-xai";
@@ -205,7 +206,7 @@ impl XaiProvider {
 
     fn resolve_api_key(api_key: Option<&str>) -> Result<String, ProviderError> {
         let raw = crate::providers::resolve_api_key(api_key, CREDENTIAL_TARGET, ENV_API_KEYS)?;
-        clean_value(&raw).ok_or_else(|| {
+        clean_api_key(&raw).ok_or_else(|| {
             ProviderError::NotInstalled(
                 "Missing xAI Management API key. Add one in Settings or set XAI_MANAGEMENT_API_KEY. \
                  Inference API keys are not accepted by the Management API."
@@ -215,12 +216,12 @@ impl XaiProvider {
     }
 
     fn resolve_team_id(workspace_id: Option<&str>) -> Result<String, ProviderError> {
-        if let Some(id) = workspace_id.and_then(clean_value) {
+        if let Some(id) = workspace_id.and_then(clean_api_key) {
             validate_team_id(&id)?;
             return Ok(id);
         }
         if let Ok(env) = std::env::var(ENV_TEAM_ID)
-            && let Some(id) = clean_value(&env)
+            && let Some(id) = clean_api_key(&env)
         {
             validate_team_id(&id)?;
             return Ok(id);
@@ -397,22 +398,6 @@ impl Provider for XaiProvider {
         // Upstream source modes: auto + api (OAuth slot = API key path here).
         vec![SourceMode::Auto, SourceMode::OAuth]
     }
-}
-
-fn clean_value(raw: &str) -> Option<String> {
-    let mut value = raw.trim().to_string();
-    if (value.starts_with('"') && value.ends_with('"'))
-        || (value.starts_with('\'') && value.ends_with('\''))
-    {
-        value = value[1..value.len() - 1].trim().to_string();
-    }
-    if let Some(stripped) = value
-        .strip_prefix("Bearer ")
-        .or_else(|| value.strip_prefix("bearer "))
-    {
-        value = stripped.trim().to_string();
-    }
-    (!value.is_empty()).then_some(value)
 }
 
 fn validate_team_id(team_id: &str) -> Result<(), ProviderError> {
@@ -655,13 +640,16 @@ mod tests {
     #[test]
     fn cleans_whitespace_and_quotes() {
         assert_eq!(
-            clean_value("  'fixture-management-key'  ").as_deref(),
+            clean_api_key("  'fixture-management-key'  ").as_deref(),
             Some("fixture-management-key")
         );
-        assert_eq!(clean_value("   "), None);
-        assert_eq!(clean_value(" \"team-1234\" ").as_deref(), Some("team-1234"));
+        assert_eq!(clean_api_key("   "), None);
         assert_eq!(
-            clean_value("Bearer xai-mgmt-key").as_deref(),
+            clean_api_key(" \"team-1234\" ").as_deref(),
+            Some("team-1234")
+        );
+        assert_eq!(
+            clean_api_key("Bearer xai-mgmt-key").as_deref(),
             Some("xai-mgmt-key")
         );
     }
