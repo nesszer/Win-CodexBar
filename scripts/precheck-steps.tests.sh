@@ -178,6 +178,24 @@ printf '\n[lib]\npath = "src/code"\n' >> "$test_root/w13/crate-a/Cargo.toml"
 printf 'fn  odd( ){}\n' > "$test_root/w13/crate-a/src/code"
 same_result "target file without .rs" "$test_root/w13"
 
+# Split at the space, these bad paths leave only paths of the clean crates.
+odd="$test_root/w14"
+write_crate "$odd/clean" 2021
+write_crate "$odd/prefix $odd/clean" 2021
+printf 'pub fn   value( ) -> u8{1}\n' > "$odd/prefix $odd/clean/src/lib.rs"
+same_result "folder that ends in the path of a clean crate" "$odd/prefix $odd/clean"
+
+odd="$test_root/w15"
+write_crate "$odd/a" 2021
+printf '\n[lib]\npath = "prefix"\n' >> "$odd/a/Cargo.toml"
+cp "$odd/a/src/lib.rs" "$odd/a/prefix"
+write_crate "$odd/b" 2021
+write_crate "$odd/ws" 2021
+mkdir -p "$odd/a/prefix $odd/b/src"
+printf 'pub fn   value( ) -> u8{1}\n' > "$odd/a/prefix $odd/b/src/lib.rs"
+printf '\n[lib]\npath = "%s"\n' "$odd/a/prefix $odd/b/src/lib.rs" >> "$odd/ws/Cargo.toml"
+same_result "target path made of two clean target paths" "$odd/ws"
+
 make_ws "$test_root/w10"
 capture "$test_root/w10.step.log" env RUSTFMT="$test_root/no-such-rustfmt" PRECHECK_SOURCE_ONLY=1 bash -c 'source "$1"; cd "$2"; step_fmt' _ "$repo_root/scripts/precheck.sh" "$test_root/w10"
 if [[ "$RC" != 0 ]]; then record ok "missing RUSTFMT program makes step_fmt fail"; else record FAIL "missing RUSTFMT program makes step_fmt fail (rc 0)"; fi

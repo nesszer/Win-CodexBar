@@ -163,16 +163,8 @@ stop_side_by_side() {
   exit 130
 }
 
-# "<edition> <path>" for each path in the rustfmt commands that cargo fmt prints.
-# The paths come before or after the options and need not end in .rs.
-rust_roots() {
-  awk '{
-    e = 0
-    for (i = 1; i < NF; i++) if ($i == "--edition") e = i + 1
-    if (e) for (i = 1; i <= NF; i++)
-      if (i != e && $i != "--edition" && $i != "--check" && !(i == 1 && $i == "rustfmt")) print $e, $i
-  }'
-}
+# The line cargo fmt --verbose prints per target: [kind (edition)] "path".
+rust_roots() { grep '^\[.* ([0-9]*)\] "'; }
 
 # One crate through cargo fmt; prints the editions and crate roots it checked.
 fmt_crate() {
@@ -189,9 +181,12 @@ fmt_crate() {
 fmt_side_by_side() {
   local roots root dir manifest checked
   local -a manifests=()
-  roots="$(RUSTFMT=echo cargo fmt --all --check | rust_roots)" || return 1
-  [ -n "$roots" ] || return 1
-  while read -r _ root; do
+  roots="$(RUSTFMT=echo cargo fmt --all --check --verbose | rust_roots)" || return 1
+  while IFS= read -r root; do
+    root="${root#*\"}"
+    root="${root%\"}"
+    # Leave paths with a space or an escaped character to the plain command.
+    case "$root" in *' '* | *\\*) return 1 ;; esac
     dir="${root%/*}"
     until [ -f "$dir/Cargo.toml" ]; do
       case "$dir" in */*) dir="${dir%/*}" ;; *) return 1 ;; esac
