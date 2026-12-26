@@ -4,11 +4,12 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use super::fields::find_first_value_for_key;
 use super::region::AlibabaTokenPlanRegion;
 use super::{
     LANGUAGE, PERSONAL_CONSOLE_PRODUCT, PERSONAL_QUOTA_CONFIG_API, PERSONAL_SUBSCRIPTION_API,
     PERSONAL_USAGE_API, TokenPlanSnapshot, cookie_value, date_field, decode_console_payload,
-    deep_find, expand_json_strings, find_object_containing_any_of, number_field, percentage_points,
+    expand_json_strings, find_object_containing_any_of, number_field, percentage_points,
     push_sec_token, send_console_form,
 };
 use crate::core::{FetchContext, ProviderError};
@@ -345,7 +346,7 @@ fn reset_date(value: Option<&Value>) -> Option<DateTime<Utc>> {
     Utc.timestamp_millis_opt(millis).single()
 }
 
-fn plan_code_from_bytes(data: &[u8]) -> Option<String> {
+pub(crate) fn plan_code_from_bytes(data: &[u8]) -> Option<String> {
     let value: Value = serde_json::from_slice(data).ok()?;
     let expanded = expand_json_strings(value);
     let plan = find_object_containing_any_of(
@@ -363,7 +364,7 @@ fn plan_code_from_bytes(data: &[u8]) -> Option<String> {
     None
 }
 
-fn display_plan_name(plan_code: &str) -> String {
+pub(crate) fn display_plan_name(plan_code: &str) -> String {
     match plan_code {
         "lite" => "Lite".into(),
         "standard" => "Standard".into(),
@@ -387,10 +388,6 @@ fn quota_totals_from_bytes(data: &[u8], plan_code: &str) -> Option<QuotaTotals> 
     };
     (totals.five_hour.is_some() || totals.weekly.is_some() || totals.monthly.is_some())
         .then_some(totals)
-}
-
-fn find_first_value_for_key(value: &Value, key: &str) -> Option<Value> {
-    deep_find(value, &|node| node.as_object()?.get(key).cloned())
 }
 
 #[cfg(test)]

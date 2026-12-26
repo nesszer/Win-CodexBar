@@ -12,7 +12,7 @@ use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
     UsageSnapshot,
 };
-use crate::providers::format;
+use crate::providers::{clean_setting, format};
 
 const ELEVENLABS_API_BASE_URL: &str = "https://api.elevenlabs.io";
 const ELEVENLABS_API_URL_ENV: &str = "ELEVENLABS_API_URL";
@@ -332,11 +332,11 @@ where
 {
     env_names
         .iter()
-        .find_map(|name| lookup(name).and_then(|value| cleaned(&value)))
+        .find_map(|name| lookup(name).and_then(|value| clean_setting(&value)))
 }
 
 fn subscription_url(raw_override: Option<&str>) -> Result<String, &'static str> {
-    let base = match raw_override.and_then(cleaned) {
+    let base = match raw_override.and_then(clean_setting) {
         Some(raw) => normalized_https_url(&raw).ok_or(INVALID_ENDPOINT_OVERRIDE)?,
         None => Url::parse(ELEVENLABS_API_BASE_URL).expect("default API base URL is valid"),
     };
@@ -441,24 +441,6 @@ fn has_explicit_scheme(raw: &str) -> bool {
     scheme.next().is_some_and(char::is_alphabetic)
         && scheme
             .all(|character| character.is_alphanumeric() || matches!(character, '+' | '-' | '.'))
-}
-
-fn cleaned(raw: &str) -> Option<String> {
-    let mut value = raw.trim();
-    if value.is_empty() {
-        return None;
-    }
-    if value.len() >= 2
-        && ((value.starts_with('"') && value.ends_with('"'))
-            || (value.starts_with('\'') && value.ends_with('\'')))
-    {
-        value = value[1..value.len() - 1].trim();
-    }
-    if value.is_empty() {
-        None
-    } else {
-        Some(value.to_string())
-    }
 }
 
 #[cfg(test)]
