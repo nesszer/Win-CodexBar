@@ -915,10 +915,10 @@ pub(super) fn scan_codex_detailed_with_cache(
         let mut summary = summary_from_cached_report(&report, start_date, today);
         summary.history_coverage_established = true;
         summary
-    } else if let Some(report) = retained_report_for_window(&cache, start_date, today)
+    } else if let Some(retained) = retained_summary_for_window(&cache, start_date, today)
         .filter(|_| preserving_previous_report && !advances_retained_report)
     {
-        summary_from_cached_report(report, start_date, today)
+        retained
     } else {
         rebuilt
     };

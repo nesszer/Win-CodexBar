@@ -221,10 +221,19 @@ impl JsonlScanner {
             // pruning. If budget trimming creates a catch-up cycle, this is the
             // established spend/tokens users should keep seeing until replacement
             // history finishes, not a zero-cost reconstruction of the trimmed cache.
-            let established_report = cache
-                .previous_report
-                .clone()
-                .unwrap_or_else(|| Self::cached_cost_report_from_days(cache));
+            let window = cache
+                .scan_since_key
+                .as_deref()
+                .zip(cache.scan_until_key.as_deref())
+                .and_then(|(since, until)| CostUsageDayRange::from_scan_keys(since, until));
+            // Without a scan range nothing is pruned, so no report is saved.
+            let established_report =
+                window
+                    .filter(|_| cache.previous_report.is_none())
+                    .map(|range| {
+                        let report = Self::cached_cost_report_for_range(cache, &range);
+                        (range.since_key, report)
+                    });
             let pruned = crate::core::prune_out_of_window_for_budget(
                 &mut cache.files,
                 &mut cache.days,
@@ -248,11 +257,12 @@ impl JsonlScanner {
             // artifact no longer covers the full window — set previous_report so the
             // next refresh can signal catch-up is pending (and spend surfaces can show
             // the last-validated snapshot during the rescan).
-            if (!pruned.is_empty() || !trimmed.is_empty()) && cache.previous_report.is_none() {
-                // The retained report covers every cached day, not one window.
+            if (!pruned.is_empty() || !trimmed.is_empty())
+                && let Some((since_key, report)) = established_report
+            {
                 cache.codex_previous_report_window_days = None;
-                cache.codex_previous_report_since_key = None;
-                cache.previous_report = Some(established_report);
+                cache.codex_previous_report_since_key = Some(since_key);
+                cache.previous_report = Some(report);
             }
         }
 

@@ -710,6 +710,13 @@ impl CostUsageDayRange {
         }
     }
 
+    /// The range whose padded scan keys are `scan_since` and `scan_until`.
+    pub(crate) fn from_scan_keys(scan_since: &str, scan_until: &str) -> Option<Self> {
+        let since = Self::parse_day_key(scan_since)?.succ_opt()?;
+        let until = Self::parse_day_key(scan_until)?.pred_opt()?;
+        Some(Self::new(since, until))
+    }
+
     pub fn day_key(date: NaiveDate) -> String {
         date.format("%Y-%m-%d").to_string()
     }
@@ -761,6 +768,7 @@ impl JsonlScanner {
         options.should_skip_scan(cache.last_scan_unix_ms, now_unix_ms)
     }
 
+    #[cfg(test)]
     pub(crate) fn cached_cost_report_from_days(cache: &CostUsageCache) -> CachedCostReport {
         Self::cached_cost_report_from_days_filtered(cache, None)
     }

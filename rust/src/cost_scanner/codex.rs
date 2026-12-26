@@ -111,7 +111,6 @@ fn summary_from_cached_report(
         },
         history_coverage_established: false,
         known_zero: false,
-        saved_report_updated_at: report.updated_at.clone(),
         period_start: Some(period_start),
         period_end: Some(period_end),
         ..CostSummary::default()

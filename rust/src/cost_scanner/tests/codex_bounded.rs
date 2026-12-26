@@ -571,10 +571,20 @@ fn paused_scan_ignores_a_saved_report_that_starts_before_the_window() {
         let (_root, sessions, cache_root) = codex_scan_dirs();
         std::fs::create_dir_all(&sessions).unwrap();
         let mut cache = CostUsageCache {
-            files: HashMap::from([(
-                "today".to_string(),
-                cached_usage_with_packed(&day_key_days_ago(0), "gpt-5.6-sol", vec![1_000, 0, 10]),
-            )]),
+            files: HashMap::from([
+                (
+                    "today".to_string(),
+                    cached_usage_with_packed(
+                        &day_key_days_ago(0),
+                        "gpt-5.6-sol",
+                        vec![1_000, 0, 10],
+                    ),
+                ),
+                (
+                    "before the window".to_string(),
+                    cached_usage_with_packed(&day_key_days_ago(7), "gpt-5.6-sol", vec![500, 0, 5]),
+                ),
+            ]),
             previous_report: Some(CachedCostReport {
                 total_cost_usd: 999.0,
                 input_tokens: 99_000,
@@ -606,8 +616,8 @@ fn paused_scan_ignores_a_saved_report_that_starts_before_the_window() {
         );
         // The "as of" time belongs to the report shown, not to a skipped one.
         assert_eq!(
-            summary.saved_report_updated_at.as_deref() == Some(saved_at),
-            expected == 99_000
+            summary.saved_report_updated_at.as_deref(),
+            (expected == 99_000).then_some(saved_at)
         );
     }
 }
