@@ -354,6 +354,5 @@ mod properties {
                 }
             }
         }
-
     }
 }

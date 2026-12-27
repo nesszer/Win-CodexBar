@@ -325,6 +325,5 @@ mod properties {
                 case.blocker_reset_offset,
             );
         }
-
     }
 }

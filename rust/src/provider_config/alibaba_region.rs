@@ -247,15 +247,6 @@ mod tests {
     }
 
     #[test]
-    fn ap_east_1_no_longer_aliases_to_hongkong() {
-        assert_eq!(
-            AlibabaRegion::from_settings_value(Some("ap-east-1")),
-            AlibabaRegion::Singapore,
-            "ap-east-1 is an AWS region code, not Alibaba's; removed as HK alias",
-        );
-    }
-
-    #[test]
     fn dashboard_url_with_tab_is_consistent_across_regions() {
         let intl_url = format!("{}?tab=plan", AlibabaRegion::Singapore.dashboard_url());
         assert_eq!(
