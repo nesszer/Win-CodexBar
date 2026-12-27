@@ -357,7 +357,11 @@ fn each_log_is_parsed_once_and_never_again() {
         assert!(!stats.used_cache_debounce);
         assert_eq!((stats.files_parsed, stats.codex_bytes_read), (0, 0));
         assert_same("second open", &second, &first);
-        assert!(!logs.main_cache_exists());
+        // All Available starts on January 1 of its oldest log's year. Early in a
+        // year that is before the shared scan, and it needs a scan of its own.
+        if period == CostReportingPeriod::Rolling(45) {
+            assert!(!logs.main_cache_exists());
+        }
     }
 }
 
