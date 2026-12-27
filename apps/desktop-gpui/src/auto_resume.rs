@@ -22,11 +22,14 @@ use codexbar::settings::Settings;
 use crate::model::{Lane, Provider, RateWindow};
 use crate::settings_window;
 
-/// How often the watcher checks for a reset while auto-resume is on.
+/// How often the watcher wakes, and how often it fetches at normal power.
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Under Low Power the watcher checks no more often than this.
 const LOW_POWER_MIN_INTERVAL: Duration = Duration::from_secs(30 * 60);
+
+/// A wake this much too early still counts, so timer jitter never skips a fetch.
+const WAKE_JITTER: Duration = Duration::from_secs(1);
 
 /// One capture or resume attempt. The generation detects a clear that happened
 /// while the attempt ran; the token tells two attempts in the same generation apart.
@@ -638,8 +641,17 @@ fn automatic_interval(requested: Duration, low_power: bool) -> Duration {
     }
 }
 
+/// Whether the watcher fetches on this wake. `since_last` is the time since its last fetch
+/// started; None means it has not fetched since it was armed, so it fetches now.
+pub fn watcher_fetch_is_due(since_last: Option<Duration>, interval: Duration) -> bool {
+    since_last.is_none_or(|elapsed| elapsed >= interval.saturating_sub(WAKE_JITTER))
+}
+
 #[cfg(test)]
 mod idle_tests;
+
+#[cfg(test)]
+mod watch_cadence_tests;
 
 #[cfg(test)]
 mod tests {
