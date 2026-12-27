@@ -633,7 +633,7 @@ fn saving_keeps_accounts_of_providers_this_build_does_not_know() {
     store.save(&HashMap::new()).expect("save");
 
     let saved: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        serde_json::from_str(&crate::secure_file::read_string(&path).unwrap()).unwrap();
     assert_eq!(
         saved["providers"],
         serde_json::json!({"from-a-newer-version": unknown})
