@@ -52,6 +52,45 @@ where
     deserializer.deserialize_map(NonemptyObjectVisitor)
 }
 
+/// How old a temp file must be before another save removes it. A save takes seconds, so an
+/// older file has no writer left.
+const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Whether `name` is a temp name of [`JsonlScanner::save_cache_at`]:
+/// `.<provider>.<process id>-<nanoseconds>.tmp`.
+fn is_cache_temp_name(name: &str, provider_name: &str) -> bool {
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    name.strip_prefix('.')
+        .and_then(|rest| rest.strip_prefix(provider_name))
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(process, nanos)| is_number(process) && is_number(nanos))
+}
+
+/// Removes temp files that earlier versions, or a save that was cut off, left behind.
+/// Best effort: a file that cannot be read or removed is tried again after the next save.
+fn remove_stale_temp_files(dir: &Path, provider_name: &str) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !is_cache_temp_name(&entry.file_name().to_string_lossy(), provider_name) {
+            continue;
+        }
+        let is_stale = entry
+            .metadata()
+            .ok()
+            .filter(|metadata| metadata.is_file())
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= STALE_TEMP_AGE);
+        if is_stale {
+            let _removed_tmp = fs::remove_file(entry.path());
+        }
+    }
+}
+
 impl JsonlScanner {
     /// Load cache from disk.
     ///
@@ -341,6 +380,7 @@ impl JsonlScanner {
         );
         let tmp_path = parent.join(tmp_name);
         if fs::write(&tmp_path, json.as_bytes()).is_err() {
+            let _removed_tmp = fs::remove_file(&tmp_path);
             return;
         }
         // Recheck after encoding/pruning: another scan may have replaced the
@@ -363,7 +403,8 @@ impl JsonlScanner {
             cache.loaded_payload_stamp = CacheStamp::from_cache_payload(json.as_bytes());
         }
         // Best-effort temp cleanup (ignore errors — unique name avoids clashes).
-        let _truncated_tmp = fs::File::create(&tmp_path).and_then(|f| f.set_len(0));
+        let _removed_tmp = fs::remove_file(&tmp_path);
+        remove_stale_temp_files(parent, provider.cli_name());
     }
 
     /// Default on-disk cache root: `%LOCALAPPDATA%\CodexBar` (via `dirs::cache_dir`).
