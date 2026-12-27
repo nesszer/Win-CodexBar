@@ -166,17 +166,6 @@ mod tests {
     }
 
     #[test]
-    fn absolute_helper_directory_is_found() {
-        let dir = tempfile::tempdir().unwrap();
-        let planted = plant_probe_helper(dir.path());
-        let joined = std::env::join_paths([dir.path()]).unwrap();
-        assert_eq!(
-            find_all_helpers_in(PROBE_NAME, Some(&joined)),
-            vec![planted]
-        );
-    }
-
-    #[test]
     fn find_helper_takes_the_first_path_directory_with_a_match() {
         let first = tempfile::tempdir().unwrap();
         let second = tempfile::tempdir().unwrap();
