@@ -828,21 +828,27 @@ fn resolve_api_key(
             is_admin: true,
         });
     }
-    for (env, is_admin) in env_names {
-        if let Ok(key) = std::env::var(env)
-            && !key.trim().is_empty()
-        {
-            return Ok(ApiCredential {
-                key,
-                is_admin: *is_admin,
-            });
-        }
+    if let Some(credential) = env_credential(env_names, |name| std::env::var(name).ok()) {
+        return Ok(credential);
     }
     let names: Vec<&str> = env_names.iter().map(|(name, _)| *name).collect();
     Err(ProviderError::NotInstalled(format!(
         "API key not found. Set {} in Preferences or environment.",
         names.join(" / ")
     )))
+}
+
+fn env_credential(
+    env_names: &[(&str, bool)],
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Option<ApiCredential> {
+    env_names.iter().find_map(|(name, is_admin)| {
+        let key = cleaned_setting(lookup(name).as_deref())?;
+        Some(ApiCredential {
+            key,
+            is_admin: *is_admin,
+        })
+    })
 }
 
 #[allow(

@@ -291,27 +291,36 @@ fn apply_saved_source(
 /// Give `serve`, `guard`, `hooks` and `diagnose` the source, account, key and
 /// cookie rules of `codexbar usage` for a provider that keeps its key lane with
 /// cookies off: a selected account is the only one read, and Off reads no
-/// browser. Other providers are left as the caller built them.
+/// browser. A provider whose polls use the saved cookie gets only that cookie
+/// (`Provider::polls_use_saved_cookie`). Other providers are left as the caller
+/// built them.
 pub(crate) fn scope_key_lane(
     provider_id: ProviderId,
     settings: &Settings,
     ctx: &mut crate::core::FetchContext,
 ) {
-    if instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
-        let accounts = load_cli_accounts(provider_id, settings, None);
-        scope_key_lane_to(provider_id, settings, &accounts, ctx);
-    }
+    let accounts = if instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
+        load_cli_accounts(provider_id, settings, None)
+    } else {
+        Ok(None)
+    };
+    scope_key_lane_to(provider_id, settings, &accounts, ctx);
 }
 
 /// [`scope_key_lane`] with accounts the caller already read, so the account
-/// it names elsewhere is the one fetched.
+/// it names elsewhere is the one fetched. Only a provider that keeps its key
+/// lane uses them.
 pub(crate) fn scope_key_lane_to(
     provider_id: ProviderId,
     settings: &Settings,
     accounts: &LoadedAccounts,
     ctx: &mut crate::core::FetchContext,
 ) {
-    if !instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
+    let provider = instantiate_provider(provider_id);
+    if !provider.cookies_off_keeps_key_lane() {
+        if provider.polls_use_saved_cookie() {
+            populate_saved_cookie(provider_id, settings, ManualCookies::load, ctx);
+        }
         return;
     }
     apply_saved_source(provider_id, settings, ctx);

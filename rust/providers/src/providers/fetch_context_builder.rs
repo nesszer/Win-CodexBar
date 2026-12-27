@@ -46,8 +46,8 @@ pub fn build_fetch_context(
     // usage source. Off and the default manual-without-cookie state never read
     // a browser; only Automatic imports one (`browser_cookie_import`).
     let cookies_only_enrich_usage = provider.cookies_only_enrich_usage();
-    let browser_cookie_import =
-        cookies_only_enrich_usage && matches!(cookie_source, "auto" | "browser" | "web");
+    let automatic_cookie_source = matches!(cookie_source, "auto" | "browser" | "web");
+    let browser_cookie_import = cookies_only_enrich_usage && automatic_cookie_source;
     // #433: an explicitly selected, non-empty Claude manual cookie is
     // authoritative. Do not let an active OAuth token account silently
     // replace it; this keeps tray refresh behavior aligned with diagnose,
@@ -344,6 +344,7 @@ pub fn build_fetch_context(
         source_mode,
         manual_cookie_header: cookie_header,
         manual_cookie_missing: fails_closed_without_cookie,
+        automatic_cookie_source,
         api_key,
         token_account_kind,
         token_account_isolated,
@@ -379,6 +380,7 @@ pub fn close_unknown_account_lanes(ctx: &mut FetchContext) {
     ctx.api_key = None;
     ctx.manual_cookie_header = None;
     ctx.manual_cookie_missing = true;
+    ctx.automatic_cookie_source = false;
     ctx.token_account_isolated = true;
 }
 
@@ -633,6 +635,35 @@ mod tests {
             let mut settings = Settings::default();
             settings.set_cookie_source(id, "auto");
             assert!(!picker_applies(id, &settings), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn the_context_says_whether_the_cookie_source_is_automatic() {
+        let id = ProviderId::T3Chat;
+        let curl = "curl 'https://t3.chat/api' -H 'accept: x'";
+        let mut cookies = ManualCookies::default();
+        cookies.set(id.cli_name(), curl);
+        for (cookie_source, automatic, header) in [
+            ("manual", false, Some(curl)),
+            ("off", false, None),
+            ("something-else", false, Some(curl)),
+            ("auto", true, Some(curl)),
+            ("browser", true, Some(curl)),
+            ("web", true, Some(curl)),
+        ] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(id, cookie_source);
+            let mut ctx = build_fetch_context(id, &settings, &cookies, &ApiKeys::default(), None);
+            assert_eq!(ctx.automatic_cookie_source, automatic, "{cookie_source}");
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                header,
+                "{cookie_source}"
+            );
+
+            close_unknown_account_lanes(&mut ctx);
+            assert!(!ctx.automatic_cookie_source, "{cookie_source}");
         }
     }
 

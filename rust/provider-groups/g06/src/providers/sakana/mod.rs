@@ -382,7 +382,7 @@ fn extract_window(text: &str, labels: &[&str]) -> Option<RateWindow> {
     let anchor = labels
         .iter()
         .find_map(|label| lower.find(label).map(|idx| (idx, *label)))?;
-    let end = (anchor.0 + 1400).min(text.len());
+    let end = text.floor_char_boundary(anchor.0 + 1400);
     let segment = &text[anchor.0..end];
     let percent = extract_percent(segment)?;
     let reset = extract_reset(segment);
@@ -403,12 +403,20 @@ fn extract_window(text: &str, labels: &[&str]) -> Option<RateWindow> {
 }
 
 fn extract_percent(segment: &str) -> Option<f64> {
+    // The flag marks JSON fields, which may hold a 0..=1 fraction; a value
+    // written with a percent sign is already a percent.
     let patterns = [
-        r#"(?i)([0-9]+(?:\.[0-9]+)?)\s*%\s*(?:used|usage)?"#,
-        r#"(?i)(?:used|usage)[^0-9]{0,40}([0-9]+(?:\.[0-9]+)?)\s*%"#,
-        r#"(?i)"(?:usedPercent|used_percent|percent)"\s*:\s*([0-9]+(?:\.[0-9]+)?)"#,
+        (r#"(?i)([0-9]+(?:\.[0-9]+)?)\s*%\s*(?:used|usage)?"#, false),
+        (
+            r#"(?i)(?:used|usage)[^0-9]{0,40}([0-9]+(?:\.[0-9]+)?)\s*%"#,
+            false,
+        ),
+        (
+            r#"(?i)"(?:usedPercent|used_percent|percent)"\s*:\s*([0-9]+(?:\.[0-9]+)?)"#,
+            true,
+        ),
     ];
-    patterns.iter().find_map(|pattern| {
+    patterns.iter().find_map(|(pattern, may_be_fraction)| {
         Regex::new(pattern)
             .ok()?
             .captures(segment)?
@@ -416,7 +424,13 @@ fn extract_percent(segment: &str) -> Option<f64> {
             .as_str()
             .parse::<f64>()
             .ok()
-            .map(|value| if value <= 1.0 { value * 100.0 } else { value })
+            .map(|value| {
+                if *may_be_fraction && value <= 1.0 {
+                    value * 100.0
+                } else {
+                    value
+                }
+            })
     })
 }
 

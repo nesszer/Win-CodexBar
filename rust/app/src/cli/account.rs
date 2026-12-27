@@ -327,10 +327,13 @@ fn find_account<'a>(
 /// Mask a token for display (show first 4 and last 4 chars)
 fn mask_token(token: &str) -> String {
     let trimmed = token.trim();
-    if trimmed.len() > 12 {
-        format!("{}...{}", &trimmed[..4], &trimmed[trimmed.len() - 4..])
-    } else if trimmed.len() > 4 {
-        format!("{}...", &trimmed[..4])
+    let count = trimmed.chars().count();
+    let first: String = trimmed.chars().take(4).collect();
+    if count > 12 {
+        let last: String = trimmed.chars().skip(count - 4).collect();
+        format!("{first}...{last}")
+    } else if count > 4 {
+        format!("{first}...")
     } else {
         "****".to_string()
     }
@@ -410,6 +413,23 @@ mod tests {
         settings.set_cookie_source(ProviderId::Kimi, "auto");
 
         assert_eq!(active_marker(&settings, ProviderId::Kimi, &data, 0), "");
+    }
+
+    #[test]
+    fn masks_tokens_by_character() {
+        for (token, masked) in [
+            ("", "****"),
+            ("abcd", "****"),
+            ("abcde", "abcd..."),
+            ("abcdefghijkl", "abcd..."),
+            ("abcdefghijklm", "abcd...jklm"),
+            ("aaaé", "****"),
+            ("aaaéb", "aaaé..."),
+            ("ééééééé", "éééé..."),
+            ("aaaébbbbbbéccc", "aaaé...éccc"),
+        ] {
+            assert_eq!(mask_token(token), masked, "{token:?}");
+        }
     }
 
     #[test]

@@ -56,6 +56,11 @@ pub struct FetchContext {
     /// skips its session lane.
     pub manual_cookie_missing: bool,
 
+    /// The saved cookie source is Automatic, so a `manual_cookie_header` that
+    /// was passed along is a leftover and must not block the browser login.
+    /// False for Manual, Off and whenever the caller does not know the source.
+    pub automatic_cookie_source: bool,
+
     /// API key for providers that require authentication
     pub api_key: Option<String>,
 
@@ -130,6 +135,7 @@ impl Default for FetchContext {
             verbose: false,
             manual_cookie_header: None,
             manual_cookie_missing: false,
+            automatic_cookie_source: false,
             api_key: None,
             token_account_kind: None,
             token_account_isolated: false,
@@ -171,6 +177,7 @@ mod tests {
         assert_eq!(ctx.web_timeout, 60);
         assert!(!ctx.verbose);
         assert!(ctx.manual_cookie_header.is_none());
+        assert!(!ctx.automatic_cookie_source);
         assert!(ctx.api_key.is_none());
     }
 }
