@@ -86,19 +86,13 @@ fn tok_persist(
     change: impl FnOnce(&mut ProviderAccountData) -> Result<(), String>,
 ) -> bool {
     let store = TokenAccountStore::new();
-    let mut mapping_before = None;
-    let mut mapping_after = None;
     let mut credentials_changed = false;
     let result = store
         .load_provider(id)
         .map_err(|e| e.to_string())
         .and_then(|mut data| {
             let active_before = active_credentials(&data);
-            mapping_before =
-                codexbar::providers::claude::cost_account::mapped_config_directory(&data);
             change(&mut data)?;
-            mapping_after =
-                codexbar::providers::claude::cost_account::mapped_config_directory(&data);
             credentials_changed = active_before != active_credentials(&data);
             store.save_provider(id, &data).map_err(|e| e.to_string())
         });
@@ -107,10 +101,6 @@ fn tok_persist(
     DRAFTS.with(|d| d.borrow_mut().error = error);
     if ok {
         let has_overview_rows = account_lists_for(id).contains(&AccountList::ClaudeTokens);
-        // Clear after the save, so a failed save keeps the memo for the old mapping.
-        if has_overview_rows && mapping_before != mapping_after {
-            crate::usage_spend::clear_claude_trend_memo();
-        }
         crate::tray::sync(cx);
         crate::settings_changed(cx);
         if credentials_changed {

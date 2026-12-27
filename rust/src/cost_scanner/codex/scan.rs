@@ -259,12 +259,12 @@ fn codex_artifact_path(
 /// plain day totals from `days`, which cannot undo a Priority overlay and
 /// would leave stale `-priority` totals beside negative base totals. When
 /// pruning dropped a file, rebuild the aggregate from the retained files and
-/// persist that instead.
+/// persist that instead. Returns true when the budget dropped a file.
 pub(super) fn save_codex_cache(
     cache: &mut CostUsageCache,
     cache_root: Option<&Path>,
     home: Option<&crate::core::CodexHomeScope>,
-) {
+) -> bool {
     let files_before = cache.files.len();
     JsonlScanner::save_cache_at(
         ProviderId::Codex,
@@ -272,7 +272,8 @@ pub(super) fn save_codex_cache(
         &codex_artifact_path(cache_root, home),
         crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
     );
-    if cache.files.len() != files_before {
+    let trimmed = cache.files.len() != files_before;
+    if trimmed {
         rebuild_cache_days(cache);
         JsonlScanner::save_cache_at(
             ProviderId::Codex,
@@ -281,6 +282,7 @@ pub(super) fn save_codex_cache(
             crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
         );
     }
+    trimmed
 }
 
 /// True when an incomplete pass has measured more than the retained report
@@ -360,6 +362,94 @@ fn resolve_codex_priority_evidence(
     resolution.validation_pending
 }
 
+/// First day of an all-available window: the first existing partition or dated
+/// flat rollout. With neither it is just today, so an empty tree costs no
+/// directory probes. Other periods need no such day.
+fn earliest_codex_day(
+    scanner: &CostScanner,
+    sessions_dirs: &[PathBuf],
+    cache: &CostUsageCache,
+    today: NaiveDate,
+) -> Option<NaiveDate> {
+    (scanner.period == CostReportingPeriod::AllAvailable).then(|| {
+        [
+            first_codex_partition_date(sessions_dirs),
+            earliest_flat_codex_day(sessions_dirs),
+            earliest_archived_codex_day(cache),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(today)
+    })
+}
+
+/// Summary of the days from `start` to `end` in a cache that needs no more
+/// reading. `coverage_established` says whether the cache proves those days.
+fn summary_from_codex_cache(
+    scanner: &CostScanner,
+    cache: &CostUsageCache,
+    (start, end): (NaiveDate, NaiveDate),
+    coverage_established: bool,
+    cancel: Option<&AtomicBool>,
+) -> CostSummary {
+    let range = CostUsageDayRange::new(start, end);
+    let mut summary = CostSummary {
+        period_start: Some(start),
+        period_end: Some(end),
+        ..CostSummary::default()
+    };
+    let (cost, _) = add_codex_days_map_to_summary_split(
+        &mut summary,
+        &cache.days,
+        &cache.codex_request_splits,
+        &range,
+    );
+    summary.total_cost_usd += cost;
+    // Session count is a display field; the cache holds far fewer files than u32::MAX.
+    #[allow(clippy::cast_possible_truncation, reason = "cache file counts fit u32")]
+    let sessions_count = codex_cache_sessions_in_range(cache, &range) as u32;
+    summary.sessions_count = sessions_count;
+
+    // Pi-compatible sessions are outside the Codex JSONL cache.
+    // Skip when tests inject sessions roots — avoid scanning the real home tree.
+    append_pi_compatible_costs(scanner, &mut summary, cancel);
+    let opencode_complete = append_opencode_history(scanner, &mut summary, start, end);
+    summary.history_coverage_established =
+        coverage_established && !is_cancelled(cancel) && opencode_complete;
+    // Upstream 0.50.1 #2932: a cache hit with coverage established but zero
+    // sessions in-range is a known-zero.
+    summary.known_zero = summary.history_coverage_established && summary.sessions_count == 0;
+    summary
+}
+
+impl CostScanner {
+    /// This scanner's summary, read from the cache a wider scan just returned.
+    /// `None` when that cache does not prove every day of this period; then only
+    /// a scan of the period itself can answer.
+    pub(in crate::cost_scanner) fn codex_summary_from_wider_scan(
+        &self,
+        now: DateTime<Utc>,
+        cache: &CostUsageCache,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<CostSummary> {
+        let sessions_dirs = self.get_codex_sessions_dirs();
+        let earliest =
+            earliest_codex_day(self, &sessions_dirs, cache, cost_bucket_zone().date(now));
+        let window = self.calendar_window(now, earliest);
+        let range = CostUsageDayRange::new(window.start, window.end);
+        let covered = if cache.codex_scan_incomplete {
+            cache.codex_scan_pause_reason.is_none()
+                && codex_current_window_report(cache, &range, Some(&sessions_dirs)).is_some()
+        } else {
+            cache.previous_report.is_none() && JsonlScanner::cache_covers_range(cache, &range)
+        };
+        covered.then(|| {
+            summary_from_codex_cache(self, cache, (window.start, window.end), true, cancel)
+        })
+    }
+}
+
 pub(super) fn scan_codex_detailed_with_cache(
     scanner: &CostScanner,
     cancel: Option<&AtomicBool>,
@@ -375,28 +465,16 @@ pub(super) fn scan_codex_detailed_with_cache(
         ProviderId::Codex,
         &codex_artifact_path(cache_root, home.as_ref()),
     );
-    // All-available history opens at the first existing partition or dated
-    // flat rollout; with neither it is just today, so an empty tree costs no
-    // directory probes.
-    let earliest = (scanner.period == CostReportingPeriod::AllAvailable).then(|| {
-        [
-            first_codex_partition_date(&sessions_dirs),
-            earliest_flat_codex_day(&sessions_dirs),
-            earliest_archived_codex_day(&cache),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
-        .unwrap_or(today)
-    });
+    let earliest = earliest_codex_day(scanner, &sessions_dirs, &cache, today);
     let window = scanner.calendar_window(now, earliest);
-    let (start_date, today) = (window.start, window.end);
+    let today = window.end;
+    let start_date = scanner.codex_min_window_days.map_or(window.start, |days| {
+        let widest = today - chrono::Duration::days(i64::from(days) - 1);
+        window.start.min(widest)
+    });
     let range = CostUsageDayRange::new(start_date, today);
     let window_days = (today - start_date).num_days();
     let now_ms = unix_now_ms();
-
-    summary.period_start = Some(start_date);
-    summary.period_end = Some(today);
 
     // Derive the request-level long-context splits before the debounce gate,
     // which can return before the scan's own rebuild.
@@ -444,32 +522,15 @@ pub(super) fn scan_codex_detailed_with_cache(
     {
         stats.used_cache_debounce = true;
         // A16 (upstream 0.48.0): cache hit within debounce = coverage established
-        // when the cache has data and no catch-up is pending. Final publication
-        // also waits for the cancellable Pi/OMP scan below.
-        let cached_history_coverage_established = !cache.codex_scan_incomplete
-            && cache.previous_report.is_none()
-            && JsonlScanner::cache_covers_range(&cache, &range);
-        let (cost, _) = add_codex_days_map_to_summary_split(
-            &mut summary,
-            &cache.days,
-            &cache.codex_request_splits,
-            &range,
+        // when the cache has data and no catch-up is pending.
+        let coverage_established = cache.previous_report.is_none();
+        let summary = summary_from_codex_cache(
+            scanner,
+            &cache,
+            (start_date, today),
+            coverage_established,
+            cancel,
         );
-        summary.total_cost_usd += cost;
-        // Session count is a display field; the cache holds far fewer files than u32::MAX.
-        #[allow(clippy::cast_possible_truncation, reason = "cache file counts fit u32")]
-        let sessions_count = codex_cache_sessions_in_range(&cache, &range) as u32;
-        summary.sessions_count = sessions_count;
-
-        // Pi-compatible sessions are outside the Codex JSONL cache.
-        // Skip when tests inject sessions roots — avoid scanning the real home tree.
-        append_pi_compatible_costs(scanner, &mut summary, cancel);
-        let opencode_complete = append_opencode_history(scanner, &mut summary, start_date, today);
-        summary.history_coverage_established =
-            cached_history_coverage_established && !is_cancelled(cancel) && opencode_complete;
-        // Upstream 0.50.1 #2932: debounce cache hit with coverage
-        // established but zero sessions in-range is a known-zero.
-        summary.known_zero = summary.history_coverage_established && summary.sessions_count == 0;
         return (summary, stats, cache);
     }
 
@@ -817,8 +878,12 @@ pub(super) fn scan_codex_detailed_with_cache(
         made_progress,
         starved_runnable,
     );
+    // A resumed wider scan needs the evidence of all its days, not only of the
+    // reported ones.
+    let evidence_start =
+        CostUsageDayRange::parse_day_key(&scan_range.since_key).unwrap_or(start_date);
     let priority_validation_pending =
-        resolve_codex_priority_evidence(scanner, &mut cache, start_date, cancel);
+        resolve_codex_priority_evidence(scanner, &mut cache, evidence_start, cancel);
     if !is_cancelled(cancel) && !priority_validation_pending {
         cache.codex_priority_metadata_key = priority_metadata_key;
     }
@@ -877,7 +942,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         cache.previous_report = None;
         cache.codex_scan_pause_reason = None;
     }
-    save_codex_cache(&mut cache, cache_root, home.as_ref());
+    stats.codex_cache_trimmed |= save_codex_cache(&mut cache, cache_root, home.as_ref());
 
     // Build the current native summary from the complete decoded cache view,
     // including prior cached files that were not reread in this bounded pass.
@@ -913,10 +978,9 @@ pub(super) fn scan_codex_detailed_with_cache(
     let may_advance = discovery_complete
         && !is_cancelled(cancel)
         && (scanner.options.is_app_driven() || pruned_paths_pending.is_empty());
-    let current_window_report = (cache.codex_scan_incomplete && !is_cancelled(cancel))
-        .then(|| codex_current_window_report(&cache, &range))
-        .flatten();
-    let published_current_window = current_window_report.is_some();
+    let published_current_window = cache.codex_scan_incomplete
+        && !is_cancelled(cancel)
+        && codex_current_window_report(&cache, &range, Some(&sessions_dirs)).is_some();
     // Upstream #5732: a bounded pass whose measured subtotal has passed the
     // retained report saves the subtotal as the new retained report. It is a
     // lower bound (`partial`), saved only for the window it was built for, and
@@ -945,12 +1009,10 @@ pub(super) fn scan_codex_detailed_with_cache(
             updated_at: Some(chrono::Utc::now().to_rfc3339()),
             partial: true,
         });
-        save_codex_cache(&mut cache, cache_root, home.as_ref());
+        stats.codex_cache_trimmed |= save_codex_cache(&mut cache, cache_root, home.as_ref());
     }
-    summary = if let Some(report) = current_window_report {
-        let mut summary = summary_from_cached_report(&report, start_date, today);
-        summary.history_coverage_established = true;
-        summary
+    summary = if published_current_window {
+        rebuilt
     } else if let Some(retained) = retained_summary_for_window(&cache, start_date, today)
         .filter(|_| preserving_previous_report && !advances_retained_report)
     {
@@ -1033,6 +1095,41 @@ fn summary_view(cache: &CostUsageCache, cancelled: bool) -> Cow<'_, CostUsageCac
     owned.files.retain(|path, _| codex_cache_path_present(path));
     rebuild_cache_days(&mut owned);
     Cow::Owned(owned)
+}
+
+#[cfg(test)]
+mod save_codex_cache_tests {
+    use super::*;
+    use crate::core::CostUsageCacheBudget;
+    use crate::core::test_fixtures::test_file_usage;
+
+    #[test]
+    fn a_save_reports_files_dropped_by_the_budget() {
+        for (files, trimmed) in [
+            (1, false),
+            (CostUsageCacheBudget::MAX_FILE_ENTRIES + 1, true),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut cache = CostUsageCache {
+                scan_since_key: Some("2026-06-01".to_string()),
+                scan_until_key: Some("2026-06-30".to_string()),
+                files: (0..files)
+                    .map(|id| {
+                        (
+                            format!("/logs/{id}.jsonl"),
+                            test_file_usage(1, HashMap::new()),
+                        )
+                    })
+                    .collect(),
+                ..CostUsageCache::default()
+            };
+            assert_eq!(
+                save_codex_cache(&mut cache, Some(root.path()), None),
+                trimmed,
+                "{files} files"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
