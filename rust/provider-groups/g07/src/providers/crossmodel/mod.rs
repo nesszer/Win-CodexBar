@@ -133,8 +133,8 @@ impl Default for CrossModelProvider {
     }
 }
 
-fn authorization_header(_key: &str) -> &'static str {
-    "******"
+fn authorization_header(key: &str) -> String {
+    format!("Bearer {key}")
 }
 
 fn snapshot_from_parts(
@@ -326,5 +326,10 @@ mod tests {
                 "Daily cost $0.01, 12467 tokens, 9 requests, 9 successes, 9176 prompt, 3291 completion"
             )
         );
+    }
+
+    #[test]
+    fn requests_carry_the_api_key() {
+        assert_eq!(authorization_header("sk-test"), "Bearer sk-test");
     }
 }

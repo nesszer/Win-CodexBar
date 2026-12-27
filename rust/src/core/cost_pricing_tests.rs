@@ -1201,3 +1201,24 @@ fn normalize_codex_model_matches_old_regex_path() {
         );
     }
 }
+
+#[test]
+fn a_codex_model_with_its_own_rates_is_not_priced_as_its_base_model() {
+    for name in [
+        "gpt-5.1-codex-mini",
+        "gpt-5.1-codex-mini-2025-11-13",
+        "openai/gpt-5.1-codex-mini",
+    ] {
+        assert_eq!(
+            CostUsagePricing::normalize_codex_model(name),
+            "gpt-5.1-codex-mini"
+        );
+        // 1000 * 2.5e-7 + 500 * 2e-6
+        let cost = CostUsagePricing::codex_cost_usd(name, 1000, 0, 500).unwrap();
+        assert!((cost - 0.00125).abs() < 1e-9, "{name}: {cost}");
+    }
+    // Same rates as the base model: still grouped under it.
+    for name in ["gpt-5.1-codex", "gpt-5.1-codex-max"] {
+        assert_eq!(CostUsagePricing::normalize_codex_model(name), "gpt-5.1");
+    }
+}
