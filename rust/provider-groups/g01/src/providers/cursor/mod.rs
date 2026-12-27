@@ -10,6 +10,7 @@ pub mod local_csv;
 mod team_budget;
 mod token_cost;
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -80,45 +81,65 @@ impl CursorProvider {
         Err(rejected.unwrap_or_else(|| sessions.exhaustion_error()))
     }
 
+    /// Load usage and the best-effort token report together. Both need only the
+    /// cookie header, so the row waits for the slower one, not for the sum.
+    ///
+    /// A usage error returns at once and drops the token request. The token
+    /// answer touches the 403 cooldown only after usage succeeded, so a rejected
+    /// session never leaves a cooldown behind.
+    async fn with_token_report(
+        &self,
+        cookie_header: &str,
+        usage: impl Future<Output = Result<api::CursorUsageResult, ProviderError>>,
+    ) -> Result<CursorFetch, ProviderError> {
+        let (usage, answer) = tokio::try_join!(usage, async {
+            Ok::<_, ProviderError>(self.request_token_report(cookie_header).await)
+        })?;
+        Ok((usage, self.settle_token_report(cookie_header, answer)))
+    }
+
     async fn fetch_usage_and_token_report(
         &self,
         cookie_header: &str,
     ) -> Result<CursorFetch, ProviderError> {
-        let usage = self
-            .api
-            .fetch_usage_with_cookie_header(cookie_header)
-            .await?;
-        let token_report = self.fetch_token_report_best_effort(cookie_header).await;
-        Ok((usage, token_report))
+        self.with_token_report(
+            cookie_header,
+            self.api.fetch_usage_with_cookie_header(cookie_header),
+        )
+        .await
     }
 
     /// One usage pass with the app's local session; `None` means the app
     /// session was unavailable or rejected (caller falls back to cookies).
     async fn fetch_via_app_session(&self) -> Option<CursorFetch> {
         let app_cookie = app_auth::preferred_auto_cookie_header()?;
-        let usage = match self.api.fetch_usage_with_cookie_header(&app_cookie).await {
-            Ok(usage) => usage,
+        let usage = async {
+            let usage = self.api.fetch_usage_with_cookie_header(&app_cookie).await?;
+            // Stored as soon as usage proves the session, not after the report.
+            app_auth::store_validated_app_session(&app_cookie);
+            Ok::<_, ProviderError>(usage)
+        };
+        match self.with_token_report(&app_cookie, usage).await {
+            Ok(fetch) => Some(fetch),
             Err(err) => {
                 tracing::debug!(
                     "Cursor app session rejected ({err}); falling back to browser cookies"
                 );
-                return None;
+                None
             }
-        };
-        app_auth::store_validated_app_session(&app_cookie);
-        let token_report = self.fetch_token_report_best_effort(&app_cookie).await;
-        Some((usage, token_report))
+        }
     }
 
     /// Best-effort token-cost page; never fail the main usage fetch.
     ///
     /// A 403 is a cost-only rejection: the events request is skipped for six
     /// hours for that credential while quota usage keeps refreshing, and
-    /// nothing about the working session is invalidated.
-    async fn fetch_token_report_best_effort(
+    /// nothing about the working session is invalidated. `None` means the
+    /// request was skipped.
+    async fn request_token_report(
         &self,
         cookie_header: &str,
-    ) -> Option<token_cost::CursorTokenCostReport> {
+    ) -> Option<Result<token_cost::CursorTokenCostReport, TokenCostError>> {
         let credential = credential_fingerprint(cookie_header);
         if self
             .cost_cooldown
@@ -127,15 +148,28 @@ impl CursorProvider {
             tracing::debug!("Cursor token-cost events skipped: cooling down after HTTP 403");
             return None;
         }
-        match token_cost::fetch_token_cost_report(
-            self.api.client(),
-            self.api.base_url(),
-            cookie_header,
-            Some(token_cost::default_since()),
-            Some(chrono::Utc::now()),
+        Some(
+            token_cost::fetch_token_cost_report(
+                self.api.client(),
+                self.api.base_url(),
+                cookie_header,
+                Some(token_cost::default_since()),
+                Some(chrono::Utc::now()),
+            )
+            .await,
         )
-        .await
-        {
+    }
+
+    /// Apply the token answer once usage succeeded: a 403 starts the cooldown,
+    /// a report ends it, any other failure only omits the report.
+    fn settle_token_report(
+        &self,
+        cookie_header: &str,
+        answer: Option<Result<token_cost::CursorTokenCostReport, TokenCostError>>,
+    ) -> Option<token_cost::CursorTokenCostReport> {
+        let answer = answer?;
+        let credential = credential_fingerprint(cookie_header);
+        match answer {
             Ok(report) => {
                 self.cost_cooldown.clear(&credential);
                 Some(report)
@@ -662,3 +696,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod parallel_tests;
