@@ -6,7 +6,8 @@
 use chrono::Utc;
 use codexbar::cost_reporting_period::CostReportingPeriod;
 use codexbar::cost_scanner::{
-    CostScanner, TOKEN_ACTIVITY_DAYS, TokenActivityDay, daily_token_activity,
+    ClaudeSpendWindows, CostScanner, TokenActivityDay, scan_claude_spend_windows,
+    scan_codex_spend_windows,
 };
 use codexbar::spend_contract::{
     SpendContract, SpendModelRow, build_contract_from_period_summary, build_local_spend_contract,
@@ -18,7 +19,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 
 mod build;
-pub(crate) use build::clear_claude_trend_memo;
 use build::{
     PeriodModelSource, build_usage_spend_summary, cost_tracking_off_summary, model_groups_for_view,
 };

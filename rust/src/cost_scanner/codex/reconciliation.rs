@@ -7,7 +7,8 @@ pub(super) fn paused_codex_summary(
     today: NaiveDate,
     range: &CostUsageDayRange,
 ) -> CostSummary {
-    if let Some(report) = codex_current_window_report(cache, range) {
+    // Nothing is read while paused, so logs written since are unseen.
+    if let Some(report) = codex_current_window_report(cache, range, None) {
         let mut summary = summary_from_cached_report(&report, start_date, today);
         summary.history_coverage_established = true;
         return summary;
@@ -46,10 +47,13 @@ pub(super) fn retained_summary_for_window(
 /// Whether incomplete Codex work is confined to history older than the
 /// requested reporting window. This is deliberately conservative: an unknown
 /// queue context, source error, malformed path, or unconsumed file tail keeps
-/// the current window incomplete until a later scan proves it.
+/// the current window incomplete until a later scan proves it. After a pass that
+/// just looked for the window's files, `listed_dirs` holds its sessions
+/// directories; then a pending file older than the window needs no other proof.
 pub(super) fn codex_current_window_is_established(
     cache: &CostUsageCache,
     range: &CostUsageDayRange,
+    listed_dirs: Option<&[PathBuf]>,
 ) -> bool {
     if !cache.codex_scan_incomplete {
         return true;
@@ -77,32 +81,68 @@ pub(super) fn codex_current_window_is_established(
         return false;
     }
 
-    cache
-        .codex_pending_paths
-        .iter()
-        .all(|path| !codex_pending_path_affects_current_window(cache, path, range))
+    let window = listed_dirs.map(|dirs| super::CodexScanWindow::new(dirs, range));
+    cache.codex_pending_paths.iter().all(|path| {
+        window
+            .as_ref()
+            .is_some_and(|window| codex_pending_path_is_older_than_window(cache, path, window))
+            || !codex_pending_path_affects_current_window(cache, path, range)
+    })
 }
 
 /// Current-window publication requires positive decoded evidence. A missing
-/// day cannot be treated as a validated zero while historical discovery is
-/// still pending.
+/// day is a validated zero only when a pass listed the window's files and every
+/// pending file is older than the window.
 pub(super) fn codex_current_window_has_evidence(
     cache: &CostUsageCache,
     range: &CostUsageDayRange,
+    listed_dirs: Option<&[PathBuf]>,
 ) -> bool {
-    cache
+    let has_usage = cache
         .days
         .keys()
-        .any(|day| CostUsageDayRange::is_in_range(day, &range.since_key, &range.until_key))
+        .any(|day| CostUsageDayRange::is_in_range(day, &range.since_key, &range.until_key));
+    has_usage
+        || listed_dirs.is_some_and(|dirs| {
+            let window = super::CodexScanWindow::new(dirs, range);
+            !cache.codex_pending_paths.is_empty()
+                && cache
+                    .codex_pending_paths
+                    .iter()
+                    .all(|path| codex_pending_path_is_older_than_window(cache, path, &window))
+        })
 }
 
 pub(super) fn codex_current_window_report(
     cache: &CostUsageCache,
     range: &CostUsageDayRange,
+    listed_dirs: Option<&[PathBuf]>,
 ) -> Option<CachedCostReport> {
-    (codex_current_window_is_established(cache, range)
-        && codex_current_window_has_evidence(cache, range))
+    (codex_current_window_is_established(cache, range, listed_dirs)
+        && codex_current_window_has_evidence(cache, range, listed_dirs))
     .then(|| JsonlScanner::cached_cost_report_for_range(cache, range))
+}
+
+/// Whether a pending file, read or not, cannot hold usage of the window: it is
+/// filed under an older day, was last written before the window, and no row read
+/// from it so far belongs to the window.
+fn codex_pending_path_is_older_than_window(
+    cache: &CostUsageCache,
+    path_key: &str,
+    window: &super::CodexScanWindow<'_>,
+) -> bool {
+    let first_day = window.range.scan_since_key.as_str();
+    let path = Path::new(path_key);
+    let last_written = fs::metadata(path).and_then(|metadata| metadata.modified());
+    !window.contains(path)
+        && last_written.is_ok_and(|at| {
+            let day = crate::cost_reporting_period::cost_bucket_zone().date(at.into());
+            CostUsageDayRange::day_key(day).as_str() < first_day
+        })
+        && cache
+            .files
+            .get(path_key)
+            .is_none_or(|usage| usage.days.keys().all(|day| day.as_str() < first_day))
 }
 
 fn codex_pending_path_affects_current_window(
@@ -348,9 +388,13 @@ mod tests {
         old_usage.codex_file_identity = JsonlScanner::codex_file_identity(&old_path, &metadata);
         let range = active_range();
 
-        assert!(codex_current_window_is_established(&cache, &range));
-        assert!(codex_current_window_has_evidence(&cache, &range));
-        let report = codex_current_window_report(&cache, &range).unwrap();
+        assert!(codex_current_window_is_established(
+            &cache,
+            &range,
+            Some(&[])
+        ));
+        assert!(codex_current_window_has_evidence(&cache, &range, Some(&[])));
+        let report = codex_current_window_report(&cache, &range, Some(&[])).unwrap();
         assert_eq!(report.input_tokens, 100);
         assert_eq!(report.sessions_count, 1);
     }
@@ -377,7 +421,11 @@ mod tests {
             assert!(codex_pending_path_affects_current_window(
                 &cache, &old_key, &range
             ));
-            assert!(!codex_current_window_is_established(&cache, &range));
+            assert!(!codex_current_window_is_established(
+                &cache,
+                &range,
+                Some(&[])
+            ));
         }
     }
 
@@ -388,8 +436,12 @@ mod tests {
         let cache = historical_pending_cache(old_path, current_path);
         let range = active_range();
 
-        assert!(!codex_current_window_is_established(&cache, &range));
-        assert!(codex_current_window_report(&cache, &range).is_none());
+        assert!(!codex_current_window_is_established(
+            &cache,
+            &range,
+            Some(&[])
+        ));
+        assert!(codex_current_window_report(&cache, &range, Some(&[])).is_none());
     }
 
     #[test]
@@ -402,15 +454,20 @@ mod tests {
         current_pending.codex_pending_paths = vec![current_path.to_string()];
         assert!(!codex_current_window_is_established(
             &current_pending,
-            &range
+            &range,
+            Some(&[])
         ));
 
         let mut source_error = historical_pending_cache(old_path, current_path);
         source_error.codex_scan_pause_reason = Some(CodexScanPauseReason::Error(
             "source unavailable".to_string(),
         ));
-        assert!(!codex_current_window_is_established(&source_error, &range));
-        assert!(codex_current_window_report(&source_error, &range).is_none());
+        assert!(!codex_current_window_is_established(
+            &source_error,
+            &range,
+            Some(&[])
+        ));
+        assert!(codex_current_window_report(&source_error, &range, Some(&[])).is_none());
     }
 
     #[test]

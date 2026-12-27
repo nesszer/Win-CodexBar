@@ -126,5 +126,14 @@ mod window_coverage;
 #[path = "tests/codex_pending.rs"]
 mod codex_pending;
 
+#[path = "tests/codex_limit_orders.rs"]
+mod codex_limit_orders;
+
+#[path = "tests/spend_windows_codex.rs"]
+mod spend_windows_codex;
+
+#[path = "tests/spend_windows_claude.rs"]
+mod spend_windows_claude;
+
 #[path = "tests/totals.rs"]
 mod totals;

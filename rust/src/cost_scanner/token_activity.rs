@@ -5,22 +5,20 @@
 //! (`is_scanned`) and whether its total is known (`total_tokens`). A scanned
 //! day without a total is a real gap, never an implied zero.
 
-use chrono::{Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use super::claude_incomplete::{ClaudeIncompleteReport, ClaudeIncompleteTracker};
-use super::claude_pricing::ClaudeScanPricingResolver;
-use super::claude_read_ahead::{replay_in_order, worker_count};
+use super::claude_incomplete::ClaudeIncompleteReport;
+use super::daily_history::{LastDayKey, add_claude_tokens_to_day};
 use super::today::day_key;
 use super::{
-    ClaudeFileScanResult, CostScanner, CostSummary, add_claude_record_to_daily_tokens,
-    add_codex_days_map_to_summary, scan_claude_file_with_pricing,
+    ClaudeRecordWalk, ClaudeUsageRecord, CostScanner, CostSummary, add_codex_days_map_to_summary,
 };
-use crate::core::{CostScanOptions, CostUsageDayRange, JsonlScanner};
+use crate::core::{CostScanOptions, CostUsageCache, CostUsageDayRange, JsonlScanner};
 use crate::cost_reporting_period::cost_bucket_zone;
 
 /// Directory under the cache root that holds the activity-only Codex cache.
@@ -57,7 +55,7 @@ pub fn daily_token_activity(provider: &str, days: u32) -> Vec<TokenActivityDay> 
     }
 }
 
-fn window_keys(today: NaiveDate, days: u32) -> Vec<String> {
+pub(super) fn window_keys(today: NaiveDate, days: u32) -> Vec<String> {
     (0..i64::from(days))
         .rev()
         .map(|days_ago| day_key(today - Duration::days(days_ago)))
@@ -73,22 +71,35 @@ fn window_keys(today: NaiveDate, days: u32) -> Vec<String> {
 /// shorter scan there shrinks that coverage and forces every file in a year to
 /// be re-parsed on the next refresh. Activity writing into the same file would
 /// make both sides thrash and race.
-fn codex_activity_scanner(days: u32, shared_cache_root: Option<&Path>) -> CostScanner {
+pub(super) fn codex_activity_scanner(days: u32, shared_cache_root: Option<&Path>) -> CostScanner {
     let scanner = CostScanner::new(days).with_options(CostScanOptions {
         include_pi_sessions: false,
         ..CostScanOptions::default()
     });
-    let cache_root = shared_cache_root
-        .map(Path::to_path_buf)
-        .or_else(JsonlScanner::default_cache_root);
-    match cache_root {
-        Some(root) => scanner.with_cache_root(root.join(CODEX_ACTIVITY_CACHE_DIR)),
+    match codex_activity_cache_root(shared_cache_root) {
+        Some(root) => scanner.with_cache_root(root),
         None => scanner,
     }
 }
 
-fn codex_token_activity(scanner: CostScanner, keys: &[String]) -> Vec<TokenActivityDay> {
+/// Root of the year-wide Codex cache under the shared (or default) cache root.
+pub(super) fn codex_activity_cache_root(shared_cache_root: Option<&Path>) -> Option<PathBuf> {
+    shared_cache_root
+        .map(Path::to_path_buf)
+        .or_else(JsonlScanner::default_cache_root)
+        .map(|root| root.join(CODEX_ACTIVITY_CACHE_DIR))
+}
+
+pub(super) fn codex_token_activity(scanner: CostScanner, keys: &[String]) -> Vec<TokenActivityDay> {
     let (_summary, _stats, cache) = scanner.scan_codex_detailed_with_cache(None);
+    codex_activity_days(&cache, keys)
+}
+
+/// The days in `keys`, read from the cache a year-wide scan returned.
+pub(super) fn codex_activity_days(
+    cache: &CostUsageCache,
+    keys: &[String],
+) -> Vec<TokenActivityDay> {
     let mut totals = HashMap::new();
     for (key, models) in &cache.days {
         let Some(day) = CostUsageDayRange::parse_day_key(key) else {
@@ -190,56 +201,61 @@ fn claude_token_activity(days: u32, keys: &[String]) -> Vec<TokenActivityDay> {
     if let Some(cached) = cached {
         return cached;
     }
-    let cutoff = Utc::now() - Duration::days(i64::from(days));
-    let mut totals: HashMap<String, u64> = keys.iter().map(|key| (key.clone(), 0)).collect();
-    let mut seen = HashSet::new();
-    let mut pricing = ClaudeScanPricingResolver::default();
-    let mut incomplete = ClaudeIncompleteTracker::default();
-    let mut scan = ClaudeFileScanResult::default();
-    let mut paths = Vec::new();
-    let traversal_read_failures =
-        scanner.walk_claude_roots(&roots.paths, &cutoff, None, &mut |path| {
-            paths.push(path.to_path_buf());
-        });
-    replay_in_order(&paths, worker_count(), None, |path| {
-        let mut aggregation_failures = 0u32;
-        let mut result = scan_claude_file_with_pricing(
-            path,
-            &cutoff,
-            &mut seen,
-            None,
-            &mut pricing,
-            &mut incomplete,
-            |record| {
-                if record.timestamp.is_none()
-                    || !add_claude_record_to_daily_tokens(&mut totals, record)
-                {
-                    aggregation_failures = aggregation_failures.saturating_add(1);
-                }
-            },
-        );
-        result.aggregation_failures = result
-            .aggregation_failures
-            .saturating_add(aggregation_failures);
-        scan.absorb(result);
+    let mut activity = ClaudeActivity::new(Utc::now(), days, keys);
+    let ([walk], _) = scanner.walk_claude_windows(&roots, [activity.cutoff], None, |_, record| {
+        activity.add(record)
     });
-    scan.read_failures = scan
-        .read_failures
-        .saturating_add(roots.read_failures)
-        .saturating_add(traversal_read_failures);
-    // Dated preliminary rows only invalidate the days they fall on, so they
-    // are judged per day below. An undated one cannot be placed on a day and
-    // still fails the whole walk.
-    let incomplete_report = incomplete.resolve(&seen);
-    scan.incomplete_requests = undated_incomplete_requests(&incomplete_report);
-    let complete = scan.is_complete();
-    let incomplete_days: HashSet<String> = incomplete_report.by_day.into_keys().collect();
-    let result = claude_days(keys, &totals, &incomplete_days, complete);
+    let (result, complete) = activity.finish(walk, false);
     // A failed or partial walk is never memoized, so the next refresh retries.
     if complete {
         claude_memo().put(memo_key, Instant::now(), result.clone());
     }
     result
+}
+
+/// Builds the days in `keys` from the rows of a Claude walk.
+pub(super) struct ClaudeActivity<'a> {
+    /// Where the walk that supplies the rows starts.
+    pub(super) cutoff: DateTime<Utc>,
+    keys: &'a [String],
+    totals: HashMap<String, u64>,
+    day: LastDayKey,
+}
+
+impl<'a> ClaudeActivity<'a> {
+    pub(super) fn new(now: DateTime<Utc>, days: u32, keys: &'a [String]) -> Self {
+        Self {
+            cutoff: now - Duration::days(i64::from(days)),
+            keys,
+            totals: keys.iter().map(|key| (key.clone(), 0)).collect(),
+            day: LastDayKey::default(),
+        }
+    }
+
+    pub(super) fn add(&mut self, record: &ClaudeUsageRecord) -> bool {
+        let Some(timestamp) = record.timestamp else {
+            return true;
+        };
+        let day = self.day.key(cost_bucket_zone().date(timestamp));
+        add_claude_tokens_to_day(&mut self.totals, day, record)
+    }
+
+    /// The days, and whether the walk read everything they need.
+    pub(super) fn finish(
+        self,
+        mut walk: ClaudeRecordWalk,
+        cancelled: bool,
+    ) -> (Vec<TokenActivityDay>, bool) {
+        // Dated preliminary rows only invalidate the days they fall on, so they
+        // are judged per day below. An undated one cannot be placed on a day and
+        // still fails the whole walk.
+        let incomplete = walk.incomplete.resolve(&walk.completed_keys);
+        walk.scan.incomplete_requests = undated_incomplete_requests(&incomplete);
+        let complete = walk.roots_present && !cancelled && walk.scan.is_complete();
+        let incomplete_days: HashSet<String> = incomplete.by_day.into_keys().collect();
+        let days = claude_days(self.keys, &self.totals, &incomplete_days, complete);
+        (days, complete)
+    }
 }
 
 fn undated_incomplete_requests(report: &ClaudeIncompleteReport) -> u32 {

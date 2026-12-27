@@ -49,6 +49,7 @@ pub use codex::hydrate_request_splits as hydrate_codex_request_splits;
 mod daily_history;
 mod hourly;
 mod read_receipt;
+mod spend_windows;
 mod stats;
 mod today;
 mod token_activity;
@@ -60,9 +61,12 @@ use claude_events::{ClaudeEvent, is_preliminary_claude_usage};
 pub use claude_incomplete::ClaudeIncompleteReport;
 use claude_incomplete::ClaudeIncompleteTracker;
 use claude_pricing::ClaudeScanPricingResolver;
+#[cfg(test)]
+use claude_scan::scan_claude_file_with_pricing;
 use claude_scan::{
-    add_claude_record_to_daily_costs, add_claude_record_to_summary, checked_add_assign,
-    finalize_claude_summary, quota_history_record_from_usage, scan_claude_file_with_pricing,
+    ClaudeFileWindow, ClaudeSummaryBuilder, add_claude_record_to_daily_costs,
+    add_claude_record_to_summary, checked_add_assign, finalize_claude_summary,
+    quota_history_record_from_usage, scan_claude_file_windows,
     zero_fill_uninitialized_claude_daily_costs,
 };
 use claude_transcript_cache::{TranscriptPersistence, prune_existing_store};
@@ -75,6 +79,9 @@ pub use daily_history::{
 use daily_history::{add_claude_record_to_daily_tokens, day_slots, sorted_days};
 pub use hourly::HourlyCostPoint;
 pub use read_receipt::CodexScanReadReceipt;
+pub use spend_windows::{
+    ClaudeSpendWindows, CodexSpendWindows, scan_claude_spend_windows, scan_codex_spend_windows,
+};
 pub use stats::CostScanStats;
 pub use today::TodayUsage;
 pub use token_activity::{TOKEN_ACTIVITY_DAYS, TokenActivityDay, daily_token_activity};
@@ -641,65 +648,10 @@ impl CostScanner {
         cancel: Option<&AtomicBool>,
         include_pi_sessions: bool,
     ) -> CostSummary {
-        let mut summary = CostSummary::default();
-        let now = Utc::now();
-        let window = self.claude_window(now);
-        let cutoff = window.cutoff;
-
-        summary.period_start = Some(window.start);
-        summary.period_end = Some(window.end);
-
-        let mut breakdowns = ClaudeBreakdowns::default();
-        let walk = self.walk_claude_records(&cutoff, cancel, |record| {
-            breakdowns.add_record(record);
-            add_claude_record_to_summary(&mut summary, record)
-        });
-        summary.sessions_count = walk.files_with_usage;
-        walk.incomplete
-            .resolve(&walk.completed_keys)
-            .apply_to(&mut summary);
-
-        // OMP / pi-compatible anthropic rows, deduped across shared files.
-        // A mapped account directory owns only its own transcripts.
-        if include_pi_sessions && !walk.account_mapped {
-            let mut seen_pi = HashSet::new();
-            let mut pi_breakdowns = crate::pi_session_cost::PiBreakdowns::default();
-            crate::pi_session_cost::scan_pi_compatible_into_with_breakdowns(
-                &mut summary,
-                crate::pi_session_cost::PiMappedProvider::Claude,
-                cutoff,
-                cancel,
-                &mut seen_pi,
-                &mut pi_breakdowns,
-            );
-            // Pi/OMP usage has no native Claude session: session grouping
-            // omits it (the text report warns) and project grouping folds it
-            // into the unnamed project, one row like upstream.
-            let (pi_sessions, _) = pi_breakdowns.into_rows();
-            if !pi_sessions.is_empty() {
-                summary.claude_pi_merged = true;
-                for session in &pi_sessions {
-                    breakdowns.add_unattributed_pi(&session.totals);
-                }
-            }
-        }
-        let (claude_sessions, claude_projects) = breakdowns.into_rows();
-        summary.claude_sessions = claude_sessions;
-        summary.claude_projects = claude_projects;
-
-        // Claude has no persisted provider cost-report cache in the Windows
-        // port. The in-memory transcript cache keeps unpriced rows, so every
-        // scan reprices older rows with the current pricing semantics. A malformed
-        // line or preliminary proxy estimate keeps coverage unknown rather
-        // than turning a partial zero into a known zero.
-        finalize_claude_summary(
-            &mut summary,
-            walk.roots_present,
-            walk.scan,
-            is_cancelled(cancel),
-        );
-
-        summary
+        let window = self.claude_window(Utc::now());
+        let mut summary = ClaudeSummaryBuilder::new(&window);
+        let walk = self.walk_claude_records(&window.cutoff, cancel, |record| summary.add(record));
+        summary.finish(walk, include_pi_sessions, cancel)
     }
 
     /// Scan Claude chart evidence once and derive every chart input from the
@@ -867,25 +819,45 @@ impl CostScanner {
         mut on_record: impl FnMut(&ClaudeUsageRecord) -> bool,
     ) -> ClaudeRecordWalk {
         let roots = self.claude_projects_roots();
-        let mut walk = ClaudeRecordWalk {
+        let ([walk], _) =
+            self.walk_claude_windows(&roots, [*cutoff], cancel, |_, record| on_record(record));
+        walk
+    }
+
+    /// Walk the transcripts once for several windows. Each result equals a walk
+    /// of its own with that cutoff; `on_record` gets the window's index with
+    /// each record that window counts. Also returns how many transcripts the
+    /// walk read, each of them once.
+    fn walk_claude_windows<const N: usize>(
+        &self,
+        roots: &claude_roots::ClaudeProjectsRoots,
+        cutoffs: [DateTime<Utc>; N],
+        cancel: Option<&AtomicBool>,
+        mut on_record: impl FnMut(usize, &ClaudeUsageRecord) -> bool,
+    ) -> ([ClaudeRecordWalk; N], usize) {
+        let mut walks: [ClaudeRecordWalk; N] = std::array::from_fn(|_| ClaudeRecordWalk {
             roots_present: !roots.paths.is_empty(),
             account_mapped: roots.account_mapped,
             ..ClaudeRecordWalk::default()
-        };
+        });
         let store_path = self
             .claude_transcript_store_path(CLAUDE_TRANSCRIPT_STORE_ENABLED.load(Ordering::Relaxed));
-        if !walk.roots_present {
-            if let Some(path) = &store_path {
-                prune_existing_store(path);
+        let earliest = match cutoffs.iter().min() {
+            Some(earliest) if !roots.paths.is_empty() => *earliest,
+            _ => {
+                if let Some(path) = &store_path {
+                    prune_existing_store(path);
+                }
+                return (walks, 0);
             }
-            return walk;
-        }
+        };
         let mut pricing = ClaudeScanPricingResolver::default();
         let mut paths = Vec::new();
         let traversal_read_failures =
-            self.walk_claude_roots(&roots.paths, cutoff, cancel, &mut |path| {
+            self.walk_claude_roots(&roots.paths, &earliest, cancel, &mut |path| {
                 paths.push(path.to_path_buf());
             });
+        let mut transcripts = 0;
         std::thread::scope(|scope| {
             let mut persistence = TranscriptPersistence::open(scope, store_path.as_deref());
             for path in &paths {
@@ -895,37 +867,71 @@ impl CostScanner {
                 persistence.prepare(path);
             }
             replay_in_order(&paths, worker_count(), cancel, |path| {
-                let mut aggregation_failures = 0u32;
-                let mut file_result = scan_claude_file_with_pricing(
+                transcripts += 1;
+                // The file is inside the earliest window. A later one takes it
+                // under the same rule, see `visit_transcript`.
+                let modified: Option<DateTime<Utc>> = cutoffs
+                    .iter()
+                    .any(|cutoff| *cutoff > earliest)
+                    .then(|| {
+                        fs::metadata(path)
+                            .and_then(|metadata| metadata.modified())
+                            .ok()
+                    })
+                    .flatten()
+                    .map(Into::into);
+                let mut windows: Vec<_> = cutoffs
+                    .iter()
+                    .zip(&mut walks)
+                    .enumerate()
+                    .filter(|(_, (cutoff, _))| {
+                        **cutoff == earliest || modified.is_none_or(|at| at >= **cutoff)
+                    })
+                    .map(|(index, (cutoff, walk))| ClaudeFileWindow {
+                        index,
+                        cutoff,
+                        seen: &mut walk.completed_keys,
+                        incomplete: &mut walk.incomplete,
+                        result: ClaudeFileScanResult::default(),
+                    })
+                    .collect();
+                scan_claude_file_windows(
                     path,
-                    cutoff,
-                    &mut walk.completed_keys,
+                    &mut windows,
                     cancel,
                     &mut pricing,
-                    &mut walk.incomplete,
-                    |record| {
-                        if !on_record(record) || record.timestamp.is_none() {
-                            aggregation_failures = aggregation_failures.saturating_add(1);
-                        }
-                    },
+                    |index, record| on_record(index, record) && record.timestamp.is_some(),
                 );
-                file_result.aggregation_failures = file_result
-                    .aggregation_failures
-                    .saturating_add(aggregation_failures);
-                if file_result.counted > 0 {
-                    walk.files_with_usage += 1;
+                let results: Vec<_> = windows
+                    .into_iter()
+                    .map(|window| (window.index, window.result))
+                    .collect();
+                for (index, result) in results {
+                    if result.counted > 0 {
+                        walks[index].files_with_usage += 1;
+                    }
+                    walks[index].scan.absorb(result);
                 }
-                walk.scan.absorb(file_result);
                 persistence.finish(path);
             });
+            // The keys only settle unfinished requests. Freeing the others takes
+            // a while, so it runs beside the store's last writes.
+            let unused: Vec<_> = walks
+                .iter_mut()
+                .filter(|walk| walk.scan.incomplete_requests == 0)
+                .map(|walk| std::mem::take(&mut walk.completed_keys))
+                .collect();
+            scope.spawn(move || drop(unused));
             persistence.close();
         });
-        walk.scan.read_failures = walk
-            .scan
-            .read_failures
-            .saturating_add(roots.read_failures)
-            .saturating_add(traversal_read_failures);
-        walk
+        for walk in &mut walks {
+            walk.scan.read_failures = walk
+                .scan
+                .read_failures
+                .saturating_add(roots.read_failures)
+                .saturating_add(traversal_read_failures);
+        }
+        (walks, transcripts)
     }
 
     /// Walk every root with one caller-owned `seen` set behind `on_file`, so a
