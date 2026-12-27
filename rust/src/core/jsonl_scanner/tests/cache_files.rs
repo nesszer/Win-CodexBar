@@ -447,24 +447,11 @@ fn save_cache_refusal_removes_preexisting_destination_artifact() {
         "refusal must remove preexisting destination artifact"
     );
 
-    // No temp file should remain in the cache root (only unique tmp name was used).
-    let mut tmp_entries = Vec::new();
-    for entry in std::fs::read_dir(&cache_root).unwrap() {
-        let name = entry.unwrap().file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') && name.ends_with(".tmp") {
-            tmp_entries.push(name.into_owned());
-        }
-    }
-    // Best-effort temp cleanup writes an empty file at the unique name; the
-    // invariant is that NO tmp file contains a complete artifact. The set
-    // should at most contain a single zero-byte remnant from the cleanup
-    // (or be empty); we persist via copy() rather than rename so no live
-    // tmp holds data after the save path completes.
-    for t in &tmp_entries {
-        let meta = std::fs::metadata(cache_root.join(t)).unwrap();
-        assert_eq!(meta.len(), 0, "tmp remnant must be empty: {t}");
-    }
+    // Neither the save nor the refusal may leave a temp file.
+    assert_eq!(
+        temp_names(cache_path.parent().unwrap()),
+        Vec::<String>::new()
+    );
 
     // Loading after removal yields a fresh default cache (no rebuild loop).
     let loaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
@@ -472,6 +459,71 @@ fn save_cache_refusal_removes_preexisting_destination_artifact() {
         loaded.files.is_empty(),
         "no rebuild loop from removed artifact"
     );
+}
+
+/// Names of the temp files in `dir`, sorted.
+fn temp_names(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn save_cache_removes_only_its_own_old_empty_temp_files() {
+    let root = tempfile::tempdir().unwrap();
+    let cache_path = JsonlScanner::cache_path(ProviderId::Codex, Some(root.path()));
+    let dir = cache_path.parent().unwrap();
+    std::fs::create_dir_all(dir).unwrap();
+    let put = |name: &str, age_secs: u64| {
+        let file = std::fs::File::create(dir.join(name)).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age_secs))
+            .unwrap();
+    };
+    let day = 24 * 60 * 60;
+    put(".codex.10184-1798326279909875200.tmp", day);
+    put(".codex.10776-1798326325141238300.tmp", day);
+    // Another save may have just created this one.
+    put(".codex.10960-1798326262897326400.tmp", 60);
+    // A slow save may still need this one.
+    let staged = dir.join(".codex.10961-1798326262897326400.tmp");
+    std::fs::write(&staged, "{}").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&staged)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(day))
+        .unwrap();
+    // Not written by a Codex cache save.
+    put(".claude.10960-1798326262897326400.tmp", day);
+    put(".codex.notes-1.tmp", day);
+    put("codex.1-2.tmp", day);
+
+    let kept = [
+        ".claude.10960-1798326262897326400.tmp",
+        ".codex.10960-1798326262897326400.tmp",
+        ".codex.10961-1798326262897326400.tmp",
+        ".codex.notes-1.tmp",
+        "codex.1-2.tmp",
+    ];
+    let mut cache = CostUsageCache::default();
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(root.path()));
+    assert!(cache_path.exists());
+    assert_eq!(temp_names(dir), kept);
+
+    // A save that finds nothing new to write clears them too.
+    put(".codex.10184-1798326279909875200.tmp", day);
+    let written = std::fs::metadata(&cache_path).unwrap().modified().unwrap();
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(root.path()));
+    assert_eq!(
+        std::fs::metadata(&cache_path).unwrap().modified().unwrap(),
+        written,
+        "the second save must skip the write"
+    );
+    assert_eq!(temp_names(dir), kept);
 }
 
 #[test]
