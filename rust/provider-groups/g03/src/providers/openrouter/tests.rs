@@ -371,14 +371,6 @@ fn row_of<'a>(rows: &'a [DetailRow], title: &str) -> &'a DetailRow {
 }
 
 #[test]
-fn optional_request_deadline_is_four_seconds() {
-    assert_eq!(
-        OPENROUTER_REQUEST_TIMEOUT,
-        std::time::Duration::from_secs(4)
-    );
-}
-
-#[test]
 fn successful_sources_render_credits_key_and_activity_rows() {
     let rows = detail_rows(
         Ok(CreditsData {

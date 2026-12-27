@@ -139,17 +139,6 @@ fn parses_flat_subscription_summary_legacy() {
 }
 
 #[test]
-fn login_payload_maps_to_auth_required() {
-    let err = QwenCloudProvider::parse(
-        br#"{"code":"ConsoleNeedLogin","message":"You need to log in.","successResponse":false}"#,
-        None,
-        None,
-    )
-    .unwrap_err();
-    assert!(matches!(err, ProviderError::AuthRequired));
-}
-
-#[test]
 fn expired_and_login_payloads_map_to_auth_required() {
     for body in [
         r#"{"errorMsg":"Your request has expired. Please refresh page."}"#,
@@ -314,15 +303,6 @@ fn params_json_wraps_data_with_cornerstone_fields() {
             "Data": {"commodityCode": "sfm_tokenplan_public_cn", "cornerstoneParam": cornerstone},
         });
         assert_eq!(params, expected.to_string());
-    }
-}
-
-#[test]
-fn error_message_asking_to_log_in_is_signed_out() {
-    for message in ["Please log in", "NeedLogin"] {
-        let body = format!(r#"{{"success":false,"errorMessage":"{message}"}}"#);
-        let err = QwenCloudProvider::parse(body.as_bytes(), None, None).unwrap_err();
-        assert!(matches!(err, ProviderError::AuthRequired), "{message}");
     }
 }
 

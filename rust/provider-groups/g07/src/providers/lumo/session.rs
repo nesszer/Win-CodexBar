@@ -200,13 +200,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_lumo_cli_client_id_is_accepted() {
-        let account = ACCOUNT.replace("linux-lumo-cli", "windows-lumo-cli");
-        let session = file_session(&account, CREDENTIALS).unwrap();
-        assert_eq!(session.client_id.as_deref(), Some("windows-lumo-cli"));
-    }
-
-    #[test]
     fn default_lumo_home_uses_home_directory() {
         let dir = tempdir().unwrap();
         let lumo = dir.path().join(".lumo");

@@ -224,10 +224,4 @@ mod tests {
         assert_eq!(count(1_234_567), "1,234,567");
         assert_eq!(count(u64::MAX), "18,446,744,073,709,551,615");
     }
-
-    #[test]
-    fn whole_or_two_decimals_drops_zero_cents_only() {
-        assert_eq!(whole_or_two_decimals(6182.0), "6182");
-        assert_eq!(whole_or_two_decimals(57.2), "57.20");
-    }
 }

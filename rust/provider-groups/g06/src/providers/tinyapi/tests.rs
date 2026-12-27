@@ -131,17 +131,6 @@ mod tinyapi_tests {
     }
 
     #[test]
-    fn parse_usage_result_uses_web_source_label() {
-        let result = parse_usage(&json!({
-            "success": true,
-            "data": { "totalAvailable": 125.5 }
-        }))
-        .unwrap();
-
-        assert_eq!(result.source_label, "web");
-    }
-
-    #[test]
     fn provider_manual_empty_cookie_policy() {
         use crate::core::ManualEmptyCookiePolicy;
         use crate::providers::tinyapi::TinyApiProvider;

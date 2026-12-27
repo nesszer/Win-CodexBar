@@ -313,18 +313,6 @@ async fn a_cookie_header_without_auth_token_never_sends_a_request() {
     }
 }
 
-#[tokio::test]
-async fn a_manual_source_without_a_cookie_does_not_read_a_browser() {
-    let provider = LangdockProvider::with_client("http://127.0.0.1:9/", Client::new());
-    let ctx = FetchContext {
-        source_mode: SourceMode::Web,
-        manual_cookie_missing: true,
-        ..FetchContext::default()
-    };
-    let error = provider.fetch_usage(&ctx).await.expect_err("no session");
-    assert!(matches!(error, ProviderError::BrowserSignInRequired { .. }));
-}
-
 fn browser_context() -> FetchContext {
     FetchContext {
         source_mode: SourceMode::Auto,

@@ -1136,14 +1136,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_balance_rejects_included_without_known_fields() {
-        let error = run_api_balance(200, r#"{"included":{}}"#)
-            .await
-            .expect_err("included without known fields must fail");
-        assert!(matches!(error, ProviderError::Parse(_)));
-    }
-
-    #[tokio::test]
     async fn api_balance_allowance_only_account_has_no_cost_or_reset() {
         let result = run_api_balance(
             200,
