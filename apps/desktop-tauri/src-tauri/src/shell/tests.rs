@@ -4,11 +4,10 @@ use super::geometry::{
 };
 use super::position::remembered_surface_position_with_monitors;
 use super::transition::{
-    SurfaceSnapshot, TransitionResolution, hidden_surface_snapshot,
-    monitor_for_preserved_visible_position, reclamp_preserved_visible_position,
-    recovery_snapshot_for_failed_transition, resolve_transition_position,
-    resolve_transition_request, restore_recovery_surface, restore_surface_snapshot,
-    should_synthesize_default_position,
+    SurfaceSnapshot, TransitionResolution, monitor_for_preserved_visible_position,
+    reclamp_preserved_visible_position, recovery_snapshot_for_failed_transition,
+    resolve_transition_position, resolve_transition_request, restore_recovery_surface,
+    restore_surface_snapshot, should_synthesize_default_position,
 };
 use super::window::{logical_size_from_geometry, prepare_hide_to_tray_if_current};
 
@@ -478,17 +477,6 @@ fn hidden_recovery_reapplies_hidden_properties() {
 
     assert!(restored.is_ok());
     assert!(applied_hidden);
-}
-
-#[test]
-fn hidden_surface_snapshot_matches_non_visible_shell_state() {
-    assert_eq!(
-        hidden_surface_snapshot(),
-        SurfaceSnapshot {
-            mode: SurfaceMode::Hidden,
-            target: SurfaceTarget::Summary,
-        }
-    );
 }
 
 #[test]

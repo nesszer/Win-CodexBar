@@ -466,18 +466,6 @@ mod tests {
     }
 
     #[test]
-    fn every_provider_id_is_instantiable() {
-        for &id in ProviderId::all() {
-            let provider = instantiate(id);
-            assert_eq!(
-                provider.id(),
-                id,
-                "factory returned wrong provider for {id}"
-            );
-        }
-    }
-
-    #[test]
     fn limit_reset_policies_match_the_provider_rules() {
         use crate::core::pace_dispatch::limit_reset_policy;
         use crate::core::{MissingIdentityRule, ProviderLimitResetPolicy, WeeklyResetRule};

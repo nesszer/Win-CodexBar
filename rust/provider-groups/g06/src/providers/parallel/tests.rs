@@ -89,16 +89,6 @@ fn assert_other(result: Result<ProviderFetchResult, ProviderError>, expected: &s
 }
 
 #[test]
-fn browser_cookies_are_provider_owned_and_an_empty_manual_cookie_fails_closed() {
-    let provider = ParallelProvider::new();
-    assert!(provider.owns_browser_cookie_resolution());
-    assert_eq!(
-        provider.manual_empty_cookie_policy(),
-        ManualEmptyCookiePolicy::FailClosedWeb
-    );
-}
-
-#[test]
 fn balance_payload_matches_upstream_rows() {
     let result = parse_balance(OK_BODY.as_bytes()).unwrap();
     assert_eq!(

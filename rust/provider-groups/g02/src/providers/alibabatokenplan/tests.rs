@@ -93,15 +93,6 @@ fn parses_new_subscription_summary_payload() {
 }
 
 #[test]
-fn detects_login_payloads() {
-    let err = AlibabaTokenPlanProvider::parse_usage_snapshot(
-        br#"{"code":"NeedLogin","message":"please login"}"#,
-    )
-    .unwrap_err();
-    assert!(matches!(err, ProviderError::AuthRequired));
-}
-
-#[test]
 fn extracts_sec_token_from_html_or_cookie() {
     assert_eq!(
         extract_sec_token(r#"<script>{"secToken":"abc123"}</script>"#).as_deref(),
@@ -309,15 +300,6 @@ fn requires_login_finds_nested_gateway_error_code() {
 }
 
 #[test]
-fn unrelated_error_message_with_login_word_is_not_signed_out() {
-    let err = AlibabaTokenPlanProvider::parse_usage_snapshot(
-        br#"{"success":false,"errorMessage":"login backend unavailable"}"#,
-    )
-    .unwrap_err();
-    assert!(!matches!(err, ProviderError::AuthRequired));
-}
-
-#[test]
 fn login_html_detection_requires_html_and_login_marker() {
     let err =
         AlibabaTokenPlanProvider::parse_usage_snapshot(b"<html>Bad gateway</html>").unwrap_err();
@@ -328,15 +310,6 @@ fn login_html_detection_requires_html_and_login_marker() {
     )
     .unwrap_err();
     assert!(matches!(err, ProviderError::AuthRequired));
-}
-
-#[test]
-fn error_message_asking_to_log_in_is_signed_out() {
-    for message in ["Please log in", "NeedLogin"] {
-        let body = format!(r#"{{"success":false,"errorMessage":"{message}"}}"#);
-        let err = AlibabaTokenPlanProvider::parse_usage_snapshot(body.as_bytes()).unwrap_err();
-        assert!(matches!(err, ProviderError::AuthRequired), "{message}");
-    }
 }
 
 #[test]

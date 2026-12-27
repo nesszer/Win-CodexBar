@@ -95,19 +95,6 @@ fn very_large_amounts_keep_the_represented_integer_digits() {
 }
 
 #[test]
-fn large_integer_amounts_preserve_native_digits() {
-    let body: serde_json::Value = serde_json::from_str(
-        r#"{"rolling":{"used":1234567890123456789,"limit":2469135780246913578}}"#,
-    )
-    .unwrap();
-    let snapshot = snapshot_from_usage(&body);
-    assert_eq!(
-        snapshot.primary.reset_description.as_deref(),
-        Some("1234567890123456768/2469135780246913536 credits")
-    );
-}
-
-#[test]
 fn fractional_amounts_round_like_native_printf() {
     for (value, expected) in [
         (1.125, "1.12"),

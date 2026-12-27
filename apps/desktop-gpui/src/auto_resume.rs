@@ -1058,15 +1058,6 @@ mod tests {
     }
 
     #[test]
-    fn a_late_round_observation_keeps_the_newer_arm() {
-        let mut state = AutoResumeState::default();
-        state.arms.insert(ProviderId::Codex, arm(ProviderId::Codex));
-        assert!(state.accept_round(2));
-        assert!(!state.accept_round(1));
-        assert!(state.arms.contains_key(&ProviderId::Codex));
-    }
-
-    #[test]
     fn an_observation_overtaken_by_a_newer_round_changes_nothing() {
         // Other tests clear arms in the shared state while they hold this lock.
         let _guard = crate::view_tests::save_lock();

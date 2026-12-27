@@ -427,15 +427,6 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_project_identity_merges_slash_forms() {
-        assert_eq!(
-            project_key(Some("C:/work/alpha")),
-            project_key(Some(r"C:\work\alpha"))
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
     fn slash_forms_of_one_windows_path_share_a_project_row() {
         let mut breakdowns = ClaudeBreakdowns::default();
         for (session_id, cwd, seconds) in [

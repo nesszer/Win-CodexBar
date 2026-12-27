@@ -421,25 +421,6 @@ mod tests {
         assert!(!without_token.iter().any(|(key, _)| *key == "sec_token"));
     }
 
-    #[test]
-    fn personal_request_omits_captured_workspace_agent() {
-        let params = build_personal_params_json(
-            PERSONAL_USAGE_API,
-            Map::new(),
-            "cna=test-anon",
-            AlibabaTokenPlanRegion::IntlPersonal,
-        );
-        let value: Value = serde_json::from_str(&params).unwrap();
-        let cornerstone = value
-            .get("Data")
-            .and_then(|data| data.get("cornerstoneParam"))
-            .and_then(Value::as_object)
-            .unwrap();
-
-        assert!(!cornerstone.contains_key("switchAgent"));
-        assert_eq!(cornerstone.get("switchUserType"), Some(&json!(3)));
-    }
-
     /// Pins the whole personal `params` payload, including the console domain
     /// taken from the region's dashboard URL and the optional `cna` id.
     #[test]

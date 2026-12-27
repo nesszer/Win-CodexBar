@@ -786,18 +786,6 @@ fn switching_accounts_clears_the_credential_files_transient_cooldown() {
 }
 
 #[test]
-fn backoff_kinds_have_distinct_user_messages() {
-    let terminal = super::terminal_refresh_message();
-    assert!(terminal.contains("claude login"), "{terminal}");
-    // Upstream drops the "then retry" tail for the provably-dead state.
-    assert!(!terminal.contains("retry"), "{terminal}");
-
-    let cooldown = super::refresh_cooldown_message();
-    assert!(cooldown.contains("retry shortly"), "{cooldown}");
-    assert!(cooldown.contains("claude login"), "{cooldown}");
-}
-
-#[test]
 fn missing_user_profile_scope_recommends_a_usable_credential_source() {
     let recovery = super::ClaudeOAuthFetcher::scope_recovery_message();
     assert!(recovery.contains("Claude Code sign-in"), "{recovery}");

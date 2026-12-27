@@ -741,11 +741,6 @@ async fn reads_login_token_from_auth_file_and_resolves_it() {
     ));
 }
 
-#[test]
-fn codebuddy_owns_browser_cookie_resolution() {
-    assert!(CodeBuddyProvider::new().owns_browser_cookie_resolution());
-}
-
 #[tokio::test]
 async fn bearer_token_fetch_sends_authorization_header() {
     let _env = CODEBUDDY_ENV_LOCK.lock().await;

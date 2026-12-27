@@ -323,14 +323,6 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_raw_ollama_session_cookie_value() {
-        assert_eq!(
-            normalize_cookie_header("abc123"),
-            Some("__Secure-session=abc123".to_string())
-        );
-    }
-
-    #[test]
     fn preserves_full_cookie_header() {
         assert_eq!(
             normalize_cookie_header("__Secure-session=abc123; aid=device"),

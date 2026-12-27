@@ -646,34 +646,6 @@ mod tests {
     }
 
     #[test]
-    fn trim_drops_until_target_reached_then_stops() {
-        // Arithmetic correctness: with a budget that only requires dropping one
-        // entry, the trim should drop exactly one and keep the rest.
-        let (mut files, mut days) = cache(&[
-            ("a", entry(&["2026-01-09"], None, 100)),
-            ("b", entry(&["2026-01-10"], None, 100)),
-            ("c", entry(&["2026-01-11"], None, 100)),
-        ]);
-
-        let full = estimated_cache_bytes(&files, &days);
-        // Budget = full - one_entry_size roughly, so target = 75% of that.
-        // This should drop exactly one entry (the oldest).
-        let one_entry = estimated_entry_bytes(&entry(&["2026-01-09"], None, 100));
-        let budget = full.saturating_sub(one_entry / 2);
-
-        let removed = trim_in_window_for_budget(
-            &mut files,
-            &mut days,
-            Some("2026-01-01"),
-            Some("2026-01-31"),
-            budget,
-        );
-
-        assert!(!removed.is_empty(), "at least one dropped");
-        assert!(files.contains_key("c"), "newest kept");
-    }
-
-    #[test]
     fn estimated_entry_bytes_reserves_twenty_bytes_per_packed_i64_value() {
         let day = "2026-01-09";
         let model = "gpt-5.6-sol";

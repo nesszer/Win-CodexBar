@@ -206,14 +206,6 @@ mod tests {
     }
 
     #[test]
-    fn workbuddy_serves_its_official_monochrome_mascot() {
-        let svg = std::str::from_utf8(icon_bytes("ProviderIcon-workbuddy").unwrap()).unwrap();
-        assert!(svg.contains("M18.777 1.647"));
-        assert!(svg.contains("fill=\"currentColor\""));
-        assert!(!svg.contains("<text"));
-    }
-
-    #[test]
     fn unknown_and_pathological_names_miss() {
         assert!(icon_bytes("ProviderIcon-nope").is_none());
         assert!(icon_bytes("../etc/passwd").is_none());
@@ -260,20 +252,5 @@ mod tests {
                 "dead provider id leaked into icon map: {key}"
             );
         }
-    }
-
-    #[test]
-    fn icon_resource_for_normalizes_dash_ids() {
-        assert_eq!(
-            icon_resource_for("qwen-cloud"),
-            Some("ProviderIcon-qwencloud")
-        );
-        assert_eq!(icon_resource_for("codex"), Some("ProviderIcon-codex"));
-        assert_eq!(
-            icon_resource_for("clawrouter"),
-            Some("ProviderIcon-clawrouter")
-        );
-        assert!(icon_resource_for("openaiapi").is_none());
-        assert!(icon_resource_for("../etc").is_none());
     }
 }

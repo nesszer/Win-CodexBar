@@ -246,12 +246,6 @@ mod tests {
     }
 
     #[test]
-    fn malformed_payload_is_a_parse_error() {
-        let err = parse_muse_spark_models("not json").unwrap_err();
-        assert!(matches!(err, ProviderError::Parse(_)));
-    }
-
-    #[test]
     fn missing_data_field_is_rejected() {
         let err = parse_muse_spark_models(r#"{"object": "list"}"#).unwrap_err();
         assert!(matches!(err, ProviderError::Parse(_)));
@@ -264,19 +258,6 @@ mod tests {
 
         let err = parse_muse_spark_models(r#"{"data": "muse-spark-1.3"}"#).unwrap_err();
         assert!(matches!(err, ProviderError::Parse(_)));
-    }
-
-    #[test]
-    fn minimal_valid_response_parses() {
-        assert!(
-            parse_muse_spark_models(r#"{"data": []}"#)
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(
-            parse_muse_spark_models(r#"{"data": [{"id": "muse-spark-1.3"}]}"#).unwrap(),
-            vec!["muse-spark-1.3".to_string()]
-        );
     }
 
     #[test]

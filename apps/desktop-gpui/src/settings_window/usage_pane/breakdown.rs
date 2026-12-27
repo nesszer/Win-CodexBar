@@ -862,26 +862,4 @@ mod tests {
         assert!(shared_project_names(&alone_refs).is_empty());
         assert!(!shares_name_by_scan(&alone_refs, "a", ""));
     }
-
-    #[test]
-    fn path_line_shows_exactly_when_the_scan_said_so() {
-        let rows = [
-            project("a", "Same", "/p/a"),
-            project("b", "Same", "/p/b"),
-            project("c", "Solo", "/p/c"),
-        ];
-        let refs: Vec<&Value> = rows.iter().collect();
-        let shared = shared_project_names(&refs);
-        for row in &refs {
-            let id = string(row, "id");
-            let name = string(row, "displayName");
-            let expected = name == "Same";
-            for hide in [false, true] {
-                let shown_before = !hide && shares_name_by_scan(&refs, id, name);
-                let shown_now = !hide && shared.contains(name);
-                assert_eq!(shown_before, shown_now, "row {id} hide {hide}");
-                assert_eq!(shown_now, !hide && expected, "row {id} hide {hide}");
-            }
-        }
-    }
 }

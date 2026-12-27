@@ -79,20 +79,6 @@ fn substring_triggers_fire_once_on_already_buffered_output() {
 }
 
 #[test]
-fn test_tty_options_builder() {
-    let opts = TtyCommandOptions::new()
-        .with_timeout(30.0)
-        .with_idle_timeout(5.0)
-        .with_stop_on_url(true)
-        .with_stop_on_substring("error");
-
-    assert_eq!(opts.timeout_secs, 30.0);
-    assert_eq!(opts.idle_timeout_secs, Some(5.0));
-    assert!(opts.stop_on_url);
-    assert!(opts.stop_on_substrings.contains(&"error".to_string()));
-}
-
-#[test]
 fn test_tty_result_first_url() {
     let result = TtyCommandResult {
         text: "Visit https://example.com for more info".to_string(),

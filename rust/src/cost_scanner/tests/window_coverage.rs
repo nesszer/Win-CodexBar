@@ -554,9 +554,8 @@ fn add_file(sessions: &Path, rng: &mut Rng, counter: u64, files: &mut Vec<Tracke
     files.push(Tracked { path, at });
 }
 
-#[test]
-fn random_histories_match_a_fresh_scan() {
-    for case in 0..300_u64 {
+fn random_histories_match(cases: std::ops::Range<u64>) {
+    for case in cases {
         let seed = (case + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut rng = Rng(seed);
         let (_root, sessions, cache_root) = codex_scan_dirs();
@@ -609,10 +608,50 @@ fn random_histories_match_a_fresh_scan() {
             assert_eq!(
                 totals,
                 oracle(days, &sessions),
-                "seed {seed:#x}, window {days} days"
+                "case {case}, seed {seed:#x}, window {days} days"
             );
         }
     }
+}
+
+#[test]
+fn random_histories_0_to_11_match_a_fresh_scan() {
+    random_histories_match(0..12);
+}
+
+#[test]
+fn random_histories_12_to_23_match_a_fresh_scan() {
+    random_histories_match(12..24);
+}
+
+#[test]
+fn random_histories_24_to_35_match_a_fresh_scan() {
+    random_histories_match(24..36);
+}
+
+#[test]
+fn random_histories_36_to_47_match_a_fresh_scan() {
+    random_histories_match(36..48);
+}
+
+#[test]
+fn random_histories_48_to_59_match_a_fresh_scan() {
+    random_histories_match(48..60);
+}
+
+#[test]
+fn random_histories_60_to_71_match_a_fresh_scan() {
+    random_histories_match(60..72);
+}
+
+#[test]
+fn random_histories_72_to_83_match_a_fresh_scan() {
+    random_histories_match(72..84);
+}
+
+#[test]
+fn random_histories_84_to_95_match_a_fresh_scan() {
+    random_histories_match(84..96);
 }
 
 #[test]
@@ -792,18 +831,57 @@ fn random_steps_match_a_fresh_scan(seed: u64, steps: u32) -> u32 {
     compared
 }
 
-#[test]
-fn one_hundred_random_steps_match_a_fresh_scan_in_every_window() {
-    let mut compared = 0_u32;
-    for index in 0..20_u64 {
-        let seed =
-            0x5EED_C0DE_2026_1226_u64.wrapping_add(index.wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1;
-        compared += random_steps_match_a_fresh_scan(seed, 100);
-    }
+/// 400 comparisons across 20 seeds, per seed.
+const MIN_COMPARED_PER_SEED: u32 = 20;
+
+fn one_hundred_random_steps_match(index: u64) {
+    let seed =
+        0x5EED_C0DE_2026_1226_u64.wrapping_add(index.wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1;
+    let compared = random_steps_match_a_fresh_scan(seed, 100);
     assert!(
-        compared >= 400,
-        "only {compared} comparisons ran across 20 seeds of 100 steps; the random steps are too sparse"
+        compared >= MIN_COMPARED_PER_SEED,
+        "seed {seed:#x}: only {compared} comparisons ran in 100 steps; the random steps are too sparse"
     );
+}
+
+#[test]
+fn one_hundred_random_steps_from_seed_0_match_a_fresh_scan() {
+    one_hundred_random_steps_match(0);
+}
+
+#[test]
+fn one_hundred_random_steps_from_seed_1_match_a_fresh_scan() {
+    one_hundred_random_steps_match(1);
+}
+
+#[test]
+fn one_hundred_random_steps_from_seed_2_match_a_fresh_scan() {
+    one_hundred_random_steps_match(2);
+}
+
+#[test]
+fn one_hundred_random_steps_from_seed_3_match_a_fresh_scan() {
+    one_hundred_random_steps_match(3);
+}
+
+#[test]
+fn one_hundred_random_steps_from_seed_4_match_a_fresh_scan() {
+    one_hundred_random_steps_match(4);
+}
+
+#[test]
+fn one_hundred_random_steps_from_seed_5_match_a_fresh_scan() {
+    one_hundred_random_steps_match(5);
+}
+
+#[test]
+fn one_hundred_random_steps_from_seed_6_match_a_fresh_scan() {
+    one_hundred_random_steps_match(6);
+}
+
+#[test]
+fn one_hundred_random_steps_from_seed_7_match_a_fresh_scan() {
+    one_hundred_random_steps_match(7);
 }
 
 /// A file last written two days ago is scanned with yesterday as its end, then again

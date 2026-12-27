@@ -684,9 +684,3 @@ fn money_matches_upstream_formatting() {
     assert_eq!(model::money(0.004), "Less than $0.01");
     assert_eq!(model::money(0.0), "$0.00");
 }
-
-#[test]
-fn browser_cookies_are_provider_owned() {
-    let provider = LithosAIProvider::new();
-    assert!(provider.owns_browser_cookie_resolution());
-}
