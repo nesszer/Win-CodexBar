@@ -280,6 +280,7 @@ impl T3ChatProvider {
         let text = std::str::from_utf8(data).map_err(|_| {
             T3FetchError::Failed(ProviderError::Parse("T3 Chat response is not UTF-8".into()))
         })?;
+        let mut rejected = false;
         for line in text.lines() {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
                 continue;
@@ -291,11 +292,15 @@ impl T3ChatProvider {
                     )))
                 });
             }
+            rejected |= states_rejection(&value);
         }
-        // An answer that names no customer does not belong to a usable login.
-        Err(T3FetchError::SessionUnusable(ProviderError::Parse(
-            "Missing T3 Chat customer data object".into(),
-        )))
+        // A streamed answer can stay 200 and state a refused call's status in its body.
+        let error = ProviderError::Parse("Missing T3 Chat customer data object".into());
+        Err(if rejected {
+            T3FetchError::SessionUnusable(error)
+        } else {
+            T3FetchError::Failed(error)
+        })
     }
 
     fn usage_from_customer_data(customer: T3CustomerData) -> UsageSnapshot {
@@ -338,6 +343,19 @@ impl T3ChatProvider {
 fn normalize_cookie_header(raw: &str) -> Option<String> {
     let header = strip_cookie_prefix(raw.trim());
     (!header.is_empty() && header.contains('=')).then(|| header.to_string())
+}
+
+fn states_rejection(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.get("httpStatus")
+                .and_then(serde_json::Value::as_u64)
+                .is_some_and(|status| matches!(status, 401 | 403))
+                || map.values().any(states_rejection)
+        }
+        serde_json::Value::Array(values) => values.iter().any(states_rejection),
+        _ => false,
+    }
 }
 
 fn find_customer_data(value: &serde_json::Value) -> Option<&serde_json::Value> {
@@ -652,6 +670,7 @@ mod tests {
         Challenge,
         NoCustomer,
         BadCustomer,
+        StreamError(u16),
         NotSent,
     }
 
@@ -672,6 +691,10 @@ mod tests {
                 .with_header("x-vercel-mitigated", "challenge"),
             Reply::NoCustomer => mock.with_body(r#"{"json":[2,0,[[null]]]}"#),
             Reply::BadCustomer => mock.with_body(r#"{"usageFourHourPercentage":"x"}"#),
+            Reply::StreamError(status) => mock.with_body(
+                serde_json::json!({"json": [2, 0, [[{"error": {"json": {"data": {"httpStatus": status}}}}]]]})
+                    .to_string(),
+            ),
         }
         .expect(usize::from(!matches!(reply, Reply::NotSent)))
         .create_async()
@@ -702,7 +725,18 @@ mod tests {
             (Reply::Status(401), Reply::Usage, None),
             (Reply::Status(403), Reply::Usage, None),
             (Reply::Challenge, Reply::Usage, None),
-            (Reply::NoCustomer, Reply::Usage, None),
+            (Reply::StreamError(401), Reply::Usage, None),
+            (Reply::StreamError(403), Reply::Usage, None),
+            (
+                Reply::StreamError(500),
+                Reply::NotSent,
+                Some("Missing T3 Chat customer data"),
+            ),
+            (
+                Reply::NoCustomer,
+                Reply::NotSent,
+                Some("Missing T3 Chat customer data"),
+            ),
             (Reply::Status(500), Reply::NotSent, Some("500")),
             (Reply::Status(429), Reply::NotSent, Some("429")),
             (Reply::BadCustomer, Reply::NotSent, Some("Could not parse")),
