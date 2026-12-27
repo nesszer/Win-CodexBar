@@ -173,39 +173,41 @@ pane_test! {
     providers_pane_controls_are_tab_stops => Providers,
 }
 
-/// Provider detail views with their own controls. Not Claude: its 30-day chart
-/// scans the real ~/.claude logs.
-const DETAIL_PROVIDERS: &[&str] = &[
-    "codex",
-    "gemini",
-    "grok",
-    "cursor",
-    "copilot",
-    "openrouter",
-    "jetbrains",
-    "kiro",
-    "vercel",
-    "openai",
-    "zai",
-    "factory",
-    "augment",
-    "amp",
-];
-
-#[test]
-fn provider_detail_controls_are_tab_stops() {
-    let mut failures = Vec::new();
-    for id in DETAIL_PROVIDERS {
-        let controls = mouse_only_controls(&tree(Pane::Providers, Some(id)));
-        for line in by_location(&controls) {
-            failures.push(format!("{id}: {line}"));
-        }
-    }
+fn assert_provider_reachable(id: &str) {
+    let failures = by_location(&mouse_only_controls(&tree(Pane::Providers, Some(id))));
     assert!(
         failures.is_empty(),
-        "mouse-only provider controls:\n{}",
+        "{id}: mouse-only provider controls:\n{}",
         failures.join("\n")
     );
+}
+
+macro_rules! provider_test {
+    ($($name:ident => $id:literal),* $(,)?) => {
+        $(#[test]
+        fn $name() {
+            assert_provider_reachable($id);
+        })*
+    };
+}
+
+// Provider detail views with their own controls. Not Claude: its 30-day chart
+// scans the real ~/.claude logs.
+provider_test! {
+    codex_detail_controls_are_tab_stops => "codex",
+    gemini_detail_controls_are_tab_stops => "gemini",
+    grok_detail_controls_are_tab_stops => "grok",
+    cursor_detail_controls_are_tab_stops => "cursor",
+    copilot_detail_controls_are_tab_stops => "copilot",
+    openrouter_detail_controls_are_tab_stops => "openrouter",
+    jetbrains_detail_controls_are_tab_stops => "jetbrains",
+    kiro_detail_controls_are_tab_stops => "kiro",
+    vercel_detail_controls_are_tab_stops => "vercel",
+    openai_detail_controls_are_tab_stops => "openai",
+    zai_detail_controls_are_tab_stops => "zai",
+    factory_detail_controls_are_tab_stops => "factory",
+    augment_detail_controls_are_tab_stops => "augment",
+    amp_detail_controls_are_tab_stops => "amp",
 }
 
 /// Mouse-only controls of one surface, grouped by source location.
