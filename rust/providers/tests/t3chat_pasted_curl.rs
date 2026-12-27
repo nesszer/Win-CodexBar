@@ -69,6 +69,8 @@ fn manual_and_unknown_sources_stop_at_the_pasted_curl() {
         let ctx = context(source, Some(CURL_WITHOUT_COOKIES), None);
         assert_stops_at_the_pasted_curl(&ctx, source);
     }
+    let ctx = context("manual", Some("curl\thttps://t3.chat/api"), None);
+    assert_stops_at_the_pasted_curl(&ctx, "tab after curl");
     let ctx = FetchContext {
         manual_cookie_header: Some(CURL_WITHOUT_COOKIES.to_string()),
         ..FetchContext::default()

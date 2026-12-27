@@ -150,8 +150,13 @@ pub fn unescape_shell_segment(raw: &str, ansi: bool) -> String {
 
 /// True when `raw` looks like a DevTools cURL capture rather than a bare cookie header.
 pub fn looks_like_curl_capture(raw: &str) -> bool {
-    let lower = raw.trim_start().to_ascii_lowercase();
-    lower.starts_with("curl ") || lower.starts_with("curl.exe ")
+    let Some((command, _)) = raw
+        .trim_start()
+        .split_once(|ch: char| ch.is_ascii_whitespace())
+    else {
+        return false;
+    };
+    command.eq_ignore_ascii_case("curl") || command.eq_ignore_ascii_case("curl.exe")
 }
 
 /// Long curl options that take a value.
@@ -170,6 +175,7 @@ const VALUE_OPTIONS: &[&str] = &[
     "continue-at",
     "cookie",
     "cookie-jar",
+    "create-file-mode",
     "crlfile",
     "curves",
     "data",
@@ -177,23 +183,54 @@ const VALUE_OPTIONS: &[&str] = &[
     "data-binary",
     "data-raw",
     "data-urlencode",
+    "delegation",
+    "dns-interface",
+    "dns-ipv4-addr",
+    "dns-ipv6-addr",
     "dns-servers",
     "doh-url",
     "dump-header",
+    "ech",
+    "egd-file",
+    "engine",
     "etag-compare",
     "etag-save",
     "expect100-timeout",
     "form",
     "form-string",
+    "ftp-account",
+    "ftp-alternative-to-user",
+    "ftp-method",
+    "ftp-port",
+    "ftp-ssl-ccc-mode",
+    "happy-eyeballs-timeout-ms",
+    "haproxy-clientip",
     "header",
+    "hostpubmd5",
+    "hostpubsha256",
     "hsts",
+    "httpsig-algo",
+    "httpsig-headers",
+    "httpsig-key",
+    "httpsig-keyid",
     "interface",
+    "ip-tos",
+    "ipfs-gateway",
     "json",
+    "keepalive-cnt",
     "keepalive-time",
     "key",
     "key-type",
+    "knownhosts",
+    "krb",
+    "krb4",
+    "libcurl",
     "limit-rate",
     "local-port",
+    "login-options",
+    "mail-auth",
+    "mail-from",
+    "mail-rcpt",
     "max-filesize",
     "max-redirs",
     "max-time",
@@ -202,6 +239,8 @@ const VALUE_OPTIONS: &[&str] = &[
     "oauth2-bearer",
     "output",
     "output-dir",
+    "parallel-max",
+    "parallel-max-host",
     "pass",
     "pinnedpubkey",
     "preproxy",
@@ -209,10 +248,29 @@ const VALUE_OPTIONS: &[&str] = &[
     "proto-default",
     "proto-redir",
     "proxy",
+    "proxy-cacert",
+    "proxy-capath",
+    "proxy-cert",
+    "proxy-cert-type",
+    "proxy-ciphers",
+    "proxy-crlfile",
     "proxy-header",
+    "proxy-key",
+    "proxy-key-type",
+    "proxy-pass",
+    "proxy-pinnedpubkey",
+    "proxy-service-name",
+    "proxy-tls13-ciphers",
+    "proxy-tlsauthtype",
+    "proxy-tlspassword",
+    "proxy-tlsuser",
     "proxy-user",
+    "proxy1.0",
+    "pubkey",
     "quote",
+    "random-file",
     "range",
+    "rate",
     "referer",
     "request",
     "request-target",
@@ -220,26 +278,38 @@ const VALUE_OPTIONS: &[&str] = &[
     "retry",
     "retry-delay",
     "retry-max-time",
+    "sasl-authzid",
+    "service-name",
+    "sigalgs",
     "socks4",
     "socks4a",
     "socks5",
+    "socks5-gssapi-service",
     "socks5-hostname",
     "speed-limit",
     "speed-time",
+    "ssl-sessions",
     "stderr",
+    "telnet-option",
+    "tftp-blksize",
     "time-cond",
     "tls-max",
     "tls13-ciphers",
+    "tlsauthtype",
+    "tlspassword",
+    "tlsuser",
     "trace",
     "trace-ascii",
     "trace-config",
     "unix-socket",
     "upload-file",
+    "upload-flags",
     "url",
     "url-query",
     "user",
     "user-agent",
     "variable",
+    "vlan-priority",
     "write-out",
 ];
 
@@ -281,7 +351,9 @@ pub fn curl_arguments(raw: &str) -> Vec<String> {
                 while chars.next_if(|next| *next != '\n').is_some() {}
                 continue;
             }
-            ';' | '|' | '&' | '\n' if is_capture => break,
+            '\n' if is_capture => break,
+            // In a Windows capture the caret pass has already ended the command.
+            ';' | '|' | '&' if is_capture && !is_cmd => break,
             _ if ch.is_ascii_whitespace() => {
                 words.extend(word.take());
                 continue;
@@ -451,8 +523,9 @@ fn is_cmd_capture(text: &str) -> bool {
     }
 }
 
-/// Resolves carets as cmd does: inside plain quotes they are ordinary, and an
-/// escaped quote doesn't open or close such a part. Older captures write a quote
+/// Resolves carets as cmd does and stops at an unescaped `&` or `|`, which end
+/// its command. Inside plain quotes all of them are ordinary, and an escaped
+/// quote doesn't open or close such a part. Older captures write a quote
 /// inside a plain-quoted value as `^\^"`.
 fn unescape_cmd_carets(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
@@ -470,6 +543,9 @@ fn unescape_cmd_carets(text: &str) -> String {
         if ch == '^' && !in_quotes {
             output.extend(chars.next().filter(|escaped| *escaped != '\n'));
             continue;
+        }
+        if matches!(ch, '&' | '|') && !in_quotes {
+            break;
         }
         if ch == '"' {
             in_quotes = !in_quotes;
@@ -734,6 +810,44 @@ mod tests {
             ),
             ("curl x -b \"a=\"\"b\"", &["curl", "x", "-b", "a=b"]),
         ]);
+    }
+
+    #[test]
+    fn a_windows_command_ends_only_at_an_unescaped_separator() {
+        let url = "https://example.com/";
+        for (rest, expected) in [
+            ("-b a=b^&c=d^|e;f", &["-b", "a=b&c=d|e;f"][..]),
+            ("-b \"a=b&c|d\"", &["-b", "a=b&c|d"]),
+            ("-b a=b& curl -b c=d", &["-b", "a=b"]),
+            ("-b a=b | curl -b c=d", &["-b", "a=b"]),
+            ("-b a=b\ncurl -b c=d", &["-b", "a=b"]),
+        ] {
+            let raw = format!("curl ^\"{url}^\" {rest}");
+            let words = [&["curl", url], expected].concat();
+            assert_words(&[(&raw, &words)]);
+        }
+    }
+
+    #[test]
+    fn a_capture_may_have_any_whitespace_after_the_command() {
+        for raw in ["curl\tx", " cURL x", "curl.exe\t x", "curl\nx"] {
+            assert!(looks_like_curl_capture(raw), "{raw:?}");
+        }
+        for raw in ["curl", "curly x", "curl=a b", "Cookie: curl x", "é"] {
+            assert!(!looks_like_curl_capture(raw), "{raw:?}");
+        }
+        assert_words(&[("curl\tx ; curl -b a=b", &["curl", "x"])]);
+    }
+
+    #[test]
+    fn the_value_of_a_rare_option_is_not_an_option() {
+        for option in ["proxy-pass", "dns-interface", "tlsuser", "mail-from"] {
+            let args = curl_arguments(&format!("curl x --{option} -b 'a=b'"));
+            assert!(
+                curl_option_values(&args, 'b', "cookie").is_empty(),
+                "{option}"
+            );
+        }
     }
 
     #[test]
