@@ -2655,32 +2655,42 @@ fn main() {
             })
             .detach();
             cx.spawn(async move |cx| {
+                let mut last_fetch: Option<Instant> = None;
                 loop {
                     cx.background_executor()
                         .timer(auto_resume::REFRESH_INTERVAL)
                         .await;
                     let (epochs, round) = cx
                         .update(|cx| (live::credential_epochs(), crate::store(cx).read(cx).round));
-                    cx.background_executor()
+                    last_fetch = cx
+                        .background_executor()
                         .spawn(async move {
-                            if auto_resume::watcher_interval(&codexbar::settings::Settings::load())
-                                .is_some()
-                            {
-                                let fetched = live::fetch_all(
-                                    &epochs,
-                                    RefreshInteraction::Background,
-                                    |_, _, _| {},
-                                );
-                                let rows: Vec<Provider> = fetched
-                                    .rows
-                                    .into_iter()
-                                    .filter(|p| {
-                                        ProviderId::from_cli_name(&p.id)
-                                            .is_none_or(|id| !live::superseded(id, &epochs))
-                                    })
-                                    .collect();
-                                auto_resume::observe_all(&rows, round);
+                            let Some(interval) = auto_resume::watcher_interval(
+                                &codexbar::settings::Settings::load(),
+                            ) else {
+                                // Forget the last fetch, so arming again fetches on the next wake.
+                                return None;
+                            };
+                            let now = Instant::now();
+                            let since_last = last_fetch.map(|last| now.duration_since(last));
+                            if !auto_resume::watcher_fetch_is_due(since_last, interval) {
+                                return last_fetch;
                             }
+                            let fetched = live::fetch_all(
+                                &epochs,
+                                RefreshInteraction::Background,
+                                |_, _, _| {},
+                            );
+                            let rows: Vec<Provider> = fetched
+                                .rows
+                                .into_iter()
+                                .filter(|p| {
+                                    ProviderId::from_cli_name(&p.id)
+                                        .is_none_or(|id| !live::superseded(id, &epochs))
+                                })
+                                .collect();
+                            auto_resume::observe_all(&rows, round);
+                            Some(now)
                         })
                         .await;
                 }
