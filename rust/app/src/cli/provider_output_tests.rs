@@ -428,10 +428,6 @@ mod kiro {
     }
 }
 
-mod opendesign {
-    use crate::core::{FetchContext, ProviderId, SourceMode};
-}
-
 mod opencodego {
     use std::collections::HashMap;
 
