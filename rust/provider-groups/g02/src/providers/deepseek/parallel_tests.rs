@@ -10,7 +10,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 const BALANCE: &str = r#"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"42.25","granted_balance":"2.25","topped_up_balance":"40"}]}"#;
-const AMOUNT: &str = r#"{"code":0,"data":{"biz_data":{"total":[],"days":[]}}}"#;
+const AMOUNT: &str = r#"{"code":0,"data":{"biz_data":{"total":[{"model":"deepseek-chat","category":"PROMPT_CACHE_MISS_TOKEN","amount":"1200"},{"model":"deepseek-chat","category":"REQUEST","amount":"3"}],"days":[{"date":"2026-12-20","models":[{"model":"deepseek-chat","category":"PROMPT_CACHE_MISS_TOKEN","amount":"1200"},{"model":"deepseek-chat","category":"REQUEST","amount":"3"}]}]}}}"#;
 const COST: &str = r#"{"code":0,"data":{"biz_data":{"currency":"CNY","total":[{"model":"deepseek-chat","category":"RESPONSE_TOKEN","cost":"1.25"},{"model":"deepseek-reasoner","category":"RESPONSE_TOKEN","cost":"0.75"},{"model":"deepseek-chat","category":"REQUEST","cost":"0"}],"days":[{"date":"2026-12-26","models":[{"model":"deepseek-chat","category":"RESPONSE_TOKEN","cost":"1.25"}]},{"date":"2026-12-27","models":[{"model":"deepseek-reasoner","category":"RESPONSE_TOKEN","cost":"0.75"}]}]}}}"#;
 const BALANCE_PATH: &str = "/user/balance";
 const AMOUNT_PATH: &str = "/api/v0/usage/amount";
@@ -34,12 +34,12 @@ fn step(path: &'static str, status: &'static str, body: &'static str, delay_ms: 
     }
 }
 
-/// The three requests, all answered with success after `delay` ms.
-fn all_ok(delay_ms: u64) -> Vec<Step> {
+/// The three requests, all answered with success at once.
+fn all_ok() -> Vec<Step> {
     vec![
-        step(BALANCE_PATH, "200 OK", BALANCE, delay_ms),
-        step(AMOUNT_PATH, "200 OK", AMOUNT, delay_ms),
-        step(COST_PATH, "200 OK", COST, delay_ms),
+        step(BALANCE_PATH, "200 OK", BALANCE, 0),
+        step(AMOUNT_PATH, "200 OK", AMOUNT, 0),
+        step(COST_PATH, "200 OK", COST, 0),
     ]
 }
 
@@ -80,6 +80,8 @@ struct Tally {
     seen: Mutex<Vec<Seen>>,
     released: AtomicUsize,
     largest: AtomicUsize,
+    /// Holds every answer until this many requests arrived, or five seconds.
+    together: Option<tokio::sync::Barrier>,
 }
 
 /// Starts one listener on 127.0.0.1:0 and returns its base URL.
@@ -100,6 +102,11 @@ async fn serve(host: &'static str, tally: Arc<Tally>, script: Arc<Vec<Step>>) ->
                     request,
                     round,
                 });
+                if let Some(barrier) = &tally.together {
+                    tokio::time::timeout(Wait::from_secs(5), barrier.wait())
+                        .await
+                        .ok();
+                }
                 let answer = answer_for(&script, &path);
                 tokio::time::sleep(Wait::from_millis(answer.delay_ms)).await;
                 if answer.status.is_empty() {
@@ -122,7 +129,11 @@ async fn serve(host: &'static str, tally: Arc<Tally>, script: Arc<Vec<Step>>) ->
 
 /// A provider whose balance host and platform host are two fresh listeners.
 async fn start(script: Vec<Step>) -> (DeepSeekProvider, Arc<Tally>) {
-    let tally = Arc::new(Tally::default());
+    start_with(Tally::default(), script).await
+}
+
+async fn start_with(tally: Tally, script: Vec<Step>) -> (DeepSeekProvider, Arc<Tally>) {
+    let tally = Arc::new(tally);
     let script = Arc::new(script);
     let api_base = serve("api", tally.clone(), script.clone()).await;
     let platform_base = serve("platform", tally.clone(), script).await;
@@ -230,7 +241,11 @@ fn strip_times(value: &mut serde_json::Value) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_requests_take_one_round_trip() {
-    let (provider, tally) = start(all_ok(300)).await;
+    let tally = Tally {
+        together: Some(tokio::sync::Barrier::new(3)),
+        ..Tally::default()
+    };
+    let (provider, tally) = start_with(tally, all_ok()).await;
     let result = provider.fetch_usage_with_api_key("test-key").await;
     assert!(result.is_ok(), "fetch should succeed");
 
@@ -362,6 +377,20 @@ async fn the_result_equals_the_sequential_version() {
                 parallel.usage.extra_rate_windows.iter().any(|w| w.id == id),
                 "missing {id}"
             );
+        }
+        for (id, text) in [
+            ("tokens-today", "1,200"),
+            ("tokens-month", "1,200"),
+            ("requests-today", "3"),
+            ("requests-month", "3"),
+        ] {
+            let shown = parallel
+                .usage
+                .extra_rate_windows
+                .iter()
+                .find(|w| w.id == id)
+                .and_then(|w| w.window.reset_description.as_deref());
+            assert_eq!(shown, Some(text), "{id}");
         }
     }
 }
