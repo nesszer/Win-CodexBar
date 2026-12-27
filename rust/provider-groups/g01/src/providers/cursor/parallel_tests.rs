@@ -93,14 +93,24 @@ fn answer_one(
     }
     reader.read_exact(&mut vec![0; length])?;
     let (status, body) = answer(&path);
-    write!(
-        stream,
+    // One write, so the client cannot close between the status and the body.
+    let reply = format!(
         "HTTP/1.1 {status} Mock\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
-    )?;
+    );
+    stream.write_all(reply.as_bytes())?;
     if path == EVENTS_PATH {
         stream.set_read_timeout(Some(WAIT))?;
-        if reader.read(&mut [0; 1])? == 0 {
+        // A client that acts on the status alone leaves the body unread, and
+        // its close then arrives as a reset instead of an end of stream.
+        let closed = match reader.read(&mut [0; 1]) {
+            Ok(count) => count == 0,
+            Err(error) => matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+            ),
+        };
+        if closed {
             events_read.open();
         }
     }
