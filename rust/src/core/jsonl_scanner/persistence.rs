@@ -52,9 +52,9 @@ where
     deserializer.deserialize_map(NonemptyObjectVisitor)
 }
 
-/// How old a temp file must be before another save removes it. A save takes seconds, so an
-/// older file has no writer left.
-const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// How old an empty temp file must be before a save removes it, so one that another save has
+/// just created and not filled yet stays.
+const EMPTIED_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// Whether `name` is a temp name of [`JsonlScanner::save_cache_at`]:
 /// `.<provider>.<process id>-<nanoseconds>.tmp`.
@@ -68,9 +68,10 @@ fn is_cache_temp_name(name: &str, provider_name: &str) -> bool {
         .is_some_and(|(process, nanos)| is_number(process) && is_number(nanos))
 }
 
-/// Removes temp files that earlier versions, or a save that was cut off, left behind.
-/// Best effort: a file that cannot be read or removed is tried again after the next save.
-fn remove_stale_temp_files(dir: &Path, provider_name: &str) {
+/// Removes the empty temp files that earlier versions left after each save. A file with data
+/// may still belong to a slow save, so it stays. Best effort: a file that cannot be read or
+/// removed is tried again on the next save.
+fn remove_emptied_temp_files(dir: &Path, provider_name: &str) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -78,14 +79,14 @@ fn remove_stale_temp_files(dir: &Path, provider_name: &str) {
         if !is_cache_temp_name(&entry.file_name().to_string_lossy(), provider_name) {
             continue;
         }
-        let is_stale = entry
+        let is_emptied = entry
             .metadata()
             .ok()
-            .filter(|metadata| metadata.is_file())
+            .filter(|metadata| metadata.is_file() && metadata.len() == 0)
             .and_then(|metadata| metadata.modified().ok())
             .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age >= STALE_TEMP_AGE);
-        if is_stale {
+            .is_some_and(|age| age >= EMPTIED_TEMP_AGE);
+        if is_emptied {
             let _removed_tmp = fs::remove_file(entry.path());
         }
     }
@@ -363,6 +364,7 @@ impl JsonlScanner {
                 return;
             }
         }
+        remove_emptied_temp_files(parent, provider.cli_name());
         // Skipping would remember the full scan's time for the reduced file, and
         // the next scan would then trust it as recent.
         if !is_reduced && save_skip::skip_unchanged_save(cache_path, cache, &json) {
@@ -404,7 +406,6 @@ impl JsonlScanner {
         }
         // Best-effort temp cleanup (ignore errors — unique name avoids clashes).
         let _removed_tmp = fs::remove_file(&tmp_path);
-        remove_stale_temp_files(parent, provider.cli_name());
     }
 
     /// Default on-disk cache root: `%LOCALAPPDATA%\CodexBar` (via `dirs::cache_dir`).

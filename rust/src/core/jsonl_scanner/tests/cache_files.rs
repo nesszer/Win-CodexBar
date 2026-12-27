@@ -473,7 +473,7 @@ fn temp_names(dir: &std::path::Path) -> Vec<String> {
 }
 
 #[test]
-fn save_cache_removes_only_its_own_old_temp_files() {
+fn save_cache_removes_only_its_own_old_empty_temp_files() {
     let root = tempfile::tempdir().unwrap();
     let cache_path = JsonlScanner::cache_path(ProviderId::Codex, Some(root.path()));
     let dir = cache_path.parent().unwrap();
@@ -486,29 +486,44 @@ fn save_cache_removes_only_its_own_old_temp_files() {
     let day = 24 * 60 * 60;
     put(".codex.10184-1798326279909875200.tmp", day);
     put(".codex.10776-1798326325141238300.tmp", day);
-    // Another process may still be writing this one.
+    // Another save may have just created this one.
     put(".codex.10960-1798326262897326400.tmp", 60);
+    // A slow save may still need this one.
+    let staged = dir.join(".codex.10961-1798326262897326400.tmp");
+    std::fs::write(&staged, "{}").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&staged)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(day))
+        .unwrap();
     // Not written by a Codex cache save.
     put(".claude.10960-1798326262897326400.tmp", day);
     put(".codex.notes-1.tmp", day);
     put("codex.1-2.tmp", day);
 
-    JsonlScanner::save_cache(
-        ProviderId::Codex,
-        &mut CostUsageCache::default(),
-        Some(root.path()),
-    );
-
+    let kept = [
+        ".claude.10960-1798326262897326400.tmp",
+        ".codex.10960-1798326262897326400.tmp",
+        ".codex.10961-1798326262897326400.tmp",
+        ".codex.notes-1.tmp",
+        "codex.1-2.tmp",
+    ];
+    let mut cache = CostUsageCache::default();
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(root.path()));
     assert!(cache_path.exists());
+    assert_eq!(temp_names(dir), kept);
+
+    // A save that finds nothing new to write clears them too.
+    put(".codex.10184-1798326279909875200.tmp", day);
+    let written = std::fs::metadata(&cache_path).unwrap().modified().unwrap();
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(root.path()));
     assert_eq!(
-        temp_names(dir),
-        [
-            ".claude.10960-1798326262897326400.tmp",
-            ".codex.10960-1798326262897326400.tmp",
-            ".codex.notes-1.tmp",
-            "codex.1-2.tmp",
-        ]
+        std::fs::metadata(&cache_path).unwrap().modified().unwrap(),
+        written,
+        "the second save must skip the write"
     );
+    assert_eq!(temp_names(dir), kept);
 }
 
 #[test]
