@@ -757,9 +757,9 @@ pub enum TokenAccountEditError {
 
 /// File format for storing all provider accounts
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct TokenAccountsFile<T = ProviderAccountData> {
+struct TokenAccountsFile {
     version: u32,
-    providers: HashMap<String, T>,
+    providers: HashMap<String, serde_json::Value>,
 }
 
 /// Token account store for persisting accounts to disk
@@ -810,8 +810,8 @@ impl TokenAccountStore {
             .join("token-accounts.json")
     }
 
-    /// Load all accounts from disk
-    pub fn load(&self) -> Result<HashMap<ProviderId, ProviderAccountData>, TokenAccountError> {
+    /// Every provider's entry as stored, including providers this build does not know.
+    fn read_entries(&self) -> Result<HashMap<String, serde_json::Value>, TokenAccountError> {
         // Only a missing file means no accounts. `Path::exists` also reports
         // false for a path that can't be read.
         let data = match crate::secure_file::read_string(&self.file_path) {
@@ -820,28 +820,19 @@ impl TokenAccountStore {
             Err(error) => return Err(error.into()),
         };
         let file: TokenAccountsFile = serde_json::from_str(&data)?;
+        Ok(file.providers)
+    }
 
+    /// Load all accounts from disk
+    pub fn load(&self) -> Result<HashMap<ProviderId, ProviderAccountData>, TokenAccountError> {
         let mut result = HashMap::new();
-        for (key, value) in file.providers {
+        for (key, value) in self.read_entries()? {
+            // A provider from a newer version may store accounts in another shape.
             if let Some(provider) = ProviderId::from_cli_name(&key) {
-                result.insert(provider, value);
+                result.insert(provider, serde_json::from_value(value)?);
             }
         }
         Ok(result)
-    }
-
-    /// Entries on disk for providers this build does not know, for example ones
-    /// saved by a newer version. [`Self::load`] skips them; saving must keep them.
-    fn unknown_providers(&self) -> Result<HashMap<String, serde_json::Value>, TokenAccountError> {
-        let data = match crate::secure_file::read_string(&self.file_path) {
-            Ok(data) => data,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
-            Err(error) => return Err(error.into()),
-        };
-        let file: TokenAccountsFile<serde_json::Value> = serde_json::from_str(&data)?;
-        let mut providers = file.providers;
-        providers.retain(|key, _| ProviderId::from_cli_name(key).is_none());
-        Ok(providers)
     }
 
     /// Save all accounts to disk
@@ -854,7 +845,9 @@ impl TokenAccountStore {
             fs::create_dir_all(parent)?;
         }
 
-        let mut providers = self.unknown_providers()?;
+        // Keep the entries of providers this build does not know.
+        let mut providers = self.read_entries()?;
+        providers.retain(|key, _| ProviderId::from_cli_name(key).is_none());
         for (provider, data) in accounts {
             providers.insert(provider.cli_name().to_string(), serde_json::to_value(data)?);
         }

@@ -631,6 +631,7 @@ fn saving_keeps_accounts_of_providers_this_build_does_not_know() {
 
     // An account the caller dropped stays dropped; the unknown one stays.
     store.save(&HashMap::new()).expect("save");
+    assert!(store.load().expect("load").is_empty());
 
     let saved: serde_json::Value =
         serde_json::from_str(&crate::secure_file::read_string(&path).unwrap()).unwrap();
