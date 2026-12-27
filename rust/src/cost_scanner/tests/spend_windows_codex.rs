@@ -305,7 +305,22 @@ fn one_scan_equals_separate_scans_for_every_period() {
             }
         }
     }
-    assert!(!logs.main_cache_exists(), "no period needed its own scan");
+}
+
+#[test]
+fn an_unresolved_fork_before_the_year_leaves_the_activity_complete() {
+    let logs = Logs::of_ages(&[0, 3, 25, 200]);
+    let at = time_of(500);
+    let orphan = header(at, "orphan", Some("gone")) + &total(at + Duration::seconds(10), 900);
+    write_log(&logs.path(500, "orphan"), &orphan, at);
+
+    let period = CostReportingPeriod::AllAvailable;
+    for options in [CostScanOptions::default(), CostScanOptions::app_driven()] {
+        let (shared, _) = logs.open(period, options);
+        assert!(!shared.selected.history_coverage_established);
+        assert!(shared.activity.iter().all(|day| day.is_scanned));
+        assert_same("old orphan", &shared, &logs.separate(period, options));
+    }
 }
 
 #[test]

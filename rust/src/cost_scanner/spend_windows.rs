@@ -1,7 +1,8 @@
 //! The Usage & Spend window's periods, answered by one scan per provider.
 //!
-//! Codex: the longest period is scanned once and every shorter one is read from
-//! the same cache. A period that cache cannot prove gets a scan of its own.
+//! Codex: the year of daily activity is scanned once and every period inside it
+//! is read from the same cache. A longer period, or one that cache cannot prove,
+//! gets a scan of its own.
 //! Claude: the transcripts are walked once and every row goes to each period
 //! that counts it.
 
@@ -51,8 +52,9 @@ impl CodexScanRoots<'_> {
 }
 
 /// The 7-day, 30-day and selected Codex periods and the daily activity from one
-/// scan. A period it cannot prove, such as one with a fork whose parent log is
-/// gone, is scanned again on its own. A fork whose parent is older than a short
+/// scan of the activity year. A period that starts before the year, or that the
+/// scan cannot prove, such as one with a fork whose parent log is gone, is
+/// scanned on its own. A fork whose parent is older than a short
 /// period is counted here, where a scan of that period alone leaves it
 /// incomplete.
 pub fn scan_codex_spend_windows(
@@ -75,8 +77,10 @@ pub(super) fn scan_codex_spend_windows_in(
     let now = Utc::now();
     // The year-wide activity cache is scanned, not the main one: a wide scan
     // there would change the coverage the other callers rely on.
+    // It never reaches past the year: an older log that cannot be resolved would
+    // leave the whole activity chart unproven.
     let mut scanner = roots.scanner(
-        period,
+        CostReportingPeriod::Rolling(TOKEN_ACTIVITY_DAYS),
         CostScanOptions {
             include_pi_sessions: false,
             include_opencode_history: false,
@@ -84,7 +88,6 @@ pub(super) fn scan_codex_spend_windows_in(
         },
     );
     scanner.cache_root = codex_activity_cache_root(roots.cache_root);
-    scanner.codex_min_window_days = Some(TOKEN_ACTIVITY_DAYS);
     let (_, stats, cache) = scanner.scan_codex_detailed_with_cache(cancel);
     let windows = codex_windows_from_scan(period, options, roots, now, (&stats, &cache), cancel);
     (windows, stats)

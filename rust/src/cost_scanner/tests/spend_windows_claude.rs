@@ -392,6 +392,9 @@ fn combined_history_equals_separate_scans() {
         .env(CHILD_MARKER, "1")
         .env("CODEXBAR_TEST_HOME", home.path())
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("PI_CODING_AGENT_SESSION_DIR")
+        .env_remove("PI_CODING_AGENT_DIR")
+        .env_remove("PI_CONFIG_DIR")
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);

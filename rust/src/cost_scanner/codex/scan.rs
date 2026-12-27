@@ -467,11 +467,7 @@ pub(super) fn scan_codex_detailed_with_cache(
     );
     let earliest = earliest_codex_day(scanner, &sessions_dirs, &cache, today);
     let window = scanner.calendar_window(now, earliest);
-    let today = window.end;
-    let start_date = scanner.codex_min_window_days.map_or(window.start, |days| {
-        let widest = today - chrono::Duration::days(i64::from(days) - 1);
-        window.start.min(widest)
-    });
+    let (start_date, today) = (window.start, window.end);
     let range = CostUsageDayRange::new(start_date, today);
     let window_days = (today - start_date).num_days();
     let now_ms = unix_now_ms();

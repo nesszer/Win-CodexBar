@@ -416,9 +416,6 @@ pub struct CostScanner {
     codex_trace_database_override: Option<PathBuf>,
     claude_account_directory: ClaudeAccountDirectory,
     claude_desktop_app_data: ClaudeDesktopAppData,
-    /// Codex scans start no later than this many days ago (today included), so
-    /// one scan can serve every shorter period.
-    codex_min_window_days: Option<u32>,
     /// Opt-in on-disk store for parsed Claude transcripts; None keeps the scan in memory.
     claude_transcript_store: Option<PathBuf>,
 }
@@ -495,7 +492,6 @@ impl CostScanner {
             codex_trace_database_override: None,
             claude_account_directory: ClaudeAccountDirectory::default(),
             claude_desktop_app_data: ClaudeDesktopAppData::default(),
-            codex_min_window_days: None,
             claude_transcript_store: None,
         }
     }
