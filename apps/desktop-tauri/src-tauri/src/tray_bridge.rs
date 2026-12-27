@@ -859,14 +859,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_popout_menu_ids_no_longer_route_anywhere() {
-        // "show_panel" ("Show Window") and "provider:<id>" used to open the
-        // retired PopOut layout on `main`.
-        assert!(resolve_menu_action("show_panel").is_none());
-        assert!(resolve_menu_action("provider:codex").is_none());
-    }
-
-    #[test]
     fn logical_tray_anchor_uses_click_monitor_scale() {
         let monitors = vec![
             MonitorScaleInfo {

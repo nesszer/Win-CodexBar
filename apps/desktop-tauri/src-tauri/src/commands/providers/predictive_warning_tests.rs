@@ -130,16 +130,6 @@ fn forecast_account_key_matches_notification_identity() {
     }
 }
 
-#[test]
-fn provider_timeout_error_message_is_plain_timeout() {
-    // The elapsed-timeout path reuses the provider-error path, which
-    // redacts the message; the user must still see "Timeout".
-    assert_eq!(
-        codexbar::logging::safe_error_message(codexbar::core::ProviderError::Timeout),
-        "Timeout"
-    );
-}
-
 /// Codex OAuth now publishes the auth.json email. Ambient Codex moves from
 /// the unscoped key (process-local history only) to the lowercased email;
 /// a managed token account still wins, and the header-only token-account

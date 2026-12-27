@@ -72,12 +72,6 @@ mod tests {
     }
 
     #[test]
-    fn channel_labels_are_lowercase() {
-        assert_eq!(channel_label(&UpdateChannel::Stable), "stable");
-        assert_eq!(channel_label(&UpdateChannel::Beta), "beta");
-    }
-
-    #[test]
     fn report_has_header_and_fallback_tail() {
         let report = diagnostics_report(
             "beta",

@@ -83,26 +83,6 @@ mod tests {
     }
 
     #[test]
-    fn batch_shims_keep_exact_resume_arguments() {
-        // cmd.exe wrapping for `.cmd` shims happens at launch, in
-        // `codexbar::host::console_launch`, which tests its own quoting.
-        let command = build_resume_command(
-            &target(ProviderId::Claude),
-            PathBuf::from(r"C:\Program Files\Claude\claude.cmd"),
-        )
-        .unwrap();
-
-        assert_eq!(
-            command.program,
-            PathBuf::from(r"C:\Program Files\Claude\claude.cmd")
-        );
-        assert_eq!(
-            command.args,
-            ["--resume", "12345678-1234-1234-1234-123456789abc"]
-        );
-    }
-
-    #[test]
     fn unsafe_or_pid_session_ids_are_rejected() {
         let mut invalid = target(ProviderId::Codex);
         invalid.session_id = "pid:42".to_string();

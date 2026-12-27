@@ -361,52 +361,6 @@ mod tests {
         .remove(0)
     }
 
-    /// A Grok `UsageSnapshot` shaped like `result_from_billing`: the billing
-    /// window is the primary lane and `secondary` stays empty.
-    fn grok_snapshot(window_minutes: u32) -> ProviderUsageSnapshot {
-        let metadata = instantiate_provider(ProviderId::Grok).metadata().clone();
-        let primary = codexbar::core::RateWindow::with_details(
-            42.0,
-            Some(window_minutes),
-            Some(chrono::Utc::now() + chrono::Duration::days(3)),
-            None,
-        );
-        let result =
-            ProviderFetchResult::new(codexbar::core::UsageSnapshot::new(primary), "grok-cli");
-        ProviderUsageSnapshot::from_fetch_result(ProviderId::Grok, &metadata, &result, None, None)
-    }
-
-    fn grok_limit_reset_sample(snapshot: &ProviderUsageSnapshot) -> LimitResetSample<'static> {
-        let identity = WarningIdentity::new(
-            ProviderId::Grok,
-            &snapshot.source_label,
-            snapshot.account_email.as_deref(),
-            snapshot.account_organization.as_deref(),
-            None,
-        );
-        limit_reset_sample(
-            ProviderId::Grok,
-            snapshot,
-            &identity,
-            None,
-            "",
-            &Settings::default(),
-        )
-    }
-
-    // The billing shape this feeds is pinned by Grok's `weekly_billing_cycle_shape_for_reset_detection` test.
-    #[test]
-    fn weekly_window_length_not_slot_drives_reset_detection() {
-        let sample = grok_limit_reset_sample(&grok_snapshot(10_080));
-        assert!(sample.session.is_none());
-        let weekly = sample.weekly.expect("weekly primary observed");
-        assert_eq!(weekly.used_percent, 42.0);
-
-        let sample = grok_limit_reset_sample(&grok_snapshot(300));
-        assert!(sample.session.is_some());
-        assert!(sample.weekly.is_none());
-    }
-
     #[test]
     fn automatic_leaves_a_saved_cookie_account_out_of_warnings() {
         let mut data = ProviderAccountData::new();

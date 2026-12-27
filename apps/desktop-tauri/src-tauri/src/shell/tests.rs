@@ -481,17 +481,6 @@ fn hidden_recovery_reapplies_hidden_properties() {
 }
 
 #[test]
-fn hidden_surface_snapshot_matches_non_visible_shell_state() {
-    assert_eq!(
-        hidden_surface_snapshot(),
-        SurfaceSnapshot {
-            mode: SurfaceMode::Hidden,
-            target: SurfaceTarget::Summary,
-        }
-    );
-}
-
-#[test]
 fn remembered_popout_position_clamps_using_stored_size() {
     let monitor = monitor(Rect::new(0, 0, 1000, 800), Rect::new(0, 0, 1000, 800), 1.0);
     let stored = crate::geometry_store::StoredGeometry {

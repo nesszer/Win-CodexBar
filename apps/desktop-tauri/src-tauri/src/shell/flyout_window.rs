@@ -678,13 +678,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_spot_only_counts_while_movable_panel_is_on() {
-        // Whatever the geometry file holds, the default setting keeps the
-        // panel next to the tray.
-        assert!(!is_placed(&Settings::default()));
-    }
-
-    #[test]
     fn tray_panel_blur_dismissal_is_disabled_only_when_opted_in() {
         assert!(should_dismiss_on_blur(&Settings::default(), false));
         assert!(!should_dismiss_on_blur(

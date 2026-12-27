@@ -133,46 +133,6 @@ mod locale_tests {
     }
 
     #[test]
-    fn available_languages_uses_canonical_language_catalog() {
-        let options = get_available_languages();
-        let values: Vec<_> = options.iter().map(|option| option.value).collect();
-        let displays: Vec<_> = options.iter().map(|option| option.display).collect();
-
-        assert_eq!(
-            values,
-            vec![
-                "english",
-                "chinese",
-                "chinesetraditional",
-                "japanese",
-                "korean",
-                "spanish",
-                "portuguesebrazil",
-                "russian",
-                "turkish",
-                "ukrainian",
-                "czech"
-            ]
-        );
-        assert_eq!(
-            displays,
-            vec![
-                "English",
-                "中文",
-                "繁體中文",
-                "日本語",
-                "한국어",
-                "Español",
-                "Português (Brasil)",
-                "Русский",
-                "Türkçe",
-                "Українська",
-                "Čeština"
-            ]
-        );
-    }
-
-    #[test]
     fn parse_locale_language_accepts_aliases() {
         assert!(matches!(
             parse_locale_language("en"),

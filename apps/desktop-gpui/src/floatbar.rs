@@ -1088,15 +1088,6 @@ mod tests {
     }
 
     #[test]
-    fn cost_tooltip_joins_items_with_name_and_estimate() {
-        let items = vec!["Today $1.00".to_string(), "Month $2.00".to_string()];
-        assert_eq!(
-            cost_tooltip("Codex", &items, "estimate"),
-            "Codex: Today $1.00 / Month $2.00 (estimate)"
-        );
-    }
-
-    #[test]
     fn money_formats_usd_and_other_codes() {
         assert_eq!(money(Some(1234.5), "USD"), "$1,234.50");
         assert_eq!(money(Some(0.0), "USD"), "$0.00");

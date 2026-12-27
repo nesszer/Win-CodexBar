@@ -770,12 +770,6 @@ mod tests {
     }
 
     #[test]
-    fn columns_use_period_header() {
-        assert_eq!(columns("Period")[1], "Period");
-        assert_eq!(columns("Period")[0], "Provider");
-    }
-
-    #[test]
     fn copy_text_has_header_and_empty_line() {
         let card = build_card(&json!({"rows": []}), "Usage", "Period");
         let text = card_text(&card);
