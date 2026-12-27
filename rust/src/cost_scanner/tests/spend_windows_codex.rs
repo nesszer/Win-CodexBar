@@ -324,6 +324,38 @@ fn an_unresolved_fork_before_the_year_leaves_the_activity_complete() {
 }
 
 #[test]
+fn an_older_archived_log_that_only_the_main_cache_knows_is_counted() {
+    let logs = Logs::of_ages(&[0]);
+    let at = time_of(500);
+    let day = at.with_timezone(&Local).format("%Y-%m-%d");
+    let archive = logs.dirs()[1].clone();
+    let plain = archive.join(format!("rollout-{day}T12-00-00-old.jsonl"));
+    write_log(&plain, &body(500, "old", 900), at);
+    let packed = ruzstd::encoding::compress_to_vec(
+        std::fs::read(&plain).unwrap().as_slice(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    std::fs::write(format!("{}.zst", plain.display()), packed).unwrap();
+    std::fs::remove_file(&plain).unwrap();
+
+    // An All Available scan of its own, as every one was before the shared scan.
+    let period = CostReportingPeriod::AllAvailable;
+    let main = CostScanner::for_period(period)
+        .with_cache_root(&logs.cache_root)
+        .with_sessions_dirs(logs.dirs())
+        .scan_codex();
+    assert_eq!(main.input_tokens, 1_000);
+
+    // Without the folder no listing names the old day, only that scan's cache.
+    std::fs::remove_dir_all(&archive).unwrap();
+    logs.pass_debounce();
+    let (shared, _) = logs.open(period, CostScanOptions::app_driven());
+    assert_eq!(shared.selected.input_tokens, 1_000);
+    assert!(!shared.selected.history_coverage_established);
+    assert_eq!(shared.seven.input_tokens, 100);
+}
+
+#[test]
 fn an_empty_history_is_a_known_zero_in_every_period() {
     let logs = Logs::new();
     std::fs::create_dir_all(&logs.sessions).unwrap();
