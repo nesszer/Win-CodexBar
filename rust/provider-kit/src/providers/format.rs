@@ -137,7 +137,7 @@ fn js_string(value: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{count, number, to_fixed, usd, usd_plain, usd_signed, whole_or_two_decimals};
+    use super::{count, number, to_fixed, usd, usd_plain, usd_signed};
 
     #[test]
     fn to_fixed_rounds_exact_ties_away_from_zero_like_javascript() {
