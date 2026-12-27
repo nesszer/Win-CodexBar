@@ -668,3 +668,32 @@ async fn auto_without_a_cookie_uses_the_api_key() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].target, "/v1/usage");
 }
+
+#[test]
+fn window_cut_never_splits_a_character() {
+    for padding in 1300..1304 {
+        let text = format!("5-hour 42% used{}{}", "a".repeat(padding), "é".repeat(200));
+        let window = extract_window(&text, &["5-hour"]).unwrap();
+        assert_eq!(window.used_percent, 42.0, "padding {padding}");
+    }
+}
+
+#[test]
+fn only_json_percent_fields_are_read_as_fractions() {
+    for (segment, expected) in [
+        ("1% used", 1.0),
+        ("0.5% used", 0.5),
+        ("0% used", 0.0),
+        ("100% used", 100.0),
+        ("used 1%", 1.0),
+        (r#""usedPercent": 0.42"#, 42.0),
+        (r#""percent": 1"#, 100.0),
+        (r#""used_percent": 42"#, 42.0),
+    ] {
+        let percent = extract_percent(segment).unwrap();
+        assert!(
+            (percent - expected).abs() < 1e-9,
+            "{segment}: {percent} instead of {expected}"
+        );
+    }
+}

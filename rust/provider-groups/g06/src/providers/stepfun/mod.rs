@@ -744,12 +744,8 @@ fn resolve_token(
     {
         return Ok(key);
     }
-    for env in env_names {
-        if let Ok(key) = std::env::var(env)
-            && !key.trim().is_empty()
-        {
-            return Ok(key);
-        }
+    if let Some(key) = crate::providers::env_api_key(env_names, |name| std::env::var(name).ok()) {
+        return Ok(key);
     }
     Err(ProviderError::NotInstalled(format!(
         "StepFun token not found. Set {} in Preferences or environment.",

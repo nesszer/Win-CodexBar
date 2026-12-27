@@ -403,17 +403,20 @@ pub fn resolve_api_key(
     {
         return Ok(key);
     }
-    for env in env_names {
-        if let Ok(key) = std::env::var(env)
-            && !key.trim().is_empty()
-        {
-            return Ok(key);
-        }
+    if let Some(key) = env_api_key(env_names, |name| std::env::var(name).ok()) {
+        return Ok(key);
     }
     Err(crate::core::ProviderError::NotInstalled(format!(
         "API key not found. Set {} in Preferences or environment.",
         env_names.join(" / ")
     )))
+}
+
+/// The first of `env_names` that holds a value, trimmed and without one pair of wrapping quotes.
+pub fn env_api_key(env_names: &[&str], lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    env_names
+        .iter()
+        .find_map(|name| clean_setting(&lookup(name)?))
 }
 
 pub use crate::provider_config::endpoint_policy::{
@@ -470,9 +473,9 @@ pub fn extract_renewal(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        browser_cookie_sessions_from, clean_api_key, cookie_is_unexpired, first_browser_session,
-        is_login_redirect_target, is_signed_out_message, normalize_cookie_header,
-        normalize_cookie_pairs, strip_cookie_prefix,
+        browser_cookie_sessions_from, clean_api_key, cookie_is_unexpired, env_api_key,
+        first_browser_session, is_login_redirect_target, is_signed_out_message,
+        normalize_cookie_header, normalize_cookie_pairs, strip_cookie_prefix,
     };
     use crate::browser::detection::BrowserType;
     use crate::browser::session_scan::test_support::FakeCookieStore;
@@ -484,6 +487,34 @@ mod tests {
             assert_eq!(clean_api_key(raw), None, "{raw:?}");
         }
         assert_eq!(clean_api_key("\"Bearer key\"").as_deref(), Some("key"));
+    }
+
+    #[test]
+    fn env_api_key_strips_outer_spaces_and_one_quote_pair() {
+        for (raw, expected) in [
+            ("\"sk-test\"", "sk-test"),
+            ("'sk-test'", "sk-test"),
+            ("  sk-test  ", "sk-test"),
+            ("sk-test", "sk-test"),
+            ("sk-\"te'st", "sk-\"te'st"),
+        ] {
+            let key = env_api_key(&["FIRST"], |_| Some(raw.to_string()));
+            assert_eq!(key.as_deref(), Some(expected), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn env_api_key_skips_unset_and_empty_variables() {
+        for first in [None, Some(""), Some("  "), Some("\"\""), Some("''")] {
+            let lookup = |name: &str| match name {
+                "FIRST" => first.map(str::to_string),
+                _ => Some("sk-second".to_string()),
+            };
+            let key = env_api_key(&["FIRST", "SECOND"], lookup);
+            assert_eq!(key.as_deref(), Some("sk-second"), "{first:?}");
+            let key = env_api_key(&["FIRST", "SECOND"], |_| first.map(str::to_string));
+            assert_eq!(key, None, "{first:?}");
+        }
     }
 
     #[test]

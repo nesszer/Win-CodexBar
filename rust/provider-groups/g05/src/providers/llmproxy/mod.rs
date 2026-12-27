@@ -12,7 +12,7 @@ use crate::core::{
     CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId,
     RateWindow, SourceMode, UsageSnapshot,
 };
-use crate::providers::format;
+use crate::providers::{format, resolve_api_key};
 
 const LLM_PROXY_CREDENTIAL_TARGET: &str = "codexbar-llmproxy";
 const LLM_PROXY_BASE_URL_ENV: &str = "LLM_PROXY_BASE_URL";
@@ -440,35 +440,6 @@ fn parse_date(raw: Option<&str>) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(raw?)
         .ok()
         .map(|dt| dt.with_timezone(&Utc))
-}
-
-fn resolve_api_key(
-    explicit: Option<&str>,
-    credential_target: &str,
-    env_names: &[&str],
-) -> Result<String, ProviderError> {
-    if let Some(key) = explicit
-        && !key.trim().is_empty()
-    {
-        return Ok(key.trim().to_string());
-    }
-    if let Ok(entry) = keyring::Entry::new(credential_target, "api_key")
-        && let Ok(key) = entry.get_password()
-        && !key.trim().is_empty()
-    {
-        return Ok(key);
-    }
-    for env in env_names {
-        if let Ok(key) = std::env::var(env)
-            && !key.trim().is_empty()
-        {
-            return Ok(key);
-        }
-    }
-    Err(ProviderError::NotInstalled(format!(
-        "API key not found. Set {} in Preferences or environment.",
-        env_names.join(" / ")
-    )))
 }
 
 #[cfg(test)]
