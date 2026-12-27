@@ -231,9 +231,21 @@ fn normal_archives_decode_few_blocks() {
     assert_eq!(assert_matches_streaming(&archive), Some(1));
 }
 
+/// A small archive that holds a compressed block, for the per-byte checks.
+fn small_archive() -> Vec<u8> {
+    let archive = compress(&sample_rollout(1200));
+    assert_eq!(
+        (archive[source_header_len(&archive)] >> 1) & 3,
+        2,
+        "the sample must hold a compressed block"
+    );
+    assert!(assert_matches_streaming(&archive).is_some());
+    archive
+}
+
 #[test]
 fn truncated_frames_fall_back_at_every_byte() {
-    let archive = compress(&sample_rollout(4000));
+    let archive = small_archive();
     for cut in 0..archive.len() {
         assert_eq!(
             assert_matches_streaming(&archive[..cut]),
@@ -243,20 +255,34 @@ fn truncated_frames_fall_back_at_every_byte() {
     }
 }
 
-#[test]
-fn corrupt_bytes_match_streaming_reader() {
-    let archive = compress(&sample_rollout(4000));
+/// XORs every byte of the small archive in turn with `mask`, so header bytes,
+/// block headers and the last bytes are all hit.
+fn corrupt_every_byte(mask: u8) {
+    let archive = small_archive();
     for index in 0..archive.len() {
-        for mask in [0x01_u8, 0x80, 0xff] {
-            let mut zst = archive.clone();
-            zst[index] ^= mask;
-            assert_matches_streaming(&zst);
-        }
+        let mut zst = archive.clone();
+        zst[index] ^= mask;
+        assert_matches_streaming(&zst);
     }
 }
 
 #[test]
-fn random_mutations_match_streaming_reader() {
+fn corrupt_bytes_match_streaming_reader() {
+    corrupt_every_byte(0xff);
+}
+
+#[test]
+fn corrupt_low_bits_match_streaming_reader() {
+    corrupt_every_byte(0x01);
+}
+
+#[test]
+fn corrupt_high_bits_match_streaming_reader() {
+    corrupt_every_byte(0x80);
+}
+
+/// Runs the 300 random mutations in order; only the rounds in `checked` are compared.
+fn random_mutations_match(checked: std::ops::Range<usize>) {
     let archive = compress(&sample_rollout(20 * 1024));
     let mut state = 0x2545_f491_4f6c_dd1d_u64;
     let mut next = move || {
@@ -265,14 +291,31 @@ fn random_mutations_match_streaming_reader() {
             .wrapping_add(1_442_695_040_888_963_407);
         state >> 33
     };
-    for _ in 0..300 {
+    for round in 0..300 {
         let mut zst = archive.clone();
         for _ in 0..=(next() % 3) {
             let at = usize::try_from(next()).unwrap() % zst.len();
             zst[at] = next().to_le_bytes()[0];
         }
-        assert_matches_streaming(&zst);
+        if checked.contains(&round) {
+            assert_matches_streaming(&zst);
+        }
     }
+}
+
+#[test]
+fn random_mutations_match_streaming_reader() {
+    random_mutations_match(0..100);
+}
+
+#[test]
+fn random_mutations_100_to_199_match_streaming_reader() {
+    random_mutations_match(100..200);
+}
+
+#[test]
+fn random_mutations_200_to_299_match_streaming_reader() {
+    random_mutations_match(200..300);
 }
 
 #[test]
