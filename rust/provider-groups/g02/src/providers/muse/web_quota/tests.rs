@@ -953,6 +953,35 @@ fn manual_cookies_accept_headers_cookie_lines_and_curl_captures() {
 }
 
 #[test]
+fn manual_cookies_read_every_cookie_of_a_curl() {
+    for (options, expected) in [
+        ("-b 'a=1; llama_dev_sess=abc'", Some("llama_dev_sess=abc")),
+        ("--cookie 'llama_dev_sess=abc'", Some("llama_dev_sess=abc")),
+        (
+            "-b 'llama_dev_sess=abc' -H 'Cookie: llama_dev_sess=header'",
+            Some("llama_dev_sess=header"),
+        ),
+        (
+            "-b 'a=1' -b 'llama_dev_sess=abc'",
+            Some("llama_dev_sess=abc"),
+        ),
+        (
+            "-b cookies.txt -b 'llama_dev_sess=abc'",
+            Some("llama_dev_sess=abc"),
+        ),
+        ("-b cookies.txt", None),
+        ("--data-raw \"text -H 'Cookie: llama_dev_sess=abc'\"", None),
+        (
+            "-H 'Cookie: llama_dev_sess=header'",
+            Some("llama_dev_sess=header"),
+        ),
+    ] {
+        let curl = format!("curl 'https://dev.meta.ai/api/auth/me' {options}");
+        assert_eq!(manual_session_cookie(&curl).as_deref(), expected, "{curl}");
+    }
+}
+
+#[test]
 fn weighted_amounts_accept_decimal_strings_and_reject_everything_else() {
     use serde_json::json;
     assert_eq!(amount(&json!("60000000000")), Some(60_000_000_000.0));

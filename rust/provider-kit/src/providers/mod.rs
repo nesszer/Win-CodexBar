@@ -185,6 +185,40 @@ pub fn strip_cookie_prefix(header: &str) -> &str {
     }
 }
 
+/// The cookies of a pasted cURL capture, best first: each non-empty `Cookie`
+/// header, then the `-b` / `--cookie` values as one header. Text without a
+/// cURL gives only its `-H` lines, so plain cookie text gives nothing.
+pub fn curl_cookie_headers(raw: &str) -> Vec<String> {
+    let args = crate::core::curl_arguments(raw);
+    let mut headers: Vec<String> = crate::core::curl_option_values(&args, 'H', "header")
+        .iter()
+        .filter_map(|field| split_header(field))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+        .map(|(_, value)| strip_cookie_prefix(value).trim().to_string())
+        .filter(|value| !value.is_empty())
+        .collect();
+    if crate::core::looks_like_curl_capture(raw) {
+        // curl sends repeated options as one header, and reads a value without
+        // `=` as a cookie file name.
+        let options = crate::core::curl_option_values(&args, 'b', "cookie")
+            .iter()
+            .filter_map(|value| normalize_cookie_header(value))
+            .filter(|header| header.contains('='))
+            .collect::<Vec<_>>()
+            .join("; ");
+        headers.extend((!options.is_empty()).then_some(options));
+    }
+    headers
+}
+
+/// Splits a `Name: value` header field of a pasted cURL.
+pub fn split_header(field: &str) -> Option<(&str, &str)> {
+    // Pastes written as `-H='Name: value'` were always accepted.
+    let field = field.strip_prefix('=').unwrap_or(field);
+    let colon = field.find(':')?;
+    Some((field[..colon].trim(), field[colon + 1..].trim()))
+}
+
 /// Rebuilds a cookie header from its `name=value` pairs, trimming both sides
 /// and dropping chunks with no `=`, an empty name or an empty value. `None`
 /// when no pair remains.
@@ -352,11 +386,10 @@ pub fn clean_setting(raw: &str) -> Option<String> {
     if value.is_empty() {
         return None;
     }
-    if value.len() >= 2
-        && ((value.starts_with('"') && value.ends_with('"'))
-            || (value.starts_with('\'') && value.ends_with('\'')))
+    if (value.starts_with('"') && value.ends_with('"'))
+        || (value.starts_with('\'') && value.ends_with('\''))
     {
-        value = value[1..value.len() - 1].trim();
+        value = value.get(1..value.len() - 1).unwrap_or_default().trim();
     }
     if value.is_empty() {
         None
@@ -473,9 +506,10 @@ pub fn extract_renewal(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        browser_cookie_sessions_from, clean_api_key, cookie_is_unexpired, env_api_key,
-        first_browser_session, is_login_redirect_target, is_signed_out_message,
-        normalize_cookie_header, normalize_cookie_pairs, strip_cookie_prefix,
+        browser_cookie_sessions_from, clean_api_key, clean_setting, cookie_is_unexpired,
+        curl_cookie_headers, env_api_key, first_browser_session, is_login_redirect_target,
+        is_signed_out_message, normalize_cookie_header, normalize_cookie_pairs,
+        strip_cookie_prefix,
     };
     use crate::browser::detection::BrowserType;
     use crate::browser::session_scan::test_support::FakeCookieStore;
@@ -487,6 +521,65 @@ mod tests {
             assert_eq!(clean_api_key(raw), None, "{raw:?}");
         }
         assert_eq!(clean_api_key("\"Bearer key\"").as_deref(), Some("key"));
+    }
+
+    #[test]
+    fn a_setting_that_is_a_lone_quote_is_empty() {
+        for raw in ["\"", "'", " \" ", " ' "] {
+            assert_eq!(clean_setting(raw), None, "{raw:?}");
+            let key = env_api_key(&["FIRST", "SECOND"], |name| {
+                Some(if name == "FIRST" { raw } else { "sk-second" }.to_string())
+            });
+            assert_eq!(key.as_deref(), Some("sk-second"), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn the_cookie_of_a_pasted_curl_is_its_header_or_its_cookie_options() {
+        for (raw, expected) in [
+            ("curl 'https://a.test' -H 'Cookie: h=1'", Some("h=1")),
+            ("curl 'https://a.test' -b 'a=b; c=d'", Some("a=b; c=d")),
+            ("curl 'https://a.test' --cookie 'a=b'", Some("a=b")),
+            (
+                "curl 'https://a.test' -b 'a=b' -H 'cookie: h=1'",
+                Some("h=1"),
+            ),
+            ("curl 'https://a.test' -H 'Cookie:' -b 'a=b'", Some("a=b")),
+            (
+                "curl 'https://a.test' -b 'a=b' --cookie 'c=d'",
+                Some("a=b; c=d"),
+            ),
+            ("curl 'https://a.test' -b cookies.txt", None),
+            ("curl 'https://a.test' -b cookies.txt -b 'a=b'", Some("a=b")),
+            (
+                r#"curl 'https://a.test' --data-raw "text -b x=y -H 'Cookie: x=y'""#,
+                None,
+            ),
+            ("curl 'https://a.test' # -b 'x=y'", None),
+            (
+                "curl 'https://a.test'; curl 'https://b.test' -b 'x=y'",
+                None,
+            ),
+            (
+                "curl 'https://a.test' && curl 'https://b.test' -b 'x=y'",
+                None,
+            ),
+            (
+                "curl ^\"https://a.test/?x=1^&y=2^\" ^\r\n  -H ^\"Cookie: h=^%^7B1^\" ^\r\n  --compressed",
+                Some("h=%7B1"),
+            ),
+            (
+                "curl ^\"https://a.test/?x=1^&y=2^\" ^\r\n  -b ^\"a=^%^7Bb^\" ^\r\n  --compressed",
+                Some("a=%7Bb"),
+            ),
+            ("a=b", None),
+        ] {
+            assert_eq!(
+                curl_cookie_headers(raw).into_iter().next().as_deref(),
+                expected,
+                "{raw}"
+            );
+        }
     }
 
     #[test]

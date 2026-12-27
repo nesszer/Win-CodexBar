@@ -516,6 +516,51 @@ fn env_cookie_unquotes_one_matching_pair() {
 }
 
 #[test]
+fn env_cookie_counts_a_lone_quote_as_empty() {
+    for raw in ["\"", "'", " \" ", " ' "] {
+        assert_eq!(
+            env_cookie(env_of(&[
+                ("MINIMAX_COOKIE", raw),
+                ("MINIMAX_COOKIE_HEADER", "HERTZ-SESSION=second"),
+            ]))
+            .as_deref(),
+            Some("HERTZ-SESSION=second"),
+            "{raw:?}"
+        );
+        assert_eq!(env_cookie(env_of(&[("MINIMAX_COOKIE", raw)])), None);
+    }
+}
+
+#[test]
+fn environment_key_loses_one_quote_pair() {
+    for (raw, expected) in [
+        ("sk-test", Some("sk-test")),
+        ("\"sk-test\"", Some("sk-test")),
+        ("'sk-test'", Some("sk-test")),
+        ("  'sk-test'  ", Some("sk-test")),
+        ("\"'sk-test'\"", Some("'sk-test'")),
+        ("\"", None),
+        ("'", None),
+        ("", None),
+    ] {
+        let pairs = [("MINIMAX_API_KEY", raw)];
+        let key = remains_api::env_minimax_key(env_of(&pairs));
+        assert_eq!(key.as_deref(), expected, "{raw:?}");
+        let env = pairs
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into();
+        let modes = MiniMaxProvider::new().env_auth_modes(
+            &env,
+            EnvAuthConfig {
+                api_region: None,
+                cookie_source: "auto",
+            },
+        );
+        assert_eq!(modes.contains(&"api_key"), expected.is_some(), "{raw:?}");
+    }
+}
+
+#[test]
 fn env_cookie_prefers_the_cookie_name_and_skips_empty_values() {
     assert_eq!(
         env_cookie(env_of(&[

@@ -528,7 +528,7 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
-fn parse_reset_time(raw: &str) -> Option<DateTime<Utc>> {
+pub(super) fn parse_reset_time(raw: &str) -> Option<DateTime<Utc>> {
     let raw = raw.trim();
     DateTime::parse_from_rfc3339(raw)
         .ok()

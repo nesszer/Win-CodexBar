@@ -18,6 +18,7 @@ use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, ProviderMetadata,
     RateWindow, SourceMode, UsageSnapshot,
 };
+use crate::providers::http_util::StatusPolicy;
 
 /// Amp provider (Sourcegraph)
 pub struct AmpProvider {
@@ -73,7 +74,7 @@ impl AmpProvider {
             return Ok(token);
         }
 
-        if let Some(token) = access_token_from_environment() {
+        if let Some(token) = access_token_from_environment(|name| std::env::var(name).ok()) {
             return Ok(token);
         }
 
@@ -109,9 +110,7 @@ impl AmpProvider {
             .send()
             .await?;
 
-        if !resp.status().is_success() {
-            return Err(ProviderError::AuthRequired);
-        }
+        usage_status_policy().check(resp.status())?;
 
         let json: serde_json::Value = resp
             .json()
@@ -126,7 +125,7 @@ impl AmpProvider {
         json: &serde_json::Value,
         now: chrono::DateTime<Utc>,
     ) -> Result<AmpDisplayUsage, ProviderError> {
-        if let Some(display_text) = json
+        let display_error = match json
             .get("displayText")
             .or_else(|| json.get("display_text"))
             .or_else(|| {
@@ -134,23 +133,22 @@ impl AmpProvider {
                     .and_then(|result| result.get("displayText"))
             })
             .and_then(Value::as_str)
-            && let Ok(parsed) = parse_amp_display_text(display_text, now)
         {
-            return Ok(parsed);
-        }
+            Some(display_text) => match parse_amp_display_text(display_text, now) {
+                Ok(parsed) => return Ok(parsed),
+                Err(error) => error,
+            },
+            None => ProviderError::Parse("Missing Amp usage data".into()),
+        };
 
         // Parse Sourcegraph/Amp usage response
-        let used = json
-            .get("completionsUsed")
-            .or_else(|| json.get("used"))
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0);
-
-        let limit = json
-            .get("completionsLimit")
-            .or_else(|| json.get("limit"))
-            .and_then(|v| v.as_f64())
-            .unwrap_or(500.0);
+        let number = |names: [&str; 2]| names.iter().find_map(|name| json.get(name)?.as_f64());
+        let (Some(used), Some(limit)) = (
+            number(["completionsUsed", "used"]),
+            number(["completionsLimit", "limit"]),
+        ) else {
+            return Err(display_error);
+        };
 
         let used_percent = if limit > 0.0 {
             (used / limit) * 100.0
@@ -161,8 +159,7 @@ impl AmpProvider {
         let plan = json
             .get("plan")
             .or_else(|| json.get("tier"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("Pro");
+            .and_then(|v| v.as_str());
 
         let reset_time = json
             .get("resetAt")
@@ -171,7 +168,10 @@ impl AmpProvider {
             .map(|s| s.to_string());
 
         let primary_window = RateWindow::with_details(used_percent, None, None, reset_time);
-        let usage = UsageSnapshot::new(primary_window).with_login_method(plan);
+        let mut usage = UsageSnapshot::new(primary_window);
+        if let Some(plan) = plan {
+            usage = usage.with_login_method(plan);
+        }
 
         Ok(AmpDisplayUsage {
             usage,
@@ -187,10 +187,12 @@ fn access_token_from_context(ctx: &FetchContext) -> Option<String> {
         .map(str::to_string)
 }
 
-fn access_token_from_environment() -> Option<String> {
-    std::env::var("SRC_ACCESS_TOKEN")
-        .ok()
-        .or_else(|| std::env::var("AMP_ACCESS_TOKEN").ok())
+fn access_token_from_environment(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    crate::providers::env_api_key(&["SRC_ACCESS_TOKEN", "AMP_ACCESS_TOKEN"], lookup)
+}
+
+fn usage_status_policy() -> StatusPolicy<'static> {
+    StatusPolicy::auth_401_403("Amp usage")
 }
 
 async fn read_access_token_config(config_dir: Option<PathBuf>) -> Option<String> {
@@ -264,6 +266,89 @@ mod tests {
     use super::*;
     use crate::provider_config::pace::AMP_PACE_CAPABILITY;
     use chrono::{TimeZone, Utc};
+    use serde_json::json;
+
+    #[test]
+    fn json_usage_needs_both_real_numbers() {
+        // (body, Ok(used percent, plan) or Err(is sign-in))
+        type Expected = Result<(f64, Option<&'static str>), bool>;
+        let cases: [(Value, Expected); 12] = [
+            (json!({ "displayText": "Something new" }), Err(false)),
+            (
+                json!({ "displayText": "Something new", "used": 50, "limit": 200 }),
+                Ok((25.0, None)),
+            ),
+            (json!({}), Err(false)),
+            (json!({ "plan": "Pro" }), Err(false)),
+            (json!({ "used": 50 }), Err(false)),
+            (json!({ "completionsLimit": 500 }), Err(false)),
+            (json!({ "used": "50", "limit": 200 }), Err(false)),
+            (json!({ "used": 0, "limit": 200 }), Ok((0.0, None))),
+            (
+                json!({ "completionsUsed": 50, "completionsLimit": 100, "plan": "Team" }),
+                Ok((50.0, Some("Team"))),
+            ),
+            (
+                json!({ "used": 50, "limit": 100, "tier": "Free" }),
+                Ok((50.0, Some("Free"))),
+            ),
+            (json!({ "displayText": "Please sign in to Amp" }), Err(true)),
+            (
+                json!({ "displayText": "Amp Free: 72% remaining today", "used": 1, "limit": 2 }),
+                Ok((28.0, Some("Amp Free"))),
+            ),
+        ];
+        for (body, expected) in cases {
+            let result = AmpProvider::new().parse_usage_response_at(&body, Utc::now());
+            match (result, expected) {
+                (Ok(parsed), Ok((percent, plan))) => {
+                    assert_eq!(parsed.usage.primary.used_percent, percent, "{body}");
+                    assert_eq!(parsed.usage.login_method.as_deref(), plan, "{body}");
+                }
+                (Err(ProviderError::Parse(_)), Err(false))
+                | (Err(ProviderError::AuthRequired), Err(true)) => {}
+                (Ok(parsed), Err(_)) => panic!("{body}: got {:?}", parsed.usage.primary),
+                (Err(error), _) => panic!("{body}: {error:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn only_401_and_403_ask_to_sign_in() {
+        use crate::providers::http_util::status_outcome;
+        for (status, expected) in [
+            (200, "ok"),
+            (401, "auth"),
+            (403, "auth"),
+            (404, "Amp usage returned status 404 Not Found"),
+            (429, "Amp usage returned status 429 Too Many Requests"),
+            (500, "Amp usage returned status 500 Internal Server Error"),
+            (503, "Amp usage returned status 503 Service Unavailable"),
+        ] {
+            assert_eq!(status_outcome(&usage_status_policy(), status), expected);
+        }
+    }
+
+    #[test]
+    fn environment_token_loses_one_quote_pair() {
+        for (raw, expected) in [
+            ("sk-test", Some("sk-test")),
+            ("\"sk-test\"", Some("sk-test")),
+            ("'sk-test'", Some("sk-test")),
+            ("  'sk-test'  ", Some("sk-test")),
+            ("\"'sk-test'\"", Some("'sk-test'")),
+            ("\"", None),
+            ("'", None),
+            ("", None),
+        ] {
+            for variable in ["SRC_ACCESS_TOKEN", "AMP_ACCESS_TOKEN"] {
+                let token = access_token_from_environment(|name| {
+                    (name == variable).then(|| raw.to_string())
+                });
+                assert_eq!(token.as_deref(), expected, "{variable} {raw:?}");
+            }
+        }
+    }
 
     fn daily_free_tier(used: f64, resets_daily: bool) -> AmpFreeTierUsage {
         AmpFreeTierUsage {

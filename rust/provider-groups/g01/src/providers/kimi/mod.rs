@@ -697,7 +697,11 @@ fn cleaned_owned(raw: impl AsRef<str>) -> Option<String> {
     let quoted = (value.starts_with('"') && value.ends_with('"'))
         || (value.starts_with('\'') && value.ends_with('\''));
     if quoted {
-        value = value[1..value.len().saturating_sub(1)].trim().to_string();
+        value = value
+            .get(1..value.len() - 1)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
     }
     if value.is_empty() { None } else { Some(value) }
 }
@@ -975,6 +979,13 @@ mod tests {
         assert_eq!(cleaned_owned("  \"token\"  ").as_deref(), Some("token"));
         assert_eq!(cleaned_owned("'token'").as_deref(), Some("token"));
         assert!(cleaned_owned("   ").is_none());
+    }
+
+    #[test]
+    fn a_lone_quote_credential_is_empty() {
+        for raw in ["\"", "'", " \" ", " ' "] {
+            assert_eq!(cleaned_owned(raw), None, "{raw:?}");
+        }
     }
 
     #[test]

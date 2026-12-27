@@ -327,6 +327,164 @@ async fn cookie_lane_treats_a_login_page_as_signed_out_and_uses_the_next_profile
     }
 }
 
+const PLAN_DETAIL_BODY: &str =
+    r#"{"code":0,"data":{"planCode":"pro","currentPeriodEnd":"2026-11-01 00:00:00"}}"#;
+const PLAN_USAGE_BODY: &str =
+    r#"{"code":0,"data":{"monthUsage":{"items":[{"used":37,"limit":100,"percent":0.37}]}}}"#;
+const EMPTY_BODY: &str = r#"{"code":0,"data":null}"#;
+const SIGNED_OUT_BODY: &str = r#"{"code":401,"message":"signed out"}"#;
+
+async fn mock_console(
+    server: &mut mockito::ServerGuard,
+    token: &str,
+    detail: (usize, &str),
+    usage: (usize, &str),
+) {
+    for (path, (status, body)) in [
+        ("balance", (200, BALANCE_BODY)),
+        ("tokenPlan/detail", detail),
+        ("tokenPlan/usage", usage),
+    ] {
+        server
+            .mock("GET", format!("/api/v1/{path}").as_str())
+            .match_header("cookie", Matcher::Regex(token.into()))
+            .with_status(status)
+            .with_header("content-type", "application/json")
+            .with_body(body)
+            .create_async()
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn failed_token_plan_calls_are_unknown_usage_and_keep_the_balance() {
+    const DETAIL: (usize, &str) = (200, PLAN_DETAIL_BODY);
+    const USAGE: (usize, &str) = (200, PLAN_USAGE_BODY);
+    const EMPTY: (usize, &str) = (200, EMPTY_BODY);
+    const FAILED: (usize, &str) = (500, "");
+    const ERROR_CODE: (usize, &str) = (200, r#"{"code":500}"#);
+    for (name, detail, usage, known, percent, text, plan) in [
+        (
+            "usage failed",
+            DETAIL,
+            FAILED,
+            false,
+            0.0,
+            "Usage unavailable",
+            Some("Pro"),
+        ),
+        (
+            "usage error code",
+            DETAIL,
+            ERROR_CODE,
+            false,
+            0.0,
+            "Usage unavailable",
+            Some("Pro"),
+        ),
+        (
+            "both failed",
+            FAILED,
+            FAILED,
+            false,
+            0.0,
+            "Usage unavailable",
+            None,
+        ),
+        (
+            "detail failed, usage empty",
+            FAILED,
+            EMPTY,
+            false,
+            0.0,
+            "Usage unavailable",
+            None,
+        ),
+        (
+            "detail failed, usage good",
+            FAILED,
+            USAGE,
+            true,
+            37.0,
+            "37 / 100 Credits",
+            None,
+        ),
+        (
+            "no plan",
+            EMPTY,
+            EMPTY,
+            true,
+            0.0,
+            "No token-plan usage",
+            None,
+        ),
+    ] {
+        let mut server = mockito::Server::new_async().await;
+        mock_console(&mut server, "token-a", detail, usage).await;
+
+        let result = MiMoProvider::with_origin(&server.url())
+            .fetch_cookie_lane(&FetchContext::default(), TwoProfileSessions)
+            .await
+            .unwrap();
+
+        let primary = &result.usage.primary;
+        assert_eq!(primary.usage_known, known, "{name}");
+        assert_eq!(primary.used_percent, percent, "{name}");
+        assert_eq!(primary.reset_description.as_deref(), Some(text), "{name}");
+        assert_eq!(result.usage.login_method.as_deref(), plan, "{name}");
+        assert_eq!(result.display_details()[0].value(), "CN¥12.34", "{name}");
+    }
+}
+
+#[tokio::test]
+async fn token_plan_auth_failure_stays_an_auth_failure() {
+    let good_detail = (200, PLAN_DETAIL_BODY);
+    let good_usage = (200, PLAN_USAGE_BODY);
+    for (detail, usage) in [
+        (good_detail, (401, "")),
+        (good_detail, (403, "")),
+        (good_detail, (200, SIGNED_OUT_BODY)),
+        ((401, ""), good_usage),
+        ((200, SIGNED_OUT_BODY), good_usage),
+    ] {
+        let mut server = mockito::Server::new_async().await;
+        let provider = MiMoProvider::with_origin(&server.url());
+        mock_console(&mut server, "token-a", detail, usage).await;
+        mock_console(&mut server, "token-b", detail, usage).await;
+
+        let err = provider
+            .fetch_cookie_lane(&FetchContext::default(), TwoProfileSessions)
+            .await
+            .expect_err("both profiles are signed out");
+
+        assert!(
+            matches!(err, ProviderError::AuthRequired),
+            "{detail:?} {usage:?}: {err}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn token_plan_auth_failure_tries_the_next_profile() {
+    let mut server = mockito::Server::new_async().await;
+    mock_console(&mut server, "token-a", (401, ""), (401, "")).await;
+    mock_console(
+        &mut server,
+        "token-b",
+        (200, PLAN_DETAIL_BODY),
+        (200, PLAN_USAGE_BODY),
+    )
+    .await;
+
+    let result = MiMoProvider::with_origin(&server.url())
+        .fetch_cookie_lane(&FetchContext::default(), TwoProfileSessions)
+        .await
+        .unwrap();
+
+    assert_eq!(result.usage.primary.used_percent, 37.0);
+    assert_eq!(result.usage.login_method.as_deref(), Some("Pro"));
+}
+
 #[tokio::test]
 async fn invalid_json_balance_body_is_a_parse_error() {
     let mut server = mockito::Server::new_async().await;

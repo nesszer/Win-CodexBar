@@ -57,7 +57,7 @@ pub struct FetchContext {
     pub manual_cookie_missing: bool,
 
     /// The saved cookie source is Automatic, so a `manual_cookie_header` that
-    /// was passed along is a leftover and must not block the browser login.
+    /// was passed along is only a fallback after the browser login.
     /// False for Manual, Off and whenever the caller does not know the source.
     pub automatic_cookie_source: bool,
 

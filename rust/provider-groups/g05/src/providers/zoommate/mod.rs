@@ -34,7 +34,6 @@ const BEARER_REFRESH_SKEW_SECS: u64 = 60;
 
 const FORWARDED_MANUAL_HEADERS: &[(&str, &str)] = &[
     ("authorization", "Authorization"),
-    ("cookie", "Cookie"),
     ("origin", "Origin"),
     ("referer", "Referer"),
     ("user-agent", "User-Agent"),
@@ -654,9 +653,11 @@ fn request_context_from_manual(raw: &str) -> Option<RequestContext> {
         let mut headers =
             curl_capture::forwarded_headers_from_pairs(&fields, FORWARDED_MANUAL_HEADERS);
         headers.remove("Authorization");
-        let cookie = headers.remove("Cookie");
         let mut cookie_by_host = HashMap::new();
-        if let Some(c) = cookie {
+        if let Some(c) = crate::providers::curl_cookie_headers(raw)
+            .into_iter()
+            .next()
+        {
             cookie_by_host.insert(capture_host.clone(), c);
         }
         // Pin Origin/Referer at send time; drop any captured values.

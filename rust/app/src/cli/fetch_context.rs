@@ -21,14 +21,20 @@ pub(crate) fn populate_api_region_from_settings(
 /// fail-closed rule (shared with the app) applies, also next to a token
 /// account's key, so no fallback reads a browser. Cookies off sends no saved
 /// cookie and gets the same gate, keeping the requested source and key.
+///
+/// A provider whose polls use the saved cookie also gets it under an Automatic
+/// source, marked as a fallback after the browser login.
 pub(crate) fn populate_saved_cookie(
     provider: ProviderId,
     settings: &Settings,
     load_cookies: impl FnOnce() -> ManualCookies,
     ctx: &mut FetchContext,
 ) {
-    let cookies_off = settings.cookie_source(provider) == "off";
-    if !(cookies_off || settings.cookie_source(provider) == "manual")
+    let cookie_source = settings.cookie_source(provider);
+    let cookies_off = cookie_source == "off";
+    let automatic = matches!(cookie_source, "auto" | "browser" | "web")
+        && instantiate_provider(provider).polls_use_saved_cookie();
+    if !(cookies_off || cookie_source == "manual" || automatic)
         || !matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web)
         || ctx.manual_cookie_header.is_some()
         || ctx.manual_cookie_missing
@@ -42,6 +48,10 @@ pub(crate) fn populate_saved_cookie(
             .filter(|cookie| !cookie.trim().is_empty())
             .map(str::to_owned)
     });
+    if automatic {
+        ctx.automatic_cookie_source = true;
+        return;
+    }
     // The User-Agent saved with manual cookies goes only with that saved cookie.
     if ctx.manual_cookie_header.is_some() {
         ctx.manual_user_agent = Some(settings.manual_user_agent(provider))
@@ -100,30 +110,42 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_t3_chat_curl_is_passed_only_under_a_manual_source() {
+    fn a_saved_cookie_follows_the_cookie_source() {
         let curl = "curl 'https://t3.chat/api' -H 'accept: x'";
-        for (cookie_source, expected) in [("manual", Some(curl)), ("auto", None)] {
+        let t3 = ProviderId::T3Chat;
+        for (provider, cookie_source, saved, expected, automatic) in [
+            (t3, "manual", Some(curl), Some(curl), false),
+            (t3, "auto", Some(curl), Some(curl), true),
+            (t3, "browser", Some(curl), Some(curl), true),
+            (t3, "web", Some(curl), Some(curl), true),
+            (t3, "auto", None, None, true),
+            (t3, "off", Some(curl), None, false),
+            (t3, "something-else", Some(curl), None, false),
+            (ProviderId::Cursor, "auto", Some("a=b"), None, false),
+        ] {
+            let case = format!("{provider:?} {cookie_source} {saved:?}");
             let mut settings = Settings::default();
-            settings.set_cookie_source(ProviderId::T3Chat, cookie_source);
+            settings.set_cookie_source(provider, cookie_source);
             let mut ctx = fetch_context(None);
 
             populate_saved_cookie(
-                ProviderId::T3Chat,
+                provider,
                 &settings,
                 || {
                     let mut cookies = ManualCookies::default();
-                    cookies.set(ProviderId::T3Chat.cli_name(), curl);
+                    if let Some(saved) = saved {
+                        cookies.set(provider.cli_name(), saved);
+                    }
                     cookies
                 },
                 &mut ctx,
             );
 
-            assert_eq!(
-                ctx.manual_cookie_header.as_deref(),
-                expected,
-                "{cookie_source}"
-            );
-            assert!(!ctx.automatic_cookie_source, "{cookie_source}");
+            assert_eq!(ctx.manual_cookie_header.as_deref(), expected, "{case}");
+            assert_eq!(ctx.automatic_cookie_source, automatic, "{case}");
+            if automatic {
+                assert!(!ctx.manual_cookie_missing, "{case}");
+            }
         }
     }
 
