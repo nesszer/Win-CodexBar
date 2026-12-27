@@ -412,7 +412,8 @@ impl TokenAccountSupport {
             | ProviderId::GoogleDeveloper
             | ProviderId::Meshy
             | ProviderId::Higgsfield
-            | ProviderId::Lumo => None,
+            | ProviderId::Lumo
+            | ProviderId::Refuseless => None,
         }
     }
 

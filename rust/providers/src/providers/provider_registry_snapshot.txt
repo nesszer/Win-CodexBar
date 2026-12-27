@@ -490,3 +490,7 @@ Lumo cli=lumo display="Proton Lumo" cookie=Some("lumo.proton.me") color=#6D4AFF 
   map=["lumo", "lumo-code", "proton-lumo"]
   metadata=ProviderMetadata { id: Lumo, display_name: "Proton Lumo", session_label: "Balance", weekly_label: "Balance", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://lumo.proton.me/docs/api#api-usage"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, Web] oauth=false web=true cli=false
+Refuseless cli=refuseless display="Refuseless" cookie=None color=#111111 deprecated=false blocking=None
+  map=["refuseless"]
+  metadata=ProviderMetadata { id: Refuseless, display_name: "Refuseless", session_label: "Balance", weekly_label: "Balance", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://refuseless.com"), status_page_url: None, tertiary_label_key: None }
+  sources=[Auto, OAuth] oauth=false web=false cli=false

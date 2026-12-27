@@ -35,6 +35,7 @@ pub mod providers {
     pub mod nanogpt;
     pub mod pi;
     pub mod poe;
+    pub mod refuseless;
     pub mod sailresearch;
     pub mod t3chat;
     pub mod tripo;
@@ -66,6 +67,7 @@ pub mod providers {
     pub use nanogpt::NanoGPTProvider;
     pub use pi::PiProvider;
     pub use poe::PoeProvider;
+    pub use refuseless::RefuselessProvider;
     pub use sailresearch::SailResearchProvider;
     pub use t3chat::T3ChatProvider;
     pub use tripo::TripoProvider;

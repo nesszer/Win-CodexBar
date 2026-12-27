@@ -308,11 +308,11 @@ const fn spec(
     }
 }
 
-const COUNT: usize = 123;
+const COUNT: usize = 124;
 
 pub(crate) static ALL: [ProviderId; COUNT] = {
     // Indexing SPECS by discriminant relies on rows following declaration order.
-    assert!(P::Lumo as usize + 1 == COUNT);
+    assert!(P::Refuseless as usize + 1 == COUNT);
     let mut ids = [P::Codex; COUNT];
     let mut i = 0;
     while i < COUNT {
@@ -1106,4 +1106,8 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .balance_details(&["balance"])
         .aliases(&["proton-lumo", "lumo-code"])
         .parse_aliases(&["proton lumo"]),
+    spec(P::Refuseless, "refuseless", "Refuseless", "#111111")
+        .labels("Balance", "Balance")
+        .dashboard("https://refuseless.com")
+        .balance_details(&["available"]),
 ];

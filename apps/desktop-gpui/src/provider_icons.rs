@@ -121,6 +121,7 @@ pub fn icon(cli: &str) -> (Option<&'static str>, &'static str) {
         "higgsfield" => (Some("provider-icons/higgsfield.svg"), "H"),
         "siliconflow" => (Some("provider-icons/siliconflow.svg"), "S"),
         "opendesign" => (Some("provider-icons/opendesign.svg"), "O"),
+        "refuseless" => (None, "R"),
         _ => (None, "?"),
     }
 }

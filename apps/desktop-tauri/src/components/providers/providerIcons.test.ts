@@ -120,6 +120,7 @@ describe("provider icon registry", () => {
       "manus",
       "opendesign",
       "parallel",
+      "refuseless",
       "replicate",
       "soniox",
       "synthetic",

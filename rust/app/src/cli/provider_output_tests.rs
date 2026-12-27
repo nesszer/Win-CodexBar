@@ -611,6 +611,31 @@ mod tripo {
     }
 }
 
+mod refuseless {
+    use crate::core::{FetchContext, Provider, ProviderId};
+    use crate::providers::refuseless::{CREDITS_PATH, RefuselessProvider};
+
+    #[tokio::test]
+    async fn brief_line_shows_the_available_balance() {
+        let mut server = mockito::Server::new_async().await;
+        let _mock = server
+            .mock("GET", CREDITS_PATH)
+            .with_body(r#"{"balance":42.5,"reserved":1.2,"available":41.3,"unit":"usd"}"#)
+            .create_async()
+            .await;
+        let context = FetchContext {
+            api_key: Some("abl_fixture".to_string()),
+            ..FetchContext::default()
+        };
+        let result = RefuselessProvider::with_base_url(&server.url())
+            .fetch_usage(&context)
+            .await
+            .expect("fixture fetch succeeds");
+        let line = crate::cli::usage::render_brief_text(ProviderId::Refuseless, &result);
+        assert!(line.contains("Available $41.30"), "{line}");
+    }
+}
+
 mod meshy {
     use mockito::{Matcher, Server};
 
