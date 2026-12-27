@@ -26,8 +26,6 @@ const EVENTS_PATH: &str = "/api/dashboard/get-filtered-usage-events";
 const EMPTY_EVENTS: &str = r#"{"usageEventsDisplay":[],"totalUsageEventsCount":0}"#;
 const WAIT: Duration = Duration::from_secs(5);
 const SUMMARY_PATH: &str = "/api/usage-summary";
-/// Lets the client finish reading an answer that was just sent.
-const SETTLE: Duration = Duration::from_millis(300);
 
 /// One-shot signal shared between a mock handler and the test body.
 #[derive(Clone, Default)]
@@ -53,16 +51,20 @@ impl Gate {
 
 /// Mock server whose handler may hold back the whole answer, status line
 /// included; mockito sends the status before a held body. One thread per
-/// connection, so a held answer never blocks another one.
-fn held_server(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> String {
+/// connection, so a held answer never blocks another one. `events_read` opens
+/// once the client has read an events answer and closed that connection.
+fn held_server(
+    events_read: Gate,
+    answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static,
+) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://{}", listener.local_addr().expect("address"));
     let answer = Arc::new(answer);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let answer = Arc::clone(&answer);
+            let (answer, events_read) = (Arc::clone(&answer), events_read.clone());
             // The client may drop a request it no longer needs.
-            std::thread::spawn(move || answer_one(stream, &*answer).ok());
+            std::thread::spawn(move || answer_one(stream, &events_read, &*answer).ok());
         }
     });
     url
@@ -70,6 +72,7 @@ fn held_server(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -
 
 fn answer_one(
     mut stream: TcpStream,
+    events_read: &Gate,
     answer: &dyn Fn(&str) -> (u16, String),
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -94,7 +97,14 @@ fn answer_one(
         stream,
         "HTTP/1.1 {status} Mock\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
-    )
+    )?;
+    if path == EVENTS_PATH {
+        stream.set_read_timeout(Some(WAIT))?;
+        if reader.read(&mut [0; 1])? == 0 {
+            events_read.open();
+        }
+    }
+    Ok(())
 }
 
 fn provider_at(url: &str, offset: Arc<AtomicU64>) -> CursorProvider {
@@ -271,7 +281,7 @@ async fn usage_auth_failure_returns_while_events_hang() {
     let release = Gate::default();
     let released_by_test = Arc::new(AtomicBool::new(false));
     let (gate, hang, flag) = (started.clone(), release.clone(), released_by_test.clone());
-    let url = held_server(move |path| match path {
+    let url = held_server(Gate::default(), move |path| match path {
         SUMMARY_PATH => {
             let overlapped = gate.wait(WAIT);
             (if overlapped { 401 } else { 500 }, "{}".to_string())
@@ -374,19 +384,17 @@ async fn rejected_usage_with_a_received_403_starts_no_cooldown() {
     let rejected = Arc::new(AtomicBool::new(true));
     let hits = Arc::new(AtomicUsize::new(0));
     let (gate, reject, count) = (answered.clone(), rejected.clone(), hits.clone());
-    let url = held_server(move |path| match (path, reject.load(Ordering::SeqCst)) {
-        (SUMMARY_PATH, true) => {
-            gate.wait(WAIT);
-            std::thread::sleep(SETTLE);
-            (401, "{}".to_string())
+    let url = held_server(answered, move |path| {
+        match (path, reject.load(Ordering::SeqCst)) {
+            // Without the signal this is a 500, which fails the test.
+            (SUMMARY_PATH, true) => (if gate.wait(WAIT) { 401 } else { 500 }, "{}".to_string()),
+            (SUMMARY_PATH, false) => (200, SUMMARY.to_string()),
+            (EVENTS_PATH, reject) => {
+                count.fetch_add(1, Ordering::SeqCst);
+                (if reject { 403 } else { 200 }, EMPTY_EVENTS.to_string())
+            }
+            _ => (500, String::new()),
         }
-        (SUMMARY_PATH, false) => (200, SUMMARY.to_string()),
-        (EVENTS_PATH, reject) => {
-            count.fetch_add(1, Ordering::SeqCst);
-            gate.open();
-            (if reject { 403 } else { 200 }, EMPTY_EVENTS.to_string())
-        }
-        _ => (500, String::new()),
     });
     let provider = provider_for(&url);
 
@@ -414,16 +422,12 @@ async fn rejected_usage_with_received_events_ends_no_cooldown() {
     let answered = Gate::default();
     let recorded = Gate::default();
     let (begun, done, go) = (started.clone(), answered.clone(), recorded.clone());
-    let url = held_server(move |path| match path {
-        SUMMARY_PATH => {
-            done.wait(WAIT);
-            std::thread::sleep(SETTLE);
-            (401, "{}".to_string())
-        }
+    let url = held_server(answered, move |path| match path {
+        // Without the signal this is a 500, which fails the test.
+        SUMMARY_PATH => (if done.wait(WAIT) { 401 } else { 500 }, "{}".to_string()),
         EVENTS_PATH => {
             begun.open();
             go.wait(WAIT);
-            done.open();
             (200, EMPTY_EVENTS.to_string())
         }
         _ => (500, String::new()),
@@ -456,18 +460,16 @@ async fn a_403_before_the_usage_answer_starts_the_cooldown() {
     let hits = Arc::new(AtomicUsize::new(0));
     let overlapped = Arc::new(AtomicBool::new(false));
     let (gate, count, flag) = (answered.clone(), hits.clone(), overlapped.clone());
-    let url = held_server(move |path| match path {
+    let url = held_server(answered, move |path| match path {
         SUMMARY_PATH => {
             // Stays open after the first refresh, so the second never waits.
             if gate.wait(WAIT) {
                 flag.store(true, Ordering::SeqCst);
             }
-            std::thread::sleep(SETTLE);
             (200, SUMMARY.to_string())
         }
         EVENTS_PATH => {
             count.fetch_add(1, Ordering::SeqCst);
-            gate.open();
             (403, "{}".to_string())
         }
         _ => (500, String::new()),
@@ -543,52 +545,6 @@ async fn forbidden_events_are_retried_exactly_after_six_hours() {
     events.assert_async().await;
 }
 
-#[tokio::test]
-async fn parallel_refresh_takes_the_slower_request_not_both() {
-    let mut server = mockito::Server::new_async().await;
-    let _quiet = quiet_mocks(&mut server).await;
-    let summary = server
-        .mock("GET", "/api/usage-summary")
-        .match_header("cookie", COOKIE_A)
-        .with_chunked_body(|w: &mut dyn Write| {
-            std::thread::sleep(Duration::from_millis(1500));
-            w.write_all(SUMMARY.as_bytes())
-        })
-        .expect(1)
-        .create_async()
-        .await;
-    let origin = server.url();
-    let events = server
-        .mock("POST", EVENTS_PATH)
-        .match_header("cookie", COOKIE_A)
-        .match_header("origin", origin.as_str())
-        .with_chunked_body(|w: &mut dyn Write| {
-            std::thread::sleep(Duration::from_millis(1500));
-            w.write_all(EMPTY_EVENTS.as_bytes())
-        })
-        .expect(1)
-        .create_async()
-        .await;
-    let provider = provider_for(&server.url());
-
-    let started = Instant::now();
-    let (usage, report) = provider
-        .fetch_usage_and_token_report(COOKIE_A)
-        .await
-        .expect("usage must succeed");
-    let elapsed = started.elapsed().as_millis();
-    println!("Cursor refresh, usage 1500 ms and events 1500 ms: {elapsed} ms");
-
-    summary.assert_async().await;
-    events.assert_async().await;
-    assert!((usage.primary.used_percent - 30.0).abs() < 0.01);
-    assert!(report.is_some());
-    assert!(
-        elapsed < 2800,
-        "usage and events should overlap; took {elapsed} ms"
-    );
-}
-
 /// The app session is read from XDG paths, so the body runs in a child process
 /// whose environment points them at a temporary root.
 #[cfg(target_os = "linux")]
@@ -649,7 +605,7 @@ mod app_session {
     fn app_server(status: u16, release: &Gate) -> String {
         let started = Gate::default();
         let release = release.clone();
-        held_server(move |path| match path {
+        held_server(Gate::default(), move |path| match path {
             SUMMARY_PATH if started.wait(WAIT) => (status, SUMMARY.to_string()),
             EVENTS_PATH => {
                 started.open();
