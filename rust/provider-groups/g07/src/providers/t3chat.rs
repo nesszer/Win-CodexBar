@@ -120,10 +120,16 @@ impl T3ChatProvider {
         &self,
         ctx: &FetchContext,
     ) -> Result<T3RequestContext, ProviderError> {
-        if let Some(raw) = ctx.manual_cookie_header.as_deref()
-            && let Some(context) = Self::request_context_from_raw(raw)
-        {
-            return Ok(context);
+        if let Some(raw) = ctx.manual_cookie_header.as_deref() {
+            if let Some(context) = Self::request_context_from_raw(raw) {
+                return Ok(context);
+            }
+            // The browser may be signed in to another account than the capture.
+            if crate::core::looks_like_curl_capture(raw) {
+                return Err(ProviderError::Other(
+                    "The pasted T3 Chat cURL has no cookies. Copy the request again from a signed-in browser.".into(),
+                ));
+            }
         }
         // A saved account must not be answered with the browser's login.
         if ctx.token_account_isolated {
@@ -191,9 +197,9 @@ impl T3ChatProvider {
 
     fn cookie_option_values(raw: &str) -> Option<String> {
         // The uncaptured alternatives consume quoted text, so a `-b` inside a
-        // header or request body is not read as an option.
+        // header, a request body or a shell comment is not read as an option.
         let re = Regex::new(
-            r#"(?s)(?:^|\s)(?:-b\s*|--cookie(?:\s+|=))(?:\$'((?:\\.|[^'\\])*)'|'([^']*)'|"((?:\\.|[^"\\])*)"|([^\s'"$^]\S*))|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\\[^\r\n]"#,
+            r#"(?s)(?:^|\s)(?:-b\s*|--cookie(?:\s+|=))(?:\$'((?:\\.|[^'\\])*)'|'([^']*)'|"((?:\\.|[^"\\])*)"|([^\s'"$^]\S*))|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\\[^\r\n]|(?:^|\s)#[^\r\n]*"#,
         )
         .ok()?;
         let values = re.captures_iter(raw).filter_map(|caps| {
@@ -542,8 +548,40 @@ mod tests {
     }
 
     #[test]
+    fn commented_out_cookie_options_are_ignored() {
+        for (curl, expected) in [
+            ("curl 'https://t3.chat/api' -b 'a=b' # -b 'c=d'", "a=b"),
+            (
+                "curl 'https://t3.chat/api' \\\n# -b 'c=d'\n -b 'a=b'",
+                "a=b",
+            ),
+            (
+                "curl https://t3.chat/#x -b 'a= #b' -b c=d#e",
+                "a= #b; c=d#e",
+            ),
+        ] {
+            assert_eq!(cookie_from(curl).as_deref(), Some(expected), "{curl}");
+        }
+    }
+
+    #[test]
+    fn a_curl_without_cookies_never_uses_the_browser_login() {
+        for token_account_isolated in [false, true] {
+            let ctx = FetchContext {
+                manual_cookie_header: Some("curl 'https://t3.chat/api?x=1'".to_string()),
+                token_account_isolated,
+                ..FetchContext::default()
+            };
+            assert!(matches!(
+                T3ChatProvider::new().resolve_request_context(&ctx),
+                Err(ProviderError::Other(message)) if message.contains("no cookies")
+            ));
+        }
+    }
+
+    #[test]
     fn a_saved_account_never_uses_the_browser_login() {
-        for manual_cookie_header in [Some("curl 'https://t3.chat/api'".to_string()), None] {
+        for manual_cookie_header in [Some("not a cookie".to_string()), None] {
             let ctx = FetchContext {
                 manual_cookie_header,
                 token_account_isolated: true,
