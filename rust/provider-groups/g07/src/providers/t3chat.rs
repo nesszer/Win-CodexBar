@@ -125,6 +125,10 @@ impl T3ChatProvider {
         {
             return Ok(context);
         }
+        // A saved account must not be answered with the browser's login.
+        if ctx.token_account_isolated {
+            return Err(ProviderError::AuthRequired);
+        }
 
         let cookie_header = browser_cookie_header(&COOKIE_DOMAINS)?;
         Ok(T3RequestContext {
@@ -138,10 +142,17 @@ impl T3ChatProvider {
         if raw.is_empty() {
             return None;
         }
+        let unescaped;
+        let raw = if is_cmd_curl(raw) {
+            unescaped = unescape_cmd_carets(raw);
+            unescaped.as_str()
+        } else {
+            raw
+        };
         let fields = Self::header_fields(raw);
         let cookie_header = Self::cookie_header_from_fields(&fields).or_else(|| {
             if crate::core::looks_like_curl_capture(raw) {
-                Self::cookie_option_value(raw)
+                Self::cookie_option_values(raw)
             } else {
                 normalize_cookie_header(raw)
             }
@@ -178,14 +189,14 @@ impl T3ChatProvider {
         })
     }
 
-    fn cookie_option_value(raw: &str) -> Option<String> {
+    fn cookie_option_values(raw: &str) -> Option<String> {
         // The uncaptured alternatives consume quoted text, so a `-b` inside a
         // header or request body is not read as an option.
         let re = Regex::new(
             r#"(?s)(?:^|\s)(?:-b\s*|--cookie(?:\s+|=))(?:\$'((?:\\.|[^'\\])*)'|'([^']*)'|"((?:\\.|[^"\\])*)"|([^\s'"$^]\S*))|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\\[^\r\n]"#,
         )
         .ok()?;
-        re.captures_iter(raw).find_map(|caps| {
+        let values = re.captures_iter(raw).filter_map(|caps| {
             let value = if let Some(ansi) = caps.get(1) {
                 crate::core::unescape_shell_segment(ansi.as_str(), true)
             } else if let Some(literal) = caps.get(2) {
@@ -196,7 +207,10 @@ impl T3ChatProvider {
             };
             // curl reads a value without `=` as a cookie file name.
             crate::providers::normalize_cookie_header(&value).filter(|header| header.contains('='))
-        })
+        });
+        // curl sends repeated options as one header.
+        let header = values.collect::<Vec<_>>().join("; ");
+        (!header.is_empty()).then_some(header)
     }
 
     fn forwarded_headers(fields: &[String]) -> Vec<(String, String)> {
@@ -289,6 +303,28 @@ impl T3ChatProvider {
 fn normalize_cookie_header(raw: &str) -> Option<String> {
     let header = strip_cookie_prefix(raw.trim());
     (!header.is_empty() && header.contains('=')).then(|| header.to_string())
+}
+
+/// Whether `raw` is a "Copy as cURL (cmd)" capture, which quotes with `^"`.
+fn is_cmd_curl(raw: &str) -> bool {
+    crate::core::looks_like_curl_capture(raw)
+        && raw
+            .find(['"', '\''])
+            .is_some_and(|quote| raw[quote..].starts_with('"') && raw[..quote].ends_with('^'))
+}
+
+/// Removes the cmd escape character, keeping the character it escapes.
+fn unescape_cmd_carets(raw: &str) -> String {
+    let mut output = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '^' {
+            output.extend(chars.next());
+        } else {
+            output.push(ch);
+        }
+    }
+    output
 }
 
 fn split_header(field: &str) -> Option<(&str, &str)> {
@@ -466,6 +502,57 @@ mod tests {
         ] {
             let curl = format!("curl 'https://t3.chat/api?x=1' {options}");
             assert_eq!(cookie_from(&curl).as_deref(), Some("a=b; c=d"), "{curl}");
+        }
+    }
+
+    #[test]
+    fn repeated_cookie_options_are_joined_in_order() {
+        let curl = "curl 'https://t3.chat/api' -b 'a=b' -b jar.txt --cookie 'c=d'";
+        assert_eq!(cookie_from(curl).as_deref(), Some("a=b; c=d"));
+    }
+
+    #[test]
+    fn reads_a_windows_cmd_curl() {
+        let curl = concat!(
+            "curl ^\"https://t3.chat/api?x=1^&y=2^\" ^\r\n",
+            "  -H ^\"user-agent: Browser^\" ^\r\n",
+            "  -b ^\"a=b; c=^%^7Bd^%^7D; e=^\\^\"f^\\^\"; g=h^^i^\" ^\r\n",
+            "  --data-raw ^\"text -b x=y^\"",
+        );
+        let context = T3ChatProvider::request_context_from_raw(curl).unwrap();
+        assert_eq!(context.cookie_header, "a=b; c=%7Bd%7D; e=\"f\"; g=h^i");
+        assert_eq!(
+            context.headers,
+            [("User-Agent".to_string(), "Browser".to_string())]
+        );
+        assert_eq!(
+            cookie_from("curl ^\"https://t3.chat^\" -H ^\"Cookie: h=1^\"").as_deref(),
+            Some("h=1")
+        );
+    }
+
+    #[test]
+    fn carets_in_other_captures_are_kept() {
+        for curl in [
+            "curl 'https://t3.chat/api' -b 'a=^\"b^\"'",
+            "curl https://t3.chat/api -b 'a=^\"b^\"'",
+        ] {
+            assert_eq!(cookie_from(curl).as_deref(), Some("a=^\"b^\""), "{curl}");
+        }
+    }
+
+    #[test]
+    fn a_saved_account_never_uses_the_browser_login() {
+        for manual_cookie_header in [Some("curl 'https://t3.chat/api'".to_string()), None] {
+            let ctx = FetchContext {
+                manual_cookie_header,
+                token_account_isolated: true,
+                ..FetchContext::default()
+            };
+            assert!(matches!(
+                T3ChatProvider::new().resolve_request_context(&ctx),
+                Err(ProviderError::AuthRequired)
+            ));
         }
     }
 
