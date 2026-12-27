@@ -613,10 +613,9 @@ mod tests {
         );
     }
 
-    /// Runs a script whose own child outlives the timeout; returns whether that
-    /// grandchild reached its last line.
+    /// Runs a script whose own child outlives the timeout. That grandchild writes `finished` as its last step in the returned folder.
     #[cfg(windows)]
-    fn grandchild_finishes(runner: &CommandRunner) -> bool {
+    fn time_out_with_a_grandchild(runner: &CommandRunner) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let shim = dir.path().join("shim.cmd");
         std::fs::write(&shim, "@echo off\r\ncmd /c \"%~dp0child.cmd\"\r\n").unwrap();
@@ -635,18 +634,32 @@ mod tests {
             dir.path().join("started").exists(),
             "grandchild never started"
         );
-        std::thread::sleep(Duration::from_secs(8));
-        dir.path().join("finished").exists()
+        dir
     }
 
     #[cfg(windows)]
     #[test]
     fn contained_run_ends_grandchildren_at_the_timeout() {
-        assert!(!grandchild_finishes(
-            &CommandRunner::new().with_contained_tree()
-        ));
-        // Without containment the same grandchild survives, so the check above can fail.
-        assert!(grandchild_finishes(&CommandRunner::new()));
+        let dir = time_out_with_a_grandchild(&CommandRunner::new().with_contained_tree());
+        // The grandchild needs about 7 s from its start, so by now it would have finished.
+        std::thread::sleep(Duration::from_secs(8));
+        assert!(!dir.path().join("finished").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_uncontained_grandchild_outlives_the_timeout() {
+        // The control for the contained test: without containment the same grandchild survives.
+        let dir = time_out_with_a_grandchild(&CommandRunner::new());
+        let finished = dir.path().join("finished");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !finished.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "the uncontained grandchild never finished"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     #[cfg(windows)]
@@ -655,6 +668,7 @@ mod tests {
         let runner = CommandRunner::new();
         let options = CommandOptions {
             initial_delay: Duration::ZERO,
+            timeout: Duration::from_secs(60),
             extra_args: vec![
                 "-NoProfile".to_string(),
                 "-NonInteractive".to_string(),
@@ -681,6 +695,7 @@ mod tests {
         let runner = CommandRunner::new();
         let options = CommandOptions {
             initial_delay: Duration::ZERO,
+            timeout: Duration::from_secs(60),
             extra_args: vec![
                 "-NoProfile".to_string(),
                 "-NonInteractive".to_string(),
