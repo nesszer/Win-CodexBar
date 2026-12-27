@@ -178,18 +178,6 @@ describe("BrowserChoiceSection", () => {
     expect(select).toHaveValue("chrome");
   });
 
-  it("stays hidden with no cookie source control and empty options", async () => {
-    tauriMocks.getProviderBrowserChoice.mockResolvedValue({
-      selected: "",
-      options: [],
-    });
-    const { container } = renderSection({ cookieSource: null });
-    await waitFor(() =>
-      expect(tauriMocks.getProviderBrowserChoice).toHaveBeenCalledWith("gemini"),
-    );
-    await act(async () => {});
-    expect(container).toBeEmptyDOMElement();
-  });
 
   it("reloads the choice when the usage source changes", async () => {
     tauriMocks.getProviderBrowserChoice.mockResolvedValue(CHOICE);

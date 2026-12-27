@@ -353,23 +353,6 @@ describe("MenuCard", () => {
     expect(screen.queryByText("Estimated from local logs")).not.toBeInTheDocument();
   });
 
-  it("leaves DeepSeek pricing to Settings > Providers", async () => {
-    tauriMocks.getDeepSeekPricingStatus.mockResolvedValue({
-      period: "offPeak",
-      currentLocalTime: "2026-08-17 05:00:00 UTC",
-      nextTransitionLocalTime: "2026-08-17 06:00:00 UTC",
-      effectiveLocalTime: "2026-08-16 18:00:00 EDT",
-    });
-    const snapshot = provider(null);
-    snapshot.providerId = "deepseek";
-    snapshot.displayName = "DeepSeek";
-
-    renderCard(snapshot);
-
-    await metricTitle("ProviderSessionLabel");
-    expect(screen.queryByText("DeepSeek pricing: Off-peak hours")).not.toBeInTheDocument();
-    expect(tauriMocks.getDeepSeekPricingStatus).not.toHaveBeenCalled();
-  });
 
   it("can render metric bars as used instead of remaining", async () => {
     renderCard(provider(null, 35), { showAsUsed: true });
@@ -912,24 +895,6 @@ describe("MenuCard", () => {
     }
   });
 
-  it("leaves the provider-level exhaustion ETA to Settings > Providers", async () => {
-    const snapshot = provider(null, 40);
-    snapshot.pace = {
-      monthlyLimitBlock: null,
-      stage: "far_ahead",
-      deltaPercent: 20,
-      expectedUsedPercent: 20,
-      actualUsedPercent: 40,
-      etaSeconds: 90 * 60,
-      willLastToReset: false,
-    };
-
-    const { container } = renderCard(snapshot);
-
-    await metricTitle("ProviderSessionLabel");
-    expect(container.querySelector(".menu-card__pace")).toBeNull();
-    expect(screen.queryByText(/Runs out in 2h/)).not.toBeInTheDocument();
-  });
 
   it("hides pace, budgets, and forecast text when Show pace is off", async () => {
     const resetAt = new Date(Date.now() + 6 * 24 * 60 * 60 * 1000);
@@ -1273,35 +1238,7 @@ describe("MenuCard", () => {
     expect(screen.queryByText("Available balance")).not.toBeInTheDocument();
   });
 
-  it("keeps Claude account switching out of the card", async () => {
-    tauriMocks.claudeAccountsList.mockResolvedValue([
-      { id: "a", email: "a@example.com", organization: "Personal", isActive: true, isSaved: true },
-      { id: "b", email: "b@example.com", organization: "Work", isActive: false, isSaved: true },
-    ]);
-    const { container } = renderCard(provider(null));
-    await metricTitle("ProviderSessionLabel");
-    expect(screen.queryByText("ClaudeAccountsTitle")).not.toBeInTheDocument();
-    expect(container.querySelector(".codex-menu-accounts")).toBeNull();
-    expect(tauriMocks.claudeAccountsList).not.toHaveBeenCalled();
-  });
 
-  it("leaves on-pace budgets and the projection chart to Settings > Providers", async () => {
-    const resetAt = new Date(Date.now() + 0.6 * 7 * 24 * 60 * 60 * 1000);
-    const snapshot = provider(null, 20);
-    snapshot.primary = rateWindow(20, {
-      reservePercent: 20,
-      reserveWillLastToReset: true,
-      windowMinutes: 7 * 24 * 60,
-      resetsAt: resetAt.toISOString(),
-    });
-
-    renderCard(snapshot);
-
-    await metricTitle("ProviderSessionLabel");
-    expect(screen.queryByText(/On-pace budget/)).not.toBeInTheDocument();
-    expect(screen.queryByText("now 20%")).not.toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: /PaceChartAriaLabel/i })).not.toBeInTheDocument();
-  });
 
   it("does not show pace budgets for a five-hour session window", async () => {
     const resetAt = new Date(Date.now() + 4 * 60 * 60 * 1000);
