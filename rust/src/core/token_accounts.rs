@@ -663,11 +663,13 @@ impl ProviderAccountData {
     /// Remove an account by ID
     pub fn remove_account(&mut self, id: Uuid) -> Option<TokenAccount> {
         let pos = self.accounts.iter().position(|a| a.id == id)?;
+        let mut active = self.clamped_active_index();
         let removed = self.accounts.remove(pos);
-        // Adjust active index if needed
-        if self.active_index >= self.accounts.len() && !self.accounts.is_empty() {
-            self.active_index = self.accounts.len() - 1;
+        // Removing an earlier row shifts the active account down by one.
+        if pos < active {
+            active -= 1;
         }
+        self.set_active(active);
         Some(removed)
     }
 
@@ -757,7 +759,7 @@ pub enum TokenAccountEditError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct TokenAccountsFile {
     version: u32,
-    providers: HashMap<String, ProviderAccountData>,
+    providers: HashMap<String, serde_json::Value>,
 }
 
 /// Token account store for persisting accounts to disk
@@ -808,8 +810,8 @@ impl TokenAccountStore {
             .join("token-accounts.json")
     }
 
-    /// Load all accounts from disk
-    pub fn load(&self) -> Result<HashMap<ProviderId, ProviderAccountData>, TokenAccountError> {
+    /// Every provider's entry as stored, including providers this build does not know.
+    fn read_entries(&self) -> Result<HashMap<String, serde_json::Value>, TokenAccountError> {
         // Only a missing file means no accounts. `Path::exists` also reports
         // false for a path that can't be read.
         let data = match crate::secure_file::read_string(&self.file_path) {
@@ -818,11 +820,16 @@ impl TokenAccountStore {
             Err(error) => return Err(error.into()),
         };
         let file: TokenAccountsFile = serde_json::from_str(&data)?;
+        Ok(file.providers)
+    }
 
+    /// Load all accounts from disk
+    pub fn load(&self) -> Result<HashMap<ProviderId, ProviderAccountData>, TokenAccountError> {
         let mut result = HashMap::new();
-        for (key, value) in file.providers {
+        for (key, value) in self.read_entries()? {
+            // A provider from a newer version may store accounts in another shape.
             if let Some(provider) = ProviderId::from_cli_name(&key) {
-                result.insert(provider, value);
+                result.insert(provider, serde_json::from_value(value)?);
             }
         }
         Ok(result)
@@ -838,10 +845,12 @@ impl TokenAccountStore {
             fs::create_dir_all(parent)?;
         }
 
-        let providers: HashMap<String, ProviderAccountData> = accounts
-            .iter()
-            .map(|(k, v)| (k.cli_name().to_string(), v.clone()))
-            .collect();
+        // Keep the entries of providers this build does not know.
+        let mut providers = self.read_entries()?;
+        providers.retain(|key, _| ProviderId::from_cli_name(key).is_none());
+        for (provider, data) in accounts {
+            providers.insert(provider.cli_name().to_string(), serde_json::to_value(data)?);
+        }
 
         let file = TokenAccountsFile {
             version: 1,

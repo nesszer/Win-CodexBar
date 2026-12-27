@@ -11,7 +11,7 @@ mod claude_pricing;
 mod codex_pricing;
 pub(crate) use claude_pricing::ClaudePricingResolution;
 /// Whole-request Codex rates for input above the model context threshold.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CodexLongContextRates {
     pub input_cost_per_token: f64,
     pub output_cost_per_token: f64,
@@ -21,7 +21,7 @@ pub struct CodexLongContextRates {
     pub cache_write_input_cost_per_token: Option<f64>,
 }
 /// Codex (OpenAI) model pricing
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CodexPricing {
     /// Cost per input token in USD
     pub input_cost_per_token: f64,
@@ -384,10 +384,16 @@ impl CostUsagePricing {
             return "gpt-5.6-luna".to_string();
         }
 
-        // Check if base model (without -codex suffix) exists in pricing
+        // Drop the -codex suffix when the base model is priced, unless the full
+        // name has its own rates (gpt-5.1-codex-mini is not priced as gpt-5.1).
         if let Some(idx) = trimmed.find("-codex") {
             let base = &trimmed[..idx];
-            if CODEX_PRICING.contains_key(base) || base == "gpt-5.6" {
+            let undated = Self::strip_codex_date_suffix(&trimmed).unwrap_or(&trimmed);
+            let base_rates = CODEX_PRICING.get(base);
+            let own_rates = CODEX_PRICING.get(undated);
+            if base == "gpt-5.6"
+                || (base_rates.is_some() && (own_rates.is_none() || own_rates == base_rates))
+            {
                 trimmed = base.to_string();
             }
         }
@@ -581,7 +587,7 @@ impl CostUsagePricing {
 /// Manual revision of the Codex pricing rules (the logic around the tables,
 /// not the rates). Bump it when that logic changes so cached dollar reports
 /// priced under the old logic are dropped.
-pub(crate) const CODEX_PRICING_RULES_REVISION: u32 = 3;
+pub(crate) const CODEX_PRICING_RULES_REVISION: u32 = 4;
 
 /// FNV-1a 64. Unlike `DefaultHasher`, its output is stable across Rust releases.
 fn fnv1a_64(bytes: &[u8]) -> u64 {

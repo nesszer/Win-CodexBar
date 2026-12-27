@@ -184,9 +184,6 @@ fn replace_token(
     account_ref: &str,
     token: &str,
 ) -> anyhow::Result<String> {
-    if account_ref.trim().is_empty() {
-        anyhow::bail!("Choose an account label, ID or number.");
-    }
     if token.trim().is_empty() {
         anyhow::bail!("The token is empty.");
     }
@@ -290,6 +287,11 @@ fn find_account<'a>(
     data: &'a ProviderAccountData,
     account_ref: &str,
 ) -> anyhow::Result<&'a TokenAccount> {
+    // Every ID starts with "", so an empty reference would match the first account.
+    if account_ref.trim().is_empty() {
+        anyhow::bail!("Choose an account label, ID or number.");
+    }
+
     // Try parsing as index first (1-based)
     if let Ok(idx) = account_ref.parse::<usize>()
         && idx > 0
@@ -408,5 +410,13 @@ mod tests {
         settings.set_cookie_source(ProviderId::Kimi, "auto");
 
         assert_eq!(active_marker(&settings, ProviderId::Kimi, &data, 0), "");
+    }
+
+    #[test]
+    fn an_empty_reference_never_picks_an_account() {
+        let data = two_accounts();
+        for empty in ["", "  "] {
+            assert!(find_account(&data, empty).is_err(), "{empty:?}");
+        }
     }
 }
