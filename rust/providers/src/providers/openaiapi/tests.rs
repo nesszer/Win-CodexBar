@@ -240,6 +240,7 @@ fn openai_admin_usage_sums_costs_and_ranks_line_items() {
     assert_eq!(extra_window(&result, "line-item-0"), "$16.50");
     assert_eq!(extra_window(&result, "line-item-1"), "$2.25");
     assert_eq!(result.usage.primary.resets_at, None);
+    assert!(result.usage.primary.description_is_detail);
     assert_eq!(
         result.usage.primary.reset_description.as_deref(),
         Some("$18.75 over last 30 days")

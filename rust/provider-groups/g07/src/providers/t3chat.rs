@@ -295,11 +295,12 @@ impl T3ChatProvider {
             rejected |= states_rejection(&value);
         }
         // A streamed answer can stay 200 and state a refused call's status in its body.
-        let error = ProviderError::Parse("Missing T3 Chat customer data object".into());
         Err(if rejected {
-            T3FetchError::SessionUnusable(error)
+            T3FetchError::SessionUnusable(ProviderError::AuthRequired)
         } else {
-            T3FetchError::Failed(error)
+            T3FetchError::Failed(ProviderError::Parse(
+                "Missing T3 Chat customer data object".into(),
+            ))
         })
     }
 
@@ -757,6 +758,27 @@ mod tests {
             }
             browser_mock.assert_async().await;
             saved_mock.assert_async().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_login_refused_inside_a_streamed_answer_asks_to_sign_in() {
+        for automatic in [true, false] {
+            let mut server = mockito::Server::new_async().await;
+            let mock = mock_reply(&mut server, "s=login", Reply::StreamError(401)).await;
+            let (store, saved) = if automatic {
+                (signed_in(&[(BrowserType::Chrome, "login")]), None)
+            } else {
+                (FakeCookieStore::default(), Some("s=login"))
+            };
+
+            let result = fetch(&server, &store, automatic, saved).await;
+
+            assert!(
+                matches!(result, Err(ProviderError::AuthRequired)),
+                "automatic {automatic}: {result:?}"
+            );
+            mock.assert_async().await;
         }
     }
 
