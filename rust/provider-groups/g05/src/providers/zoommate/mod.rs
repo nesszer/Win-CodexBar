@@ -208,11 +208,9 @@ impl ZoomMateProvider {
                     return Ok(ctx);
                 }
                 // Bare cookie header → mint bearer.
-                if !curl_capture::looks_like_curl_capture(raw) {
-                    let mut cookie_by_host = HashMap::new();
-                    for host in API_HOSTS {
-                        cookie_by_host.insert((*host).to_string(), raw.to_string());
-                    }
+                if !curl_capture::looks_like_curl_capture(raw)
+                    && let Some(cookie_by_host) = bare_cookie_by_host(raw)
+                {
                     return self
                         .request_context_from_cookies(cookie_by_host, ctx.web_timeout)
                         .await;
@@ -622,6 +620,16 @@ fn is_allowed_capture_url(url: &reqwest::Url) -> bool {
         && url.path() == CREDITS_STATUS_PATH
         && url.query().is_none()
         && url.fragment().is_none()
+}
+
+fn bare_cookie_by_host(raw: &str) -> Option<HashMap<String, String>> {
+    let header = crate::providers::normalize_cookie_header(raw)?;
+    Some(
+        API_HOSTS
+            .iter()
+            .map(|host| ((*host).to_string(), header.clone()))
+            .collect(),
+    )
 }
 
 fn request_context_from_manual(raw: &str) -> Option<RequestContext> {

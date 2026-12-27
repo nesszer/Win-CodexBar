@@ -384,14 +384,19 @@ struct DoubaoCodingPlanCredentials {
 
 impl DoubaoCodingPlanCredentials {
     fn from_env() -> Option<Self> {
+        Self::from_env_with(|name| std::env::var(name).ok())
+    }
+
+    fn from_env_with(env: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let cleaned = |name: &str| crate::providers::clean_setting(&env(name)?);
         let access_key_id = DOUBAO_ACCESS_KEY_ID_ENVS
             .iter()
-            .find_map(|name| cleaned_env(name))?;
+            .find_map(|name| cleaned(name))?;
         let secret_access_key = DOUBAO_SECRET_ACCESS_KEY_ENVS
             .iter()
-            .find_map(|name| cleaned_env(name))?;
-        let region = cleaned_env("VOLCENGINE_REGION")
-            .or_else(|| cleaned_env("DOUBAO_REGION"))
+            .find_map(|name| cleaned(name))?;
+        let region = cleaned("VOLCENGINE_REGION")
+            .or_else(|| cleaned("DOUBAO_REGION"))
             .unwrap_or_else(|| "cn-beijing".to_string());
         Some(Self {
             access_key_id,
@@ -442,13 +447,6 @@ impl DoubaoCodingPlanCredentials {
         }
         None
     }
-}
-
-fn cleaned_env(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
 }
 
 fn string_key(value: &serde_json::Value, keys: &[&str]) -> Option<String> {

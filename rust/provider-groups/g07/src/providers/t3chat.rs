@@ -139,8 +139,13 @@ impl T3ChatProvider {
             return None;
         }
         let fields = Self::header_fields(raw);
-        let cookie_header =
-            Self::cookie_header_from_fields(&fields).or_else(|| normalize_cookie_header(raw))?;
+        let cookie_header = Self::cookie_header_from_fields(&fields).or_else(|| {
+            if crate::core::looks_like_curl_capture(raw) {
+                Self::cookie_option_value(raw)
+            } else {
+                normalize_cookie_header(raw)
+            }
+        })?;
         let headers = Self::forwarded_headers(&fields);
         Some(T3RequestContext {
             cookie_header,
@@ -170,6 +175,27 @@ impl T3ChatProvider {
             name.eq_ignore_ascii_case("cookie")
                 .then(|| normalize_cookie_header(value))
                 .flatten()
+        })
+    }
+
+    fn cookie_option_value(raw: &str) -> Option<String> {
+        // The uncaptured alternatives consume quoted text, so a `-b` inside a
+        // header or request body is not read as an option.
+        let re = Regex::new(
+            r#"(?s)(?:^|\s)(?:-b\s*|--cookie(?:\s+|=))(?:\$'((?:\\.|[^'\\])*)'|'([^']*)'|"((?:\\.|[^"\\])*)"|([^\s'"$^]\S*))|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\\[^\r\n]"#,
+        )
+        .ok()?;
+        re.captures_iter(raw).find_map(|caps| {
+            let value = if let Some(ansi) = caps.get(1) {
+                crate::core::unescape_shell_segment(ansi.as_str(), true)
+            } else if let Some(literal) = caps.get(2) {
+                literal.as_str().to_string()
+            } else {
+                let escaped = caps.get(3).or_else(|| caps.get(4))?;
+                crate::core::unescape_shell_segment(escaped.as_str(), false)
+            };
+            // curl reads a value without `=` as a cookie file name.
+            crate::providers::normalize_cookie_header(&value).filter(|header| header.contains('='))
         })
     }
 
@@ -421,6 +447,63 @@ mod tests {
                 .headers
                 .iter()
                 .any(|(name, value)| name == "X-Deployment-Id" && value == "dpl_test")
+        );
+    }
+
+    fn cookie_from(raw: &str) -> Option<String> {
+        T3ChatProvider::request_context_from_raw(raw).map(|context| context.cookie_header)
+    }
+
+    #[test]
+    fn reads_the_cookie_option_of_a_curl() {
+        for options in [
+            "-b 'a=b; c=d'",
+            r#"-b "a=b; c=d""#,
+            "-b $'a=b; c=d'",
+            "--cookie 'a=b; c=d'",
+            "--cookie='a=b; c=d'",
+            "\\\n  -H 'accept: x' \\\n  -b 'a=b; c=d' \\\n  --compressed",
+        ] {
+            let curl = format!("curl 'https://t3.chat/api?x=1' {options}");
+            assert_eq!(cookie_from(&curl).as_deref(), Some("a=b; c=d"), "{curl}");
+        }
+    }
+
+    #[test]
+    fn cookie_header_wins_over_the_cookie_option() {
+        let curl = "curl 'https://t3.chat/api' -b 'a=b' -H 'Cookie: h=1'";
+        assert_eq!(cookie_from(curl).as_deref(), Some("h=1"));
+    }
+
+    #[test]
+    fn curl_without_cookies_is_not_a_cookie_header() {
+        for options in [
+            "-b cookies.txt",
+            "--cookie-jar jar=x",
+            "-H 'accept: x'",
+            "--data-raw 'text -b x=y'",
+            r#"--data-raw "text -b x=y""#,
+            "--data-raw $'it\\'s -b x=y'",
+        ] {
+            let curl = format!("curl 'https://t3.chat/api?x=1' {options}");
+            assert_eq!(cookie_from(&curl), None, "{curl}");
+        }
+    }
+
+    #[test]
+    fn plain_cookie_text_is_still_accepted() {
+        assert_eq!(cookie_from("a=b").as_deref(), Some("a=b"));
+        assert_eq!(cookie_from("Cookie: a=b").as_deref(), Some("a=b"));
+    }
+
+    #[test]
+    fn cookie_option_keeps_forwarded_headers() {
+        let curl = "curl 'https://t3.chat/api' -H 'User-Agent: Browser' -b 'a=b; c=d'";
+        let context = T3ChatProvider::request_context_from_raw(curl).unwrap();
+        assert_eq!(context.cookie_header, "a=b; c=d");
+        assert_eq!(
+            context.headers,
+            [("User-Agent".to_string(), "Browser".to_string())]
         );
     }
 }

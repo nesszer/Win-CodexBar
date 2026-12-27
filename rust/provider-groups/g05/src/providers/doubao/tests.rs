@@ -121,6 +121,50 @@ fn doubao_parses_coding_plan_credentials() {
     assert_eq!(creds.secret_access_key, "sk-json");
 }
 
+fn credentials_from(vars: &[(&str, &str)]) -> Option<DoubaoCodingPlanCredentials> {
+    DoubaoCodingPlanCredentials::from_env_with(|name| {
+        vars.iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.to_string())
+    })
+}
+
+#[test]
+fn doubao_environment_credentials_lose_their_wrapping_quotes() {
+    let credentials = credentials_from(&[
+        ("VOLCENGINE_ACCESS_KEY_ID", "\"ak\""),
+        ("VOLCENGINE_SECRET_ACCESS_KEY", "'sk'"),
+        ("VOLCENGINE_REGION", " \"cn-shanghai\" "),
+    ])
+    .unwrap();
+    assert_eq!(credentials.access_key_id, "ak");
+    assert_eq!(credentials.secret_access_key, "sk");
+    assert_eq!(credentials.region, "cn-shanghai");
+}
+
+#[test]
+fn doubao_environment_credentials_skip_blank_aliases_and_default_the_region() {
+    for blank in ["", "  ", "\"\""] {
+        let credentials = credentials_from(&[
+            ("VOLCENGINE_ACCESS_KEY_ID", blank),
+            ("DOUBAO_ACCESS_KEY_ID", "ak"),
+            ("VOLCENGINE_SECRET_ACCESS_KEY", blank),
+            ("DOUBAO_SECRET_ACCESS_KEY", "sk"),
+        ])
+        .unwrap();
+        assert_eq!(credentials.access_key_id, "ak", "{blank:?}");
+        assert_eq!(credentials.secret_access_key, "sk", "{blank:?}");
+        assert_eq!(credentials.region, "cn-beijing", "{blank:?}");
+    }
+}
+
+#[test]
+fn doubao_environment_credentials_need_a_secret() {
+    let id = ("VOLCENGINE_ACCESS_KEY_ID", "ak");
+    assert!(credentials_from(&[id]).is_none());
+    assert!(credentials_from(&[id, ("VOLCENGINE_SECRET_ACCESS_KEY", "\"\"")]).is_none());
+}
+
 #[test]
 fn a_saved_ark_key_wins_over_signed_credentials_from_the_environment() {
     let pick = |saved: Option<&str>| {

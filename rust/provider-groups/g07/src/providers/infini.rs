@@ -153,9 +153,13 @@ impl InfiniClient {
                 let body = response.text().await.unwrap_or_default();
                 Err(InfiniError::ServerError(body))
             }
-            _ => Err(InfiniError::HttpError(
-                response.error_for_status().unwrap_err(),
-            )),
+            _ => match response.error_for_status() {
+                Err(e) => Err(InfiniError::HttpError(e)),
+                Ok(_) => Err(InfiniError::ServerError(format!(
+                    "unexpected HTTP status {}",
+                    status.as_u16()
+                ))),
+            },
         }
     }
 }
@@ -316,6 +320,34 @@ mod tests {
 
         mock.assert_async().await;
         assert!(matches!(result, Err(InfiniError::Unauthorized)));
+    }
+
+    #[tokio::test]
+    async fn client_fetch_usage_reports_unexpected_statuses_without_panicking() {
+        for status in [201, 202, 204, 304] {
+            let (server, mock) = usage_server(status, "").await;
+            let client =
+                InfiniClient::new("sk-cp-test-key".to_string()).with_base_url(server.url());
+
+            let error = client.fetch_usage().await.unwrap_err();
+
+            mock.assert_async().await;
+            assert!(matches!(error, InfiniError::ServerError(_)), "{error:?}");
+            let message = error.to_string();
+            assert!(message.contains(&status.to_string()), "{message}");
+            assert!(!message.contains("sk-cp-test-key"), "{message}");
+        }
+    }
+
+    #[tokio::test]
+    async fn client_fetch_usage_not_found_is_an_http_error() {
+        let (server, mock) = usage_server(404, "").await;
+        let client = InfiniClient::new("sk-cp-test-key".to_string()).with_base_url(server.url());
+
+        let error = client.fetch_usage().await.unwrap_err();
+
+        mock.assert_async().await;
+        assert!(matches!(error, InfiniError::HttpError(_)), "{error:?}");
     }
 
     #[tokio::test]

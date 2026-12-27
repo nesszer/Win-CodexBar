@@ -440,8 +440,8 @@ impl OllamaProvider {
                 continue;
             };
             let tail = &html[label_match.end()..];
-            let end = usage_block_end(tail, label).unwrap_or_else(|| tail.len().min(4000));
-            let window = &tail[..end.min(tail.len())];
+            let end = usage_block_end(tail, label).unwrap_or(tail.len()).min(4000);
+            let window = &tail[..tail.floor_char_boundary(end)];
 
             // Try "XX% used" pattern
             let used_re = Regex::new(r"(\d+(?:\.\d+)?)\s*%\s*used").ok()?;
@@ -597,7 +597,6 @@ fn usage_block_end(tail: &str, current_label: &str) -> Option<usize> {
         .filter_map(|label| usage_label_regex(label)?.find(tail))
         .map(|label_match| label_match.start())
         .min()
-        .map(|idx| idx.min(4000))
 }
 
 /// Convert included dollar credits to quota utilization, not a spend estimate.
@@ -1390,6 +1389,27 @@ mod tests {
         assert_eq!(session.reset_description.as_deref(), Some("resets in 2h"));
         assert_eq!(weekly.used_percent, 84.0);
         assert!(weekly.resets_at.is_some());
+    }
+
+    #[test]
+    fn usage_block_cut_never_splits_a_character() {
+        let provider = OllamaProvider::new();
+        for padding in 3900..3904 {
+            for next_block in ["", "<span>Weekly usage</span>"] {
+                let html = format!(
+                    "<span>Session usage</span><span>37% used</span>{}{}{next_block}",
+                    "a".repeat(padding),
+                    "é".repeat(200)
+                );
+                let block = provider
+                    .parse_usage_block(&["Session usage"], &html, Some(300))
+                    .unwrap();
+                assert_eq!(
+                    block.used_percent, 37.0,
+                    "padding {padding}, next block {next_block:?}"
+                );
+            }
+        }
     }
 
     /// Synthetic current settings-page wallet (upstream #4370 `OllamaCreditWalletTests.wallet`);

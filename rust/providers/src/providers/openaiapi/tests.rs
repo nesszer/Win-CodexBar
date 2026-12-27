@@ -407,6 +407,25 @@ fn openai_credential_kind_follows_the_key_source() {
     assert!(credential.is_admin);
 }
 
+#[test]
+fn openai_env_credential_unwraps_quotes_and_keeps_the_key_kind() {
+    let names = [("ADMIN", true), ("PLAIN", false)];
+    for (admin, expected_key, expected_admin) in [
+        (Some("\"sk-admin\""), "sk-admin", true),
+        (Some("sk-admin"), "sk-admin", true),
+        (Some("\"\""), "sk-plain", false),
+        (None, "sk-plain", false),
+    ] {
+        let credential = env_credential(&names, |name| match name {
+            "ADMIN" => admin.map(str::to_string),
+            _ => Some("'sk-plain'".to_string()),
+        })
+        .unwrap();
+        assert_eq!(credential.key, expected_key, "{admin:?}");
+        assert_eq!(credential.is_admin, expected_admin, "{admin:?}");
+    }
+}
+
 #[tokio::test]
 async fn openai_admin_usage_filters_costs_and_completions_by_project() {
     let mut server = Server::new_async().await;
