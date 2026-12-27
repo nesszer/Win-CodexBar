@@ -187,6 +187,7 @@ fn diagnostic_fetch_context(
         web_timeout,
         manual_cookie_header,
         manual_cookie_missing,
+        automatic_cookie_source: matches!(cookie_source, "auto" | "browser" | "web"),
         api_key: api_keys.get(provider_id.cli_name()).map(ToOwned::to_owned),
         workspace_id: settings
             .provider_config(provider_id)
@@ -719,6 +720,20 @@ mod tests {
                 expected,
                 "{cookie_source}"
             );
+        }
+    }
+
+    #[test]
+    fn diagnostic_context_says_whether_the_cookie_source_is_automatic() {
+        for (cookie_source, automatic) in [("auto", true), ("manual", false)] {
+            let ctx = manual_cookie_context(
+                ProviderId::T3Chat,
+                cookie_source,
+                Some("curl 'https://t3.chat/api'"),
+                SourceMode::Auto,
+            );
+            assert_eq!(ctx.automatic_cookie_source, automatic, "{cookie_source}");
+            assert!(ctx.manual_cookie_header.is_some(), "{cookie_source}");
         }
     }
 

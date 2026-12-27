@@ -372,6 +372,13 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether `serve`, `guard` and the dashboard pass the cookie saved under
+    /// a Manual source, so they never answer with a browser login that may be
+    /// another account.
+    fn polls_use_saved_cookie(&self) -> bool {
+        false
+    }
+
     /// Request host whose cookies browser import reads, for providers whose
     /// session cookies live on a parent domain shared with unrelated sites.
     /// `None` imports every cookie under [`ProviderId::cookie_domain`].
