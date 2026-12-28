@@ -30,7 +30,7 @@ use codexbar::core::{
     AccountList, BlockedWindows, FailureOwnership, FetchContext, LastGoodFailurePolicy,
     LastGoodOwner, PaceStage, PlanUtilizationHistoryEntry, PlanUtilizationSeriesHistory,
     PlanUtilizationSeriesName, ProviderFetchResult, ProviderId, ProviderStateKind,
-    QuotaBurndownModel, RateWindow as CoreWindow, RefreshInteraction, UsagePace, UsageSnapshot,
+    QuotaBurndownModel, RateWindow as CoreWindow, RefreshInteraction, UsagePace,
     load_persisted_history, record_provider_windows, scope_refresh_interaction,
 };
 use codexbar::providers::{
@@ -841,6 +841,7 @@ fn series_entries(
 #[cfg(test)]
 mod history_account_key_tests {
     use super::*;
+    use codexbar::core::UsageSnapshot;
 
     fn key(
         id: ProviderId,
@@ -894,6 +895,7 @@ mod history_account_key_tests {
 #[cfg(test)]
 mod last_good_tests {
     use super::*;
+    use codexbar::core::UsageSnapshot;
 
     #[test]
     fn retain_on_failure_follows_the_policy_and_failure_count() {
@@ -973,6 +975,7 @@ mod last_good_tests {
 #[cfg(test)]
 mod settle_round_tests {
     use super::*;
+    use codexbar::core::UsageSnapshot;
     use futures::channel::oneshot;
     use std::sync::mpsc;
 
@@ -1115,6 +1118,7 @@ mod settle_round_tests {
 #[cfg(all(test, target_os = "linux"))]
 mod quota_history_file_tests {
     use super::*;
+    use codexbar::core::UsageSnapshot;
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
 
