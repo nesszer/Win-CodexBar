@@ -389,6 +389,25 @@ mod tests {
         mock.assert_async().await;
         assert!(result.is_err());
     }
+
+    #[test]
+    fn environment_key_loses_one_quote_pair() {
+        for (raw, expected) in [
+            ("sk-test", Some("sk-test")),
+            ("\"sk-test\"", Some("sk-test")),
+            ("'sk-test'", Some("sk-test")),
+            ("  'sk-test'  ", Some("sk-test")),
+            ("\"'sk-test'\"", Some("'sk-test'")),
+            ("\"", None),
+            ("'", None),
+            ("", None),
+        ] {
+            let key = InfiniProvider::read_api_key(|name| {
+                (name == "INFINI_API_KEY").then(|| raw.to_string())
+            });
+            assert_eq!(key.as_deref(), expected, "{raw:?}");
+        }
+    }
 }
 
 // ==================== InfiniProvider ====================
@@ -413,8 +432,8 @@ impl InfiniProvider {
     }
 
     /// 从环境变量读取 API Key
-    fn read_api_key() -> Option<String> {
-        std::env::var("INFINI_API_KEY").ok()
+    fn read_api_key(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+        crate::providers::env_api_key(&["INFINI_API_KEY"], lookup)
     }
 }
 
@@ -440,7 +459,7 @@ impl Provider for InfiniProvider {
             }
             // Use provided key but preserve the base_url from self.client
             InfiniClient::new(api_key.clone()).with_base_url(self.client.base_url().to_string())
-        } else if let Some(env_key) = Self::read_api_key() {
+        } else if let Some(env_key) = Self::read_api_key(|name| std::env::var(name).ok()) {
             // Use env key but preserve the base_url from self.client
             InfiniClient::new(env_key).with_base_url(self.client.base_url().to_string())
         } else if !self.client.api_key.is_empty() {

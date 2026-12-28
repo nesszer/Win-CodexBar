@@ -179,7 +179,7 @@ impl MiniMaxProvider {
     ) -> Result<(String, String), ProviderError> {
         // Check environment variables first
         let group_id = std::env::var("MINIMAX_GROUP_ID").ok();
-        let env_key = std::env::var("MINIMAX_API_KEY").ok();
+        let env_key = remains_api::env_minimax_key(|name| std::env::var(name).ok());
         if let Some(pair) = group_id.zip(legacy_api_key(saved_key, env_key)) {
             return Ok(pair);
         }
@@ -690,7 +690,7 @@ impl MiniMaxProvider {
     /// Probe for MiniMax installation (credentials check)
     async fn probe_cli(&self) -> Result<UsageSnapshot, ProviderError> {
         // Check if API key is configured
-        let has_env_vars = std::env::var("MINIMAX_API_KEY").is_ok();
+        let has_env_vars = remains_api::env_minimax_key(|name| std::env::var(name).ok()).is_some();
         let has_config = Self::get_minimax_config_path()
             .map(|p| p.join("config.json").exists())
             .unwrap_or(false);
@@ -856,7 +856,7 @@ impl Provider for MiniMaxProvider {
     ) -> Vec<&'static str> {
         let has_value = |name: &str| env.get(name).is_some_and(|value| !value.trim().is_empty());
         let mut modes = Vec::new();
-        if has_value("MINIMAX_API_KEY") {
+        if remains_api::env_minimax_key(|name| env.get(name).cloned()).is_some() {
             modes.push("api_key");
         }
         if MINIMAX_COOKIE_ENVS.iter().any(|name| has_value(name)) && config.cookie_source == "auto"
@@ -893,6 +893,9 @@ fn env_cookie(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
 
 /// Removes one matching pair of surrounding single or double quotes.
 fn strip_matching_quotes(value: &str) -> &str {
+    if matches!(value, "\"" | "'") {
+        return "";
+    }
     for quote in ['"', '\''] {
         if let Some(inner) = value
             .strip_prefix(quote)

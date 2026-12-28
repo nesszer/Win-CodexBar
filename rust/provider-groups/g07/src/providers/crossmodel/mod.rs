@@ -144,9 +144,11 @@ fn snapshot_from_parts(
     let currency = normalize_currency(&credits.currency);
     let balance = major_units(credits.balance_micro);
     let uncollected = major_units(credits.uncollected_micro);
+    // Costs in another currency cannot stand next to this account's balance.
+    let usage = usage.filter(|usage| normalize_currency(&usage.currency) == currency);
     let mut primary = usage
         .as_ref()
-        .and_then(|u| usage_window_rate(u.daily.as_ref(), "Daily"))
+        .and_then(|u| usage_window_rate(u.daily.as_ref(), "Daily", &currency))
         .unwrap_or_else(|| {
             RateWindow::with_details(
                 0.0,
@@ -161,14 +163,11 @@ fn snapshot_from_parts(
     }
 
     let mut snapshot = UsageSnapshot::new(primary).with_login_method("API key");
-    if let Some(usage) = usage
-        .as_ref()
-        .filter(|usage| normalize_currency(&usage.currency) == currency)
-    {
-        if let Some(weekly) = usage_window_rate(usage.weekly.as_ref(), "Weekly") {
+    if let Some(usage) = usage.as_ref() {
+        if let Some(weekly) = usage_window_rate(usage.weekly.as_ref(), "Weekly", &currency) {
             snapshot = snapshot.with_secondary(weekly);
         }
-        if let Some(monthly) = usage_window_rate(usage.monthly.as_ref(), "Monthly") {
+        if let Some(monthly) = usage_window_rate(usage.monthly.as_ref(), "Monthly", &currency) {
             snapshot = snapshot.with_tertiary(monthly);
         }
     }
@@ -184,10 +183,14 @@ fn snapshot_from_parts(
     ProviderFetchResult::new(snapshot, "api").with_cost(cost)
 }
 
-fn usage_window_rate(window: Option<&UsageWindow>, label: &str) -> Option<RateWindow> {
+fn usage_window_rate(
+    window: Option<&UsageWindow>,
+    label: &str,
+    currency: &str,
+) -> Option<RateWindow> {
     let window = window?;
     let cost = major_units(window.cost_micro);
-    let mut details = vec![format!("{} cost {}", label, format_amount(cost, "USD"))];
+    let mut details = vec![format!("{} cost {}", label, format_amount(cost, currency))];
     let counts = [
         (window.total_tokens, "tokens"),
         (window.request_count, "requests"),
@@ -326,6 +329,74 @@ mod tests {
                 "Daily cost $0.01, 12467 tokens, 9 requests, 9 successes, 9176 prompt, 3291 completion"
             )
         );
+    }
+
+    #[test]
+    fn usage_windows_follow_the_usage_currency() {
+        let window = |cost_micro| {
+            Some(UsageWindow {
+                cost_micro,
+                prompt_tokens: None,
+                completion_tokens: None,
+                total_tokens: None,
+                request_count: None,
+                success_count: None,
+            })
+        };
+        for (account, usage, expected) in [
+            (
+                "EUR",
+                "EUR",
+                [
+                    Some("Daily cost 1.50 EUR"),
+                    Some("Weekly cost 2.50 EUR"),
+                    Some("Monthly cost 3.50 EUR"),
+                ],
+            ),
+            (
+                "eur",
+                "EUR",
+                [
+                    Some("Daily cost 1.50 EUR"),
+                    Some("Weekly cost 2.50 EUR"),
+                    Some("Monthly cost 3.50 EUR"),
+                ],
+            ),
+            (
+                "USD",
+                "usd",
+                [
+                    Some("Daily cost $1.50"),
+                    Some("Weekly cost $2.50"),
+                    Some("Monthly cost $3.50"),
+                ],
+            ),
+            ("USD", "EUR", [Some("$8.00 balance"), None, None]),
+            ("EUR", "USD", [Some("8.00 EUR balance"), None, None]),
+        ] {
+            let snapshot = snapshot_from_parts(
+                CreditsResponse {
+                    currency: account.to_string(),
+                    balance_micro: 8_000_000,
+                    uncollected_micro: 0,
+                },
+                Some(UsageResponse {
+                    currency: usage.to_string(),
+                    daily: window(1_500_000),
+                    weekly: window(2_500_000),
+                    monthly: window(3_500_000),
+                }),
+            )
+            .usage;
+
+            let shown = [
+                Some(&snapshot.primary),
+                snapshot.secondary.as_ref(),
+                snapshot.tertiary.as_ref(),
+            ]
+            .map(|window| window.and_then(|window| window.reset_description.as_deref()));
+            assert_eq!(shown, expected, "account {account}, usage {usage}");
+        }
     }
 
     #[test]
