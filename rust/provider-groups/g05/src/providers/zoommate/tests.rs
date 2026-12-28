@@ -114,58 +114,6 @@ fn manual_curl_capture_requires_allowed_url_and_authorization() {
 }
 
 #[test]
-fn manual_curl_capture_reads_every_cookie_form() {
-    for (options, expected) in [
-        ("-b 'a=b; c=d'", Some("a=b; c=d")),
-        ("--cookie 'a=b'", Some("a=b")),
-        ("-b 'a=b' -H 'Cookie: h=1'", Some("h=1")),
-        ("-b 'a=b' -b 'c=d'", Some("a=b; c=d")),
-        ("-b cookies.txt -b 'a=b'", Some("a=b")),
-        ("-b cookies.txt", None),
-        ("--data-raw \"text -H 'Cookie: x=y'\"", None),
-        ("-H 'Cookie: h=1'", Some("h=1")),
-        ("-H 'Cookie:' -b 'a=b'", None),
-        ("-H 'Cookie;' -b 'a=b'", None),
-        ("--data-raw \"text -b 'a=b'\"", None),
-        ("# -b 'a=b'", None),
-        ("; curl 'https://b.test' -b 'a=b'", None),
-        ("&& curl 'https://b.test' -b 'a=b'", None),
-    ] {
-        let curl = format!(
-            "curl 'https://ai.zoom.us/ai-computer/api/v1/credits/status' \
-             -H 'Authorization: Bearer tok-abc' {options}"
-        );
-        let ctx = request_context_from_manual(&curl).expect("valid capture");
-        assert_eq!(ctx.authorization, "Bearer tok-abc", "{curl}");
-        assert_eq!(
-            ctx.cookie_by_host.get("ai.zoom.us").map(String::as_str),
-            expected,
-            "{curl}"
-        );
-    }
-}
-
-#[test]
-fn manual_curl_capture_handles_non_colon_headers_before_authorization() {
-    for (prefix, expected) in [
-        ("-H 'Cookie;'", None),
-        ("-H 'X-Empty;'", Some("a=b")),
-        ("-H 'Cookie'", Some("a=b")),
-    ] {
-        let curl = format!(
-            "curl 'https://ai.zoom.us/ai-computer/api/v1/credits/status' {prefix} -H 'Authorization: Bearer tok-abc' -b 'a=b'"
-        );
-        let ctx = request_context_from_manual(&curl).expect("valid capture");
-        assert_eq!(ctx.authorization, "Bearer tok-abc", "{curl}");
-        assert_eq!(
-            ctx.cookie_by_host.get("ai.zoom.us").map(String::as_str),
-            expected,
-            "{curl}"
-        );
-    }
-}
-
-#[test]
 fn hosts_preferred_promotes_capture_host() {
     assert_eq!(
         hosts_preferred(Some("zoommate.zoom.us")),

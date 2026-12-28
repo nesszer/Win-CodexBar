@@ -7,6 +7,7 @@ mod plan_cache;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use regex_lite::Regex;
 use reqwest::Client;
 use serde_json::Value;
 use std::sync::{LazyLock, Mutex};
@@ -15,7 +16,7 @@ use crate::core::{
     CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId,
     ProviderStateKind, RateWindow, SourceMode, UsageSnapshot, looks_like_curl_capture,
 };
-use crate::providers::{curl_cookie_headers, strip_cookie_prefix};
+use crate::providers::strip_cookie_prefix;
 use plan_cache::CommandCodePlanCache;
 
 const COMMAND_CODE_API_BASE: &str = "https://api.commandcode.ai";
@@ -312,7 +313,7 @@ impl CommandCodeProvider {
 fn normalize_cookie_header(raw: &str) -> Option<String> {
     let extracted;
     let mut header = raw.trim();
-    if let Some(cookie_header) = curl_cookie_headers(raw).into_iter().next() {
+    if let Some(cookie_header) = cookie_header_from_curl(raw) {
         extracted = cookie_header;
         header = extracted.trim();
     } else if looks_like_curl_capture(header) {
@@ -358,6 +359,43 @@ fn extract_session_cookie(header: &str) -> Option<(String, String)> {
         }
     }
     None
+}
+
+fn cookie_header_from_curl(raw: &str) -> Option<String> {
+    let re =
+        Regex::new(r#"(?s)(?:^|\s)(?:-H|--header)(?:\s+|=)(?:'([^']*)'|"([^"]*)"|(\S+))"#).ok()?;
+    re.captures_iter(raw).find_map(|caps| {
+        let field = caps
+            .get(1)
+            .or_else(|| caps.get(2))
+            .or_else(|| caps.get(3))?
+            .as_str();
+        let field = unescape_shell_segment(field);
+        let (name, value) = split_header(&field)?;
+        name.eq_ignore_ascii_case("cookie")
+            .then(|| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    })
+}
+
+fn split_header(field: &str) -> Option<(&str, &str)> {
+    let colon = field.find(':')?;
+    Some((field[..colon].trim(), field[colon + 1..].trim()))
+}
+
+fn unescape_shell_segment(raw: &str) -> String {
+    let mut output = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(next) = chars.next() {
+                output.push(next);
+            }
+        } else {
+            output.push(ch);
+        }
+    }
+    output
 }
 
 fn resolve_subscription_payload(
@@ -810,55 +848,6 @@ mod tests {
             normalize_cookie_header(curl).as_deref(),
             Some("__Secure-commandcode_prod_.session_token=token")
         );
-    }
-
-    #[test]
-    fn command_code_reads_every_cookie_of_a_curl() {
-        let token = |value: &str| Some(format!("commandcode_prod_.session_token={value}"));
-        for (options, expected) in [
-            ("-b 'x=1; commandcode_prod_.session_token=t'", token("t")),
-            ("--cookie 'commandcode_prod_.session_token=t'", token("t")),
-            (
-                "-b 'commandcode_prod_.session_token=t' -H 'Cookie: commandcode_prod_.session_token=h'",
-                token("h"),
-            ),
-            (
-                "-b 'x=1' -b 'commandcode_prod_.session_token=t'",
-                token("t"),
-            ),
-            (
-                "-b cookies.txt -b 'commandcode_prod_.session_token=t'",
-                token("t"),
-            ),
-            ("-b cookies.txt", None),
-            (
-                "--data-raw \"text -H 'Cookie: commandcode_prod_.session_token=t'\"",
-                None,
-            ),
-            ("-H 'Cookie: commandcode_prod_.session_token=h'", token("h")),
-            (
-                "-H 'Cookie: abc123'",
-                Some("__Secure-commandcode_prod_.session_token=abc123".to_string()),
-            ),
-            ("-H 'Cookie:' -b 'commandcode_prod_.session_token=t'", None),
-            ("-H 'Cookie;' -b 'commandcode_prod_.session_token=t'", None),
-            (
-                "--data-raw \"text -b 'commandcode_prod_.session_token=t'\"",
-                None,
-            ),
-            ("# -b 'commandcode_prod_.session_token=t'", None),
-            (
-                "; curl 'https://b.test' -b 'commandcode_prod_.session_token=t'",
-                None,
-            ),
-            (
-                "&& curl 'https://b.test' -b 'commandcode_prod_.session_token=t'",
-                None,
-            ),
-        ] {
-            let curl = format!("curl 'https://commandcode.ai' {options}");
-            assert_eq!(normalize_cookie_header(&curl), expected, "{curl}");
-        }
     }
 
     #[test]

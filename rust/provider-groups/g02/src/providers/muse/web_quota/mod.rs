@@ -24,9 +24,7 @@ use crate::browser::cookies::{CookieError, get_cookie_headers_for_domain};
 use crate::core::{
     FetchContext, ProviderDisplayDetail, ProviderFetchResult, RateWindow, UsageSnapshot,
 };
-use crate::providers::{
-    cookie_values, curl_cookie_headers, normalize_cookie_header, read_bounded_response,
-};
+use crate::providers::{cookie_values, normalize_cookie_header, read_bounded_response};
 
 #[cfg(test)]
 mod tests;
@@ -273,7 +271,8 @@ async fn resolve_sessions(access: CookieAccess) -> Sessions {
 /// Accepts a bare Cookie header, a `Cookie:` line, or a DevTools cURL capture.
 fn manual_session_cookie(raw: &str) -> Option<String> {
     let header = if crate::core::looks_like_curl_capture(raw) {
-        curl_cookie_headers(raw).into_iter().next()?
+        let fields = crate::core::header_fields(raw);
+        crate::core::header_value("cookie", &fields)?
     } else {
         raw.to_string()
     };
