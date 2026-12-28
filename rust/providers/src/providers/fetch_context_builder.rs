@@ -348,6 +348,7 @@ pub fn build_fetch_context(
         api_key,
         token_account_kind,
         token_account_isolated,
+        manual_cookie_replaces_account: manual_cookie_wins && token_account.is_some(),
         workspace_id: (!workspace_id.is_empty()).then_some(workspace_id),
         organization_id: (!organization_id.is_empty()).then_some(organization_id),
         manual_user_agent,
@@ -733,6 +734,37 @@ mod tests {
                 "{cookie_source}"
             );
             assert!(ctx.token_account_kind.is_some());
+        }
+    }
+
+    #[test]
+    fn a_manual_cookie_replaces_only_a_selected_oauth_account() {
+        let id = ProviderId::Claude;
+        let oauth = TokenAccount::new("OAuth", "sk-ant-oat01-synthetic");
+        let web = TokenAccount::new("Web", "sessionKey=account-session");
+        let manual = Some("sessionKey=manual-session");
+        for (cookie_source, cookie, account, replaced) in [
+            ("manual", manual, Some(&oauth), true),
+            ("manual", manual, Some(&web), false),
+            ("manual", manual, None, false),
+            ("manual", Some("  "), Some(&oauth), false),
+            ("manual", None, Some(&oauth), false),
+            ("auto", manual, Some(&oauth), false),
+            ("off", manual, Some(&oauth), false),
+        ] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(id, cookie_source);
+            let mut cookies = ManualCookies::default();
+            if let Some(cookie) = cookie {
+                cookies.set(id.cli_name(), cookie);
+            }
+            let ctx = build_fetch_context(id, &settings, &cookies, &ApiKeys::default(), account);
+            assert_eq!(
+                ctx.manual_cookie_replaces_account,
+                replaced,
+                "{cookie_source} {cookie:?} {:?}",
+                account.map(|a| &a.label)
+            );
         }
     }
 

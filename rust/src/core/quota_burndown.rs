@@ -506,9 +506,11 @@ mod tests {
     #[test]
     fn readings_saved_at_the_same_moment_are_all_kept() {
         let root = tempdir().unwrap();
+        let start = std::sync::Barrier::new(16);
         std::thread::scope(|scope| {
             for i in 0..16 {
                 let root = root.path();
+                let start = &start;
                 scope.spawn(move || {
                     let reading = entry("2026-07-11T12:00:00Z", f64::from(i), None);
                     let series = PersistedPlanSeries {
@@ -516,6 +518,7 @@ mod tests {
                         window_minutes: 300,
                         entries: vec![PersistedPlanEntry::from_history(&reading)],
                     };
+                    start.wait();
                     merge_and_persist_series(root, "claude", "token-account:a", vec![series])
                         .unwrap();
                 });

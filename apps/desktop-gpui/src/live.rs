@@ -363,7 +363,7 @@ fn settle(
     id: ProviderId,
     fresh: Result<ProviderFetchResult, (String, ProviderStateKind)>,
     failure: Option<(LastGoodFailurePolicy, FailureOwnership)>,
-    token_account_id: Option<&str>,
+    history_account_id: Option<&str>,
     work_days: Option<u8>,
     now: DateTime<Utc>,
     started_epoch: u64,
@@ -376,7 +376,7 @@ fn settle(
     let (message, kind) = match fresh {
         Ok(result) => {
             let owner = result.last_good_owner.clone();
-            let detail = live_detail(id, Some(&result), token_account_id, now);
+            let detail = live_detail(id, Some(&result), history_account_id, now);
             let provider = to_provider(id, Ok(result), work_days, now);
             let entry = LastGood {
                 provider: provider.clone(),
@@ -440,6 +440,8 @@ pub(crate) type FetchOutcome = (
 pub(crate) struct ProviderFetch {
     pub id: ProviderId,
     pub account_id: Option<String>,
+    /// The token account whose quota history this result belongs to.
+    pub history_account_id: Option<String>,
     pub outcome: BoxFuture<'static, FetchOutcome>,
 }
 
@@ -456,18 +458,19 @@ pub(crate) fn settle_round(
     let handles: Vec<_> = fetches
         .into_iter()
         .enumerate()
-        .map(|(index, fetch)| (index, fetch.id, fetch.account_id, rt.spawn(fetch.outcome)))
+        .map(|(index, fetch)| {
+            let accounts = (fetch.account_id, fetch.history_account_id);
+            (index, fetch.id, accounts, rt.spawn(fetch.outcome))
+        })
         .collect();
     let mut settled = rt.block_on(async {
-        let mut pending: FuturesUnordered<_> =
-            handles
-                .into_iter()
-                .map(|(index, id, account_id, handle)| async move {
-                    (index, id, account_id, handle.await)
-                })
-                .collect();
+        let mut pending: FuturesUnordered<_> = handles
+            .into_iter()
+            .map(|(index, id, accounts, handle)| async move { (index, id, accounts, handle.await) })
+            .collect();
         let mut settled = Vec::with_capacity(pending.len());
-        while let Some((index, id, account_id, joined)) = pending.next().await {
+        while let Some((index, id, accounts, joined)) = pending.next().await {
+            let (account_id, history_account_id) = accounts;
             let (fresh, failure) =
                 joined.unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None));
             let started_epoch = epochs.get(&id).copied().unwrap_or(0);
@@ -476,13 +479,13 @@ pub(crate) fn settle_round(
             if let Ok(result) = &fresh
                 && !superseded(id, epochs)
             {
-                record_quota_history(id, &result.usage, account_id.as_deref(), now);
+                record_quota_history(id, &result.usage, history_account_id.as_deref(), now);
             }
             let Some((mut p, detail, is_stale)) = settle(
                 id,
                 fresh,
                 failure,
-                account_id.as_deref(),
+                history_account_id.as_deref(),
                 work_days,
                 now,
                 started_epoch,
@@ -589,6 +592,7 @@ pub fn fetch_all(
             ProviderFetch {
                 id,
                 account_id: account_ids[idx].clone(),
+                history_account_id: history_account_id(account_ids[idx].as_deref(), &ctx),
                 outcome: Box::pin(fetch_one(id, ctx, permits.clone(), interaction)),
             }
         })
@@ -767,6 +771,14 @@ fn live_detail(
     }
 }
 
+/// The token account that keys the quota history of a fetch with `ctx`. None when a
+/// Manual cookie replaces the selected account: the result then names its own account.
+fn history_account_id(selected: Option<&str>, ctx: &FetchContext) -> Option<String> {
+    selected
+        .filter(|_| !ctx.manual_cookie_replaces_account)
+        .map(str::to_string)
+}
+
 /// Saves this fetch's session and weekly readings for the burndown chart, under the
 /// bridge's rule (`session_equivalent_forecast_for`): Claude and Codex, with a weekly window.
 /// Unlike the bridge, a reading without an account is dropped: the next account
@@ -804,12 +816,12 @@ fn account_key_from(
         return Some(format!("token-account:{id}"));
     }
     if let Some(email) = email.map(str::trim).filter(|e| !e.is_empty()) {
-        return Some(email.to_lowercase());
+        return Some(email.to_ascii_lowercase());
     }
     organization
         .map(str::trim)
         .filter(|o| !o.is_empty())
-        .map(|o| format!("org:{}", o.to_lowercase()))
+        .map(|o| format!("org:{}", o.to_ascii_lowercase()))
 }
 
 /// Mirrors the bridge's `quota_burndown_for`: Claude and Codex only; the session
@@ -874,6 +886,19 @@ mod account_key_tests {
             Some("org:org")
         );
         assert_eq!(account_key_from(None, None, None), None);
+    }
+
+    // The Tauri app lowers ASCII letters only; another rule starts a second chart.
+    #[test]
+    fn accented_capitals_keep_the_key_the_tauri_app_saved() {
+        assert_eq!(
+            account_key_from(None, Some("ÉLISE@X.io"), None).as_deref(),
+            Some("Élise@x.io")
+        );
+        assert_eq!(
+            account_key_from(None, None, Some("ÉCOLE")).as_deref(),
+            Some("org:École")
+        );
     }
 }
 
@@ -983,6 +1008,7 @@ mod settle_round_tests {
         ProviderFetch {
             id,
             account_id: None,
+            history_account_id: None,
             outcome: Box::pin(async move { (Ok(ok_result(used)), None) }),
         }
     }
@@ -993,6 +1019,7 @@ mod settle_round_tests {
         ProviderFetch {
             id,
             account_id: None,
+            history_account_id: None,
             outcome: Box::pin(async move {
                 match tokio::time::timeout(GATE_TIMEOUT, gate).await {
                     Ok(Ok(())) => (Ok(ok_result(used)), None),
@@ -1093,6 +1120,7 @@ mod settle_round_tests {
         ProviderFetch {
             id,
             account_id: None,
+            history_account_id: None,
             outcome: Box::pin(async move { (Ok(ProviderFetchResult::new(usage, "test")), None) }),
         }
     }
@@ -1202,6 +1230,7 @@ mod quota_history_file_tests {
         ProviderFetch {
             id,
             account_id: account_id.map(str::to_string),
+            history_account_id: account_id.map(str::to_string),
             outcome: Box::pin(async move { (Ok(result), None) }),
         }
     }
@@ -1210,6 +1239,7 @@ mod quota_history_file_tests {
         ProviderFetch {
             id,
             account_id: None,
+            history_account_id: None,
             outcome: Box::pin(async move {
                 (
                     Err(("failed".to_string(), ProviderStateKind::Unknown)),
@@ -1338,6 +1368,11 @@ mod quota_history_file_tests {
         let temp = TempDir::new();
         run_child(temp.path(), "first_session");
         run_child(temp.path(), "after_restart");
+    }
+
+    #[test]
+    fn a_manual_cookie_reading_stays_out_of_the_selected_accounts_history() {
+        run_child(TempDir::new().path(), "manual_cookie");
     }
 
     #[test]
@@ -1517,6 +1552,65 @@ mod quota_history_file_tests {
                 let last = samples.last().expect("last sample");
                 assert_eq!(last.captured_at, now5);
                 assert!((last.remaining_percent - 50.0).abs() < 1e-9);
+            }
+            "manual_cookie" => {
+                seed_claude(&root, now1, session_reset, weekly_reset);
+                let mut settings = Settings::default();
+                settings.set_cookie_source(ProviderId::Claude, "manual");
+                let mut cookies = ManualCookies::default();
+                cookies.set("claude", "sessionKey=manual-session");
+                let account = codexbar::core::TokenAccount::new("A", "sk-ant-oat01-synthetic");
+                let ctx = build_fetch_context(
+                    ProviderId::Claude,
+                    &settings,
+                    &cookies,
+                    &ApiKeys::default(),
+                    Some(&account),
+                );
+                let refresh = |email: Option<&str>, minutes: i64| {
+                    let now = now1 + chrono::Duration::minutes(minutes);
+                    let mut fetch = usage_fetch(
+                        ProviderId::Claude,
+                        Some("claude-acct-1"),
+                        email,
+                        70.0,
+                        35.0,
+                        session_reset,
+                        weekly_reset,
+                        now,
+                    );
+                    fetch.history_account_id = history_account_id(Some("claude-acct-1"), &ctx);
+                    run_settle(vec![fetch], &credential_epochs(), now)
+                };
+
+                // The cookie's account gets its own history and chart.
+                let round = refresh(Some("cookie@example.com"), 0);
+                assert_eq!(claude_counts(&root), (60, 60));
+                let buckets = |root: &Path| {
+                    read_history(root, "claude")["accounts"]
+                        .as_object()
+                        .expect("accounts object")
+                        .len()
+                };
+                assert_eq!(buckets(&root), 2);
+                let shown = |round: &FetchRound| {
+                    claude_detail(round)
+                        .burndown
+                        .as_ref()
+                        .map_or(0, |burndown| burndown.model.samples.len())
+                };
+                assert!(shown(&round) < 60, "shows the selected account's chart");
+                // The row still names the selected account.
+                assert_eq!(
+                    round.rows[0].token_account_id.as_deref(),
+                    Some("claude-acct-1")
+                );
+
+                // Without a name, nothing is saved.
+                let round = refresh(None, 10);
+                assert_eq!(claude_counts(&root), (60, 60));
+                assert_eq!(buckets(&root), 2);
+                assert!(shown(&round) < 60, "shows the selected account's chart");
             }
             other => panic!("unknown stage {other}"),
         }
