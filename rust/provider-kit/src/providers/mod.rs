@@ -112,21 +112,16 @@ impl<S: crate::browser::session_scan::BrowserCookieStore> BrowserCookieSessions<
                 map_browser_cookie_error(scan.exhaustion_error())
             })
     }
-
-    /// The next session with the browser it was read from.
-    pub fn next_with_browser(
-        &mut self,
-    ) -> Option<(crate::browser::detection::BrowserType, String)> {
-        let candidate = self.scan.as_mut()?.next()?;
-        Some((candidate.browser, candidate.header()))
-    }
 }
 
 impl<S: crate::browser::session_scan::BrowserCookieStore> Iterator for BrowserCookieSessions<S> {
     type Item = String;
 
     fn next(&mut self) -> Option<String> {
-        self.next_with_browser().map(|(_, header)| header)
+        self.scan
+            .as_mut()?
+            .next()
+            .map(|candidate| candidate.header())
     }
 }
 
@@ -190,9 +185,10 @@ pub fn strip_cookie_prefix(header: &str) -> &str {
     }
 }
 
-/// The cookies of a pasted cURL capture, best first: each non-empty `Cookie`
-/// header, then the `-b` / `--cookie` values as one header. Text without a
-/// cURL gives only its `-H` lines, so plain cookie text gives nothing.
+/// The cookies of a pasted cURL capture: each non-empty `Cookie` header or,
+/// without any `Cookie` header, the `-b` / `--cookie` values as one header.
+/// Like curl, an empty `Cookie:` header turns those options off too. Text
+/// without a cURL gives only its `-H` lines, so plain cookie text gives nothing.
 pub fn curl_cookie_headers(raw: &str) -> Vec<String> {
     let args = crate::core::curl_arguments(raw);
     let mut headers: Vec<String> = crate::core::curl_option_values(&args, 'H', "header")
@@ -200,9 +196,8 @@ pub fn curl_cookie_headers(raw: &str) -> Vec<String> {
         .filter_map(|field| split_header(field))
         .filter(|(name, _)| name.eq_ignore_ascii_case("cookie"))
         .map(|(_, value)| strip_cookie_prefix(value).trim().to_string())
-        .filter(|value| !value.is_empty())
         .collect();
-    if crate::core::looks_like_curl_capture(raw) {
+    if headers.is_empty() && crate::core::looks_like_curl_capture(raw) {
         // curl sends repeated options as one header, and reads a value without
         // `=` as a cookie file name.
         let options = crate::core::curl_option_values(&args, 'b', "cookie")
@@ -211,13 +206,14 @@ pub fn curl_cookie_headers(raw: &str) -> Vec<String> {
             .filter(|header| header.contains('='))
             .collect::<Vec<_>>()
             .join("; ");
-        headers.extend((!options.is_empty()).then_some(options));
+        headers.push(options);
     }
+    headers.retain(|header| !header.is_empty());
     headers
 }
 
 /// Splits a `Name: value` header field of a pasted cURL.
-pub fn split_header(field: &str) -> Option<(&str, &str)> {
+fn split_header(field: &str) -> Option<(&str, &str)> {
     // Pastes written as `-H='Name: value'` were always accepted.
     let field = field.strip_prefix('=').unwrap_or(field);
     let colon = field.find(':')?;
@@ -549,7 +545,7 @@ mod tests {
                 "curl 'https://a.test' -b 'a=b' -H 'cookie: h=1'",
                 Some("h=1"),
             ),
-            ("curl 'https://a.test' -H 'Cookie:' -b 'a=b'", Some("a=b")),
+            ("curl 'https://a.test' -H 'Cookie:' -b 'a=b'", None),
             (
                 "curl 'https://a.test' -b 'a=b' --cookie 'c=d'",
                 Some("a=b; c=d"),

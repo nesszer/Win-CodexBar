@@ -290,16 +290,6 @@ where
     }
 }
 
-/// A guard must not pass on another account's quota. Under an Automatic cookie
-/// source it reads only the browser login, so a rejected one is unavailable
-/// instead of being replaced by the next browser or the saved cookie.
-fn keep_one_login(ctx: &mut FetchContext) {
-    if ctx.automatic_cookie_source {
-        ctx.automatic_cookie_source = false;
-        ctx.manual_cookie_header = None;
-    }
-}
-
 async fn fetch_guard_outcome(
     provider_id: ProviderId,
     window: GuardWindow,
@@ -317,7 +307,6 @@ async fn fetch_guard_outcome(
         ..FetchContext::default()
     };
     scope_key_lane(provider_id, &Settings::load(), &mut ctx);
-    keep_one_login(&mut ctx);
 
     match crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await {
         Ok(result) => {
@@ -423,20 +412,6 @@ fn guard_percent_string(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_automatic_source_never_falls_back_to_another_login() {
-        for (automatic_cookie_source, expected) in [(true, None), (false, Some("s=saved"))] {
-            let mut ctx = FetchContext {
-                manual_cookie_header: Some("s=saved".to_string()),
-                automatic_cookie_source,
-                ..FetchContext::default()
-            };
-            keep_one_login(&mut ctx);
-            assert_eq!(ctx.manual_cookie_header.as_deref(), expected);
-            assert!(!ctx.automatic_cookie_source);
-        }
-    }
 
     #[test]
     fn ample_headroom_is_ok_and_exits_zero() {

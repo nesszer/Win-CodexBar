@@ -338,13 +338,7 @@ async fn hooks_watch_observation(
                 .map(|identity| format!("provider-account:{}", identity.to_ascii_lowercase()));
             HookProviderObservation {
                 provider: provider_id.cli_name().to_string(),
-                lanes: hooks_watch_lanes(
-                    provider_id,
-                    usage,
-                    settings,
-                    account.as_deref(),
-                    account_discriminator.as_deref(),
-                ),
+                lanes: hooks_watch_lanes(provider_id, usage, settings, account.as_deref()),
                 status,
                 refresh_failure_status: None,
                 account_display_name: account,
@@ -381,14 +375,11 @@ fn hook_account_display_name(
         .map(str::to_string)
 }
 
-/// Lanes are told apart by the shown account, or by `discriminator` when none
-/// is shown, so another account's reading starts a new lane.
 fn hooks_watch_lanes(
     provider_id: ProviderId,
     usage: &crate::core::UsageSnapshot,
     settings: &Settings,
     account: Option<&str>,
-    discriminator: Option<&str>,
 ) -> Vec<HookQuotaLaneObservation> {
     // Each candidate: window kind, window id (None for the aggregate lanes), label, reading.
     let candidates: Vec<(HookQuotaWindow, Option<String>, String, Option<&RateWindow>)> =
@@ -434,7 +425,7 @@ fn hooks_watch_lanes(
             key: HookQuotaLaneKey::new(
                 provider_id.cli_name(),
                 window,
-                account.or(discriminator).map(str::to_string),
+                account.map(str::to_string),
                 window_id,
             ),
             label,
@@ -871,7 +862,6 @@ mod tests {
             &usage,
             &settings,
             hook_account_display_name(&settings, &usage).as_deref(),
-            None,
         );
         assert_eq!(
             lanes[0].account_display_name.as_deref(),
@@ -885,31 +875,8 @@ mod tests {
             &usage,
             &settings,
             hook_account_display_name(&settings, &usage).as_deref(),
-            None,
         );
         assert!(lanes.iter().all(|lane| lane.account_display_name.is_none()));
-    }
-
-    #[test]
-    fn a_lane_without_a_shown_account_is_told_apart_by_its_login() {
-        let usage = crate::core::UsageSnapshot::new(RateWindow::new(40.0));
-        let settings = Settings::default();
-        for (account, discriminator, expected) in [
-            (None, Some("browser"), Some("browser")),
-            (None, Some("saved"), Some("saved")),
-            (Some("a"), Some("saved"), Some("a")),
-            (None, None, None),
-        ] {
-            let lanes = hooks_watch_lanes(
-                ProviderId::T3Chat,
-                &usage,
-                &settings,
-                account,
-                discriminator,
-            );
-            assert_eq!(lanes[0].key.account_discriminator.as_deref(), expected);
-            assert_eq!(lanes[0].account_display_name.as_deref(), account);
-        }
     }
 
     #[test]
@@ -937,7 +904,7 @@ mod tests {
             ),
         ];
 
-        let lanes = hooks_watch_lanes(ProviderId::Antigravity, &usage, &settings, Some("a"), None);
+        let lanes = hooks_watch_lanes(ProviderId::Antigravity, &usage, &settings, Some("a"));
         let keys: Vec<(HookQuotaWindow, Option<&str>)> = lanes
             .iter()
             .map(|lane| (lane.key.window, lane.key.window_id.as_deref()))
@@ -957,7 +924,7 @@ mod tests {
         );
         assert_eq!(lanes[1].label, "Fable 5-hour");
 
-        let claude = hooks_watch_lanes(ProviderId::Claude, &usage, &settings, Some("a"), None);
+        let claude = hooks_watch_lanes(ProviderId::Claude, &usage, &settings, Some("a"));
         let claude_keys: Vec<(HookQuotaWindow, Option<&str>)> = claude
             .iter()
             .map(|lane| (lane.key.window, lane.key.window_id.as_deref()))
@@ -984,7 +951,7 @@ mod tests {
         usage.extra_rate_windows = vec![claude_session.clone()];
         usage.quota_family_windows = vec![gemini_session, claude_session];
 
-        let lanes = hooks_watch_lanes(ProviderId::Antigravity, &usage, &settings, Some("a"), None);
+        let lanes = hooks_watch_lanes(ProviderId::Antigravity, &usage, &settings, Some("a"));
         assert!(lanes.iter().any(|lane| {
             lane.key.window == HookQuotaWindow::Session
                 && lane.key.window_id.as_deref() == Some("antigravity-quota-summary-gemini-5h")

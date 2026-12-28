@@ -291,8 +291,7 @@ fn apply_saved_source(
 /// Give `serve`, `guard`, `hooks` and `diagnose` the source, account, key and
 /// cookie rules of `codexbar usage` for a provider that keeps its key lane with
 /// cookies off: a selected account is the only one read, and Off reads no
-/// browser. A provider whose polls use the saved cookie gets only that cookie,
-/// or under Automatic that cookie as a fallback after the browser login
+/// browser. A provider whose polls use the saved cookie gets only that cookie
 /// (`Provider::polls_use_saved_cookie`). Other providers are left as the caller
 /// built them.
 pub(crate) fn scope_key_lane(

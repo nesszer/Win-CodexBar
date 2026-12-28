@@ -222,7 +222,7 @@ codexbar guard -p claude --min-remaining 10 --window session
 codexbar guard -p codex --json --pretty --fail-open
 ```
 
-`guard` checks one provider. `--window` is `session` (the primary window, default) or `weekly` (the secondary window). `--min-remaining` is a percent, default 10. `--timeout` is the overall fetch timeout in seconds, default 60, where 0 turns it off. For T3 Chat with an Automatic cookie source, it reads only the first browser login, never another login or the saved cookie.
+`guard` checks one provider. `--window` is `session` (the primary window, default) or `weekly` (the secondary window). `--min-remaining` is a percent, default 10. `--timeout` is the overall fetch timeout in seconds, default 60, where 0 turns it off.
 
 | Exit code | Meaning |
 | --- | --- |
