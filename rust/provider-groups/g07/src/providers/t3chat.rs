@@ -7,18 +7,22 @@ use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use serde::Deserialize;
 
+use crate::browser::cookies::CookieRequestScope;
 use crate::browser::session_scan::{BrowserCookieStore, SystemCookieStore};
 use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
     UsageSnapshot,
 };
-use crate::providers::{browser_cookie_header, split_header, strip_cookie_prefix};
+use crate::providers::{browser_cookie_request_sessions_from, split_header, strip_cookie_prefix};
 
 const BASE_URL: &str = "https://t3.chat";
 const CUSTOMER_DATA_URL: &str = "https://t3.chat/api/trpc/getCustomerData";
 const CUSTOMER_DATA_INPUT: &str =
     r#"{"0":{"json":{"sessionId":null},"meta":{"values":{"sessionId":["undefined"]}}}}"#;
-const COOKIE_DOMAINS: [&str; 2] = ["t3.chat", "www.t3.chat"];
+const COOKIE_SCOPE: CookieRequestScope = CookieRequestScope {
+    scan_domain: "t3.chat",
+    host: "t3.chat",
+};
 
 #[derive(Default)]
 pub struct T3ChatProvider;
@@ -75,32 +79,39 @@ impl T3ChatProvider {
         Self
     }
 
-    async fn fetch_via_web(&self, ctx: &FetchContext) -> Result<UsageSnapshot, ProviderError> {
+    async fn fetch_via_web(
+        &self,
+        ctx: &FetchContext,
+    ) -> Result<ProviderFetchResult, ProviderError> {
         self.fetch_from(ctx, SystemCookieStore, CUSTOMER_DATA_URL)
             .await
     }
 
     /// Automatic tries each browser login first and the saved cookie last.
     /// Every other source, and a saved account, uses the one login it names.
+    ///
+    /// The usage names no account, so an Automatic result carries the login
+    /// that answered as its identity. A change of login is then not mistaken
+    /// for a change in one account's usage.
     async fn fetch_from(
         &self,
         ctx: &FetchContext,
         store: impl BrowserCookieStore,
         url: &str,
-    ) -> Result<UsageSnapshot, ProviderError> {
+    ) -> Result<ProviderFetchResult, ProviderError> {
         if !ctx.automatic_cookie_source || Self::is_saved_account(ctx) {
-            let request_context = self.resolve_request_context(ctx)?;
+            let request_context = self.resolve_request_context(ctx, store)?;
             return self
                 .send(ctx, url, request_context)
                 .await
+                .map(|usage| ProviderFetchResult::new(usage, "web"))
                 .map_err(T3FetchError::into_inner);
         }
 
-        let mut sessions =
-            crate::providers::browser_cookie_sessions_from(store, ctx, &COOKIE_DOMAINS);
+        let mut sessions = browser_cookie_request_sessions_from(store, ctx, COOKIE_SCOPE);
         let mut tried = Vec::new();
         let mut rejected = None;
-        for cookie_header in sessions.by_ref() {
+        while let Some((browser, cookie_header)) = sessions.next_with_browser() {
             tried.push(cookie_header.clone());
             let request_context = T3RequestContext {
                 cookie_header,
@@ -108,11 +119,18 @@ impl T3ChatProvider {
             };
             match self.send(ctx, url, request_context).await {
                 Err(T3FetchError::SessionUnusable(error)) => rejected = Some(error),
-                result => return result.map_err(T3FetchError::into_inner),
+                result => {
+                    return result
+                        .map(|usage| {
+                            ProviderFetchResult::new(usage, "web")
+                                .with_account_identity(format!("login:{}", browser.display_name()))
+                        })
+                        .map_err(T3FetchError::into_inner);
+                }
             }
         }
 
-        // The app may already have put the browser's own cookie here, so a
+        // The saved cookie may be an import of the same browser login, so a
         // cookie that was rejected is sent again only with a cURL's headers.
         let saved = ctx
             .manual_cookie_header
@@ -123,6 +141,9 @@ impl T3ChatProvider {
             return self
                 .send(ctx, url, saved)
                 .await
+                .map(|usage| {
+                    ProviderFetchResult::new(usage, "web").with_account_identity("login:saved")
+                })
                 .map_err(T3FetchError::into_inner);
         }
         Err(rejected.unwrap_or_else(|| sessions.exhaustion_error()))
@@ -202,6 +223,7 @@ impl T3ChatProvider {
     fn resolve_request_context(
         &self,
         ctx: &FetchContext,
+        store: impl BrowserCookieStore,
     ) -> Result<T3RequestContext, ProviderError> {
         if let Some(raw) = ctx.manual_cookie_header.as_deref() {
             if let Some(context) = Self::request_context_from_raw(raw) {
@@ -219,7 +241,10 @@ impl T3ChatProvider {
             return Err(ProviderError::AuthRequired);
         }
 
-        let cookie_header = browser_cookie_header(&COOKIE_DOMAINS)?;
+        let mut sessions = browser_cookie_request_sessions_from(store, ctx, COOKIE_SCOPE);
+        let Some(cookie_header) = sessions.next() else {
+            return Err(sessions.exhaustion_error());
+        };
         Ok(T3RequestContext {
             cookie_header,
             headers: Vec::new(),
@@ -430,10 +455,7 @@ impl Provider for T3ChatProvider {
 
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         match ctx.source_mode {
-            SourceMode::Auto | SourceMode::Web => {
-                let usage = self.fetch_via_web(ctx).await?;
-                Ok(ProviderFetchResult::new(usage, "web"))
-            }
+            SourceMode::Auto | SourceMode::Web => self.fetch_via_web(ctx).await,
             SourceMode::Cli | SourceMode::OAuth => {
                 Err(ProviderError::UnsupportedSource(ctx.source_mode))
             }
@@ -446,6 +468,14 @@ impl Provider for T3ChatProvider {
 
     fn polls_use_saved_cookie(&self) -> bool {
         true
+    }
+
+    fn owns_browser_cookie_resolution(&self) -> bool {
+        true
+    }
+
+    fn cookie_request_scope(&self) -> Option<CookieRequestScope> {
+        Some(COOKIE_SCOPE)
     }
 }
 
@@ -585,7 +615,7 @@ mod tests {
                 ..FetchContext::default()
             };
             assert!(matches!(
-                T3ChatProvider::new().resolve_request_context(&ctx),
+                T3ChatProvider::new().resolve_request_context(&ctx, &FakeCookieStore::default()),
                 Err(ProviderError::Other(message)) if message.contains("no cookies")
             ));
         }
@@ -600,7 +630,7 @@ mod tests {
                 ..FetchContext::default()
             };
             assert!(matches!(
-                T3ChatProvider::new().resolve_request_context(&ctx),
+                T3ChatProvider::new().resolve_request_context(&ctx, &FakeCookieStore::default()),
                 Err(ProviderError::AuthRequired)
             ));
         }
@@ -707,7 +737,7 @@ mod tests {
         store: &FakeCookieStore,
         automatic_cookie_source: bool,
         saved: Option<&str>,
-    ) -> Result<UsageSnapshot, ProviderError> {
+    ) -> Result<ProviderFetchResult, ProviderError> {
         let ctx = FetchContext {
             manual_cookie_header: saved.map(str::to_string),
             automatic_cookie_source,
@@ -881,6 +911,81 @@ mod tests {
 
         assert!(result.is_ok(), "{result:?}");
         saved.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn an_automatic_result_names_the_login_that_answered() {
+        for (first, second, saved, expected) in [
+            (
+                Reply::Usage,
+                Reply::NotSent,
+                Reply::NotSent,
+                BrowserType::Chrome.display_name(),
+            ),
+            (
+                Reply::Status(401),
+                Reply::Usage,
+                Reply::NotSent,
+                BrowserType::Edge.display_name(),
+            ),
+            (
+                Reply::Status(401),
+                Reply::Status(401),
+                Reply::Usage,
+                "saved",
+            ),
+        ] {
+            let mut server = mockito::Server::new_async().await;
+            let _first = mock_reply(&mut server, "s=first", first).await;
+            let _second = mock_reply(&mut server, "s=second", second).await;
+            let _saved = mock_reply(&mut server, "s=saved", saved).await;
+            let store = signed_in(&[
+                (BrowserType::Chrome, "first"),
+                (BrowserType::Edge, "second"),
+            ]);
+
+            let result = fetch(&server, &store, true, Some("s=saved")).await.unwrap();
+
+            assert_eq!(
+                result.account_identity(),
+                Some(format!("login:{expected}").as_str())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn cookies_of_other_t3_chat_hosts_are_never_sent() {
+        for automatic in [true, false] {
+            let mut server = mockito::Server::new_async().await;
+            let mock = mock_reply(&mut server, "s=host; d=domain", Reply::Usage).await;
+            let store = FakeCookieStore::default()
+                .host_cookies(
+                    BrowserType::Chrome,
+                    "t3.chat",
+                    &[("www.t3.chat", "w", "1"), (".api.t3.chat", "a", "1")],
+                )
+                .host_cookies(
+                    BrowserType::Edge,
+                    "t3.chat",
+                    &[
+                        ("www.t3.chat", "w", "2"),
+                        ("t3.chat", "s", "host"),
+                        (".t3.chat", "d", "domain"),
+                    ],
+                );
+
+            let result = fetch(&server, &store, automatic, None).await;
+
+            assert!(result.is_ok(), "automatic {automatic}: {result:?}");
+            mock.assert_async().await;
+        }
+    }
+
+    #[test]
+    fn the_apps_leave_the_browser_login_to_the_provider() {
+        let provider = T3ChatProvider::new();
+        assert!(provider.owns_browser_cookie_resolution());
+        assert_eq!(provider.cookie_request_scope(), Some(COOKIE_SCOPE));
     }
 
     #[test]

@@ -112,16 +112,21 @@ impl<S: crate::browser::session_scan::BrowserCookieStore> BrowserCookieSessions<
                 map_browser_cookie_error(scan.exhaustion_error())
             })
     }
+
+    /// The next session with the browser it was read from.
+    pub fn next_with_browser(
+        &mut self,
+    ) -> Option<(crate::browser::detection::BrowserType, String)> {
+        let candidate = self.scan.as_mut()?.next()?;
+        Some((candidate.browser, candidate.header()))
+    }
 }
 
 impl<S: crate::browser::session_scan::BrowserCookieStore> Iterator for BrowserCookieSessions<S> {
     type Item = String;
 
     fn next(&mut self) -> Option<String> {
-        self.scan
-            .as_mut()?
-            .next()
-            .map(|candidate| candidate.header())
+        self.next_with_browser().map(|(_, header)| header)
     }
 }
 

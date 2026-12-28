@@ -375,6 +375,7 @@ pub trait Provider: Send + Sync {
     /// Whether `serve`, `guard` and the dashboard pass the saved cookie: under
     /// a Manual source, so they never answer with a browser login that may be
     /// another account, and under Automatic as a fallback after that login.
+    /// `guard` drops that fallback.
     fn polls_use_saved_cookie(&self) -> bool {
         false
     }
