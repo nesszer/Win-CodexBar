@@ -706,3 +706,119 @@ fn later_readings_do_not_drop_the_loaded_history() {
         .histories(&ForecastScope::new("pin-long-history", None));
     assert_eq!(histories[0].entries.len(), 200);
 }
+
+#[test]
+fn long_history_still_forecasts_from_latest_sample_limit_sessions() {
+    let old_base = 1_700_000_000_i64;
+    let session_len = session_secs();
+    let old_weekly_reset = old_base + weekly_secs();
+
+    // (a) 5 older completed sessions in the old weekly window, 12% burn each.
+    for i in 0..5_i64 {
+        let start = old_base + i * session_len;
+        let end = start + session_len;
+        for k in 0..6_i64 {
+            let session_used = 10.0 + k as f64 * 18.0;
+            let weekly_used = 10.0 + i as f64 * 12.0 + (session_used / 100.0) * 12.0;
+            let session = RateWindow::with_details(
+                session_used,
+                Some(SESSION_WINDOW_MINUTES),
+                Some(ts(end)),
+                None,
+            );
+            let weekly = RateWindow::with_details(
+                weekly_used,
+                Some(WEEKLY_WINDOW_MINUTES),
+                Some(ts(old_weekly_reset)),
+                None,
+            );
+            record_provider_windows(
+                "pin-forecast-long-cap",
+                None,
+                &session,
+                Some(&weekly),
+                ts(start + (k + 1) * 600),
+            );
+        }
+    }
+
+    // (b) 7 recent completed sessions in the newer weekly window, 5% burn each.
+    let recent_base = old_base + 8 * 86_400;
+    let recent_weekly_reset = recent_base + weekly_secs();
+    for i in 0..7_i64 {
+        let start = recent_base + i * session_len;
+        let end = start + session_len;
+        for k in 0..10_i64 {
+            let session_used = 10.0 + k as f64 * 10.0;
+            let weekly_used = 5.0 + i as f64 * 5.0 + (session_used / 100.0) * 5.0;
+            let session = RateWindow::with_details(
+                session_used,
+                Some(SESSION_WINDOW_MINUTES),
+                Some(ts(end)),
+                None,
+            );
+            let weekly = RateWindow::with_details(
+                weekly_used,
+                Some(WEEKLY_WINDOW_MINUTES),
+                Some(ts(recent_weekly_reset)),
+                None,
+            );
+            record_provider_windows(
+                "pin-forecast-long-cap",
+                None,
+                &session,
+                Some(&weekly),
+                ts(start + (k + 1) * 600),
+            );
+        }
+    }
+
+    // (c) Current open session.
+    let now = recent_base + 7 * session_len + 1_800;
+    let current_end = recent_base + 8 * session_len;
+    let current_session = RateWindow::with_details(
+        20.0,
+        Some(SESSION_WINDOW_MINUTES),
+        Some(ts(current_end)),
+        None,
+    );
+    let current_weekly = RateWindow::with_details(
+        40.0,
+        Some(WEEKLY_WINDOW_MINUTES),
+        Some(ts(recent_weekly_reset)),
+        None,
+    );
+    record_provider_windows(
+        "pin-forecast-long-cap",
+        None,
+        &current_session,
+        Some(&current_weekly),
+        ts(now),
+    );
+
+    let scope = ForecastScope::new("pin-forecast-long-cap", None);
+    let histories = global_history_store().lock().unwrap().histories(&scope);
+    assert_eq!(histories.len(), 2);
+    for history in &histories {
+        assert_eq!(history.entries.len(), 101);
+    }
+
+    let forecast = forecast_for_provider(
+        "pin-forecast-long-cap",
+        None,
+        &current_session,
+        &current_weekly,
+        ts(now),
+        None,
+    )
+    .expect("forecast");
+    assert_eq!(
+        forecast.sample_count,
+        SessionEquivalentBurnEstimator::DEFAULT_SAMPLE_LIMIT
+    );
+    assert!(
+        (forecast.estimated_windows_to_exhaust_weekly - 12.0).abs() < 0.01,
+        "forecast={}",
+        forecast.estimated_windows_to_exhaust_weekly
+    );
+}

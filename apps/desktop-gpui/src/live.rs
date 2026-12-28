@@ -1111,3 +1111,418 @@ mod settle_round_tests {
         assert_eq!(recorded(id, session), 1);
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod quota_history_file_tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    const CHILD_ROOT_ENV: &str = "CODEXBAR_QUOTA_HISTORY_TEST_ROOT";
+    const CHILD_STAGE_ENV: &str = "CODEXBAR_QUOTA_HISTORY_TEST_STAGE";
+
+    fn history_file(root: &Path, provider: &str) -> PathBuf {
+        root.join("CodexBar")
+            .join("history")
+            .join(format!("{provider}-burndown-v1.json"))
+    }
+
+    fn read_history(root: &Path, provider: &str) -> serde_json::Value {
+        let path = history_file(root, provider);
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        serde_json::from_str(&raw).expect("history json")
+    }
+
+    fn series_count(doc: &serde_json::Value, account: &str, name: &str) -> usize {
+        doc["accounts"][account]
+            .as_array()
+            .and_then(|series| series.iter().find(|s| s["name"] == name))
+            .and_then(|s| s["entries"].as_array())
+            .map(Vec::len)
+            .unwrap_or(0)
+    }
+
+    fn claude_counts(root: &Path) -> (usize, usize) {
+        let doc = read_history(root, "claude");
+        (
+            series_count(&doc, "token-account:claude-acct-1", "session"),
+            series_count(&doc, "token-account:claude-acct-1", "weekly"),
+        )
+    }
+
+    fn codex_buckets(root: &Path) -> Vec<(String, Vec<f64>, Vec<f64>)> {
+        let doc = read_history(root, "codex");
+        let accounts = doc["accounts"].as_object().expect("accounts object");
+        let mut buckets: Vec<_> = accounts
+            .iter()
+            .map(|(key, series)| {
+                let series = series.as_array().expect("series array");
+                let values = |name: &str| -> Vec<f64> {
+                    series
+                        .iter()
+                        .find(|s| s["name"] == name)
+                        .and_then(|s| s["entries"].as_array())
+                        .map(|entries| {
+                            entries
+                                .iter()
+                                .map(|e| e["used_percent"].as_f64().expect("used_percent"))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                (key.clone(), values("session"), values("weekly"))
+            })
+            .collect();
+        buckets.sort_by(|a, b| a.0.cmp(&b.0));
+        buckets
+    }
+
+    fn usage_fetch(
+        id: ProviderId,
+        account_id: Option<&str>,
+        email: Option<&str>,
+        session: f64,
+        weekly: f64,
+        session_reset: DateTime<Utc>,
+        weekly_reset: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> ProviderFetch {
+        let mut usage = UsageSnapshot::new(CoreWindow::with_details(
+            session,
+            Some(300),
+            Some(session_reset),
+            None,
+        ));
+        usage.secondary = Some(CoreWindow::with_details(
+            weekly,
+            Some(10_080),
+            Some(weekly_reset),
+            None,
+        ));
+        usage.account_email = email.map(str::to_string);
+        usage.updated_at = now;
+        let result = ProviderFetchResult::new(usage, "test");
+        ProviderFetch {
+            id,
+            account_id: account_id.map(str::to_string),
+            outcome: Box::pin(async move { (Ok(result), None) }),
+        }
+    }
+
+    fn failed_fetch(id: ProviderId) -> ProviderFetch {
+        ProviderFetch {
+            id,
+            account_id: None,
+            outcome: Box::pin(async move {
+                (
+                    Err(("failed".to_string(), ProviderStateKind::Unknown)),
+                    Some((LastGoodFailurePolicy::Preserve, FailureOwnership::Unchecked)),
+                )
+            }),
+        }
+    }
+
+    fn run_settle(
+        fetches: Vec<ProviderFetch>,
+        epochs: &HashMap<ProviderId, u64>,
+        now: DateTime<Utc>,
+    ) -> FetchRound {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("test runtime");
+        settle_round(&rt, fetches, epochs, None, now, |_, _, _| {})
+    }
+
+    fn claude_detail(round: &FetchRound) -> &crate::model::LiveDetail {
+        &round
+            .details
+            .iter()
+            .find(|(name, _)| name == "claude")
+            .expect("claude detail")
+            .1
+    }
+
+    fn seed_claude(
+        root: &Path,
+        now1: DateTime<Utc>,
+        session_reset: DateTime<Utc>,
+        weekly_reset: DateTime<Utc>,
+    ) {
+        let session_reset_text = session_reset.to_rfc3339();
+        let weekly_reset_text = weekly_reset.to_rfc3339();
+        let mut session_entries = Vec::with_capacity(60);
+        let mut weekly_entries = Vec::with_capacity(60);
+        for i in 0..60 {
+            let captured =
+                (now1 - chrono::Duration::minutes(90) + chrono::Duration::minutes(i)).to_rfc3339();
+            session_entries.push(serde_json::json!({
+                "captured_at": captured.clone(),
+                "used_percent": 1.0 + i as f64 * 0.5,
+                "resets_at": session_reset_text.clone(),
+            }));
+            weekly_entries.push(serde_json::json!({
+                "captured_at": captured,
+                "used_percent": 10.0 + i as f64 * 0.1,
+                "resets_at": weekly_reset_text.clone(),
+            }));
+        }
+        let doc = serde_json::json!({
+            "version": 1,
+            "accounts": {
+                "token-account:claude-acct-1": [
+                    {"name": "session", "window_minutes": 300, "entries": session_entries},
+                    {"name": "weekly", "window_minutes": 10_080, "entries": weekly_entries},
+                ]
+            }
+        });
+        let path = history_file(root, "claude");
+        std::fs::create_dir_all(path.parent().expect("history parent"))
+            .expect("create history dir");
+        std::fs::write(
+            path,
+            serde_json::to_string_pretty(&doc).expect("encode seed"),
+        )
+        .expect("write seed history");
+    }
+
+    fn run_child(root: &Path, stage: &str) {
+        let output = std::process::Command::new(std::env::current_exe().expect("current exe"))
+            .args([
+                "--exact",
+                "live::quota_history_file_tests::quota_history_file_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("XDG_CONFIG_HOME", root)
+            .env(CHILD_ROOT_ENV, root)
+            .env(CHILD_STAGE_ENV, stage)
+            .output()
+            .expect("spawn child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "child stage {stage} failed (status {:?})\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            output.status
+        );
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock after epoch")
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "codexbar-quota-history-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            Self(std::fs::canonicalize(&path).expect("canonicalize temp dir"))
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn settle_round_grows_saved_quota_history_files() {
+        let temp = TempDir::new();
+        run_child(temp.path(), "first_session");
+        run_child(temp.path(), "after_restart");
+    }
+
+    #[test]
+    #[ignore]
+    fn quota_history_file_child() {
+        let Some(root) = std::env::var_os(CHILD_ROOT_ENV) else {
+            return;
+        };
+        assert_eq!(
+            std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+            Some(root.as_os_str()),
+            "child must run with XDG_CONFIG_HOME set to the test root"
+        );
+        use chrono::TimeZone;
+        let now1 = Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).unwrap();
+        let session_reset = now1 + chrono::Duration::hours(3);
+        let weekly_reset = now1 + chrono::Duration::days(5);
+        let stage = std::env::var(CHILD_STAGE_ENV).expect("stage env");
+        let root = PathBuf::from(root);
+        match stage.as_str() {
+            "first_session" => {
+                // (a) Older saved history the chart must keep showing.
+                seed_claude(&root, now1, session_reset, weekly_reset);
+
+                // (b) One successful Claude and Codex refresh adds one reading each.
+                let epochs = credential_epochs();
+                let round = run_settle(
+                    vec![
+                        usage_fetch(
+                            ProviderId::Claude,
+                            Some("claude-acct-1"),
+                            None,
+                            40.0,
+                            20.0,
+                            session_reset,
+                            weekly_reset,
+                            now1,
+                        ),
+                        usage_fetch(
+                            ProviderId::Codex,
+                            None,
+                            Some("codex-a@example.com"),
+                            25.0,
+                            12.0,
+                            session_reset,
+                            weekly_reset,
+                            now1,
+                        ),
+                    ],
+                    &epochs,
+                    now1,
+                );
+                assert_eq!(claude_counts(&root), (61, 61));
+                let samples = &claude_detail(&round)
+                    .burndown
+                    .as_ref()
+                    .expect("claude burndown")
+                    .model
+                    .samples;
+                assert_eq!(samples.len(), 61);
+                assert!(
+                    (samples.last().expect("last sample").remaining_percent - 60.0).abs() < 1e-9
+                );
+                let codex = codex_buckets(&root);
+                assert_eq!(codex.len(), 1);
+                assert!(codex[0].0.starts_with("sha256:"));
+                assert_eq!(codex[0].1, vec![25.0]);
+                assert_eq!(codex[0].2, vec![12.0]);
+
+                // (c) A second refresh grows Claude past the old 56 cap and keeps
+                // the two Codex accounts in separate buckets.
+                let now2 = now1 + chrono::Duration::minutes(10);
+                let round = run_settle(
+                    vec![
+                        usage_fetch(
+                            ProviderId::Claude,
+                            Some("claude-acct-1"),
+                            None,
+                            45.0,
+                            22.0,
+                            session_reset,
+                            weekly_reset,
+                            now2,
+                        ),
+                        usage_fetch(
+                            ProviderId::Codex,
+                            None,
+                            Some("codex-b@example.com"),
+                            80.0,
+                            50.0,
+                            session_reset,
+                            weekly_reset,
+                            now2,
+                        ),
+                    ],
+                    &epochs,
+                    now2,
+                );
+                assert_eq!(claude_counts(&root), (62, 62));
+                let samples = &claude_detail(&round)
+                    .burndown
+                    .as_ref()
+                    .expect("claude burndown")
+                    .model
+                    .samples;
+                assert_eq!(samples.len(), 62);
+                let codex = codex_buckets(&root);
+                assert_eq!(codex.len(), 2);
+                assert!(codex.iter().all(|(key, _, _)| key.starts_with("sha256:")));
+                let mut pairs: Vec<(f64, f64)> = codex
+                    .iter()
+                    .map(|(_, session, weekly)| {
+                        assert_eq!(session.len(), 1, "one session reading per account");
+                        assert_eq!(weekly.len(), 1, "one weekly reading per account");
+                        (session[0], weekly[0])
+                    })
+                    .collect();
+                pairs.sort_by(|a, b| a.partial_cmp(b).expect("finite used percent"));
+                assert_eq!(pairs, vec![(25.0, 12.0), (80.0, 50.0)]);
+
+                // (d) A failed refresh adds nothing and marks Claude stale.
+                let now3 = now1 + chrono::Duration::minutes(20);
+                let round = run_settle(vec![failed_fetch(ProviderId::Claude)], &epochs, now3);
+                assert!(round.stale.contains("claude"));
+                assert_eq!(claude_counts(&root), (62, 62));
+
+                // (e) A successful fetch with superseded credentials adds nothing.
+                let now4 = now1 + chrono::Duration::minutes(30);
+                let stale_epochs = credential_epochs();
+                forget_credentials(ProviderId::Claude);
+                let round = run_settle(
+                    vec![usage_fetch(
+                        ProviderId::Claude,
+                        Some("claude-acct-1"),
+                        None,
+                        55.0,
+                        30.0,
+                        session_reset,
+                        weekly_reset,
+                        now4,
+                    )],
+                    &stale_epochs,
+                    now4,
+                );
+                assert!(round.rows.iter().all(|p| p.id != "claude"));
+                assert_eq!(claude_counts(&root), (62, 62));
+            }
+            "after_restart" => {
+                let now5 = now1 + chrono::Duration::minutes(40);
+                let epochs = credential_epochs();
+                let round = run_settle(
+                    vec![usage_fetch(
+                        ProviderId::Claude,
+                        Some("claude-acct-1"),
+                        None,
+                        50.0,
+                        25.0,
+                        session_reset,
+                        weekly_reset,
+                        now5,
+                    )],
+                    &epochs,
+                    now5,
+                );
+                assert_eq!(claude_counts(&root), (63, 63));
+                let samples = &claude_detail(&round)
+                    .burndown
+                    .as_ref()
+                    .expect("claude burndown")
+                    .model
+                    .samples;
+                assert_eq!(samples.len(), 63);
+                assert_eq!(
+                    samples.first().expect("first sample").captured_at,
+                    now1 - chrono::Duration::minutes(90)
+                );
+                let last = samples.last().expect("last sample");
+                assert_eq!(last.captured_at, now5);
+                assert!((last.remaining_percent - 50.0).abs() < 1e-9);
+            }
+            other => panic!("unknown stage {other}"),
+        }
+    }
+}
