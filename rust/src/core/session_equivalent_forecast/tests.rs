@@ -158,8 +158,21 @@ fn record_provider_windows_filters_and_clamps_both_windows() {
         Some(&window(10_080, 50.0)),
         now,
     );
-    record_provider_windows("pin-rec-c", None, &window(300, f64::INFINITY), None, now);
-    assert!(recorded("pin-rec-c").is_empty());
+    assert_eq!(
+        recorded("pin-rec-c"),
+        vec![(PlanUtilizationSeriesName::Weekly, vec![50.0, 50.0])]
+    );
+
+    record_provider_windows("pin-rec-d", None, &informational_session, None, now);
+    record_provider_windows(
+        "pin-rec-d",
+        None,
+        &window(60, 20.0),
+        Some(&informational),
+        now,
+    );
+    record_provider_windows("pin-rec-d", None, &window(300, f64::INFINITY), None, now);
+    assert!(recorded("pin-rec-d").is_empty());
 }
 
 /// Build three completed full-burn sessions with aligned weekly observations.

@@ -213,17 +213,18 @@ pub fn record_provider_windows(
     weekly: Option<&crate::core::RateWindow>,
     now: DateTime<Utc>,
 ) {
-    let Some(session_entry) = history_entry(session, SESSION_WINDOW_MINUTES, now) else {
-        return;
-    };
+    let session_entry = history_entry(session, SESSION_WINDOW_MINUTES, now);
     let weekly_entry = weekly.and_then(|w| history_entry(w, WEEKLY_WINDOW_MINUTES, now));
+    if session_entry.is_none() && weekly_entry.is_none() {
+        return;
+    }
 
     if let Ok(mut guard) = global_history_store().lock() {
         // Same cap as the saved file: a smaller one would drop loaded history
         // that the burndown chart still shows.
         guard.push(
             &ForecastScope::new(provider_id, account_key),
-            Some(session_entry.clone()),
+            session_entry.clone(),
             weekly_entry.clone(),
             quota_burndown::MAX_SERIES_SAMPLES,
         );
@@ -234,7 +235,7 @@ pub fn record_provider_windows(
     if let Err(error) = quota_burndown::persist_recorded_windows(
         provider_id,
         account_key,
-        Some(&session_entry),
+        session_entry.as_ref(),
         weekly_entry.as_ref(),
         now,
     ) {

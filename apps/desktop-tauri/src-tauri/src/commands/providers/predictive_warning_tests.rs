@@ -21,6 +21,8 @@ fn limit_reset_snapshot() -> ProviderUsageSnapshot {
         account_identity: None,
         last_good_owner: None,
         reused: false,
+        weekly_reused: false,
+        quota_history_workspace: None,
     };
     let mut snapshot =
         ProviderUsageSnapshot::from_fetch_result(ProviderId::Codex, &metadata, &result, None, None);

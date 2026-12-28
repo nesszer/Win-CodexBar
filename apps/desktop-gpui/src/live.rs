@@ -746,7 +746,7 @@ fn live_detail(
         return model::LiveDetail::default();
     };
     let usage = &result.usage;
-    let key = history_account_key(id, result);
+    let key = history_account_key(result);
     model::LiveDetail {
         burndown: quota_burndown(
             id,
@@ -768,17 +768,19 @@ fn record_quota_history(id: ProviderId, result: &ProviderFetchResult, now: DateT
     if records_quota_burndown(id)
         && !result.reused
         && let Some(weekly) = usage.secondary.as_ref()
-        && let Some(key) = history_account_key(id, result)
+        && let Some(key) = history_account_key(result)
     {
-        record_provider_windows(id.cli_name(), Some(&key), &usage.primary, Some(weekly), now);
+        // A retained weekly is the last published one, so it is not a new reading.
+        let weekly = (!result.weekly_reused).then_some(weekly);
+        record_provider_windows(id.cli_name(), Some(&key), &usage.primary, weekly, now);
     }
 }
 
 /// The account that owns this result's quota history, as the result names it: email,
-/// then organization, plus the workspace for Codex, whose quotas are per workspace.
+/// then organization, plus the workspace the provider names (Codex quotas are per workspace).
 /// The selected token account is not used (the bridge's `forecast_account_key` puts it
 /// first): a fetch can use another login, and an edited account can hold another one.
-fn history_account_key(id: ProviderId, result: &ProviderFetchResult) -> Option<String> {
+fn history_account_key(result: &ProviderFetchResult) -> Option<String> {
     let name = |value: &Option<String>| {
         let value = value.as_deref()?.trim();
         (!value.is_empty()).then(|| value.to_ascii_lowercase())
@@ -786,10 +788,7 @@ fn history_account_key(id: ProviderId, result: &ProviderFetchResult) -> Option<S
     let usage = &result.usage;
     let account = name(&usage.account_email)
         .or_else(|| name(&usage.account_organization).map(|org| format!("org:{org}")))?;
-    let workspace = (id == ProviderId::Codex)
-        .then(|| result.account_identity())
-        .flatten();
-    Some(match workspace {
+    Some(match result.quota_history_workspace() {
         Some(workspace) => format!("{account}|workspace:{workspace}"),
         None => account,
     })
@@ -843,22 +842,26 @@ mod history_account_key_tests {
     use super::*;
     use codexbar::core::UsageSnapshot;
 
+    /// `identity` is the account identity (not a history workspace); `workspace` is the
+    /// workspace the provider names for quota history.
     fn key(
-        id: ProviderId,
         email: Option<&str>,
         organization: Option<&str>,
         identity: &str,
+        workspace: &str,
     ) -> Option<String> {
         let mut usage = UsageSnapshot::new(CoreWindow::new(1.0));
         usage.account_email = email.map(str::to_string);
         usage.account_organization = organization.map(str::to_string);
-        let result = ProviderFetchResult::new(usage, "test").with_account_identity(identity);
-        history_account_key(id, &result)
+        let result = ProviderFetchResult::new(usage, "test")
+            .with_account_identity(identity)
+            .with_quota_history_workspace(workspace);
+        history_account_key(&result)
     }
 
     #[test]
     fn email_wins_then_organization() {
-        let claude = |email, org| key(ProviderId::Claude, email, org, "credential");
+        let claude = |email, org| key(email, org, "credential", "");
         assert_eq!(
             claude(Some("  A@X.io "), Some("Org")).as_deref(),
             Some("a@x.io")
@@ -874,21 +877,46 @@ mod history_account_key_tests {
     #[test]
     fn accented_capitals_keep_the_key_the_tauri_app_saved() {
         assert_eq!(
-            key(ProviderId::Claude, Some("\u{c9}LISE@X.io"), None, "").as_deref(),
+            key(Some("\u{c9}LISE@X.io"), None, "", "").as_deref(),
             Some("\u{c9}lise@x.io")
         );
     }
 
+    // An account identity such as Claude's credential name never adds a workspace.
     #[test]
-    fn codex_adds_the_workspace_and_needs_a_name() {
-        let codex = |email, workspace| key(ProviderId::Codex, email, None, workspace);
+    fn account_identity_alone_never_adds_a_workspace() {
         assert_eq!(
-            codex(Some("a@x.io"), "ws-1").as_deref(),
+            key(Some("a@x.io"), None, "credential", "").as_deref(),
+            Some("a@x.io")
+        );
+        assert_eq!(
+            key(Some("a@x.io"), None, "claude-credential:x", "").as_deref(),
+            Some("a@x.io")
+        );
+        assert_eq!(
+            key(Some("a@x.io"), None, "ws-9", "").as_deref(),
+            Some("a@x.io")
+        );
+    }
+
+    #[test]
+    fn quota_history_workspace_adds_the_workspace_when_a_name_exists() {
+        assert_eq!(
+            key(Some("a@x.io"), None, "", "ws-1").as_deref(),
             Some("a@x.io|workspace:ws-1")
         );
-        assert_eq!(codex(Some("a@x.io"), "").as_deref(), Some("a@x.io"));
+        assert_eq!(
+            key(None, Some(" Org "), "", "ws-1").as_deref(),
+            Some("org:org|workspace:ws-1")
+        );
+        // The identity is ignored when a workspace is named.
+        assert_eq!(
+            key(Some("a@x.io"), None, "ws-9", "ws-1").as_deref(),
+            Some("a@x.io|workspace:ws-1")
+        );
+        assert_eq!(key(Some("a@x.io"), None, "", "").as_deref(), Some("a@x.io"));
         // Members of one workspace have their own quotas.
-        assert_eq!(codex(None, "ws-1"), None);
+        assert_eq!(key(None, None, "", "ws-1"), None);
     }
 }
 
@@ -1160,6 +1188,20 @@ mod quota_history_file_tests {
         )
     }
 
+    fn series_values(doc: &serde_json::Value, account: &str, name: &str) -> Vec<f64> {
+        doc["accounts"][account]
+            .as_array()
+            .and_then(|series| series.iter().find(|s| s["name"] == name))
+            .and_then(|s| s["entries"].as_array())
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|e| e["used_percent"].as_f64().expect("used_percent"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn codex_buckets(root: &Path) -> Vec<(String, Vec<f64>, Vec<f64>)> {
         let doc = read_history(root, "codex");
         let accounts = doc["accounts"].as_object().expect("accounts object");
@@ -1229,6 +1271,39 @@ mod quota_history_file_tests {
                     Some((LastGoodFailurePolicy::Preserve, FailureOwnership::Unchecked)),
                 )
             }),
+        }
+    }
+
+    fn with_result(
+        mut fetch: ProviderFetch,
+        edit: impl FnOnce(ProviderFetchResult) -> ProviderFetchResult + Send + 'static,
+    ) -> ProviderFetch {
+        let outcome = fetch.outcome;
+        fetch.outcome = Box::pin(async move {
+            let (result, failure) = outcome.await;
+            (result.map(edit), failure)
+        });
+        fetch
+    }
+
+    fn weekly_only_claude_fetch(
+        weekly: f64,
+        weekly_reset: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> ProviderFetch {
+        let mut usage = UsageSnapshot::new(CoreWindow::no_active_session());
+        usage.secondary = Some(CoreWindow::with_details(
+            weekly,
+            Some(10_080),
+            Some(weekly_reset),
+            None,
+        ));
+        usage.account_email = Some(CLAUDE_EMAIL.to_string());
+        usage.updated_at = now;
+        ProviderFetch {
+            id: ProviderId::Claude,
+            account_id: Some("claude-acct-1".to_string()),
+            outcome: Box::pin(async move { (Ok(ProviderFetchResult::new(usage, "test")), None) }),
         }
     }
 
@@ -1357,6 +1432,18 @@ mod quota_history_file_tests {
     fn readings_go_to_the_account_the_fetch_names() {
         let temp = TempDir::new();
         run_child(temp.path(), "account_named_by_fetch");
+    }
+
+    #[test]
+    fn weekly_only_claude_saves_weekly_history() {
+        let temp = TempDir::new();
+        run_child(temp.path(), "weekly_only_claude");
+    }
+
+    #[test]
+    fn codex_retained_weekly_saves_only_fresh_session() {
+        let temp = TempDir::new();
+        run_child(temp.path(), "codex_retained_weekly");
     }
 
     #[test]
@@ -1545,6 +1632,8 @@ mod quota_history_file_tests {
                                reused: bool,
                                minutes: i64| {
                     let now = now1 + chrono::Duration::minutes(minutes);
+                    // Codex names its workspace for quota history; other providers name an identity.
+                    let workspace = id == ProviderId::Codex;
                     // The same saved account stays selected throughout.
                     let mut fetch = usage_fetch(
                         id,
@@ -1561,7 +1650,11 @@ mod quota_history_file_tests {
                         let (result, failure) = fetch.outcome.await;
                         let result = result.map(|mut result| {
                             result.reused = reused;
-                            result.with_account_identity(identity)
+                            if workspace {
+                                result.with_quota_history_workspace(identity)
+                            } else {
+                                result.with_account_identity(identity)
+                            }
                         });
                         (result, failure)
                     });
@@ -1612,6 +1705,82 @@ mod quota_history_file_tests {
                 assert_eq!(saved("codex", "dev@example.com|workspace:ws-1"), 1);
                 assert_eq!(saved("codex", "dev@example.com|workspace:ws-2"), 1);
                 assert_eq!(buckets("codex"), 2);
+            }
+            "weekly_only_claude" => {
+                // A Claude answer with no 5-hour session still saves its weekly reading.
+                let weekly_reset = now1 + chrono::Duration::days(5);
+                let epochs = credential_epochs();
+                run_settle(
+                    vec![weekly_only_claude_fetch(30.0, weekly_reset, now1)],
+                    &epochs,
+                    now1,
+                );
+                let now2 = now1 + chrono::Duration::minutes(5);
+                let round = run_settle(
+                    vec![weekly_only_claude_fetch(35.0, weekly_reset, now2)],
+                    &epochs,
+                    now2,
+                );
+                let doc = read_history(&root, "claude");
+                let account = bucket(CLAUDE_EMAIL);
+                assert_eq!(series_count(&doc, &account, "session"), 0);
+                assert_eq!(series_values(&doc, &account, "weekly"), vec![30.0, 35.0]);
+                let samples = &claude_detail(&round)
+                    .burndown
+                    .as_ref()
+                    .expect("claude burndown")
+                    .model
+                    .samples;
+                assert_eq!(samples.len(), 2);
+            }
+            "codex_retained_weekly" => {
+                let codex = ProviderId::Codex;
+                let epochs = credential_epochs();
+                // A fresh reading saves both windows.
+                let fresh = with_result(
+                    usage_fetch(
+                        codex,
+                        None,
+                        Some("dev@example.com"),
+                        20.0,
+                        40.0,
+                        session_reset,
+                        weekly_reset,
+                        now1,
+                    ),
+                    |result| result.with_quota_history_workspace("ws-1"),
+                );
+                run_settle(vec![fresh], &epochs, now1);
+                // The session is fresh; the weekly is the last published one.
+                let now2 = now1 + chrono::Duration::minutes(5);
+                let retained = with_result(
+                    usage_fetch(
+                        codex,
+                        None,
+                        Some("dev@example.com"),
+                        30.0,
+                        40.0,
+                        session_reset,
+                        weekly_reset,
+                        now2,
+                    ),
+                    |mut result| {
+                        result.weekly_reused = true;
+                        result.with_quota_history_workspace("ws-1")
+                    },
+                );
+                let round = run_settle(vec![retained], &epochs, now2);
+                let doc = read_history(&root, "codex");
+                let account = bucket("dev@example.com|workspace:ws-1");
+                assert_eq!(series_values(&doc, &account, "session"), vec![20.0, 30.0]);
+                assert_eq!(series_values(&doc, &account, "weekly"), vec![40.0]);
+                assert!(
+                    round.rows[0]
+                        .windows
+                        .iter()
+                        .any(|(_, window, _)| (window.used - 40.0).abs() < 1e-9),
+                    "the retained weekly still displays at 40"
+                );
             }
             other => panic!("unknown stage {other}"),
         }
