@@ -31,7 +31,7 @@ use codexbar::core::{
     LastGoodOwner, PaceStage, PlanUtilizationHistoryEntry, PlanUtilizationSeriesHistory,
     PlanUtilizationSeriesName, ProviderFetchResult, ProviderId, ProviderStateKind,
     QuotaBurndownModel, RateWindow as CoreWindow, RefreshInteraction, UsagePace, UsageSnapshot,
-    load_persisted_history, scope_refresh_interaction,
+    load_persisted_history, record_provider_windows, scope_refresh_interaction,
 };
 use codexbar::providers::{
     account_lists_for, build_fetch_context, instantiate_provider, records_quota_burndown,
@@ -471,6 +471,13 @@ pub(crate) fn settle_round(
             let (fresh, failure) =
                 joined.unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None));
             let started_epoch = epochs.get(&id).copied().unwrap_or(0);
+            // Before `settle`, so its burndown includes this reading and the file
+            // write happens outside the last-good lock that the UI thread takes.
+            if let Ok(result) = &fresh
+                && !superseded(id, epochs)
+            {
+                record_quota_history(id, &result.usage, account_id.as_deref(), now);
+            }
             let Some((mut p, detail, is_stale)) = settle(
                 id,
                 fresh,
@@ -757,6 +764,28 @@ fn live_detail(
             now,
         ),
         open_ai_api_usage: result.open_ai_api_usage.clone(),
+    }
+}
+
+/// Saves this fetch's session and weekly readings for the burndown chart, under the
+/// bridge's rule (`session_equivalent_forecast_for`): Claude and Codex, with a weekly window.
+fn record_quota_history(
+    id: ProviderId,
+    usage: &UsageSnapshot,
+    token_account_id: Option<&str>,
+    now: DateTime<Utc>,
+) {
+    if records_quota_burndown(id)
+        && let Some(weekly) = usage.secondary.as_ref()
+    {
+        let key = account_key(usage, token_account_id);
+        record_provider_windows(
+            id.cli_name(),
+            key.as_deref(),
+            &usage.primary,
+            Some(weekly),
+            now,
+        );
     }
 }
 
@@ -1051,5 +1080,34 @@ mod settle_round_tests {
         assert_eq!(callbacks, vec!["perplexity", "kiro", "ollama"]);
         let names: Vec<&str> = round.rows.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(names, vec!["ollama", "kiro", "perplexity"]);
+    }
+
+    fn recorded(id: ProviderId, session: f64) -> usize {
+        load_persisted_history(id.cli_name(), None)
+            .iter()
+            .flat_map(|series| &series.entries)
+            .filter(|entry| entry.used_percent == session)
+            .count()
+    }
+
+    fn with_windows(id: ProviderId, session: f64) -> ProviderFetch {
+        let mut usage =
+            UsageSnapshot::new(CoreWindow::with_details(session, Some(300), None, None));
+        usage.secondary = Some(CoreWindow::with_details(1.0, Some(10_080), None, None));
+        ProviderFetch {
+            id,
+            account_id: None,
+            outcome: Box::pin(async move { (Ok(ProviderFetchResult::new(usage, "test")), None) }),
+        }
+    }
+
+    // No account key, so these readings stay in memory and never reach the user's files.
+    #[test]
+    fn a_settled_fetch_adds_one_quota_history_reading() {
+        // Codex: another test changes Claude's credentials, which would drop this round.
+        let (id, session) = (ProviderId::Codex, 42.25);
+        assert_eq!(recorded(id, session), 0);
+        run_round(vec![with_windows(id, session)], HashMap::new());
+        assert_eq!(recorded(id, session), 1);
     }
 }

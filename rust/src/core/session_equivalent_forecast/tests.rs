@@ -692,3 +692,17 @@ fn make_keeps_forecast_when_session_reset_is_expired_idle() {
         .expect("idle expired session should still forecast");
     assert!((forecast.estimated_windows_to_exhaust_weekly - 6.0).abs() < 1e-9);
 }
+
+#[test]
+fn later_readings_do_not_drop_the_loaded_history() {
+    let window = crate::core::RateWindow::with_details(10.0, Some(300), None, None);
+    for minute in 0..200 {
+        let now = ts(1_700_000_000) + Duration::minutes(minute);
+        record_provider_windows("pin-long-history", None, &window, None, now);
+    }
+    let histories = global_history_store()
+        .lock()
+        .unwrap()
+        .histories(&ForecastScope::new("pin-long-history", None));
+    assert_eq!(histories[0].entries.len(), 200);
+}
