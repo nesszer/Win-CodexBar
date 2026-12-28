@@ -48,7 +48,7 @@
         "guid": "maintenance-2027",
         "status": "active",
         "name": "One year of maintenance and security work",
-        "description": "USD 10,000 pays for maintainer time in 2027. Security, USD 3,500: review how cookies, tokens and API keys are stored, fix vulnerable dependencies, add dependency and code scanning, and write a threat model. Provider upkeep, USD 3,500: keep usage tracking working as AI providers change their APIs, and port upstream CodexBar changes. Releases, USD 2,000: finish code signing and test installs and updates on Windows. Contributors, USD 1,000: review pull requests, triage issues and improve the contributor docs.",
+        "description": "Pays for maintainer time in 2027. Security, USD 3,500: review how cookies, tokens and API keys are stored, fix vulnerable dependencies, add code scanning, and write a threat model. Provider upkeep, USD 3,500: keep usage tracking working as AI providers change their APIs, and port upstream CodexBar changes. Releases, USD 2,000: finish code signing and test Windows installs and updates. Contributors, USD 1,000: review pull requests, triage issues and improve the contributor docs.",
         "amount": 10000,
         "currency": "USD",
         "frequency": "one-time",
