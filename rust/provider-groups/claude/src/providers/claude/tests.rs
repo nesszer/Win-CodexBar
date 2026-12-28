@@ -1458,6 +1458,7 @@ fn cli_result_cache_round_trips() {
     assert!((cached.usage.primary.used_percent - 42.0).abs() < 0.01);
     assert_eq!(cached.source_label, "cli");
     assert!(!cached.has_successful_claude_cli_quota);
+    assert!(cached.reused && !result.reused);
 
     // A live non-CLI success clears the cache.
     clear_cli_result_cache();

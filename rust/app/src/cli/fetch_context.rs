@@ -84,7 +84,6 @@ mod tests {
             api_key: None,
             token_account_kind: None,
             token_account_isolated: false,
-            manual_cookie_replaces_account: false,
             workspace_id: None,
             organization_id: None,
             manual_user_agent: None,

@@ -71,10 +71,6 @@ pub struct FetchContext {
     /// another ambient credential or account after its credential fails.
     pub token_account_isolated: bool,
 
-    /// A Manual cookie is used instead of the selected token account, so the
-    /// result may belong to another account than the selected one.
-    pub manual_cookie_replaces_account: bool,
-
     /// Optional provider workspace/project scope from persisted settings.
     pub workspace_id: Option<String>,
 
@@ -143,7 +139,6 @@ impl Default for FetchContext {
             api_key: None,
             token_account_kind: None,
             token_account_isolated: false,
-            manual_cookie_replaces_account: false,
             workspace_id: None,
             organization_id: None,
             manual_user_agent: None,

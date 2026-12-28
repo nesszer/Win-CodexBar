@@ -140,6 +140,7 @@ fn cached_cli_result() -> Option<ProviderFetchResult> {
             // A retained payload is useful for display, but cannot prove that
             // the current fetch reached Claude CLI successfully.
             result.has_successful_claude_cli_quota = false;
+            result.reused = true;
             result
         })
 }

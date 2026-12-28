@@ -363,7 +363,6 @@ fn settle(
     id: ProviderId,
     fresh: Result<ProviderFetchResult, (String, ProviderStateKind)>,
     failure: Option<(LastGoodFailurePolicy, FailureOwnership)>,
-    history_account_id: Option<&str>,
     work_days: Option<u8>,
     now: DateTime<Utc>,
     started_epoch: u64,
@@ -376,7 +375,7 @@ fn settle(
     let (message, kind) = match fresh {
         Ok(result) => {
             let owner = result.last_good_owner.clone();
-            let detail = live_detail(id, Some(&result), history_account_id, now);
+            let detail = live_detail(id, Some(&result), now);
             let provider = to_provider(id, Ok(result), work_days, now);
             let entry = LastGood {
                 provider: provider.clone(),
@@ -440,8 +439,6 @@ pub(crate) type FetchOutcome = (
 pub(crate) struct ProviderFetch {
     pub id: ProviderId,
     pub account_id: Option<String>,
-    /// The token account whose quota history this result belongs to.
-    pub history_account_id: Option<String>,
     pub outcome: BoxFuture<'static, FetchOutcome>,
 }
 
@@ -458,19 +455,18 @@ pub(crate) fn settle_round(
     let handles: Vec<_> = fetches
         .into_iter()
         .enumerate()
-        .map(|(index, fetch)| {
-            let accounts = (fetch.account_id, fetch.history_account_id);
-            (index, fetch.id, accounts, rt.spawn(fetch.outcome))
-        })
+        .map(|(index, fetch)| (index, fetch.id, fetch.account_id, rt.spawn(fetch.outcome)))
         .collect();
     let mut settled = rt.block_on(async {
-        let mut pending: FuturesUnordered<_> = handles
-            .into_iter()
-            .map(|(index, id, accounts, handle)| async move { (index, id, accounts, handle.await) })
-            .collect();
+        let mut pending: FuturesUnordered<_> =
+            handles
+                .into_iter()
+                .map(|(index, id, account_id, handle)| async move {
+                    (index, id, account_id, handle.await)
+                })
+                .collect();
         let mut settled = Vec::with_capacity(pending.len());
-        while let Some((index, id, accounts, joined)) = pending.next().await {
-            let (account_id, history_account_id) = accounts;
+        while let Some((index, id, account_id, joined)) = pending.next().await {
             let (fresh, failure) =
                 joined.unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None));
             let started_epoch = epochs.get(&id).copied().unwrap_or(0);
@@ -479,17 +475,11 @@ pub(crate) fn settle_round(
             if let Ok(result) = &fresh
                 && !superseded(id, epochs)
             {
-                record_quota_history(id, &result.usage, history_account_id.as_deref(), now);
+                record_quota_history(id, result, now);
             }
-            let Some((mut p, detail, is_stale)) = settle(
-                id,
-                fresh,
-                failure,
-                history_account_id.as_deref(),
-                work_days,
-                now,
-                started_epoch,
-            ) else {
+            let Some((mut p, detail, is_stale)) =
+                settle(id, fresh, failure, work_days, now, started_epoch)
+            else {
                 continue;
             };
             p.token_account_id = account_id;
@@ -592,7 +582,6 @@ pub fn fetch_all(
             ProviderFetch {
                 id,
                 account_id: account_ids[idx].clone(),
-                history_account_id: history_account_id(account_ids[idx].as_deref(), &ctx),
                 outcome: Box::pin(fetch_one(id, ctx, permits.clone(), interaction)),
             }
         })
@@ -751,14 +740,13 @@ pub(crate) fn snapshot_belongs(account: &CodexAccount, s: &AccountUsageSnapshot)
 fn live_detail(
     id: ProviderId,
     result: Option<&ProviderFetchResult>,
-    token_account_id: Option<&str>,
     now: DateTime<Utc>,
 ) -> model::LiveDetail {
     let Some(result) = result else {
         return model::LiveDetail::default();
     };
     let usage = &result.usage;
-    let key = account_key(usage, token_account_id);
+    let key = history_account_key(id, result);
     model::LiveDetail {
         burndown: quota_burndown(
             id,
@@ -771,57 +759,40 @@ fn live_detail(
     }
 }
 
-/// The token account that keys the quota history of a fetch with `ctx`. None when a
-/// Manual cookie replaces the selected account: the result then names its own account.
-fn history_account_id(selected: Option<&str>, ctx: &FetchContext) -> Option<String> {
-    selected
-        .filter(|_| !ctx.manual_cookie_replaces_account)
-        .map(str::to_string)
-}
-
 /// Saves this fetch's session and weekly readings for the burndown chart, under the
 /// bridge's rule (`session_equivalent_forecast_for`): Claude and Codex, with a weekly window.
-/// Unlike the bridge, a reading without an account is dropped: the next account
-/// without one would show it as its own.
-fn record_quota_history(
-    id: ProviderId,
-    usage: &UsageSnapshot,
-    token_account_id: Option<&str>,
-    now: DateTime<Utc>,
-) {
+/// Unlike the bridge, it skips an answer the provider served again, and one that
+/// doesn't name its account: the next account without a name would show it as its own.
+fn record_quota_history(id: ProviderId, result: &ProviderFetchResult, now: DateTime<Utc>) {
+    let usage = &result.usage;
     if records_quota_burndown(id)
+        && !result.reused
         && let Some(weekly) = usage.secondary.as_ref()
-        && let Some(key) = account_key(usage, token_account_id)
+        && let Some(key) = history_account_key(id, result)
     {
         record_provider_windows(id.cli_name(), Some(&key), &usage.primary, Some(weekly), now);
     }
 }
 
-/// Same key as the bridge's `forecast_account_key`: token account, then email,
-/// then organization.
-fn account_key(usage: &UsageSnapshot, token_account_id: Option<&str>) -> Option<String> {
-    account_key_from(
-        token_account_id,
-        usage.account_email.as_deref(),
-        usage.account_organization.as_deref(),
-    )
-}
-
-fn account_key_from(
-    token_account_id: Option<&str>,
-    email: Option<&str>,
-    organization: Option<&str>,
-) -> Option<String> {
-    if let Some(id) = token_account_id {
-        return Some(format!("token-account:{id}"));
-    }
-    if let Some(email) = email.map(str::trim).filter(|e| !e.is_empty()) {
-        return Some(email.to_ascii_lowercase());
-    }
-    organization
-        .map(str::trim)
-        .filter(|o| !o.is_empty())
-        .map(|o| format!("org:{}", o.to_ascii_lowercase()))
+/// The account that owns this result's quota history, as the result names it: email,
+/// then organization, plus the workspace for Codex, whose quotas are per workspace.
+/// The selected token account is not used (the bridge's `forecast_account_key` puts it
+/// first): a fetch can use another login, and an edited account can hold another one.
+fn history_account_key(id: ProviderId, result: &ProviderFetchResult) -> Option<String> {
+    let name = |value: &Option<String>| {
+        let value = value.as_deref()?.trim();
+        (!value.is_empty()).then(|| value.to_ascii_lowercase())
+    };
+    let usage = &result.usage;
+    let account = name(&usage.account_email)
+        .or_else(|| name(&usage.account_organization).map(|org| format!("org:{org}")))?;
+    let workspace = (id == ProviderId::Codex)
+        .then(|| result.account_identity())
+        .flatten();
+    Some(match workspace {
+        Some(workspace) => format!("{account}|workspace:{workspace}"),
+        None => account,
+    })
 }
 
 /// Mirrors the bridge's `quota_burndown_for`: Claude and Codex only; the session
@@ -868,37 +839,55 @@ fn series_entries(
 }
 
 #[cfg(test)]
-mod account_key_tests {
-    use super::account_key_from;
+mod history_account_key_tests {
+    use super::*;
+
+    fn key(
+        id: ProviderId,
+        email: Option<&str>,
+        organization: Option<&str>,
+        identity: &str,
+    ) -> Option<String> {
+        let mut usage = UsageSnapshot::new(CoreWindow::new(1.0));
+        usage.account_email = email.map(str::to_string);
+        usage.account_organization = organization.map(str::to_string);
+        let result = ProviderFetchResult::new(usage, "test").with_account_identity(identity);
+        history_account_key(id, &result)
+    }
 
     #[test]
-    fn token_account_wins_then_email_then_org() {
+    fn email_wins_then_organization() {
+        let claude = |email, org| key(ProviderId::Claude, email, org, "credential");
         assert_eq!(
-            account_key_from(Some("abc"), Some("a@x.io"), Some("Org")).as_deref(),
-            Some("token-account:abc")
-        );
-        assert_eq!(
-            account_key_from(None, Some("  A@X.io "), Some("Org")).as_deref(),
+            claude(Some("  A@X.io "), Some("Org")).as_deref(),
             Some("a@x.io")
         );
         assert_eq!(
-            account_key_from(None, Some("   "), Some(" Org ")).as_deref(),
+            claude(Some("  "), Some(" Org ")).as_deref(),
             Some("org:org")
         );
-        assert_eq!(account_key_from(None, None, None), None);
+        assert_eq!(claude(None, None), None);
     }
 
     // The Tauri app lowers ASCII letters only; another rule starts a second chart.
     #[test]
     fn accented_capitals_keep_the_key_the_tauri_app_saved() {
         assert_eq!(
-            account_key_from(None, Some("ÉLISE@X.io"), None).as_deref(),
-            Some("Élise@x.io")
+            key(ProviderId::Claude, Some("\u{c9}LISE@X.io"), None, "").as_deref(),
+            Some("\u{c9}lise@x.io")
         );
+    }
+
+    #[test]
+    fn codex_adds_the_workspace_and_needs_a_name() {
+        let codex = |email, workspace| key(ProviderId::Codex, email, None, workspace);
         assert_eq!(
-            account_key_from(None, None, Some("ÉCOLE")).as_deref(),
-            Some("org:École")
+            codex(Some("a@x.io"), "ws-1").as_deref(),
+            Some("a@x.io|workspace:ws-1")
         );
+        assert_eq!(codex(Some("a@x.io"), "").as_deref(), Some("a@x.io"));
+        // Members of one workspace have their own quotas.
+        assert_eq!(codex(None, "ws-1"), None);
     }
 }
 
@@ -932,15 +921,7 @@ mod last_good_tests {
         let started = snapshot.get(&id).copied().unwrap_or(0);
         forget_credentials(id);
 
-        let result = settle(
-            id,
-            Ok(ok_result(10.0)),
-            None,
-            None,
-            None,
-            Utc::now(),
-            started,
-        );
+        let result = settle(id, Ok(ok_result(10.0)), None, None, Utc::now(), started);
         assert!(result.is_none());
         assert!(!last_good().entries.contains_key(id.cli_name()));
 
@@ -948,7 +929,6 @@ mod last_good_tests {
         let (provider, _, stale) = settle(
             other,
             Ok(ok_result(20.0)),
-            None,
             None,
             None,
             Utc::now(),
@@ -965,8 +945,8 @@ mod last_good_tests {
         let id = ProviderId::Grok;
         forget_credentials(id);
         let epoch = credential_epochs().get(&id).copied().unwrap_or(0);
-        let (_, _, stale) = settle(id, Ok(ok_result(42.0)), None, None, None, Utc::now(), epoch)
-            .expect("current settle");
+        let (_, _, stale) =
+            settle(id, Ok(ok_result(42.0)), None, None, Utc::now(), epoch).expect("current settle");
         assert!(!stale);
         assert!(last_good().entries.contains_key(id.cli_name()));
 
@@ -979,7 +959,6 @@ mod last_good_tests {
             id,
             Err(("failed".to_string(), ProviderStateKind::Unknown)),
             Some((LastGoodFailurePolicy::Preserve, FailureOwnership::Unchecked)),
-            None,
             None,
             Utc::now(),
             new_epoch,
@@ -1008,7 +987,6 @@ mod settle_round_tests {
         ProviderFetch {
             id,
             account_id: None,
-            history_account_id: None,
             outcome: Box::pin(async move { (Ok(ok_result(used)), None) }),
         }
     }
@@ -1019,7 +997,6 @@ mod settle_round_tests {
         ProviderFetch {
             id,
             account_id: None,
-            history_account_id: None,
             outcome: Box::pin(async move {
                 match tokio::time::timeout(GATE_TIMEOUT, gate).await {
                     Ok(Ok(())) => (Ok(ok_result(used)), None),
@@ -1120,7 +1097,6 @@ mod settle_round_tests {
         ProviderFetch {
             id,
             account_id: None,
-            history_account_id: None,
             outcome: Box::pin(async move { (Ok(ProviderFetchResult::new(usage, "test")), None) }),
         }
     }
@@ -1144,6 +1120,11 @@ mod quota_history_file_tests {
 
     const CHILD_ROOT_ENV: &str = "CODEXBAR_QUOTA_HISTORY_TEST_ROOT";
     const CHILD_STAGE_ENV: &str = "CODEXBAR_QUOTA_HISTORY_TEST_STAGE";
+    const CLAUDE_EMAIL: &str = "claude@example.com";
+
+    fn bucket(key: &str) -> String {
+        format!("sha256:{}", codexbar::core::sha256_hex(key.as_bytes()))
+    }
 
     fn history_file(root: &Path, provider: &str) -> PathBuf {
         root.join("CodexBar")
@@ -1170,8 +1151,8 @@ mod quota_history_file_tests {
     fn claude_counts(root: &Path) -> (usize, usize) {
         let doc = read_history(root, "claude");
         (
-            series_count(&doc, "token-account:claude-acct-1", "session"),
-            series_count(&doc, "token-account:claude-acct-1", "weekly"),
+            series_count(&doc, &bucket(CLAUDE_EMAIL), "session"),
+            series_count(&doc, &bucket(CLAUDE_EMAIL), "weekly"),
         )
     }
 
@@ -1230,7 +1211,6 @@ mod quota_history_file_tests {
         ProviderFetch {
             id,
             account_id: account_id.map(str::to_string),
-            history_account_id: account_id.map(str::to_string),
             outcome: Box::pin(async move { (Ok(result), None) }),
         }
     }
@@ -1239,7 +1219,6 @@ mod quota_history_file_tests {
         ProviderFetch {
             id,
             account_id: None,
-            history_account_id: None,
             outcome: Box::pin(async move {
                 (
                     Err(("failed".to_string(), ProviderStateKind::Unknown)),
@@ -1298,7 +1277,7 @@ mod quota_history_file_tests {
         let doc = serde_json::json!({
             "version": 1,
             "accounts": {
-                "token-account:claude-acct-1": [
+                bucket(CLAUDE_EMAIL): [
                     {"name": "session", "window_minutes": 300, "entries": session_entries},
                     {"name": "weekly", "window_minutes": 10_080, "entries": weekly_entries},
                 ]
@@ -1371,8 +1350,9 @@ mod quota_history_file_tests {
     }
 
     #[test]
-    fn a_manual_cookie_reading_stays_out_of_the_selected_accounts_history() {
-        run_child(TempDir::new().path(), "manual_cookie");
+    fn readings_go_to_the_account_the_fetch_names() {
+        let temp = TempDir::new();
+        run_child(temp.path(), "account_named_by_fetch");
     }
 
     #[test]
@@ -1404,7 +1384,7 @@ mod quota_history_file_tests {
                         usage_fetch(
                             ProviderId::Claude,
                             Some("claude-acct-1"),
-                            None,
+                            Some(CLAUDE_EMAIL),
                             40.0,
                             20.0,
                             session_reset,
@@ -1450,7 +1430,7 @@ mod quota_history_file_tests {
                         usage_fetch(
                             ProviderId::Claude,
                             Some("claude-acct-1"),
-                            None,
+                            Some(CLAUDE_EMAIL),
                             45.0,
                             22.0,
                             session_reset,
@@ -1507,7 +1487,7 @@ mod quota_history_file_tests {
                     vec![usage_fetch(
                         ProviderId::Claude,
                         Some("claude-acct-1"),
-                        None,
+                        Some(CLAUDE_EMAIL),
                         55.0,
                         30.0,
                         session_reset,
@@ -1527,7 +1507,7 @@ mod quota_history_file_tests {
                     vec![usage_fetch(
                         ProviderId::Claude,
                         Some("claude-acct-1"),
-                        None,
+                        Some(CLAUDE_EMAIL),
                         50.0,
                         25.0,
                         session_reset,
@@ -1553,24 +1533,17 @@ mod quota_history_file_tests {
                 assert_eq!(last.captured_at, now5);
                 assert!((last.remaining_percent - 50.0).abs() < 1e-9);
             }
-            "manual_cookie" => {
+            "account_named_by_fetch" => {
                 seed_claude(&root, now1, session_reset, weekly_reset);
-                let mut settings = Settings::default();
-                settings.set_cookie_source(ProviderId::Claude, "manual");
-                let mut cookies = ManualCookies::default();
-                cookies.set("claude", "sessionKey=manual-session");
-                let account = codexbar::core::TokenAccount::new("A", "sk-ant-oat01-synthetic");
-                let ctx = build_fetch_context(
-                    ProviderId::Claude,
-                    &settings,
-                    &cookies,
-                    &ApiKeys::default(),
-                    Some(&account),
-                );
-                let refresh = |email: Option<&str>, minutes: i64| {
+                let refresh = |id: ProviderId,
+                               email: Option<&str>,
+                               identity: &str,
+                               reused: bool,
+                               minutes: i64| {
                     let now = now1 + chrono::Duration::minutes(minutes);
+                    // The same saved account stays selected throughout.
                     let mut fetch = usage_fetch(
-                        ProviderId::Claude,
+                        id,
                         Some("claude-acct-1"),
                         email,
                         70.0,
@@ -1579,38 +1552,62 @@ mod quota_history_file_tests {
                         weekly_reset,
                         now,
                     );
-                    fetch.history_account_id = history_account_id(Some("claude-acct-1"), &ctx);
+                    let identity = identity.to_string();
+                    fetch.outcome = Box::pin(async move {
+                        let (result, failure) = fetch.outcome.await;
+                        let result = result.map(|mut result| {
+                            result.reused = reused;
+                            result.with_account_identity(identity)
+                        });
+                        (result, failure)
+                    });
                     run_settle(vec![fetch], &credential_epochs(), now)
                 };
-
-                // The cookie's account gets its own history and chart.
-                let round = refresh(Some("cookie@example.com"), 0);
-                assert_eq!(claude_counts(&root), (60, 60));
-                let buckets = |root: &Path| {
-                    read_history(root, "claude")["accounts"]
+                let saved = |provider: &str, key: &str| {
+                    let doc = read_history(&root, provider);
+                    series_count(&doc, &bucket(key), "session")
+                };
+                let buckets = |provider: &str| {
+                    read_history(&root, provider)["accounts"]
                         .as_object()
                         .expect("accounts object")
                         .len()
                 };
-                assert_eq!(buckets(&root), 2);
-                let shown = |round: &FetchRound| {
-                    claude_detail(round)
-                        .burndown
-                        .as_ref()
-                        .map_or(0, |burndown| burndown.model.samples.len())
+                let samples = |round: &FetchRound| {
+                    let burndown = round.details[0].1.burndown.as_ref();
+                    burndown.expect("burndown").model.samples.len()
                 };
-                assert!(shown(&round) < 60, "shows the selected account's chart");
-                // The row still names the selected account.
+                let claude = ProviderId::Claude;
+
+                // Another login answers for the selected account: a manual cookie, the
+                // PC's own sign-in, or a credential replaced by an edit.
+                let round = refresh(claude, Some("other@example.com"), "", false, 0);
+                assert_eq!(saved("claude", "other@example.com"), 1);
+                assert_eq!(samples(&round), 1);
+                assert_eq!(claude_counts(&root), (60, 60));
                 assert_eq!(
                     round.rows[0].token_account_id.as_deref(),
                     Some("claude-acct-1")
                 );
 
-                // Without a name, nothing is saved.
-                let round = refresh(None, 10);
+                // An answer served again is shown with the saved chart, not saved.
+                let round = refresh(claude, Some(CLAUDE_EMAIL), "", true, 5);
                 assert_eq!(claude_counts(&root), (60, 60));
-                assert_eq!(buckets(&root), 2);
-                assert!(shown(&round) < 60, "shows the selected account's chart");
+                assert!(samples(&round) >= 60);
+
+                // Without a name, nothing is saved.
+                refresh(claude, None, "claude-credential:x", false, 10);
+                assert_eq!(claude_counts(&root), (60, 60));
+                assert_eq!(buckets("claude"), 2);
+
+                // One Codex email in two workspaces keeps two histories.
+                let codex = ProviderId::Codex;
+                refresh(codex, Some("dev@example.com"), "ws-1", false, 0);
+                let round = refresh(codex, Some("dev@example.com"), "ws-2", false, 5);
+                assert_eq!(samples(&round), 1);
+                assert_eq!(saved("codex", "dev@example.com|workspace:ws-1"), 1);
+                assert_eq!(saved("codex", "dev@example.com|workspace:ws-2"), 1);
+                assert_eq!(buckets("codex"), 2);
             }
             other => panic!("unknown stage {other}"),
         }

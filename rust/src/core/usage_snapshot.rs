@@ -1024,6 +1024,11 @@ pub struct ProviderFetchResult {
     /// last-good retention. It is in memory only and never crosses the bridge.
     #[serde(skip)]
     pub last_good_owner: Option<LastGoodOwner>,
+
+    /// The provider served an earlier answer again. It is fine to show, but it is
+    /// not a new reading, so quota history skips it.
+    #[serde(skip)]
+    pub reused: bool,
 }
 
 fn default_pace_authoritative() -> bool {
@@ -1049,6 +1054,7 @@ impl ProviderFetchResult {
             quota_estimated: false,
             account_identity: None,
             last_good_owner: None,
+            reused: false,
         }
     }
 
