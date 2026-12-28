@@ -769,6 +769,8 @@ fn live_detail(
 
 /// Saves this fetch's session and weekly readings for the burndown chart, under the
 /// bridge's rule (`session_equivalent_forecast_for`): Claude and Codex, with a weekly window.
+/// Unlike the bridge, a reading without an account is dropped: the next account
+/// without one would show it as its own.
 fn record_quota_history(
     id: ProviderId,
     usage: &UsageSnapshot,
@@ -777,15 +779,9 @@ fn record_quota_history(
 ) {
     if records_quota_burndown(id)
         && let Some(weekly) = usage.secondary.as_ref()
+        && let Some(key) = account_key(usage, token_account_id)
     {
-        let key = account_key(usage, token_account_id);
-        record_provider_windows(
-            id.cli_name(),
-            key.as_deref(),
-            &usage.primary,
-            Some(weekly),
-            now,
-        );
+        record_provider_windows(id.cli_name(), Some(&key), &usage.primary, Some(weekly), now);
     }
 }
 
@@ -1101,14 +1097,14 @@ mod settle_round_tests {
         }
     }
 
-    // No account key, so these readings stay in memory and never reach the user's files.
+    // Two accounts that both come without a name would otherwise share one chart.
     #[test]
-    fn a_settled_fetch_adds_one_quota_history_reading() {
+    fn a_fetch_without_an_account_adds_no_quota_history() {
         // Codex: another test changes Claude's credentials, which would drop this round.
         let (id, session) = (ProviderId::Codex, 42.25);
         assert_eq!(recorded(id, session), 0);
         run_round(vec![with_windows(id, session)], HashMap::new());
-        assert_eq!(recorded(id, session), 1);
+        assert_eq!(recorded(id, session), 0);
     }
 }
 
