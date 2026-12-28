@@ -66,7 +66,17 @@ impl SessionEquivalentHistoryStore {
     ) {
         let limit = sample_limit.max(1);
         // Keep more raw points than completed groups so grouping still has density.
-        let ring = limit.saturating_mul(8).max(24);
+        self.push(scope, session, weekly, limit.saturating_mul(8).max(24));
+    }
+
+    /// Append one observation pair, keeping the newest `ring` entries per series.
+    fn push(
+        &mut self,
+        scope: &ForecastScope,
+        session: Option<PlanUtilizationHistoryEntry>,
+        weekly: Option<PlanUtilizationHistoryEntry>,
+        ring: usize,
+    ) {
         let hist = self.by_scope.entry(scope.clone()).or_default();
         for (buf, entry) in hist.iter_mut().zip([session, weekly]) {
             if let Some(entry) = entry {
@@ -203,17 +213,20 @@ pub fn record_provider_windows(
     weekly: Option<&crate::core::RateWindow>,
     now: DateTime<Utc>,
 ) {
-    let Some(session_entry) = history_entry(session, SESSION_WINDOW_MINUTES, now) else {
-        return;
-    };
+    let session_entry = history_entry(session, SESSION_WINDOW_MINUTES, now);
     let weekly_entry = weekly.and_then(|w| history_entry(w, WEEKLY_WINDOW_MINUTES, now));
+    if session_entry.is_none() && weekly_entry.is_none() {
+        return;
+    }
 
     if let Ok(mut guard) = global_history_store().lock() {
-        guard.record(
+        // Same cap as the saved file: a smaller one would drop loaded history
+        // that the burndown chart still shows.
+        guard.push(
             &ForecastScope::new(provider_id, account_key),
-            Some(session_entry.clone()),
+            session_entry.clone(),
             weekly_entry.clone(),
-            SessionEquivalentBurnEstimator::DEFAULT_SAMPLE_LIMIT,
+            quota_burndown::MAX_SERIES_SAMPLES,
         );
     }
 
@@ -222,7 +235,7 @@ pub fn record_provider_windows(
     if let Err(error) = quota_burndown::persist_recorded_windows(
         provider_id,
         account_key,
-        Some(&session_entry),
+        session_entry.as_ref(),
         weekly_entry.as_ref(),
         now,
     ) {

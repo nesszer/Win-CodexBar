@@ -25,6 +25,9 @@ fn claude_snapshot_with_sections(source_label: &str) -> ProviderUsageSnapshot {
         quota_estimated: false,
         account_identity: None,
         last_good_owner: None,
+        reused: false,
+        weekly_reused: false,
+        quota_history_workspace: None,
         throughput: None,
     };
     let mut snapshot = ProviderUsageSnapshot::from_fetch_result(
@@ -146,6 +149,9 @@ fn usage_item_descriptors_skip_card_hidden_windows() {
         open_ai_api_usage: None,
         throughput: None,
         last_good_owner: None,
+        reused: false,
+        weekly_reused: false,
+        quota_history_workspace: None,
     };
     let mut snapshot =
         ProviderUsageSnapshot::from_fetch_result(ProviderId::Codex, &metadata, &result, None, None);

@@ -1024,6 +1024,22 @@ pub struct ProviderFetchResult {
     /// last-good retention. It is in memory only and never crosses the bridge.
     #[serde(skip)]
     pub last_good_owner: Option<LastGoodOwner>,
+
+    /// The provider served an earlier answer again. It is fine to show, but it is
+    /// not a new reading, so quota history skips it.
+    #[serde(skip)]
+    pub reused: bool,
+
+    /// The weekly window is a previously published value retained across this
+    /// fetch, not a new reading, so quota history skips it while the session
+    /// window can still be recorded.
+    #[serde(skip)]
+    pub weekly_reused: bool,
+
+    /// Provider-specific workspace key for quota history attribution. In memory
+    /// only; it never crosses the frontend bridge.
+    #[serde(skip)]
+    pub quota_history_workspace: Option<String>,
 }
 
 fn default_pace_authoritative() -> bool {
@@ -1049,6 +1065,9 @@ impl ProviderFetchResult {
             quota_estimated: false,
             account_identity: None,
             last_good_owner: None,
+            reused: false,
+            weekly_reused: false,
+            quota_history_workspace: None,
         }
     }
 
@@ -1071,6 +1090,21 @@ impl ProviderFetchResult {
     /// Return the stable account identity for internal correlation checks.
     pub fn account_identity(&self) -> Option<&str> {
         self.account_identity.as_deref()
+    }
+
+    /// Attach the provider's quota-history workspace key without exposing it to
+    /// serialized UI payloads. Blank values are ignored.
+    pub fn with_quota_history_workspace(mut self, workspace: impl Into<String>) -> Self {
+        let workspace = workspace.into().trim().to_string();
+        if !workspace.is_empty() {
+            self.quota_history_workspace = Some(workspace);
+        }
+        self
+    }
+
+    /// Return the provider's quota-history workspace key, if any.
+    pub fn quota_history_workspace(&self) -> Option<&str> {
+        self.quota_history_workspace.as_deref()
     }
 
     /// Mark this result as unsuitable for derived pace/run-out advice.
@@ -1160,6 +1194,33 @@ mod tests {
         assert_eq!(encoded["quota_estimated"], true);
         let decoded: ProviderFetchResult = serde_json::from_value(encoded).unwrap();
         assert!(decoded.quota_estimated);
+    }
+
+    #[test]
+    fn fetch_result_quota_history_fields_default_trim_and_skip_serialization() {
+        let usage = UsageSnapshot::new(RateWindow::new(25.0));
+        let plain = ProviderFetchResult::new(usage.clone(), "api");
+        assert!(!plain.weekly_reused);
+        assert!(plain.quota_history_workspace().is_none());
+
+        assert!(
+            ProviderFetchResult::new(usage.clone(), "api")
+                .with_quota_history_workspace("   ")
+                .quota_history_workspace()
+                .is_none()
+        );
+        let mut result =
+            ProviderFetchResult::new(usage, "api").with_quota_history_workspace("  ws-123  ");
+        result.weekly_reused = true;
+        assert_eq!(result.quota_history_workspace(), Some("ws-123"));
+
+        let encoded = serde_json::to_value(&result).unwrap();
+        assert!(encoded.get("weekly_reused").is_none());
+        assert!(encoded.get("quota_history_workspace").is_none());
+
+        let decoded: ProviderFetchResult = serde_json::from_value(encoded).unwrap();
+        assert!(!decoded.weekly_reused);
+        assert!(decoded.quota_history_workspace().is_none());
     }
 
     #[test]
