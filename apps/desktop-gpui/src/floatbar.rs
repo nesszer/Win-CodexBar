@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use codexbar::core::ProviderId;
 use codexbar::cost_reporting_period::CostReportingPeriod;
 use codexbar::local_usage_summary::{ProviderLocalUsageSummary, load_provider_local_usage_summary};
+use codexbar::locale::provider_text::localize_provider_text;
 use codexbar::locale::{LocaleKey, format_locale, get_text};
 use codexbar::settings::{Language, Settings};
 
@@ -75,6 +76,9 @@ fn tone_for(w: &RateWindow, id: Option<ProviderId>, lane: &str, s: &Settings) ->
 
 /// "Resets in 2h 10m" -> "2h 10m" (FloatBar.tsx `inlineResetTime`).
 fn inline_reset(w: &RateWindow) -> Option<String> {
+    if w.informational {
+        return None;
+    }
     let r = w.reset.as_deref()?.trim();
     let r = r
         .strip_prefix("Resets in ")
@@ -85,7 +89,10 @@ fn inline_reset(w: &RateWindow) -> Option<String> {
 
 fn label_for(w: &RateWindow, s: &Settings) -> String {
     if w.informational {
-        return w.reset.clone().unwrap_or_else(|| "–".into());
+        return w.reset.as_deref().map_or_else(
+            || "–".into(),
+            |text| localize_provider_text(text, s.ui_language),
+        );
     }
     let pct = if s.show_as_used {
         w.used
@@ -130,8 +137,26 @@ fn metrics(p: &Provider, s: &Settings) -> Vec<(RateWindow, &'static str)> {
             return out;
         }
     }
-    visible()
-        .next()
+    let first = visible().next();
+    // A missing session is a placeholder, not the provider's selected quota.
+    // Prefer the measured weekly lane, while keeping other informational
+    // headlines (for example balances) and an unavailable-only pill intact.
+    let selected = first.and_then(|entry| {
+        let w = &entry.1;
+        if w.informational
+            && w.minutes == Some(SESSION_MINUTES)
+            && w.reset.as_deref() == Some("No active 5h session")
+        {
+            visible()
+                .find(|(_, w, lane)| {
+                    *lane == Lane::Secondary && !w.informational && w.minutes == Some(WEEK_MINUTES)
+                })
+                .or(first)
+        } else {
+            first
+        }
+    });
+    selected
         .map(|(_, w, lane)| {
             let kind = if *lane == Lane::Primary {
                 "session"
@@ -1041,6 +1066,53 @@ pub(crate) fn value_place_labels(p: &Provider) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn absent_session_shows_measured_weekly_quota() {
+        use codexbar::core::{ProviderFetchResult, RateWindow, UsageSnapshot};
+        let weekly = RateWindow {
+            window_minutes: Some(10_080),
+            ..RateWindow::new(5.0)
+        };
+        let usage = UsageSnapshot::new(RateWindow::no_active_session()).with_secondary(weekly);
+        let provider = crate::live::to_provider(
+            ProviderId::Codex,
+            Ok(ProviderFetchResult::new(usage, "oauth")),
+            None,
+            chrono::Utc::now(),
+        );
+        for show_weekly in [false, true] {
+            let settings = Settings {
+                float_bar_show_weekly: show_weekly,
+                ..Settings::default()
+            };
+            let result = pills(std::slice::from_ref(&provider), &settings);
+            assert_eq!(result[0].segments[0].label, "95%");
+            assert_eq!(metrics(&provider, &settings)[0].1, "weekly");
+        }
+    }
+
+    #[test]
+    fn absent_session_without_weekly_is_localized() {
+        use codexbar::core::{ProviderFetchResult, RateWindow, UsageSnapshot};
+        let usage = UsageSnapshot::new(RateWindow::no_active_session());
+        let provider = crate::live::to_provider(
+            ProviderId::Codex,
+            Ok(ProviderFetchResult::new(usage, "oauth")),
+            None,
+            chrono::Utc::now(),
+        );
+        let settings = Settings {
+            ui_language: Language::Chinese,
+            ..Settings::default()
+        };
+        let result = pills(&[provider], &settings);
+        assert_eq!(
+            result[0].segments[0].label,
+            get_text(Language::Chinese, LocaleKey::ProviderTextNoActiveSession)
+        );
+        assert!(result[0].segments[0].reset.is_none());
+    }
 
     #[test]
     fn cost_pills_follow_the_ui_language_in_settings() {
