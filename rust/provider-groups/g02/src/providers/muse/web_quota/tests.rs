@@ -970,6 +970,12 @@ fn manual_cookies_read_every_cookie_of_a_curl() {
             Some("llama_dev_sess=abc"),
         ),
         ("-b cookies.txt", None),
+        ("-H 'Cookie:' -b 'llama_dev_sess=abc'", None),
+        ("-H 'Cookie;' -b 'llama_dev_sess=abc'", None),
+        ("--data-raw \"text -b 'llama_dev_sess=abc'\"", None),
+        ("# -b 'llama_dev_sess=abc'", None),
+        ("; curl 'https://b.test' -b 'llama_dev_sess=abc'", None),
+        ("&& curl 'https://b.test' -b 'llama_dev_sess=abc'", None),
         ("--data-raw \"text -H 'Cookie: llama_dev_sess=abc'\"", None),
         (
             "-H 'Cookie: llama_dev_sess=header'",

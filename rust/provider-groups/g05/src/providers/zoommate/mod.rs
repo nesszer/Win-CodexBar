@@ -646,10 +646,12 @@ fn request_context_from_manual(raw: &str) -> Option<RequestContext> {
         }
         let capture_host = parsed.host_str()?.to_ascii_lowercase();
         let fields = curl_capture::header_fields(raw);
-        let authorization = curl_capture::header_value("Authorization", &fields)?;
-        if authorization.trim().is_empty() {
-            return None;
-        }
+        let authorization = fields.iter().find_map(|field| {
+            let (name, value) = field.split_once(':')?;
+            let value = value.trim();
+            (name.trim().eq_ignore_ascii_case("Authorization") && !value.is_empty())
+                .then(|| value.to_string())
+        })?;
         let mut headers =
             curl_capture::forwarded_headers_from_pairs(&fields, FORWARDED_MANUAL_HEADERS);
         headers.remove("Authorization");

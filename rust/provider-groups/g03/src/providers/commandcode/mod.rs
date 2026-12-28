@@ -840,6 +840,21 @@ mod tests {
                 "-H 'Cookie: abc123'",
                 Some("__Secure-commandcode_prod_.session_token=abc123".to_string()),
             ),
+            ("-H 'Cookie:' -b 'commandcode_prod_.session_token=t'", None),
+            ("-H 'Cookie;' -b 'commandcode_prod_.session_token=t'", None),
+            (
+                "--data-raw \"text -b 'commandcode_prod_.session_token=t'\"",
+                None,
+            ),
+            ("# -b 'commandcode_prod_.session_token=t'", None),
+            (
+                "; curl 'https://b.test' -b 'commandcode_prod_.session_token=t'",
+                None,
+            ),
+            (
+                "&& curl 'https://b.test' -b 'commandcode_prod_.session_token=t'",
+                None,
+            ),
         ] {
             let curl = format!("curl 'https://commandcode.ai' {options}");
             assert_eq!(normalize_cookie_header(&curl), expected, "{curl}");

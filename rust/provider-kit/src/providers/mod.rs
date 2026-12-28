@@ -190,7 +190,11 @@ pub fn strip_cookie_prefix(header: &str) -> &str {
 /// Like curl, an empty `Cookie:` header turns those options off too. Text
 /// without a cURL gives only its `-H` lines, so plain cookie text gives nothing.
 pub fn curl_cookie_headers(raw: &str) -> Vec<String> {
-    let args = crate::core::curl_arguments(raw);
+    let mut args = crate::core::curl_arguments(raw);
+    // Options after `--next` belong to another request.
+    if let Some(next) = args.iter().position(|arg| arg == "--next" || arg == "-:") {
+        args.truncate(next);
+    }
     let mut headers: Vec<String> = crate::core::curl_option_values(&args, 'H', "header")
         .iter()
         .filter_map(|field| split_header(field))
@@ -212,12 +216,15 @@ pub fn curl_cookie_headers(raw: &str) -> Vec<String> {
     headers
 }
 
-/// Splits a `Name: value` header field of a pasted cURL.
+/// Splits a `Name: value` header field of a pasted cURL. Like curl, a bare
+/// `Name;` field is an empty header.
 fn split_header(field: &str) -> Option<(&str, &str)> {
     // Pastes written as `-H='Name: value'` were always accepted.
     let field = field.strip_prefix('=').unwrap_or(field);
-    let colon = field.find(':')?;
-    Some((field[..colon].trim(), field[colon + 1..].trim()))
+    if let Some(colon) = field.find(':') {
+        return Some((field[..colon].trim(), field[colon + 1..].trim()));
+    }
+    field.trim().strip_suffix(';').map(|name| (name.trim(), ""))
 }
 
 /// Rebuilds a cookie header from its `name=value` pairs, trimming both sides
@@ -546,6 +553,10 @@ mod tests {
                 Some("h=1"),
             ),
             ("curl 'https://a.test' -H 'Cookie:' -b 'a=b'", None),
+            ("curl 'https://a.test' -H 'Cookie;' -b 'a=b'", None),
+            ("curl 'https://a.test' -H 'cookie;' --cookie 'a=b'", None),
+            ("curl 'https://a.test' -H 'X-Empty;' -b 'a=b'", Some("a=b")),
+            ("curl 'https://a.test' -H 'Cookie' -b 'a=b'", Some("a=b")),
             (
                 "curl 'https://a.test' -b 'a=b' --cookie 'c=d'",
                 Some("a=b; c=d"),
@@ -557,6 +568,14 @@ mod tests {
                 None,
             ),
             ("curl 'https://a.test' # -b 'x=y'", None),
+            (
+                "curl 'https://a.test' --next 'https://b.test' -b 'x=y'",
+                None,
+            ),
+            (
+                "curl 'https://a.test' -b 'a=b' -: 'https://b.test' -H 'Cookie: x=y'",
+                Some("a=b"),
+            ),
             (
                 "curl 'https://a.test'; curl 'https://b.test' -b 'x=y'",
                 None,
