@@ -654,7 +654,7 @@ foreach ($stamp in @($stampBuildRs, $stampNoRustRs, $stampBuildFalse, $stampBuil
 }
 $repoStamp = Get-BuildScriptStampFromRepo -Root $repoRoot
 Assert-True ($repoStamp.Contains('apps/desktop-tauri/src-tauri/build.rs')) 'the real checkout lists the Tauri build script'
-Assert-True ($repoStamp.Contains('vendor/tray-icon/Cargo.toml: build = false')) 'the real checkout lists the vendored build = false manifest'
+Assert-True ($repoStamp.Contains('apps/desktop-gpui/vendor/gpui_platform_windows/Cargo.toml: build = false')) 'the real checkout lists the vendored build = false manifest'
 Assert-True (-not $repoStamp.Contains('usage_spend')) 'a build.rs source module is not a build script'
 
 Write-Host '==> Target cache stamp freshness (Test-TargetCacheStampFresh)'

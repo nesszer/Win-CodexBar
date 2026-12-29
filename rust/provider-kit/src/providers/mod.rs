@@ -352,11 +352,10 @@ pub fn clean_setting(raw: &str) -> Option<String> {
     if value.is_empty() {
         return None;
     }
-    if value.len() >= 2
-        && ((value.starts_with('"') && value.ends_with('"'))
-            || (value.starts_with('\'') && value.ends_with('\'')))
+    if (value.starts_with('"') && value.ends_with('"'))
+        || (value.starts_with('\'') && value.ends_with('\''))
     {
-        value = value[1..value.len() - 1].trim();
+        value = value.get(1..value.len() - 1).unwrap_or_default().trim();
     }
     if value.is_empty() {
         None
@@ -473,8 +472,8 @@ pub fn extract_renewal(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        browser_cookie_sessions_from, clean_api_key, cookie_is_unexpired, env_api_key,
-        first_browser_session, is_login_redirect_target, is_signed_out_message,
+        browser_cookie_sessions_from, clean_api_key, clean_setting, cookie_is_unexpired,
+        env_api_key, first_browser_session, is_login_redirect_target, is_signed_out_message,
         normalize_cookie_header, normalize_cookie_pairs, strip_cookie_prefix,
     };
     use crate::browser::detection::BrowserType;
@@ -487,6 +486,17 @@ mod tests {
             assert_eq!(clean_api_key(raw), None, "{raw:?}");
         }
         assert_eq!(clean_api_key("\"Bearer key\"").as_deref(), Some("key"));
+    }
+
+    #[test]
+    fn a_setting_that_is_a_lone_quote_is_empty() {
+        for raw in ["\"", "'", " \" ", " ' "] {
+            assert_eq!(clean_setting(raw), None, "{raw:?}");
+            let key = env_api_key(&["FIRST", "SECOND"], |name| {
+                Some(if name == "FIRST" { raw } else { "sk-second" }.to_string())
+            });
+            assert_eq!(key.as_deref(), Some("sk-second"), "{raw:?}");
+        }
     }
 
     #[test]

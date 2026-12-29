@@ -508,17 +508,17 @@ fn result_from_admin_usage(
             *line_item_costs.entry(&item.name).or_default() += item.cost_usd;
         }
     }
-    let start = daily
-        .first()
-        .and_then(|day| Utc.timestamp_opt(day.start_time, 0).single());
     let project_id = project_id.filter(|id| !id.is_empty());
 
-    let mut usage = UsageSnapshot::new(RateWindow::with_details(
-        0.0,
-        None,
-        start,
-        Some(format!("${cost_total:.2} over last {HISTORY_DAYS} days")),
-    ))
+    let mut usage = UsageSnapshot::new(
+        RateWindow::with_details(
+            0.0,
+            None,
+            None,
+            Some(format!("${cost_total:.2} over last {HISTORY_DAYS} days")),
+        )
+        .with_description_as_detail(),
+    )
     .with_extra_rate_window(
         "requests",
         "Requests",

@@ -378,6 +378,41 @@ fn inactive_subscription_is_reported_and_plan_name_wins() {
     assert_eq!(inactive_plan.login_method.as_deref(), Some("Basic"));
 }
 
+#[test]
+fn only_a_subscription_block_reports_a_renewal() {
+    let quota = json!({"used": 25, "limit": 100, "resets_at": "2026-07-01T00:00:00Z"});
+    for payload in [quota.clone(), json!({"data": quota})] {
+        let snapshot = snapshot_from_usage(&payload);
+        assert!(snapshot.subscription.is_none(), "{payload}");
+        assert_eq!(
+            snapshot.primary.resets_at,
+            Some(utc(2026, 7, 1, 0)),
+            "{payload}"
+        );
+    }
+
+    for key in ["resets_at", "renews_at", "current_period_end"] {
+        let block = json!({"active": true, key: "2026-08-15T00:00:00Z"});
+        for payload in [
+            json!({"subscription": block}),
+            json!({"data": {"subscription": block}}),
+            json!({
+                "used": 25,
+                "limit": 100,
+                "resets_at": "2026-07-01T00:00:00Z",
+                "subscription": block
+            }),
+        ] {
+            let snapshot = snapshot_from_usage(&payload);
+            assert_eq!(
+                snapshot.subscription.and_then(|s| s.renews_at),
+                Some(utc(2026, 8, 15, 0)),
+                "{payload}"
+            );
+        }
+    }
+}
+
 // --- endpoint construction and HTTP flow -------------------------------------
 
 fn client() -> Client {

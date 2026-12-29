@@ -58,6 +58,10 @@ export const windowMocks = {
     onScaleChanged: vi.fn().mockResolvedValue(() => {}),
     innerSize: vi.fn().mockResolvedValue({ width: 328, height: 200 }),
   })),
-  LogicalSize: vi.fn((width: number, height: number) => ({ width, height })),
-  PhysicalSize: vi.fn((width: number, height: number) => ({ width, height })),
+  LogicalSize: vi.fn(function (width: number, height: number) {
+    return { width, height };
+  }),
+  PhysicalSize: vi.fn(function (width: number, height: number) {
+    return { width, height };
+  }),
 };

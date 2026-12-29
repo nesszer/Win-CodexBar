@@ -629,11 +629,21 @@ pub(super) fn commit_publication(
     }
 }
 
-pub(super) fn preserve_weekly(state: &AccountState, mut current: UsageSnapshot) -> UsageSnapshot {
+pub(super) fn preserve_weekly_tracked(
+    state: &AccountState,
+    mut current: UsageSnapshot,
+) -> (UsageSnapshot, bool) {
     if let Some(previous) = state.published_weekly.clone() {
         current.secondary = Some(previous);
+        (current, true)
+    } else {
+        (current, false)
     }
-    current
+}
+
+#[cfg(test)]
+pub(super) fn preserve_weekly(state: &AccountState, current: UsageSnapshot) -> UsageSnapshot {
+    preserve_weekly_tracked(state, current).0
 }
 
 fn weekly(snapshot: &UsageSnapshot) -> Option<&RateWindow> {

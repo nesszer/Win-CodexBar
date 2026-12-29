@@ -169,6 +169,24 @@ fn env_values_are_cleaned_and_unusable_tokens_fall_through() {
     );
 }
 
+#[test]
+fn a_lone_quote_env_value_counts_as_empty() {
+    for raw in ["\"", "'", " \" ", " ' "] {
+        let env = |name: &str| match name {
+            "MANUS_SESSION_TOKEN" => Some(raw.to_string()),
+            "MANUS_SESSION_ID" => Some("from-id".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            env_session_credential(&env).as_deref(),
+            Some("from-id"),
+            "{raw:?}"
+        );
+        let env = |name: &str| (name == "MANUS_COOKIE").then(|| raw.to_string());
+        assert_eq!(env_session_credential(&env), None, "{raw:?}");
+    }
+}
+
 // --- ManusPluginTests.swift (v0.66.0) ---
 
 #[tokio::test]

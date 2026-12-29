@@ -15,6 +15,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -165,8 +166,12 @@ pub fn merge_and_persist_series(
     account_key: &str,
     incoming: Vec<PersistedPlanSeries>,
 ) -> Result<Vec<PersistedPlanSeries>, QuotaBurndownStoreError> {
+    // Two refreshes can end together: without this, the later write would drop
+    // the reading that the other one just saved.
+    static WRITE: Mutex<()> = Mutex::new(());
     validate_key(account_key)?;
     let path = store_path(config_root).with_file_name(provider_file_name(provider_id));
+    let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut document = load_document(&path)?;
     let series = document
         .accounts
@@ -496,6 +501,31 @@ mod tests {
             used_percent: used,
             resets_at: reset.map(at),
         }
+    }
+
+    #[test]
+    fn readings_saved_at_the_same_moment_are_all_kept() {
+        let root = tempdir().unwrap();
+        let start = std::sync::Barrier::new(16);
+        std::thread::scope(|scope| {
+            for i in 0..16 {
+                let root = root.path();
+                let start = &start;
+                scope.spawn(move || {
+                    let reading = entry("2026-07-11T12:00:00Z", f64::from(i), None);
+                    let series = PersistedPlanSeries {
+                        name: "session".to_string(),
+                        window_minutes: 300,
+                        entries: vec![PersistedPlanEntry::from_history(&reading)],
+                    };
+                    start.wait();
+                    merge_and_persist_series(root, "claude", "token-account:a", vec![series])
+                        .unwrap();
+                });
+            }
+        });
+        let saved = load_series(root.path(), "claude", "token-account:a").unwrap();
+        assert_eq!(saved[0].entries.len(), 16);
     }
 
     fn window(used: f64, minutes: u32, reset: DateTime<Utc>) -> RateWindow {

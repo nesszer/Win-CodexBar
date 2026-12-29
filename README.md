@@ -21,7 +21,7 @@ Win-CodexBar is a Windows tray app that shows how much of your AI coding-tool qu
 > **Windows Defender or SmartScreen may warn about or block Win-CodexBar.** Releases aren't code-signed yet: SignPath Foundation approved the project, and signing turns on once its Release certificate is issued. Some antivirus engines also flag the app's browser cookie import (it reads cookies with Windows DPAPI, like malware does) with machine-learning detections such as `Trojan:Win32/Wacatac.B!ml`. These are false positives. New releases are scanned on VirusTotal once published; when a scan finishes, its links are at the end of the release notes. Updates and reports: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
 
 > [!IMPORTANT]
-> The only official downloads are [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) and `winget install Finesssee.Win-CodexBar`. Don't install CodexBar from other sites, and never paste a command someone posts as a "fix".
+> The only official downloads are [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) and `winget install Finesssee.Win-CodexBar`. Don't install CodexBar from other sites, and never paste a command someone posts as a "fix". The official website is [wcb.nesszerra.xyz](https://wcb.nesszerra.xyz); it hosts no downloads and links only to these two.
 
 ## Install
 
