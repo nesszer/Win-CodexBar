@@ -301,7 +301,7 @@ fn hooks_fetch_context(
 }
 
 /// [`hooks_fetch_context`] with the rules of `codexbar usage` applied, both
-/// from one read of the saved cookies.
+/// from at most one read of the saved cookies.
 fn scoped_hooks_context(
     provider_id: ProviderId,
     settings: &Settings,
@@ -311,7 +311,7 @@ fn scoped_hooks_context(
     verbose: bool,
     load_cookies: impl FnOnce() -> ManualCookies,
 ) -> FetchContext {
-    let cookies = load_cookies();
+    let cookies = std::cell::LazyCell::new(load_cookies);
     let mut ctx = hooks_fetch_context(
         provider_id,
         settings,
@@ -319,9 +319,14 @@ fn scoped_hooks_context(
         source_mode,
         web_timeout,
         verbose,
-        || cookies.clone(),
+        || ManualCookies::clone(&cookies),
     );
-    super::usage::scope_key_lane(provider_id, settings, || cookies, &mut ctx);
+    super::usage::scope_key_lane(
+        provider_id,
+        settings,
+        || ManualCookies::clone(&cookies),
+        &mut ctx,
+    );
     ctx
 }
 
