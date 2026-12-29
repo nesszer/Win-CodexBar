@@ -36,10 +36,12 @@ pub(super) fn read_log(data: &[u8], emit: &mut impl FnMut(Record)) {
     });
 }
 
-/// Read a log until it is malformed or `emit` asks the scan to stop.
+/// Read a log until it is malformed or `emit` asks the scan to stop. Returns whether every record
+/// was read; a malformed or unfinished batch is skipped and makes this `false`.
 pub(super) fn read_log_until(data: &[u8], emit: &mut impl FnMut(Record) -> bool) -> bool {
     let mut assembled: Vec<u8> = Vec::new();
     let mut in_fragmented = false;
+    let mut complete = true;
 
     let mut offset = 0usize;
     while offset < data.len() {
@@ -70,13 +72,17 @@ pub(super) fn read_log_until(data: &[u8], emit: &mut impl FnMut(Record) -> bool)
         match kind {
             TYPE_FULL => {
                 assembled.clear();
+                complete &= !in_fragmented;
                 in_fragmented = false;
-                if !read_batch(payload, emit) {
+                if !is_valid_batch(payload) {
+                    complete = false;
+                } else if !read_batch(payload, emit) {
                     return false;
                 }
             }
             TYPE_FIRST => {
                 assembled.clear();
+                complete &= !in_fragmented;
                 if !append_fragment(&mut assembled, payload) {
                     return false;
                 }
@@ -92,7 +98,9 @@ pub(super) fn read_log_until(data: &[u8], emit: &mut impl FnMut(Record) -> bool)
                     return false;
                 }
                 in_fragmented = false;
-                if !read_batch(&assembled, emit) {
+                if !is_valid_batch(&assembled) {
+                    complete = false;
+                } else if !read_batch(&assembled, emit) {
                     return false;
                 }
                 assembled.clear();
@@ -100,7 +108,7 @@ pub(super) fn read_log_until(data: &[u8], emit: &mut impl FnMut(Record) -> bool)
             _ => return false,
         }
     }
-    true
+    complete && !in_fragmented
 }
 
 fn append_fragment(assembled: &mut Vec<u8>, payload: &[u8]) -> bool {
@@ -114,10 +122,13 @@ fn append_fragment(assembled: &mut Vec<u8>, payload: &[u8]) -> bool {
     true
 }
 
+/// Checked for the whole batch before any of its operations is applied. A torn or malformed write
+/// batch must not leave a valid-looking prefix in the returned database state.
+fn is_valid_batch(batch: &[u8]) -> bool {
+    visit_batch(batch, &mut |_, _, _| true)
+}
+
 fn read_batch(batch: &[u8], emit: &mut impl FnMut(Record) -> bool) -> bool {
-    if !visit_batch(batch, &mut |_, _, _| true) {
-        return true;
-    }
     visit_batch(batch, &mut |sequence, key, value| {
         emit(Record {
             key: key.to_vec(),
@@ -127,8 +138,6 @@ fn read_batch(batch: &[u8], emit: &mut impl FnMut(Record) -> bool) -> bool {
     })
 }
 
-/// Validate the whole batch before applying any of its operations. A torn or malformed write
-/// batch must not leave a valid-looking prefix in the returned database state.
 fn visit_batch<'a>(
     batch: &'a [u8],
     emit: &mut impl FnMut(u64, &'a [u8], Option<&'a [u8]>) -> bool,

@@ -746,8 +746,14 @@ mod tests {
     }
 
     #[test]
-    fn maps_gitkraken_organization_provider() {
-        assert_eq!(workspace_provider("gitkraken"), Some(ProviderId::GitKraken));
+    fn workspace_provider_maps_gitkraken_llmman_and_flora() {
+        for (name, id) in [
+            ("gitkraken", ProviderId::GitKraken),
+            ("llmman", ProviderId::LLMMan),
+            ("flora", ProviderId::Flora),
+        ] {
+            assert_eq!(workspace_provider(name), Some(id), "{name}");
+        }
     }
 
     #[test]
@@ -760,11 +766,6 @@ mod tests {
     }
 
     #[test]
-    fn maps_llmman_workspace_provider() {
-        assert_eq!(workspace_provider("llmman"), Some(ProviderId::LLMMan));
-    }
-
-    #[test]
     fn maps_exa_api_key_id_workspace_provider() {
         assert_eq!(workspace_provider("exa"), Some(ProviderId::Exa));
     }
@@ -772,11 +773,6 @@ mod tests {
     #[test]
     fn maps_cosmic_project_provider() {
         assert_eq!(workspace_provider("cosmic"), Some(ProviderId::Cosmic));
-    }
-
-    #[test]
-    fn maps_flora_workspace_provider() {
-        assert_eq!(workspace_provider("flora"), Some(ProviderId::Flora));
     }
 
     #[test]

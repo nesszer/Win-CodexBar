@@ -257,19 +257,7 @@ async fn unsupported_source_modes_do_not_reach_the_network() {
 }
 
 #[test]
-fn registration_defaults_off_with_the_documented_metadata() {
-    let provider = XKiroProvider::new();
-    let metadata = provider.metadata();
-    assert_eq!(provider.id(), ProviderId::XKiro);
-    assert!(!metadata.default_enabled);
-    assert!(!metadata.supports_credits);
-    assert_eq!(metadata.display_name, "xKiro");
-    assert_eq!(metadata.session_label, "Daily free tokens");
-    assert_eq!(metadata.dashboard_url, Some("https://xkiro.com"));
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::OAuth]
-    );
+fn key_name_and_usage_url_match_the_documented_api() {
     assert_eq!(ENV_KEYS, ["XKIRO_API_KEY"]);
     assert_eq!(USAGE_URL, "https://api.xkiro.com/v1/usage");
 }

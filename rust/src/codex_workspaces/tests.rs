@@ -68,6 +68,9 @@ fn build_home(root: &Path, named: bool) -> CodexLocalProjectUsageSnapshot {
         )
         .unwrap();
         let conn = Connection::open(home.join("state_5.sqlite")).unwrap();
+        // Throwaway fixture: skip disk flushes so the row writes stay cheap.
+        conn.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;")
+            .unwrap();
         conn.execute_batch(
             "CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT);
              INSERT INTO threads (id, title) VALUES ('short-id', 'Database title');
@@ -192,6 +195,8 @@ fn independent_chats_follow_the_desktop_marker_on_fresh_and_cached_loads() {
     fs::write(&state, r#"{"projectless-thread-ids":["chat-1"]}"#).unwrap();
     {
         let conn = Connection::open(home.join("state_5.sqlite")).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;")
+            .unwrap();
         conn.execute_batch(
             "CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, project_id TEXT);
              INSERT INTO threads (id, title) VALUES ('chat-1', 'Repair the local service');",

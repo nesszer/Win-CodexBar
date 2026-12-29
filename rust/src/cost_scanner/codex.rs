@@ -1,8 +1,11 @@
 use super::*;
-use crate::core::codex_included_pricing::mark_included_records;
+use crate::core::codex_included_pricing::{
+    is_included_model_key, is_included_request, mark_included_records,
+};
 use crate::core::{
     CodexForkAccountingState, CodexParseMode, CodexRequestLedgerState, CodexSessionLineage,
-    CodexSessionMetadata, codex_listing_rollout_path, codex_rollout_source,
+    CodexSessionMetadata, CodexUnresolvedDecode, CodexUsageRecord, codex_listing_rollout_path,
+    codex_rollout_source,
 };
 
 mod cache_days;
@@ -14,6 +17,7 @@ mod pending_range;
 mod priority_trace;
 mod reconciliation;
 mod scan;
+mod session_copies;
 pub(crate) use cache_days::archived_only_cache;
 use cache_days::rebuild_cache_days;
 use flat_sources::{
@@ -27,6 +31,23 @@ use pending_range::{
     CodexPendingScanContext, CodexPendingScanDisposition, codex_cache_has_validated_state,
 };
 use reconciliation::*;
+use session_copies::{CodexCopyScope, drop_codex_session_copies, skip_known_codex_session_copies};
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ARCHIVE_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static UNRESOLVED_SKIP_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn unresolved_skip_disabled() -> bool {
+    UNRESOLVED_SKIP_DISABLED.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+const fn unresolved_skip_disabled() -> bool {
+    false
+}
 
 #[derive(Debug)]
 enum CodexAccountingMode {
@@ -112,23 +133,38 @@ fn codex_fork_uses_local_inference(usage: &CostUsageFileUsage) -> bool {
 }
 
 /// Whether an archived rollout's cached entry may be reused this pass: the
-/// cache covers the requested range, the entry is not waiting on an
-/// unresolved fork parent, and a locally inferred fork baseline is still
-/// authoritative under the lineage planner — the same parent-readiness check
-/// the plain path applies. Otherwise the archive is a scan candidate and is
-/// decoded from byte zero.
+/// entry covers the requested range, it is not waiting on an unresolved fork
+/// parent, and a locally inferred fork baseline is still authoritative under
+/// the lineage planner — the same parent-readiness check the plain path
+/// applies. The archive must also be the file the entry was read from: a
+/// rollout can grow after its last parse and then be archived, so an entry read
+/// from the plain file is decoded again once from its archive. An entry that
+/// already read more than a decode can reach is kept, because decoding again
+/// would lose rows, and so is one whose archive cannot be opened. A fork is kept
+/// while the whole cache covers the range: its parent may be gone, and then
+/// decoding again would lose the baseline its rows are billed from. Otherwise the
+/// archive is a scan candidate and is decoded from byte zero.
 fn cached_archive_is_reusable(
     cache: &CostUsageCache,
     planner: &CodexLineagePlanner,
     path_key: &str,
     range: &CostUsageDayRange,
+    max_decompressed_bytes: u64,
 ) -> bool {
-    JsonlScanner::cache_covers_range(cache, range)
-        && cache.files.get(path_key).is_some_and(|entry| {
-            !entry.codex_unresolved_fork_parent
-                && (!codex_fork_uses_local_inference(entry)
-                    || planner.cached_usage_is_safe(cache, entry))
-        })
+    cache.files.get(path_key).is_some_and(|entry| {
+        let read_past_cap = entry
+            .parsed_bytes
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .is_some_and(|bytes| bytes > max_decompressed_bytes);
+        codex_source_entry_covers_range(cache, entry, true, range)
+            && (read_past_cap
+                || codex_usage_uses_parent(entry)
+                || codex_entry_matches_source(Path::new(path_key), entry)
+                || !JsonlScanner::codex_archive_opens(Path::new(path_key)))
+            && !entry.codex_unresolved_fork_parent
+            && (!codex_fork_uses_local_inference(entry)
+                || planner.cached_usage_is_safe(cache, entry))
+    })
 }
 
 /// Collection-time reuse of an archived rollout's cached entry. Like the
@@ -141,9 +177,10 @@ fn keep_cached_archive_entry(
     path: &Path,
     path_key: &str,
     range: &CostUsageDayRange,
+    max_decompressed_bytes: u64,
 ) -> bool {
     codex_rollout_source(path).is_some_and(|(source, _)| source.as_path() != path)
-        && cached_archive_is_reusable(cache, planner, path_key, range)
+        && cached_archive_is_reusable(cache, planner, path_key, range, max_decompressed_bytes)
         && !cache
             .files
             .get(path_key)
@@ -192,6 +229,44 @@ pub(super) fn first_codex_partition_date(sessions_dirs: &[PathBuf]) -> Option<Na
         .and_then(|year| NaiveDate::from_ymd_opt(year, 1, 1))
 }
 
+/// Scan-window membership for many paths. The dated directories are built once per scan.
+struct CodexScanWindow<'a> {
+    sessions_dirs: &'a [PathBuf],
+    range: &'a CostUsageDayRange,
+    date_dirs: HashSet<PathBuf>,
+}
+
+impl<'a> CodexScanWindow<'a> {
+    fn new(sessions_dirs: &'a [PathBuf], range: &'a CostUsageDayRange) -> Self {
+        let dates = codex_scan_dates(range);
+        let date_dirs = codex_dated_roots(sessions_dirs)
+            .iter()
+            .flat_map(|sessions_dir| {
+                dates.iter().map(move |date| {
+                    sessions_dir
+                        .join(date.format("%Y").to_string())
+                        .join(date.format("%m").to_string())
+                        .join(date.format("%d").to_string())
+                })
+            })
+            .collect();
+        Self {
+            sessions_dirs,
+            range,
+            date_dirs,
+        }
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        is_flat_codex_path_in_scan_window(path, self.sessions_dirs, self.range)
+            || is_nested_legacy_codex_path_in_scan_window(path, self.sessions_dirs, self.range)
+            || path
+                .ancestors()
+                .any(|ancestor| self.date_dirs.contains(ancestor))
+    }
+}
+
+#[cfg(test)]
 fn is_codex_path_in_scan_window(
     path: &Path,
     sessions_dirs: &[PathBuf],
@@ -213,6 +288,83 @@ fn is_codex_path_in_scan_window(
     })
 }
 
+#[cfg(test)]
+mod scan_window_tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    fn day(year: i32, month: u32, date: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, date).expect("valid test date")
+    }
+
+    fn candidate_paths(roots: &[PathBuf], dates: &[NaiveDate]) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        for root in roots {
+            paths.push(root.clone());
+            for date in dates {
+                let year = date.format("%Y").to_string();
+                let month = date.format("%m").to_string();
+                let day = date.format("%d").to_string();
+                let month_dir = root.join(&year).join(&month);
+                let day_dir = month_dir.join(&day);
+                paths.push(root.join(&year));
+                paths.push(month_dir.clone());
+                paths.push(day_dir.clone());
+                paths.push(day_dir.join("rollout-a.jsonl"));
+                paths.push(day_dir.join("rollout-a.jsonl.zst"));
+                paths.push(day_dir.join("nested").join("rollout-b.jsonl"));
+                paths.push(month_dir.join(format!("{day}x")).join("rollout-c.jsonl"));
+                paths.push(month_dir.join("rollout-d.jsonl"));
+                paths.push(root.join(format!("rollout-{year}-{month}-{day}T10-00-00-abc.jsonl")));
+                paths.push(root.join(format!(
+                    "rollout-{year}-{month}-{day}T10-00-00-abc.jsonl.zst"
+                )));
+                paths.push(PathBuf::from(format!(
+                    "{}\\{year}\\{month}\\{day}\\rollout-w.jsonl",
+                    root.display()
+                )));
+            }
+        }
+        paths
+    }
+
+    #[test]
+    fn indexed_window_matches_per_path_window_check() {
+        let ranges = [
+            (day(2027, 12, 28), day(2028, 1, 3)),
+            (day(2028, 2, 27), day(2028, 3, 2)),
+            (day(2027, 2, 27), day(2027, 3, 2)),
+            (day(2027, 1, 1), day(2027, 1, 1)),
+            (day(2027, 3, 3), day(2027, 3, 1)),
+        ];
+        let sessions_dirs = vec![
+            PathBuf::from("/work/project-a/.codex/sessions"),
+            PathBuf::from("/work/project-b/sessions"),
+        ];
+        let mut roots = codex_dated_roots(&sessions_dirs);
+        roots.push(PathBuf::from("/work/other/archived_sessions"));
+
+        for (since, until) in ranges {
+            let range = CostUsageDayRange::new(since, until);
+            let dates: Vec<NaiveDate> = (-4..=4)
+                .map(|offset| since + chrono::Duration::days(offset))
+                .chain((-4..=4).map(|offset| until + chrono::Duration::days(offset)))
+                .collect();
+            let window = CodexScanWindow::new(&sessions_dirs, &range);
+            let paths = candidate_paths(&roots, &dates);
+            let mut inside = 0;
+            for path in &paths {
+                let expected = is_codex_path_in_scan_window(path, &sessions_dirs, &range);
+                assert_eq!(window.contains(path), expected, "{}", path.display());
+                inside += usize::from(expected);
+            }
+            if since <= until {
+                assert!(inside > 0, "range {since} to {until} matched no path");
+            }
+        }
+    }
+}
+
 /// Claude cost calculation for the usage scanner.
 ///
 /// Per-token rates come from the canonical `CostUsagePricing::claude_cost_usd`
@@ -224,6 +376,26 @@ struct CodexScanCandidate {
     mtime_unix_ms: i64,
 }
 
+/// Whether `records` were marked with the creator flag `path` has now. The flag is
+/// read while candidates are prepared, before the file's time and identity are
+/// sampled, so the file can be replaced in between. Only Auto-review requests
+/// depend on it; every other rollout skips the read.
+fn creator_flag_is_current(
+    path: &Path,
+    records: &[(CodexUsageRecord, i64)],
+    has_creator_account: bool,
+) -> bool {
+    let depends_on_creator = records.iter().any(|(record, _)| {
+        is_included_model_key(&record.model)
+            || is_included_request(&record.model, record.timestamp, true)
+    });
+    !depends_on_creator
+        || JsonlScanner::read_codex_session_metadata(path)
+            .unwrap_or_default()
+            .has_creator_account
+            == has_creator_account
+}
+
 struct CodexPreparedCandidate {
     path: PathBuf,
     session_metadata: CodexSessionMetadata,
@@ -231,13 +403,18 @@ struct CodexPreparedCandidate {
     parent_owner_expected: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct CodexFileScanOutcome {
     bytes_read: i64,
     is_complete: bool,
     /// Part of `bytes_read` spent checking a fork's replay before any parse.
     /// It is charged to the byte budget but is not scan progress.
     replay_bytes: i64,
+    /// Complete narrow-range records as source rows, with the bytes the parse
+    /// covered. Set only for a cold, non-fork, non-archived pass whose scan window
+    /// adds no event outside the narrow range. The rows are reused only while the
+    /// file still has exactly those bytes.
+    source_rows: Option<(i64, Vec<crate::core::CodexSourceUsageRow>)>,
     /// A fork's archived-parent baseline was accepted and saved. That is
     /// progress even when no byte was left to parse.
     baseline_established: bool,
@@ -311,6 +488,9 @@ impl CostScanner {
         stats: &mut CostScanStats,
         copies: &mut Vec<String>,
     ) -> (Vec<CodexScanCandidate>, bool) {
+        let max_decompressed_bytes = JsonlScanner::codex_zst_decompressed_limit(
+            self.options.codex_zst_max_decompressed_bytes,
+        );
         let mut candidates = Vec::new();
         let mut seen = HashSet::new();
         // Physical files already queued, so a file reached through two
@@ -376,7 +556,14 @@ impl CostScanner {
                         cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
                     // Same archived-reuse rule as the flat listing below.
                     let keep_cached_archive = !unchanged_complete
-                        && keep_cached_archive_entry(cache, planner, &path, &path_key, range);
+                        && keep_cached_archive_entry(
+                            cache,
+                            planner,
+                            &path,
+                            &path_key,
+                            range,
+                            max_decompressed_bytes,
+                        );
                     if unchanged_complete || keep_cached_archive {
                         stats.files_seen = stats.files_seen.saturating_add(1);
                         stats.files_skipped = stats.files_skipped.saturating_add(1);
@@ -410,7 +597,14 @@ impl CostScanner {
                 cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
             // Same archived-reuse rule as the dated walk above.
             let keep_cached_archive = !unchanged_complete
-                && keep_cached_archive_entry(cache, planner, path, &path_key, range);
+                && keep_cached_archive_entry(
+                    cache,
+                    planner,
+                    path,
+                    &path_key,
+                    range,
+                    max_decompressed_bytes,
+                );
             if unchanged_complete || keep_cached_archive {
                 stats.files_seen = stats.files_seen.saturating_add(1);
                 stats.files_skipped = stats.files_skipped.saturating_add(1);
@@ -422,6 +616,7 @@ impl CostScanner {
             });
         }
 
+        let scan_window = CodexScanWindow::new(sessions_dirs, range);
         // Persisted paths are retried even if their directory partition was not
         // rediscovered this pass, as long as they remain in the requested scan
         // window. Missing paths are pruned after a complete discovery pass.
@@ -430,7 +625,7 @@ impl CostScanner {
                 continue;
             }
             let path = PathBuf::from(path_key);
-            if !is_codex_path_in_scan_window(&path, sessions_dirs, range) {
+            if !scan_window.contains(&path) {
                 continue;
             }
             let Ok(metadata) = fs::metadata(&path) else {
@@ -525,7 +720,15 @@ impl CostScanner {
         // and the archive is decoded from byte zero.
         let cached = cached.filter(|_| {
             archived_source.is_none()
-                || cached_archive_is_reusable(cache, planner, &path_key, range)
+                || cached_archive_is_reusable(
+                    cache,
+                    planner,
+                    &path_key,
+                    range,
+                    JsonlScanner::codex_zst_decompressed_limit(
+                        self.options.codex_zst_max_decompressed_bytes,
+                    ),
+                )
         });
         if archived_source.is_some() && cached.is_some() {
             return CodexFileScanOutcome {
@@ -533,7 +736,6 @@ impl CostScanner {
                 ..CodexFileScanOutcome::default()
             };
         }
-        let cache_covers_range = JsonlScanner::cache_covers_range(cache, range);
         let trace_was_pruned = cached.as_ref().is_some_and(|entry| {
             entry.size > size
                 && (entry.parsed_bytes.unwrap_or(0) > size || codex_scan_target_size(entry) > size)
@@ -558,11 +760,12 @@ impl CostScanner {
                 bytes_read: 0,
                 is_complete: false,
                 replay_bytes: 0,
+                source_rows: None,
                 baseline_established: false,
             };
         }
         let cache_entry_is_fresh = |entry: &CostUsageFileUsage| {
-            cached_codex_file_is_fresh(cache, planner, entry, cache_covers_range, mtime_ms, size)
+            cached_codex_file_is_fresh(cache, planner, entry, range, mtime_ms, size)
         };
         let identity_matches_cached = |entry: &CostUsageFileUsage| {
             codex_file_identity_matches(
@@ -691,6 +894,10 @@ impl CostScanner {
                         codex_request_ledger: None,
                         codex_archived,
                         codex_request_split: Default::default(),
+                        codex_unresolved_decode: None,
+                        codex_parsed_since_key: None,
+                        codex_parsed_until_key: None,
+                        codex_last_row_day: None,
                     },
                 );
                 stats.files_parsed = stats.files_parsed.saturating_add(1);
@@ -698,6 +905,7 @@ impl CostScanner {
                     bytes_read,
                     is_complete: false,
                     replay_bytes: 0,
+                    source_rows: None,
                     baseline_established: false,
                 }
             };
@@ -760,6 +968,7 @@ impl CostScanner {
             bytes_read: bytes,
             is_complete: false,
             replay_bytes: bytes,
+            source_rows: None,
             baseline_established: false,
         };
         let cached_inherited =
@@ -889,12 +1098,47 @@ impl CostScanner {
         }
 
         if let Some(entry) = &cached
-            && cached_codex_file_is_fresh(cache, planner, entry, cache_covers_range, mtime_ms, size)
+            && cached_codex_file_is_fresh(cache, planner, entry, range, mtime_ms, size)
             && identity_matches_cached(entry)
             && !cached_identity_changed
             && !accounting_mode.requires_cached_reparse()
         {
             return charge_replay(skip_fresh_codex_file(summary, stats, entry, range));
+        }
+
+        // An archived subagent whose parent is still archived gets the same
+        // rejected baseline on every refresh. Skip the decode while the file,
+        // its lineage and the scan inputs that shaped that decode are unchanged.
+        // The entry is read unfiltered: the lineage filter above drops entries
+        // waiting on an unresolved fork parent, which is the state this marks.
+        if let Some(entry) = cache.files.get(&path_key)
+            && let Some(marker) = &entry.codex_unresolved_decode
+            && archived_source.is_some()
+            && matches!(&accounting_mode, CodexAccountingMode::InferSubagent { start_ordinal } if *start_ordinal == marker.start_ordinal)
+            && marker.scan_since_key == range.scan_since_key
+            && marker.scan_until_key == range.scan_until_key
+            && entry.size == size
+            && entry.mtime_unix_ms == mtime_ms
+            && entry.codex_file_identity.is_some()
+            && identity_matches_cached(entry)
+            && entry.codex_session_id == codex_session_id
+            && entry.codex_forked_from_id == codex_forked_from_id
+            && entry.codex_fork_timestamp == codex_fork_timestamp
+            && entry.codex_lineage == codex_lineage
+            && entry.codex_archived == codex_archived
+            && !unresolved_skip_disabled()
+        {
+            let marker = marker.clone();
+            stats.token_timestamp_comparisons = stats
+                .token_timestamp_comparisons
+                .saturating_add(marker.token_timestamp_comparisons);
+            let stored_path_key = path_key.clone();
+            let outcome = mark_unresolved_fork(cache, stats, path_key, marker.bytes_read, None);
+            // mark_unresolved_fork rewrites the entry without a marker; keep this one.
+            if let Some(entry) = cache.files.get_mut(&stored_path_key) {
+                entry.codex_unresolved_decode = Some(marker);
+            }
+            return charge_replay(outcome);
         }
 
         stats.codex_history_read_paths.push(path_key.clone());
@@ -916,7 +1160,7 @@ impl CostScanner {
                 size == entry.size && mtime_ms == entry.mtime_unix_ms && start_offset < size;
             let growing = size > entry.size;
             let parser_state_safe = entry.codex_token_timestamps_monotonic.is_some();
-            if cache_covers_range
+            if codex_entry_covers_range(cache, entry, range)
                 && (same_partial || growing)
                 && !codex_cached_entry_is_complete_empty_fragment(entry)
                 && start_offset > 0
@@ -988,6 +1232,7 @@ impl CostScanner {
                     bytes_read: parse_result.bytes_read,
                     is_complete: parse_result.is_complete,
                     replay_bytes: 0,
+                    source_rows: None,
                     baseline_established: false,
                 };
                 cache.files.insert(
@@ -1021,6 +1266,14 @@ impl CostScanner {
                         codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                         codex_archived: None,
                         codex_request_split,
+                        codex_unresolved_decode: None,
+                        codex_parsed_since_key: Some(range.since_key.clone()),
+                        codex_parsed_until_key: Some(range.until_key.clone()),
+                        codex_last_row_day: codex_resumed_last_row_day(
+                            entry,
+                            parse_result.last_row_day,
+                            mtime_ms,
+                        ),
                     },
                 );
                 stats.files_resumed = stats.files_resumed.saturating_add(1);
@@ -1032,7 +1285,7 @@ impl CostScanner {
             .as_ref()
             .filter(|entry| {
                 is_fork
-                    && cache_covers_range
+                    && codex_entry_covers_range(cache, entry, range)
                     && !cached_identity_changed
                     && identity_matches_cached(entry)
                     && archived_source.is_none()
@@ -1093,6 +1346,10 @@ impl CostScanner {
                 unreachable!("unresolved forks return before parsing")
             }
         };
+        #[cfg(test)]
+        if archived_source.is_some() {
+            ARCHIVE_DECODES.with(|count| count.set(count.get() + 1));
+        }
         let parse_outcome = match archived_source.as_deref() {
             // An archive is decoded whole, once: its decompressed stream has
             // no byte cursor to resume from, so the per-refresh allowance
@@ -1153,13 +1410,35 @@ impl CostScanner {
                 CodexLineageDecision::ParentReady(baseline) => Some(baseline),
                 _ => None,
             };
-            return charge_replay(mark_unresolved_fork(
+            // Only a complete inferred-baseline rejection is replayed on skip; a
+            // third-disjunct (monotonic) rejection is left to decode again.
+            let unresolved_decode = (accounting_mode.infers_subagent_baseline()
+                && archived_source.is_some()
+                && parse_result.is_complete
+                && (parse_result.fork_baseline_ambiguous
+                    || !parse_result.fork_baseline_locally_resolved))
+                .then(|| CodexUnresolvedDecode {
+                    start_ordinal: match &accounting_mode {
+                        CodexAccountingMode::InferSubagent { start_ordinal } => *start_ordinal,
+                        _ => None,
+                    },
+                    scan_since_key: range.scan_since_key.clone(),
+                    scan_until_key: range.scan_until_key.clone(),
+                    bytes_read: parse_result.bytes_read,
+                    token_timestamp_comparisons: parse_result.token_timestamp_comparisons,
+                });
+            let stored_path_key = path_key.clone();
+            let outcome = mark_unresolved_fork(
                 cache,
                 stats,
                 path_key,
                 parse_result.bytes_read,
                 rejected_baseline,
-            ));
+            );
+            if let Some(entry) = cache.files.get_mut(&stored_path_key) {
+                entry.codex_unresolved_decode = unresolved_decode;
+            }
+            return charge_replay(outcome);
         }
         // A resumed parse returns only the suffix; its prefix is the cached day
         // map, which is billed as the non-fork resume path bills it.
@@ -1211,10 +1490,32 @@ impl CostScanner {
         // work. The entry keeps `parsed_bytes == 0` as its partial-coverage
         // marker (see the insert below).
         let terminal_archive_truncation = archived_source.is_some() && !parse_result.is_complete;
+        // Margin-free: no in-window event fell outside the narrow range, so the
+        // narrow records equal what the source-row path would re-read.
+        let margin_free = parse_result
+            .scan_day_bounds
+            .as_ref()
+            .is_none_or(|(low, high)| {
+                low.as_str() >= range.since_key.as_str()
+                    && high.as_str() <= range.until_key.as_str()
+            });
+        let source_rows = (!is_fork
+            && !resumed
+            && archived_source.is_none()
+            && parse_result.is_complete
+            && margin_free
+            && creator_flag_is_current(path, &parse_result.records, has_creator_account))
+        .then(|| {
+            (
+                parse_result.parsed_bytes,
+                crate::core::rows_from_records(&parse_result.records),
+            )
+        });
         let outcome = charge_replay(CodexFileScanOutcome {
             bytes_read: parse_result.bytes_read,
             is_complete: parse_result.is_complete || terminal_archive_truncation,
             replay_bytes: 0,
+            source_rows,
             // A baseline kept through this file's own evidence is saved below
             // with its new identity, so the next scan resumes from it even when
             // the check used the whole allowance.
@@ -1238,6 +1539,10 @@ impl CostScanner {
             })
         } else {
             None
+        };
+        let codex_last_row_day = match cached.as_ref().filter(|_| resumed) {
+            Some(entry) => codex_resumed_last_row_day(entry, parse_result.last_row_day, mtime_ms),
+            None => codex_read_last_row_day(parse_result.last_row_day, mtime_ms),
         };
         cache.files.insert(
             path_key,
@@ -1276,6 +1581,10 @@ impl CostScanner {
                 codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                 codex_archived,
                 codex_request_split,
+                codex_unresolved_decode: None,
+                codex_parsed_since_key: Some(range.since_key.clone()),
+                codex_parsed_until_key: Some(range.until_key.clone()),
+                codex_last_row_day,
             },
         );
         if resumed {
@@ -1316,6 +1625,7 @@ fn skip_fresh_codex_file(
         bytes_read: 0,
         is_complete: true,
         replay_bytes: 0,
+        source_rows: None,
         baseline_established: false,
     }
 }

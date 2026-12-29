@@ -161,6 +161,14 @@ fn quota_fallback_usage(key_data: &KeyData) -> Option<f64> {
     reset_usage.or(key_data.usage)
 }
 
+fn environment_api_key(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    crate::providers::env_api_key(&["OPENROUTER_API_KEY"], lookup)
+}
+
+fn environment_management_key(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    crate::providers::env_api_key(&[OPENROUTER_MANAGEMENT_ENV], lookup)
+}
+
 impl OpenRouterProvider {
     pub fn new() -> Self {
         Self
@@ -177,7 +185,7 @@ impl OpenRouterProvider {
         keyring::Entry::new(OPENROUTER_CREDENTIAL_TARGET, "api_token")
             .ok()
             .and_then(|entry| entry.get_password().ok())
-            .or_else(|| std::env::var("OPENROUTER_API_KEY").ok())
+            .or_else(|| environment_api_key(|name| std::env::var(name).ok()))
             .ok_or_else(|| ProviderError::NotInstalled(MISSING_API_KEY_MESSAGE.to_string()))
     }
 
@@ -187,12 +195,7 @@ impl OpenRouterProvider {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string)
-            .or_else(|| {
-                std::env::var(OPENROUTER_MANAGEMENT_ENV)
-                    .ok()
-                    .map(|value| value.trim().to_string())
-                    .filter(|value| !value.is_empty())
-            })
+            .or_else(|| environment_management_key(|name| std::env::var(name).ok()))
     }
 
     /// Fetch usage from OpenRouter API. Management Activity spend is optional

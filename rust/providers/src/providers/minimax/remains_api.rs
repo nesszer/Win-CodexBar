@@ -17,8 +17,12 @@ fn resolve_plain_api_key(explicit: Option<&str>, environment: Option<&str>) -> O
         .map(str::to_string)
 }
 
+pub(super) fn env_minimax_key(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    crate::providers::env_api_key(&["MINIMAX_API_KEY"], lookup)
+}
+
 pub(super) fn read_plain_api_key(ctx: &FetchContext) -> Option<String> {
-    let environment = std::env::var("MINIMAX_API_KEY").ok();
+    let environment = env_minimax_key(|name| std::env::var(name).ok());
     resolve_plain_api_key(ctx.api_key.as_deref(), environment.as_deref())
 }
 

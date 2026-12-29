@@ -88,24 +88,9 @@ fn assert_malformed(result: Result<ProviderFetchResult, ProviderError>) {
 }
 
 #[test]
-fn metadata_and_source_contract_match_upstream_descriptor() {
+fn cookie_scope_and_empty_manual_policy_match_upstream() {
     let provider = TraeCnProvider::new();
-    assert_eq!(provider.id(), ProviderId::TraeCn);
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "Trae CN");
-    assert_eq!(metadata.session_label, "Usage");
-    assert_ne!(metadata.session_label, CREDITS_SECTION);
-    assert_eq!(metadata.weekly_label, "Window");
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://www.trae.cn/dashboard#usage")
-    );
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web]
-    );
-    assert!(provider.supports_web());
+    assert_ne!(provider.metadata().session_label, CREDITS_SECTION);
     assert!(provider.owns_browser_cookie_resolution());
     assert!(matches!(
         provider.manual_empty_cookie_policy(),
@@ -114,17 +99,8 @@ fn metadata_and_source_contract_match_upstream_descriptor() {
     // Manual cookies stay on the API origin. Automatic sessions and Settings
     // browser import both read the parent `trae.cn` domain (#4732) and keep
     // only the cookies a browser sends to the API origin.
-    assert_eq!(ProviderId::TraeCn.cookie_domain(), Some("api.trae.cn"));
     assert_eq!(provider.cookie_request_scope(), Some(COOKIE_SCOPE));
     assert_eq!(COOKIE_SCOPE.scan_domain, PARENT_DOMAIN);
-    assert_eq!(
-        ProviderId::from_cli_name("traecn"),
-        Some(ProviderId::TraeCn)
-    );
-    assert_eq!(
-        ProviderId::from_cli_name("trae-cn"),
-        Some(ProviderId::TraeCn)
-    );
 }
 
 #[tokio::test]

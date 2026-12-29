@@ -325,15 +325,6 @@ fn camel_case_org_fields_are_read_and_wrong_types_fail() {
     }
 }
 
-#[test]
-fn organization_is_a_named_extra_menu_bar_metric() {
-    let metric = ProviderId::Perplexity
-        .named_extra_metric("org-credits")
-        .expect("organization metric");
-    assert_eq!(metric.label, "Organization");
-    assert_eq!(metric.promoted_primary_label, None);
-}
-
 // ---- lanes ----
 
 fn base(grants: serde_json::Value, usage: f64, purchased: f64) -> serde_json::Value {

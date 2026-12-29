@@ -28,7 +28,7 @@
   },
   "dependencies": {
     "@sentry/react": "11.28.0",
-    "@tauri-apps/api": "2.10.1",
+    "@tauri-apps/api": "2.11.1",
     "@tauri-apps/plugin-dialog": "2.7.2",
     "react": "18.3.1",
     "react-dom": "18.3.1"
@@ -37,7 +37,7 @@
     "@oxlint/plugins": "1.78.0",
     "@sentry/cli": "4.9.0",
     "@sentry/vite-plugin": "11.28.0",
-    "@tauri-apps/cli": "2.10.1",
+    "@tauri-apps/cli": "2.11.5",
     "@testing-library/jest-dom": "6.6.3",
     "@testing-library/react": "16.1.0",
     "@types/react": "18.3.12",
@@ -47,7 +47,7 @@
     "jsdom": "25.0.1",
     "oxlint": "1.78.0",
     "typescript": "7.0.2",
-    "vite": "6.4.2",
-    "vitest": "3.2.4"
+    "vite": "6.4.6",
+    "vitest": "4.1.12"
   }
 }

@@ -28,7 +28,6 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use super::*;
-use crate::KeyboardFocus;
 use crate::accounts::{self, Account, Window};
 use crate::live::{load_codex_accounts, snapshot_belongs};
 use codexbar::codex_accounts::{
@@ -367,7 +366,7 @@ fn codex_action(act: CodexAct, cx: &mut Context<SettingsView>) {
     .detach();
 }
 
-/// Same look as `tok_button`. A busy button is dimmed and inert.
+/// A busy button is dimmed and inert.
 fn codex_button(
     key: (&'static str, usize),
     label: SharedString,
@@ -376,41 +375,11 @@ fn codex_button(
     busy: bool,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let base = div()
-        .id(key)
-        .focus_ring(crate::theme::current().accent)
-        .flex_none()
-        .h(px(27.0))
-        .px(px(12.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .border_1()
-        .text_size(px(12.48))
-        .font_weight(FontWeight(600.0))
-        .whitespace_nowrap()
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .child(label);
-    let base = if primary {
-        base.text_color(rgb(crate::theme::current().accent))
-            .bg(gpui::rgba(0x0a84ff26))
-            .border_color(gpui::rgba(0x0a84ff4d))
-    } else {
-        base.text_color(rgb(crate::theme::current().text))
-            .bg(white(0.06))
-            .border_color(white(0.10))
-    };
+    let base = super::token_accounts::account_button(key, label, primary, !busy);
     if busy {
-        return base.opacity(0.45).into_any_element();
+        return base.into_any_element();
     }
-    let el = if primary {
-        base.hover(|s| s.bg(gpui::rgba(0x0a84ff40)))
-    } else {
-        base.hover(|s| s.bg(white(0.10)))
-    };
-    el.on_press(cx.listener(move |_this, _ev, _window, cx| codex_action(act.clone(), cx)))
+    base.on_press(cx.listener(move |_this, _ev, _window, cx| codex_action(act.clone(), cx)))
         .into_any_element()
 }
 
@@ -440,7 +409,7 @@ fn persist_materialized(account: &CodexAccount) -> Result<(), String> {
 }
 
 /// Usage text for one window, e.g. "7d 25% used" or "2h 75% left".
-fn format_window(
+pub(super) fn format_window(
     used: f64,
     minutes: Option<f64>,
     show_as_used: bool,

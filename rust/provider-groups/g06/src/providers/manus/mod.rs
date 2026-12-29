@@ -321,6 +321,9 @@ fn env_session_credential(env: &impl Fn(&str) -> Option<String>) -> Option<Strin
 
 fn clean_env_value(value: &str) -> String {
     let trimmed = value.trim();
+    if matches!(trimmed, "\"" | "'") {
+        return String::new();
+    }
     for quote in ['"', '\''] {
         if let Some(inner) = trimmed
             .strip_prefix(quote)

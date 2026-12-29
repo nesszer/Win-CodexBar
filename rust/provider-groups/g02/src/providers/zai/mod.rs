@@ -256,7 +256,7 @@ impl ZaiProvider {
     ) -> Result<String, ProviderError> {
         // Check ctx.api_key first (from settings)
         if let Some(key) = api_key
-            && let Some(cleaned) = settings::cleaned(key)
+            && let Some(cleaned) = crate::providers::clean_setting(key)
         {
             return Ok(cleaned);
         }
@@ -305,7 +305,7 @@ impl ZaiProvider {
     fn team_context(ctx: &FetchContext) -> Result<Option<ZaiTeamContext>, ProviderError> {
         let explicit_scope = std::env::var(ZAI_USAGE_SCOPE_ENV)
             .ok()
-            .and_then(|value| settings::cleaned(&value))
+            .and_then(|value| crate::providers::clean_setting(&value))
             .is_some_and(|value| value.eq_ignore_ascii_case("team"));
         let context = ctx
             .workspace_id
@@ -672,10 +672,10 @@ impl ZaiTeamContext {
     fn from_env() -> Option<Self> {
         let organization_id = std::env::var(ZAI_BIGMODEL_ORG_ENV)
             .ok()
-            .and_then(|value| settings::cleaned(&value))?;
+            .and_then(|value| crate::providers::clean_setting(&value))?;
         let project_id = std::env::var(ZAI_BIGMODEL_PROJECT_ENV)
             .ok()
-            .and_then(|value| settings::cleaned(&value))?;
+            .and_then(|value| crate::providers::clean_setting(&value))?;
         Some(Self {
             organization_id,
             project_id,
@@ -689,8 +689,8 @@ fn parse_team_context_pair(raw: &str) -> Option<ZaiTeamContext> {
         .or_else(|| raw.split_once(','))
         .or_else(|| raw.split_once(';'))?;
     Some(ZaiTeamContext {
-        organization_id: settings::cleaned(organization_id)?,
-        project_id: settings::cleaned(project_id)?,
+        organization_id: crate::providers::clean_setting(organization_id)?,
+        project_id: crate::providers::clean_setting(project_id)?,
     })
 }
 

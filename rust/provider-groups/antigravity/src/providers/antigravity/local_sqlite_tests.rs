@@ -180,13 +180,14 @@ fn history_beyond_the_former_row_cap_produces_a_complete_summary() {
     let root = cli_root(&dir);
     let now = Utc::now();
     let timestamp = u64::try_from(now.timestamp()).unwrap();
-    // 6 files x 10,000 rows = 60,000 rows, past the former 50,000 aggregate cap.
+    // 5 files x 10,000 rows plus 1 row = 50,001 rows, just past the former 50,000 aggregate cap.
     // Each row is worth 187 tokens (the input-100 turn used above).
     let blob = valid_turn_blob(100, timestamp);
     for file in 0..6 {
+        let rows = if file < 5 { 10_000 } else { 1 };
         let conn = database_at(&root, &format!("session-{file}.db"));
         conn.execute_batch("BEGIN").unwrap();
-        for idx in 1..=10_000 {
+        for idx in 1..=rows {
             insert_row(&conn, idx, blob.as_slice());
         }
         conn.execute_batch("COMMIT").unwrap();
@@ -197,7 +198,7 @@ fn history_beyond_the_former_row_cap_produces_a_complete_summary() {
     };
 
     assert_eq!(summary.coverage, LocalHistoryCoverage::Complete);
-    assert_eq!(summary.total_tokens, 60_000 * 187);
+    assert_eq!(summary.total_tokens, 50_001 * 187);
 }
 
 #[test]
@@ -243,21 +244,6 @@ fn extra_columns_and_without_rowid_schema_is_supported() {
     assert_eq!(
         table_schema(&conn, &mut budget, "gen_metadata", &["idx", "data"]).unwrap(),
         SchemaInspection::Supported
-    );
-}
-
-#[test]
-fn generated_columns_are_rejected() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute(
-            "CREATE TABLE gen_metadata(idx INTEGER, data BLOB, derived TEXT GENERATED ALWAYS AS (idx || 'x') VIRTUAL)",
-            [],
-        )
-        .unwrap();
-    let mut budget = Budget::new();
-    assert_eq!(
-        table_schema(&conn, &mut budget, "gen_metadata", &["idx", "data"]).unwrap(),
-        SchemaInspection::Unsupported
     );
 }
 

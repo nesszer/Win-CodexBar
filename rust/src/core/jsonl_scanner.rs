@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::{BufReader, Seek, SeekFrom};
@@ -243,6 +243,9 @@ pub struct CostUsageCache {
     /// Window length (end day minus start day) that `previous_report` was built for; None when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_previous_report_window_days: Option<i64>,
+    /// First day that `previous_report` covers; None when unknown, as in older caches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_previous_report_since_key: Option<String>,
     /// Built-in Codex pricing fingerprint that `previous_report` was priced under.
     /// Missing or different on load drops the stored report; days are re-priced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -292,6 +295,23 @@ pub struct CostUsageCache {
     /// is what lets Priority trace evidence reach forked sessions.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub codex_fork_rows: HashMap<String, Vec<CodexSourceUsageRow>>,
+    /// Archived forks kept in `files` but left out of `days` and every count,
+    /// because two logs claim a session their baseline comes from.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub codex_withheld_forks: BTreeSet<String>,
+    /// What the logs above the withheld forks said when they were last read, by
+    /// path. A scan that has not read those logs again can still tell whether
+    /// two of them claim one session. A cached log's own entry comes first.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub codex_withheld_lineage: BTreeMap<String, CodexLogLineage>,
+    /// Logs that only repeat another log of the same session, by path. They
+    /// have no entry in `files`, so the session is counted once.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub codex_session_copies: BTreeMap<String, CodexSessionCopy>,
+    /// Pairs of logs that claim one session but were read and found to differ,
+    /// so an unchanged pair is not read again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codex_different_logs: Vec<CodexDifferentLogs>,
     /// Priority (Fast) turn evidence read from the Codex trace database.
     /// Applied as a pricing overlay whenever day totals are rebuilt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -319,6 +339,59 @@ pub struct CostUsageCache {
     /// rows on load and in `rebuild_cache_days`. Never persisted.
     #[serde(skip)]
     pub codex_request_splits: CodexRequestSplits,
+}
+
+impl CostUsageCache {
+    /// The files whose usage is part of the totals.
+    pub(crate) fn counted_files(&self) -> impl Iterator<Item = (&String, &CostUsageFileUsage)> {
+        self.files
+            .iter()
+            .filter(|(path, _)| !self.codex_withheld_forks.contains(*path))
+    }
+}
+
+/// The session one Codex log claims and the session its baseline comes from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexLogLineage {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    /// Physical identity of the log, so a move can be followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_identity: Option<String>,
+    /// Every log in range had been read when a log of this session was saved, so
+    /// no other claim on the session is still unread.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_complete: bool,
+}
+
+/// Proof that one log repeats another log of its session from the start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexSessionCopy {
+    /// Path of the log that is counted.
+    pub copy_of: String,
+    pub stamp: CodexLogStamp,
+    pub copy_of_stamp: CodexLogStamp,
+}
+
+/// Two logs of one session that are not copies as far as they can be read, and
+/// what their files looked like then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexDifferentLogs {
+    pub paths: [String; 2],
+    pub stamps: [CodexLogStamp; 2],
+    /// One archive is damaged, so the verdict ends when either file changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub damaged: bool,
+}
+
+/// What a log's file looked like when it was compared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexLogStamp {
+    pub size: i64,
+    pub mtime_unix_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_identity: Option<String>,
 }
 
 /// Pricing evidence attached to one cached Codex request row.
@@ -445,11 +518,40 @@ pub struct CostUsageFileUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_archived: Option<bool>,
     /// Request-level long-context split of `days`, built from the same parsed
-    /// records. Pricing uses it only when the file has no stored source rows (a
-    /// file still being written) and only for buckets it matches exactly. Forks
+    /// records. Pricing uses it where the stored source rows are missing or lag
+    /// behind a file still being written, and only for buckets it matches exactly. Forks
     /// record only requests whose full input is known. Old caches load without it and keep the aggregate rule.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub codex_request_split: CodexFileRequestSplits,
+    /// Set when an archived subagent's inferred baseline was rejected for this
+    /// exact file and scan range, so an unchanged archive is not decoded again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_unresolved_decode: Option<CodexUnresolvedDecode>,
+    /// First day key the parser kept rows for in this entry's last parse or
+    /// resume. Coverage per file, so a shorter scan does not shrink it for the
+    /// others. Old caches lack it and fall back to the cache-wide range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_parsed_since_key: Option<String>,
+    /// Last day key the parser kept rows for in this entry (see
+    /// `codex_parsed_since_key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_parsed_until_key: Option<String>,
+    /// Latest day a token row of this file can carry: the latest day of every
+    /// row read so far, in or out of the parsed range, or the mtime day when
+    /// that is later. `None` when some read rows were never checked (an entry
+    /// first cached before this field existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_last_row_day: Option<String>,
+}
+
+/// The inputs and totals of a rejected archived-subagent decode.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodexUnresolvedDecode {
+    pub start_ordinal: Option<i64>,
+    pub scan_since_key: String,
+    pub scan_until_key: String,
+    pub bytes_read: i64,
+    pub token_timestamp_comparisons: u64,
 }
 
 /// Billing-relevant Codex session lineage.
@@ -625,6 +727,10 @@ pub struct CodexParseResult {
     pub fork_resume_state: Option<CodexForkResumeState>,
     /// Typed-request state after this parse; `None` when it was disabled.
     pub request_ledger: Option<CodexRequestLedgerState>,
+    /// Lowest and highest scan-window day keys the narrow range filtered; `None` when none.
+    pub scan_day_bounds: Option<(String, String)>,
+    /// Latest day of any token row this parse read, whatever the range.
+    pub last_row_day: Option<String>,
 }
 
 /// A billable Codex token-count delta.
@@ -661,6 +767,13 @@ impl CostUsageDayRange {
         }
     }
 
+    /// The range whose padded scan keys are `scan_since` and `scan_until`.
+    pub(crate) fn from_scan_keys(scan_since: &str, scan_until: &str) -> Option<Self> {
+        let since = Self::parse_day_key(scan_since)?.succ_opt()?;
+        let until = Self::parse_day_key(scan_until)?.pred_opt()?;
+        Some(Self::new(since, until))
+    }
+
     pub fn day_key(date: NaiveDate) -> String {
         date.format("%Y-%m-%d").to_string()
     }
@@ -687,9 +800,9 @@ pub use codex::priority::{
     CodexPriorityTurnMetadata, CodexPriorityTurnsCursor,
 };
 pub(crate) use codex::{
-    CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_fork_inherited_totals,
-    codex_listing_rollout_path, codex_paginated_implied_baseline, codex_rollout_presence,
-    codex_rollout_source, open_codex_rollout,
+    CodexArchiveState, CodexRolloutPresence, CodexRolloutReader, codex_archive_state,
+    codex_fork_inherited_totals, codex_listing_rollout_path, codex_paginated_implied_baseline,
+    codex_rollout_presence, codex_rollout_source, open_codex_rollout,
 };
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
 mod persistence;
@@ -712,6 +825,7 @@ impl JsonlScanner {
         options.should_skip_scan(cache.last_scan_unix_ms, now_unix_ms)
     }
 
+    #[cfg(test)]
     pub(crate) fn cached_cost_report_from_days(cache: &CostUsageCache) -> CachedCostReport {
         Self::cached_cost_report_from_days_filtered(cache, None)
     }
@@ -808,9 +922,8 @@ impl JsonlScanner {
 
         let sessions_count = i32::try_from(
             cache
-                .files
-                .values()
-                .filter(|usage| usage.days.keys().any(|day| day_is_included(day)))
+                .counted_files()
+                .filter(|(_, usage)| usage.days.keys().any(|day| day_is_included(day)))
                 .count(),
         )
         .unwrap_or(i32::MAX);

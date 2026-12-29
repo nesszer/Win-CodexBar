@@ -353,14 +353,6 @@ pub(crate) fn validation_key(error: HttpServerValidationError) -> K {
     }
 }
 
-fn plain_value(value: SharedString) -> AnyElement {
-    div()
-        .text_size(px(12.0))
-        .text_color(rgb(crate::theme::current().text))
-        .child(value)
-        .into_any_element()
-}
-
 impl SettingsView {
     pub(crate) fn advanced_http_set_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         if let Some(config) = self.advanced.http.set_enabled(on) {
@@ -563,7 +555,7 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(plain_value(status_text))
+                    .child(super::plain_value(status_text, false))
                     .child(apply)
                     .into_any_element(),
             ),
@@ -602,7 +594,7 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(plain_value(SharedString::from(url)))
+                    .child(super::plain_value(SharedString::from(url), false))
                     .child(copy)
                     .into_any_element(),
             ));

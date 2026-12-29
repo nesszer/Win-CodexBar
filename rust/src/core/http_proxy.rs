@@ -337,9 +337,14 @@ fn apply_proxy_with_sources(
 
 /// Convenience: apply the current app settings proxy to a builder.
 ///
+/// Also turns gzip off, because most callers read the whole body without a
+/// size limit and a small compressed answer can unpack to a huge one. A caller
+/// that reads through `read_bounded_response` can turn it back on.
+///
 /// In this crate's unit tests the builder connects direct instead (see
 /// [`app_proxy_settings`]).
 pub fn apply_app_proxy(builder: ClientBuilder) -> ClientBuilder {
+    let builder = builder.no_gzip();
     match app_proxy_settings() {
         Some(settings) => apply_proxy_to_builder(builder, &settings),
         None => builder.no_proxy(),
@@ -405,6 +410,31 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn only_clients_that_opt_in_ask_for_gzip() {
+        async fn asks(builder: ClientBuilder) -> bool {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(sock.read_u8().await.unwrap());
+                }
+                sock.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+                String::from_utf8(request).unwrap().to_lowercase()
+            });
+            builder.build().unwrap().get(url).send().await.unwrap();
+            server.await.unwrap().contains("accept-encoding: gzip")
+        }
+        let credentialed = crate::core::credentialed_http_client_builder;
+        assert!(!asks(apply_app_proxy(reqwest::Client::builder())).await);
+        assert!(!asks(credentialed()).await);
+        assert!(asks(apply_app_proxy(reqwest::Client::builder()).gzip(true)).await);
+    }
 
     #[test]
     fn unit_tests_never_read_saved_proxy_settings() {

@@ -596,3 +596,47 @@ fn a_malformed_store_error_never_quotes_its_contents() {
     text.push_str(&format!("{:?}", anyhow::Error::from(error)));
     assert!(!text.contains("fixture-secret"), "{text}");
 }
+
+#[test]
+fn removing_an_account_keeps_the_active_one_active() {
+    let mut data = ProviderAccountData::new();
+    for label in ["First", "Second", "Third", "Fourth"] {
+        data.add_account(TokenAccount::new(label, "token"));
+    }
+    let ids: Vec<_> = data.accounts.iter().map(|a| a.id).collect();
+    let active = |data: &ProviderAccountData| data.active_account().map(|a| a.label.clone());
+    data.set_active(2);
+
+    data.remove_account(ids[0]).expect("an earlier account");
+    assert_eq!(active(&data).as_deref(), Some("Third"));
+    data.remove_account(ids[3]).expect("a later account");
+    assert_eq!(active(&data).as_deref(), Some("Third"));
+    data.remove_account(ids[2]).expect("the active account");
+    assert_eq!(active(&data).as_deref(), Some("Second"));
+    data.remove_account(ids[1]).expect("the last account");
+    assert_eq!((active(&data), data.active_index), (None, 0));
+}
+
+#[test]
+fn saving_keeps_accounts_of_providers_this_build_does_not_know() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("token-accounts.json");
+    let unknown = serde_json::json!({"accounts": [{"future": true}], "newField": 7});
+    let file = serde_json::json!({"version": 1, "providers": {
+        "from-a-newer-version": unknown,
+        "codex": {"version": 1, "accounts": [], "active_index": 0},
+    }});
+    fs::write(&path, file.to_string()).unwrap();
+    let store = TokenAccountStore::with_path(path.clone());
+
+    // An account the caller dropped stays dropped; the unknown one stays.
+    store.save(&HashMap::new()).expect("save");
+    assert!(store.load().expect("load").is_empty());
+
+    let saved: serde_json::Value =
+        serde_json::from_str(&crate::secure_file::read_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved["providers"],
+        serde_json::json!({"from-a-newer-version": unknown})
+    );
+}

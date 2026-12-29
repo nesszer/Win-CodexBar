@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { LocaleKey } from "../i18n/keys";
+import { fill } from "../lib/localeText";
 import { absoluteResetDescription } from "../lib/metricRowModel";
 import { localizeDates, localizeResetCountdown } from "../lib/providerText";
 import { useLocale } from "./useLocale";
@@ -7,10 +8,6 @@ import { useLocale } from "./useLocale";
 export type ResetTimeFormatMode = "reset" | "expires";
 
 type Translate = (key: LocaleKey) => string;
-
-function fill(template: string, ...values: Array<string | number>): string {
-  return values.reduce<string>((text, value) => text.replace("{}", String(value)), template);
-}
 
 /**
  * Normalize a backend reset description into the UI language. Providers send
@@ -96,17 +93,13 @@ export function useFormattedResetTime(
     let countdown: string;
     if (days > 0) {
       const key = mode === "expires" ? "NextExpiresInDaysHours" : "ResetsInDaysHours";
-      countdown = t(key)
-        .replace("{}", String(days))
-        .replace("{}", String(hours));
+      countdown = fill(t(key), days, hours);
     } else if (hours === 0) {
       const key = mode === "expires" ? "NextExpiresInMinutes" : "ResetsInMinutes";
-      countdown = t(key).replace("{}", String(minutes));
+      countdown = fill(t(key), minutes);
     } else {
       const key = mode === "expires" ? "NextExpiresInHoursMinutes" : "ResetsInHoursMinutes";
-      countdown = t(key)
-        .replace("{}", String(hours))
-        .replace("{}", String(minutes));
+      countdown = fill(t(key), hours, minutes);
     }
     // Expiry wording keeps the countdown; reset wording adds the local clock.
     if (showBoth && mode === "reset") {

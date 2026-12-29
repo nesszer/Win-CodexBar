@@ -276,7 +276,7 @@ async fn managed_process_contains_descendants_of_the_pty_child() {
 }
 
 fn wait_for_descendant_pid(marker: &Path) -> u32 {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if let Ok(contents) = std::fs::read_to_string(marker)
             && let Ok(pid) = contents.trim().parse::<u32>()

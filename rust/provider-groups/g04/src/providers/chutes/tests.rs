@@ -95,19 +95,6 @@ fn very_large_amounts_keep_the_represented_integer_digits() {
 }
 
 #[test]
-fn large_integer_amounts_preserve_native_digits() {
-    let body: serde_json::Value = serde_json::from_str(
-        r#"{"rolling":{"used":1234567890123456789,"limit":2469135780246913578}}"#,
-    )
-    .unwrap();
-    let snapshot = snapshot_from_usage(&body);
-    assert_eq!(
-        snapshot.primary.reset_description.as_deref(),
-        Some("1234567890123456768/2469135780246913536 credits")
-    );
-}
-
-#[test]
 fn fractional_amounts_round_like_native_printf() {
     for (value, expected) in [
         (1.125, "1.12"),
@@ -389,6 +376,41 @@ fn inactive_subscription_is_reported_and_plan_name_wins() {
     assert_eq!(active.login_method, None);
     let inactive_plan = snapshot_from_usage(&json!({"active": false, "tier": "Basic"}));
     assert_eq!(inactive_plan.login_method.as_deref(), Some("Basic"));
+}
+
+#[test]
+fn only_a_subscription_block_reports_a_renewal() {
+    let quota = json!({"used": 25, "limit": 100, "resets_at": "2026-07-01T00:00:00Z"});
+    for payload in [quota.clone(), json!({"data": quota})] {
+        let snapshot = snapshot_from_usage(&payload);
+        assert!(snapshot.subscription.is_none(), "{payload}");
+        assert_eq!(
+            snapshot.primary.resets_at,
+            Some(utc(2026, 7, 1, 0)),
+            "{payload}"
+        );
+    }
+
+    for key in ["resets_at", "renews_at", "current_period_end"] {
+        let block = json!({"active": true, key: "2026-08-15T00:00:00Z"});
+        for payload in [
+            json!({"subscription": block}),
+            json!({"data": {"subscription": block}}),
+            json!({
+                "used": 25,
+                "limit": 100,
+                "resets_at": "2026-07-01T00:00:00Z",
+                "subscription": block
+            }),
+        ] {
+            let snapshot = snapshot_from_usage(&payload);
+            assert_eq!(
+                snapshot.subscription.and_then(|s| s.renews_at),
+                Some(utc(2026, 8, 15, 0)),
+                "{payload}"
+            );
+        }
+    }
 }
 
 // --- endpoint construction and HTTP flow -------------------------------------

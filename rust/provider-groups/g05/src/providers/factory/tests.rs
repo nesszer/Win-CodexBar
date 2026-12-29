@@ -164,15 +164,6 @@ fn empty_nested_usage_falls_through_to_top_level() {
 }
 
 #[test]
-fn available_sources_do_not_advertise_cli() {
-    let sources = FactoryProvider::new().available_sources();
-    assert!(!sources.contains(&SourceMode::Cli));
-    assert!(sources.contains(&SourceMode::Auto));
-    assert!(sources.contains(&SourceMode::OAuth));
-    assert!(sources.contains(&SourceMode::Web));
-}
-
-#[test]
 fn parses_auth_fixture_json() {
     let body = r#"{
           "organization": {
@@ -218,15 +209,6 @@ fn auto_api_errors_are_recoverable() {
     assert!(!factory_api_error_is_recoverable(
         &ProviderError::UnsupportedSource(SourceMode::Web)
     ));
-}
-
-#[test]
-fn secret_redactor_covers_factory_keys() {
-    let redacted = crate::core::SecretRedactor::redact("Factory key fk-test-key-abcdef");
-    assert!(
-        !redacted.contains("fk-test-key"),
-        "factory key must not appear: {redacted}"
-    );
 }
 
 // ── Browser session fall-through (web path) ──────────────────────────

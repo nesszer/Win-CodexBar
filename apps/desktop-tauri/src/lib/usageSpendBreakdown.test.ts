@@ -2,13 +2,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildSpendProviderGroups,
+  buildSpendProviderRowGroups,
   compareSpendProviderGroups,
-  findSpendDay,
   formatSpendDay,
   type SpendProviderGroup,
 } from "./usageSpendBreakdown";
-import type { SpendContract, SpendModelRow } from "../types/bridge";
+import type { SpendContract, SpendModelRow, UsageSpendRow } from "../types/bridge";
 
 const model = (name: string, costUsd: number | null, totalTokens: number): SpendModelRow => ({
   model: name,
@@ -34,6 +33,17 @@ const contract = (overrides: Partial<SpendContract> = {}): SpendContract =>
     ...overrides,
   }) as SpendContract;
 
+const row = (overrides: Partial<UsageSpendRow> = {}): UsageSpendRow =>
+  ({
+    providerId: "codex",
+    displayName: "Codex",
+    periodCost: 3.5,
+    periodTokens: 1500,
+    periodTokensLowerBound: false,
+    currency: "USD",
+    ...overrides,
+  }) as UsageSpendRow;
+
 const group = (displayName: string, costUsd: number | null, totalTokens: number | null): SpendProviderGroup => ({
   providerId: displayName.toLowerCase(),
   displayName,
@@ -45,8 +55,8 @@ const group = (displayName: string, costUsd: number | null, totalTokens: number 
 });
 
 describe("usage spend provider breakdown", () => {
-  it("groups the contract models under their provider with summed tokens", () => {
-    const [codex] = buildSpendProviderGroups(contract(), "Codex");
+  it("groups the contract models under their provider with the row totals", () => {
+    const [codex] = buildSpendProviderRowGroups([row()], contract());
     expect(codex).toMatchObject({
       providerId: "codex",
       displayName: "Codex",
@@ -55,33 +65,29 @@ describe("usage spend provider breakdown", () => {
       costIsPartial: false,
       hasPartialModelHistory: false,
     });
-    expect(codex.models.map((row) => row.model)).toEqual(["gpt-5", "gpt-5-mini"]);
+    expect(codex.models.map((model) => model.model)).toEqual(["gpt-5", "gpt-5-mini"]);
   });
 
-  it("leaves the provider token total unknown when any model's tokens are unknown", () => {
-    const [codex] = buildSpendProviderGroups(
+  it("leaves the provider token total unknown when the row's tokens are unknown", () => {
+    const [codex] = buildSpendProviderRowGroups(
+      [row({ periodTokens: null })],
       contract({
         models: [
           model("gpt-5", 3, 1000),
           { ...model("glm-5", null, 0), inputTokens: null, outputTokens: null, cacheReadTokens: null, totalTokens: null },
         ],
       }),
-      "Codex",
     );
     expect(codex.totalTokens).toBeNull();
   });
 
-  it("returns no groups without model-level history", () => {
-    expect(buildSpendProviderGroups(contract({ models: [] }), "Codex")).toEqual([]);
-  });
-
   it("flags unpriced models and incomplete history as partial", () => {
-    const [codex] = buildSpendProviderGroups(
+    const [codex] = buildSpendProviderRowGroups(
+      [row()],
       contract({
         priceCoverage: { priced: 1, unpriced: 1, unmetered: 0, estimated: 0 },
         historyCoverageEstablished: false,
       }),
-      "Codex",
     );
     expect(codex.costIsPartial).toBe(true);
     expect(codex.hasPartialModelHistory).toBe(true);
@@ -98,13 +104,6 @@ describe("usage spend provider breakdown", () => {
       .sort(compareSpendProviderGroups)
       .map((entry) => entry.displayName);
     expect(ordered).toEqual(["Gamma", "Alpha", "Beta", "Tokens", "Zed"]);
-  });
-
-  it("finds a selected day only while it is inside the current range", () => {
-    const { daily } = contract();
-    expect(findSpendDay(daily, "2026-09-18")?.costUsd).toBe(1);
-    expect(findSpendDay(daily, "2026-01-01")).toBeNull();
-    expect(findSpendDay(daily, null)).toBeNull();
   });
 
   it("formats dashboard days and falls back for invalid dates", () => {

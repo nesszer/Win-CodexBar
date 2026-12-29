@@ -31,6 +31,14 @@ mod subscription;
 const DEFAULT_BASE_URL: &str = "https://chatgpt.com/backend-api";
 const USAGE_PATH: &str = "/wham/usage";
 
+pub(super) struct CodexUsageFetch {
+    pub(super) usage: UsageSnapshot,
+    pub(super) cost: Option<CostSnapshot>,
+    pub(super) account_id: Option<String>,
+    pub(super) reset_credits: Option<ResetCredits>,
+    pub(super) weekly_reused: bool,
+}
+
 /// Codex API client
 pub struct CodexApi {
     client: reqwest::Client,
@@ -121,21 +129,13 @@ impl CodexApi {
     pub async fn fetch_usage(
         &self,
     ) -> Result<(UsageSnapshot, Option<CostSnapshot>, Option<String>), ProviderError> {
-        let (usage, cost, account, _) = self.fetch_usage_with_reset_credits().await?;
-        Ok((usage, cost, account))
+        let fetched = self.fetch_usage_with_reset_credits().await?;
+        Ok((fetched.usage, fetched.cost, fetched.account_id))
     }
 
     pub(super) async fn fetch_usage_with_reset_credits(
         &self,
-    ) -> Result<
-        (
-            UsageSnapshot,
-            Option<CostSnapshot>,
-            Option<String>,
-            Option<ResetCredits>,
-        ),
-        ProviderError,
-    > {
+    ) -> Result<CodexUsageFetch, ProviderError> {
         let creds = self.load_credentials().await?;
         let base_url = self.resolve_base_url();
         let auth_path = self.get_auth_path();
@@ -158,7 +158,7 @@ impl CodexApi {
         let mut displayed_credits = first_credits.clone();
         let observed_at = Utc::now();
         let first_inventory = weekly_reset::inventory(first_credits.as_ref(), observed_at);
-        let (usage, cost) = match weekly_reset::initial_decision(
+        let (usage, cost, weekly_reused) = match weekly_reset::initial_decision(
             &mut state,
             &first_usage,
             first_inventory.as_ref(),
@@ -168,12 +168,13 @@ impl CodexApi {
             weekly_reset::InitialDecision::Publish => {
                 weekly_reset::commit_publication(&mut state, &first_usage, first_inventory);
                 weekly_reset::save(&scope, &state);
-                (first_usage, first_cost)
+                (first_usage, first_cost, false)
             }
             weekly_reset::InitialDecision::Preserve => {
-                let usage = weekly_reset::preserve_weekly(&state, first_usage);
+                let (usage, weekly_reused) =
+                    weekly_reset::preserve_weekly_tracked(&state, first_usage);
                 weekly_reset::save(&scope, &state);
-                (usage, first_cost)
+                (usage, first_cost, weekly_reused)
             }
             weekly_reset::InitialDecision::RequiresConfirmation => {
                 // Confirmation must compare independent inventory observations,
@@ -189,7 +190,8 @@ impl CodexApi {
                             %error,
                             "Codex weekly reset confirmation failed; preserving first successful usage"
                         );
-                        let usage = weekly_reset::preserve_weekly(&state, first_usage);
+                        let (usage, weekly_reused) =
+                            weekly_reset::preserve_weekly_tracked(&state, first_usage);
                         weekly_reset::save(&scope, &state);
                         let usage = subscription::enrich_subscription_metadata(
                             self,
@@ -201,12 +203,13 @@ impl CodexApi {
                         )
                         .await;
                         let usage = with_credential_email(usage, &creds);
-                        return Ok((
+                        return Ok(CodexUsageFetch {
                             usage,
-                            first_cost,
-                            creds.account_id.clone(),
-                            displayed_credits,
-                        ));
+                            cost: first_cost,
+                            account_id: creds.account_id.clone(),
+                            reset_credits: displayed_credits,
+                            weekly_reused,
+                        });
                     }
                 };
                 let confirmation_credits = if initial_credits.is_some() {
@@ -239,12 +242,13 @@ impl CodexApi {
                             confirmation_inventory,
                         );
                         weekly_reset::save(&scope, &state);
-                        (confirmation_usage, confirmation_cost)
+                        (confirmation_usage, confirmation_cost, false)
                     }
                     weekly_reset::ConfirmationDecision::Preserve => {
-                        let usage = weekly_reset::preserve_weekly(&state, first_usage);
+                        let (usage, weekly_reused) =
+                            weekly_reset::preserve_weekly_tracked(&state, first_usage);
                         weekly_reset::save(&scope, &state);
-                        (usage, first_cost)
+                        (usage, first_cost, weekly_reused)
                     }
                 }
             }
@@ -260,7 +264,13 @@ impl CodexApi {
         .await;
         let usage = apply_reset_credits_window(usage, displayed_credits.as_ref());
         let usage = with_credential_email(usage, &creds);
-        Ok((usage, cost, creds.account_id.clone(), displayed_credits))
+        Ok(CodexUsageFetch {
+            usage,
+            cost,
+            account_id: creds.account_id.clone(),
+            reset_credits: displayed_credits,
+            weekly_reused,
+        })
     }
 
     /// Bearer GET shared by the ChatGPT backend endpoints; an empty account id
@@ -417,9 +427,11 @@ fn parse_chatgpt_base_url(config_content: &str) -> Option<String> {
                 if (value.starts_with('"') && value.ends_with('"'))
                     || (value.starts_with('\'') && value.ends_with('\''))
                 {
-                    value = &value[1..value.len() - 1];
+                    // A lone quote both starts and ends the value; it reads as empty.
+                    value = value.get(1..value.len() - 1).unwrap_or_default();
                 }
-                return Some(value.trim().to_string());
+                let value = value.trim();
+                return (!value.is_empty()).then(|| value.to_string());
             }
         }
     }

@@ -154,6 +154,7 @@ mod tests {
             verbose: false,
             manual_cookie_header: None,
             manual_cookie_missing: false,
+            automatic_cookie_source: false,
             api_key: None,
             token_account_kind: None,
             token_account_isolated: false,
@@ -169,6 +170,34 @@ mod tests {
             optional_details_enabled: false,
             live_usage_enabled: false,
             key_lane_allowed: false,
+        }
+    }
+
+    #[test]
+    fn a_saved_t3_chat_curl_is_passed_only_under_a_manual_source() {
+        let curl = "curl 'https://t3.chat/api' -H 'accept: x'";
+        for (cookie_source, expected) in [("manual", Some(curl)), ("auto", None)] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(ProviderId::T3Chat, cookie_source);
+            let mut ctx = fetch_context(None);
+
+            populate_saved_cookie(
+                ProviderId::T3Chat,
+                &settings,
+                || {
+                    let mut cookies = ManualCookies::default();
+                    cookies.set(ProviderId::T3Chat.cli_name(), curl);
+                    cookies
+                },
+                &mut ctx,
+            );
+
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                expected,
+                "{cookie_source}"
+            );
+            assert!(!ctx.automatic_cookie_source, "{cookie_source}");
         }
     }
 

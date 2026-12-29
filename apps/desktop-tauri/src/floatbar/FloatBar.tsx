@@ -551,7 +551,7 @@ function ProviderPill({
     ? `${provider.displayName}, ${stateLabel}`
     : [
         provider.displayName,
-        ...metrics.flatMap((metric, index) => [
+        ...metrics.flatMap((_, index) => [
           metricTitles[index],
           textOnly[index] ? labels[index] : `${labels[index]} ${displaySuffix}`,
           resetTexts[index],

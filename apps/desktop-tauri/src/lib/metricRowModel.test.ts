@@ -215,7 +215,7 @@ describe("metricResetText", () => {
     ["uk-UA.ftl", 45 * MINUTE, "Регенерує через 45 хв"],
     ["uk-UA.ftl", 2 * DAY + 3 * HOUR, "Регенерує через 2 дн. 3 год"],
     ["uk-UA.ftl", 500, "Регенерує зараз"],
-    ["ja-JP.ftl", 45 * MINUTE, "45 分後に再生成"],
+    ["ja-JP.ftl", 45 * MINUTE, "45 分後に回復"],
   ])("localizes the regen countdown in %s for %d ms", (file, ms, expected) => {
     const snap = rateWindow({
       resetsAt: new Date(NOW + ms).toISOString(),

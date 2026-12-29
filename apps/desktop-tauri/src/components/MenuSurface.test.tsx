@@ -18,42 +18,7 @@ vi.mock("@tauri-apps/api/event", () => eventMocks);
 
 import { LocaleProvider } from "../i18n/LocaleProvider";
 import { buildBundle } from "../test/localeHarness";
-import MenuSurface, { MenuSummary, type MenuFooterRow } from "./MenuSurface";
-
-function renderSummary(total: number) {
-  return render(
-    <LocaleProvider>
-      <MenuSummary
-        total={total}
-        errorCount={0}
-        isRefreshing={false}
-        lastRefresh={null}
-      />
-    </LocaleProvider>,
-  );
-}
-
-describe("MenuSummary", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    tauriMocks.getLocaleStrings.mockResolvedValue(
-      buildBundle({ SummaryProvidersLabel: "providers" }),
-    );
-    eventMocks.listen.mockResolvedValue(() => {});
-  });
-
-  it("uses a singular provider label for one provider", async () => {
-    renderSummary(1);
-
-    expect(await screen.findByText("1 provider")).toBeInTheDocument();
-  });
-
-  it("keeps the plural provider label for multiple providers", async () => {
-    renderSummary(2);
-
-    expect(await screen.findByText("2 providers")).toBeInTheDocument();
-  });
-});
+import MenuSurface, { type MenuFooterRow } from "./MenuSurface";
 
 function renderFooter(groups: MenuFooterRow[][], variant?: "classic" | "modern") {
   return render(

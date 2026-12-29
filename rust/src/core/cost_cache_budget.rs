@@ -23,8 +23,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::core::{
-    CodexArchiveState, CodexRequestLedgerState, CostUsageDayRange, CostUsageFileUsage,
-    CostUsagePricing, ProviderId, codex_archive_state,
+    CodexArchiveState, CodexRequestLedgerState, CostUsageCache, CostUsageDayRange,
+    CostUsageFileUsage, CostUsagePricing, ProviderId, codex_archive_state,
 };
 
 /// Persistence budget for the Codex cost cache.
@@ -133,6 +133,33 @@ pub fn estimated_cache_bytes(
         }
     }
     bytes
+}
+
+/// Conservative size of the withheld forks, the evidence kept for them and the
+/// verdicts on logs that share a session. Paths count twice because JSON escapes each Windows
+/// separator.
+pub fn estimated_withheld_bytes(cache: &CostUsageCache) -> usize {
+    let forks = cache.codex_withheld_forks.iter();
+    let lineage = cache.codex_withheld_lineage.iter();
+    let forks: usize = forks.map(|path| path.len() * 2 + 4).sum();
+    let lineage: usize = lineage
+        .map(|(path, log)| {
+            let parent = log.parent_session_id.as_ref().map_or(0, String::len);
+            let identity = log.file_identity.as_ref().map_or(0, String::len);
+            path.len() * 2 + log.session_id.len() + parent + identity + 80
+        })
+        .sum();
+    let copies: usize = cache
+        .codex_session_copies
+        .iter()
+        .map(|(path, copy)| (path.len() + copy.copy_of.len()) * 2 + 320)
+        .sum();
+    let different: usize = cache
+        .codex_different_logs
+        .iter()
+        .map(|logs| (logs.paths[0].len() + logs.paths[1].len()) * 2 + 320)
+        .sum();
+    forks + lineage + copies + different
 }
 
 /// Prune out-of-window file entries from the cache to bring it under budget.
@@ -366,7 +393,7 @@ pub fn is_unpriced_codex_routing_model(model: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::CodexSessionLineage;
+    use crate::core::{CodexLogLineage, CodexSessionLineage};
 
     fn entry(days: &[&str], parsed: Option<i64>, size: i64) -> CostUsageFileUsage {
         let mut day_map: HashMap<String, HashMap<String, Vec<i64>>> = HashMap::new();
@@ -397,6 +424,10 @@ mod tests {
             codex_request_ledger: None,
             codex_archived: None,
             codex_request_split: Default::default(),
+            codex_unresolved_decode: None,
+            codex_parsed_since_key: None,
+            codex_parsed_until_key: None,
+            codex_last_row_day: None,
         }
     }
 
@@ -615,34 +646,6 @@ mod tests {
     }
 
     #[test]
-    fn trim_drops_until_target_reached_then_stops() {
-        // Arithmetic correctness: with a budget that only requires dropping one
-        // entry, the trim should drop exactly one and keep the rest.
-        let (mut files, mut days) = cache(&[
-            ("a", entry(&["2026-01-09"], None, 100)),
-            ("b", entry(&["2026-01-10"], None, 100)),
-            ("c", entry(&["2026-01-11"], None, 100)),
-        ]);
-
-        let full = estimated_cache_bytes(&files, &days);
-        // Budget = full - one_entry_size roughly, so target = 75% of that.
-        // This should drop exactly one entry (the oldest).
-        let one_entry = estimated_entry_bytes(&entry(&["2026-01-09"], None, 100));
-        let budget = full.saturating_sub(one_entry / 2);
-
-        let removed = trim_in_window_for_budget(
-            &mut files,
-            &mut days,
-            Some("2026-01-01"),
-            Some("2026-01-31"),
-            budget,
-        );
-
-        assert!(!removed.is_empty(), "at least one dropped");
-        assert!(files.contains_key("c"), "newest kept");
-    }
-
-    #[test]
     fn estimated_entry_bytes_reserves_twenty_bytes_per_packed_i64_value() {
         let day = "2026-01-09";
         let model = "gpt-5.6-sol";
@@ -679,6 +682,29 @@ mod tests {
             20,
             "each packed i64 slot in the aggregate day map must reserve 20 bytes"
         );
+    }
+
+    #[test]
+    fn withheld_fork_evidence_is_never_estimated_below_its_encoded_size() {
+        let mut cache = CostUsageCache::default();
+        let empty = serde_json::to_string(&cache).unwrap().len();
+        assert_eq!(estimated_withheld_bytes(&cache), 0);
+        for index in 0..50 {
+            let path = format!(r"C:\Users\a\.codex\sessions\rollout-{index}.jsonl");
+            cache.codex_withheld_forks.insert(path.clone());
+            cache.codex_withheld_lineage.insert(
+                path,
+                CodexLogLineage {
+                    session_id: format!("session-{index}"),
+                    parent_session_id: Some("parent".to_string()),
+                    file_identity: Some("1:23".to_string()),
+                    session_complete: true,
+                },
+            );
+        }
+        let encoded = serde_json::to_string(&cache).unwrap().len() - empty;
+        // The two field names are part of the fixed reserve for the whole file.
+        assert!(estimated_withheld_bytes(&cache) + 64 >= encoded);
     }
 
     #[test]

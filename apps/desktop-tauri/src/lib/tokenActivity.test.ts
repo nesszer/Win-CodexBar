@@ -226,9 +226,6 @@ describe("dailyLevels", () => {
     expect(dailyLevels([0, 1, 25, 26, 50, 51, 75, 76, 100])).toEqual([0, 1, 1, 2, 2, 3, 3, 4, 4]);
   });
 
-  it("is all zero without activity", () => {
-    expect(dailyLevels([0, 0, 0])).toEqual([0, 0, 0]);
-  });
 });
 
 describe("geometry", () => {

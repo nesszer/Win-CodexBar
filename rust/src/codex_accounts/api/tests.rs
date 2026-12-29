@@ -242,14 +242,6 @@ fn parse_credentials_missing_tokens_errors() {
 }
 
 #[test]
-fn jwt_payload_decodes() {
-    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"email":"a@b.c"}"#);
-    let token = format!("eyJhbGciOiJub25lIn0.{payload}.");
-    let parsed = jwt_payload(&token).unwrap();
-    assert_eq!(parsed.get("email").and_then(|v| v.as_str()), Some("a@b.c"));
-}
-
-#[test]
 fn normalize_window_roles_orders_session_first() {
     let weekly = UsageWindowSnapshot::new(10.0, None, 604_800);
     let session = UsageWindowSnapshot::new(10.0, None, 18_000);

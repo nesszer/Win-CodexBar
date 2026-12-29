@@ -49,8 +49,7 @@ const PROVIDER_FETCH_TIMEOUT: Duration = Duration::from_secs(75);
 /// Same bound for one Claude account fetch.
 const ACCOUNT_FETCH_TIMEOUT: Duration = Duration::from_secs(75);
 /// Most token-account fetches in flight for one provider that declares no
-/// minimum delay between account refreshes. Same bound as the provider
-/// fan-out of `codexbar usage` (`MAX_CONCURRENT_PROVIDER_FETCHES`).
+/// minimum delay between account refreshes.
 const MAX_CONCURRENT_ACCOUNT_FETCHES: usize = 3;
 
 /// Collects the stable dashboard-v1 payload independently of its transport

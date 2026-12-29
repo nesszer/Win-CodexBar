@@ -21,12 +21,14 @@ const PENDING_FUEL: &str = "/api/lc-platform/v1/pending-fuel-packages";
 const TOKEN_PACKS_SUMMARY: &str = "/api/pay/quota/metering/token-packs/summary";
 
 pub struct LongCatProvider {
+    host: String,
     client: Client,
 }
 
 impl LongCatProvider {
     pub fn new() -> Self {
         Self {
+            host: HOST.to_string(),
             // Isolated cookie-free client — auth is only the explicit Cookie header.
             client: crate::core::credentialed_http_client_builder()
                 .cookie_store(false)
@@ -37,7 +39,7 @@ impl LongCatProvider {
     }
 
     async fn get_json(&self, path: &str, cookie: &str) -> Result<Value, ProviderError> {
-        let url = format!("{HOST}{path}");
+        let url = format!("{}{path}", self.host);
         let resp = self
             .client
             .get(&url)
@@ -62,7 +64,7 @@ impl LongCatProvider {
     /// POST variant of [`Self::get_json`] used by the token-packs summary
     /// endpoint (upstream 0.49.4 #2670 posts an empty JSON body).
     async fn post_json(&self, path: &str, cookie: &str) -> Result<Value, ProviderError> {
-        let url = format!("{HOST}{path}");
+        let url = format!("{}{path}", self.host);
         let resp = self
             .client
             .post(&url)
@@ -106,34 +108,46 @@ impl Provider for LongCatProvider {
                     Some(c) => normalize_cookie_header(c).ok_or(ProviderError::NoCookies)?,
                     None => crate::providers::browser_cookie_header(&["longcat.chat"])?,
                 };
-                let account = self.get_json(USER_CURRENT, &cookie).await?;
-                // Meituan-style envelope may return HTTP 200 with business 401.
-                if let Some(code) = envelope_code(&account)?
-                    && (code == 401 || code == 403)
-                {
-                    return Err(ProviderError::AuthRequired);
-                }
-                // Upstream 0.49.4 #2670: prefer the token-packs summary lot;
-                // only fall back to the legacy token-usage endpoint when no
-                // active lot is available.
-                let token_packs = match self.post_json(TOKEN_PACKS_SUMMARY, &cookie).await {
-                    Ok(v) => Some(v),
-                    Err(ProviderError::AuthRequired) => return Err(ProviderError::AuthRequired),
-                    Err(err) => {
-                        tracing::debug!("LongCat token-packs summary probe failed: {err}");
+                let account = async {
+                    let account = self.get_json(USER_CURRENT, &cookie).await?;
+                    // Meituan-style envelope may return HTTP 200 with business 401.
+                    if let Some(code) = envelope_code(&account)?
+                        && (code == 401 || code == 403)
+                    {
+                        return Err(ProviderError::AuthRequired);
+                    }
+                    Ok::<_, ProviderError>(account)
+                };
+                let quota = async {
+                    // Upstream 0.49.4 #2670: prefer the token-packs summary lot;
+                    // only fall back to the legacy token-usage endpoint when no
+                    // active lot is available.
+                    let token_packs = match self.post_json(TOKEN_PACKS_SUMMARY, &cookie).await {
+                        Ok(v) => Some(v),
+                        Err(ProviderError::AuthRequired) => {
+                            return Err(ProviderError::AuthRequired);
+                        }
+                        Err(err) => {
+                            tracing::debug!("LongCat token-packs summary probe failed: {err}");
+                            None
+                        }
+                    };
+                    let usage_raw = if token_packs.as_ref().is_some_and(has_active_token_pack_lot) {
                         None
+                    } else {
+                        Some(self.get_json(TOKEN_USAGE, &cookie).await?)
+                    };
+                    Ok::<_, ProviderError>((token_packs, usage_raw))
+                };
+                let fuel = async {
+                    match self.get_json(PENDING_FUEL, &cookie).await {
+                        Ok(v) => Ok(Some(v)),
+                        Err(ProviderError::AuthRequired) => Err(ProviderError::AuthRequired),
+                        Err(_) => Ok(None),
                     }
                 };
-                let usage_raw = if token_packs.as_ref().is_some_and(has_active_token_pack_lot) {
-                    None
-                } else {
-                    Some(self.get_json(TOKEN_USAGE, &cookie).await?)
-                };
-                let fuel = match self.get_json(PENDING_FUEL, &cookie).await {
-                    Ok(v) => Some(v),
-                    Err(ProviderError::AuthRequired) => return Err(ProviderError::AuthRequired),
-                    Err(_) => None,
-                };
+                let (account, ((token_packs, usage_raw), fuel)) =
+                    join_in_order(account, join_in_order(quota, fuel)).await?;
                 let snap = build_snapshot(
                     &account,
                     token_packs.as_ref(),
@@ -569,3 +583,17 @@ mod tests {
         assert!(snapshot.primary.used_percent.is_finite());
     }
 }
+
+/// Runs two requests together. A failure in `first` is returned at once; a
+/// failure in `second` is only returned after `first` succeeded, so the
+/// error order matches running them one after the other.
+async fn join_in_order<A, B>(
+    first: impl std::future::Future<Output = Result<A, ProviderError>>,
+    second: impl std::future::Future<Output = Result<B, ProviderError>>,
+) -> Result<(A, B), ProviderError> {
+    let (a, b) = futures::future::try_join(first, async { Ok(second.await) }).await?;
+    Ok((a, b?))
+}
+
+#[cfg(test)]
+mod parallel_tests;

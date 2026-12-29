@@ -76,15 +76,6 @@ fn ignores_unknown_fields_without_inventing_them() {
 }
 
 #[test]
-fn formats_usd_with_sign_before_the_symbol() {
-    assert_eq!(format::usd_signed(95.5), "$95.50");
-    assert_eq!(format::usd_signed(-1.25), "-$1.25");
-    assert_eq!(format::usd_signed(0.0), "$0.00");
-    assert_eq!(format::usd_signed(-0.001), "$0.00");
-    assert_eq!(format::usd_signed(4.5), "$4.50");
-}
-
-#[test]
 fn maps_statuses_without_response_bodies() {
     assert!(matches!(
         status_error(StatusCode::UNAUTHORIZED),
@@ -150,29 +141,6 @@ fn zero_balance_is_a_typed_zero_and_negative_stays_display_only() {
     });
     assert_eq!(negative.cost.as_ref().unwrap().balance, None);
     assert_eq!(negative.display_details()[0].value(), "-$1.25");
-}
-
-#[test]
-fn metadata_matches_upstream_descriptor() {
-    let provider = VercelProvider::new();
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "Vercel AI Gateway");
-    assert_eq!(metadata.session_label, "Balance");
-    assert_eq!(metadata.weekly_label, "Balance");
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway")
-    );
-    assert_eq!(ProviderId::Vercel.cli_name(), "vercel");
-    assert_eq!(
-        ProviderId::from_cli_name("vercel-ai-gateway"),
-        Some(ProviderId::Vercel)
-    );
-    assert_eq!(
-        provider.available_sources(),
-        [SourceMode::Auto, SourceMode::OAuth]
-    );
 }
 
 #[tokio::test]

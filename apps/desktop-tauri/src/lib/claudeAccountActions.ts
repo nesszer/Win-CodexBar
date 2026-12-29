@@ -28,6 +28,6 @@ export function hasSuccessfulClaudeCliQuota(
   return hasQuotaWindow(provider.primary) || hasQuotaWindow(provider.secondary);
 }
 
-function hasQuotaWindow(window: RateWindowSnapshot | null): boolean {
+export function hasQuotaWindow(window: RateWindowSnapshot | null): boolean {
   return window !== null && !window.isInformational && Number.isFinite(window.usedPercent);
 }

@@ -20,14 +20,13 @@ fn open_settings() -> (WindowHandle<SettingsView>, VisualTestContext) {
 pub(super) fn open_settings_on(pane: Pane) -> (WindowHandle<SettingsView>, VisualTestContext) {
     let mut cx = super::test_cx();
     cx.update(|app| {
-        crate::install_store(Vec::new(), None, None, app);
         // The app binds these in main; the test app skips main, so bind the same keys here.
         app.bind_keys([
             KeyBinding::new("tab", FocusNextControl, None),
             KeyBinding::new("shift-tab", FocusPrevControl, None),
         ]);
     });
-    let window = cx.add_window(move |window, cx| SettingsView::new(pane, window, cx));
+    let window = super::add_settings_window(&mut cx, "[]", pane);
     cx.run_until_parked();
     let vcx = VisualTestContext::from_window(window.into(), &cx);
     (window, vcx)
@@ -39,7 +38,13 @@ fn focused_handle(vcx: &mut VisualTestContext) -> Option<FocusHandle> {
 
 /// The accessible label of the control that has keyboard focus, read from the a11y tree.
 pub(super) fn focused_label(vcx: &mut VisualTestContext) -> Option<String> {
-    let tree: Value = serde_json::from_str(&tree_json(vcx)).expect("the tree is valid JSON");
+    // The key press already redrew the window, so read that frame; the first call has no tree yet.
+    let current = vcx.update(|window, _| window.debug_a11y_tree_json());
+    let json = match current {
+        Some(json) => json,
+        None => tree_json(vcx),
+    };
+    let tree: Value = serde_json::from_str(&json).expect("the tree is valid JSON");
     let key = tree["gpui_focus"].as_str()?;
     tree["nodes"][key]["aria"]["label"]
         .as_str()

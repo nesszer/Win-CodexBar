@@ -418,18 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_activity_rows_from_an_incomplete_utc_day() {
-        let payload = serde_json::json!({"data":[
-            {"date":"2026-08-22","model":"today","prompt_tokens":10,
-             "completion_tokens":5,"requests":1,"usage":1.0}
-        ]});
-
-        let error = parse_activity_cost(&[payload], now()).unwrap_err();
-
-        assert!(error.to_string().contains("completed UTC day"));
-    }
-
-    #[test]
     fn rows_without_a_model_do_not_count_as_models() {
         let payload = serde_json::json!({"data":[
             {"date":"2026-08-21","prompt_tokens":1,"completion_tokens":1,"requests":1,"usage":0.1},

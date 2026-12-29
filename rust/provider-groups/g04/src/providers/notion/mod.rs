@@ -26,9 +26,9 @@ use crate::providers::browser_cookie_sessions;
 use personal::PersonalAllowances;
 
 const BASE_URL: &str = "https://app.notion.com";
-const GET_SPACES_URL: &str = "https://app.notion.com/api/v3/getSpaces";
-const RATE_LIMIT_URL: &str = "https://app.notion.com/api/v3/getCreditRateLimitStatus";
-const ELIGIBILITY_URL: &str = "https://app.notion.com/api/v3/getAIUsageEligibilityV2";
+const GET_SPACES_PATH: &str = "/api/v3/getSpaces";
+const RATE_LIMIT_PATH: &str = "/api/v3/getCreditRateLimitStatus";
+const ELIGIBILITY_PATH: &str = "/api/v3/getAIUsageEligibilityV2";
 /// Upstream #5102: the optional credits lookup has a three-second deadline.
 const ELIGIBILITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 pub const DASHBOARD_URL: &str = crate::provider_config::defaults::NOTION_DASHBOARD_URL;
@@ -155,7 +155,7 @@ impl NotionProvider {
         if let Some(raw) = ctx.manual_cookie_header.as_deref()
             && let Some(header) = normalize_cookie_header(raw)
         {
-            return Self::fetch_with_cookie(ctx, &client, &header).await;
+            return Self::fetch_with_cookie(ctx, &client, &header, BASE_URL).await;
         }
         let mut sessions = browser_cookie_sessions(ctx, COOKIE_DOMAINS);
         let mut rejected = None;
@@ -163,7 +163,7 @@ impl NotionProvider {
             let Some(header) = normalize_cookie_header(&header) else {
                 continue;
             };
-            match Self::fetch_with_cookie(ctx, &client, &header).await {
+            match Self::fetch_with_cookie(ctx, &client, &header, BASE_URL).await {
                 Err(ProviderError::AuthRequired) => rejected = Some(ProviderError::AuthRequired),
                 result => return result,
             }
@@ -175,8 +175,9 @@ impl NotionProvider {
         ctx: &FetchContext,
         client: &Client,
         cookie_header: &str,
+        api_base: &str,
     ) -> Result<ProviderFetchResult, ProviderError> {
-        let account = Self::fetch_account(client, cookie_header).await?;
+        let account = Self::fetch_account(client, cookie_header, api_base).await?;
         let workspace = account
             .resolve_workspace(ctx.workspace_id.as_deref())
             .cloned()
@@ -184,10 +185,21 @@ impl NotionProvider {
                 ProviderError::Other("No Notion workspace found for this account.".into())
             })?;
 
-        let rate_limit = Self::fetch_rate_limit(client, cookie_header, &workspace.id).await?;
-        let usage =
-            build_usage_snapshot(&rate_limit, Some(&workspace), Some(&account), Utc::now())?;
-        let notion_credits = Self::fetch_notion_credits(client, cookie_header, &workspace.id).await;
+        let allowance = async {
+            let rate_limit =
+                Self::fetch_rate_limit(client, cookie_header, &workspace.id, api_base).await?;
+            let usage =
+                build_usage_snapshot(&rate_limit, Some(&workspace), Some(&account), Utc::now())?;
+            Ok::<_, ProviderError>((rate_limit, usage))
+        };
+        let credits = async {
+            Ok::<_, ProviderError>(
+                Self::fetch_notion_credits(client, cookie_header, &workspace.id, api_base).await,
+            )
+        };
+        // A failed allowance returns at once without waiting for the credits.
+        let ((rate_limit, usage), notion_credits) =
+            futures::future::try_join(allowance, credits).await?;
         Ok(ProviderFetchResult::new(usage, "web").with_display_details(
             rate_limit
                 .personal
@@ -203,10 +215,12 @@ impl NotionProvider {
         client: &Client,
         cookie_header: &str,
         space_id: &str,
+        api_base: &str,
     ) -> Option<ProviderDisplayDetail> {
         let mut map = serde_json::Map::new();
         map.insert("spaceId".into(), Value::String(space_id.to_string()));
-        let resp = Self::request(client, ELIGIBILITY_URL, cookie_header, &Value::Object(map))
+        let url = format!("{api_base}{ELIGIBILITY_PATH}");
+        let resp = Self::request(client, &url, cookie_header, &Value::Object(map))
             .timeout(ELIGIBILITY_TIMEOUT)
             .send()
             .await
@@ -221,10 +235,11 @@ impl NotionProvider {
     async fn fetch_account(
         client: &Client,
         cookie_header: &str,
+        api_base: &str,
     ) -> Result<NotionAccount, ProviderError> {
         let body = Self::post_json(
             client,
-            GET_SPACES_URL,
+            &format!("{api_base}{GET_SPACES_PATH}"),
             cookie_header,
             &Value::Object(Default::default()),
         )
@@ -236,11 +251,12 @@ impl NotionProvider {
         client: &Client,
         cookie_header: &str,
         space_id: &str,
+        api_base: &str,
     ) -> Result<CreditRateLimitStatus, ProviderError> {
         let mut map = serde_json::Map::new();
         map.insert("spaceId".into(), Value::String(space_id.to_string()));
-        let body =
-            Self::post_json(client, RATE_LIMIT_URL, cookie_header, &Value::Object(map)).await?;
+        let url = format!("{api_base}{RATE_LIMIT_PATH}");
+        let body = Self::post_json(client, &url, cookie_header, &Value::Object(map)).await?;
         parse_rate_limit_status(&body)
     }
 
@@ -1045,3 +1061,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod parallel_tests;

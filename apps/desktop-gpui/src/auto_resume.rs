@@ -22,11 +22,14 @@ use codexbar::settings::Settings;
 use crate::model::{Lane, Provider, RateWindow};
 use crate::settings_window;
 
-/// How often the watcher checks for a reset while auto-resume is on.
+/// How often the watcher wakes, and how often it fetches at normal power.
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Under Low Power the watcher checks no more often than this.
 const LOW_POWER_MIN_INTERVAL: Duration = Duration::from_secs(30 * 60);
+
+/// A wake this much too early still counts, so timer jitter never skips a fetch.
+const WAKE_JITTER: Duration = Duration::from_secs(1);
 
 /// One capture or resume attempt. The generation detects a clear that happened
 /// while the attempt ran; the token tells two attempts in the same generation apart.
@@ -607,16 +610,21 @@ async fn resume_captured_session(
     }
 }
 
+/// Whether an enabled provider has auto-resume on and a lane to watch. The lane check reads
+/// account, settings and credential files, so it runs only where the setting is on.
+fn watcher_is_armed(settings: &Settings, lane_available: impl Fn(ProviderId) -> bool) -> bool {
+    settings.get_enabled_provider_ids().into_iter().any(|id| {
+        let setting_on = settings.auto_resume_after_quota_reset(id);
+        auto_resume_rules_for(id).is_some()
+            && provider_arms_watcher(setting_on, setting_on && lane_available(id))
+    })
+}
+
 /// The watcher's cadence: None when no enabled provider has auto-resume on.
 pub fn watcher_interval(settings: &Settings) -> Option<Duration> {
-    let armed = settings.get_enabled_provider_ids().into_iter().any(|id| {
-        auto_resume_rules_for(id).is_some()
-            && provider_arms_watcher(
-                settings.auto_resume_after_quota_reset(id),
-                lane_is_available(&TokenAccountStore::new(), id),
-            )
-    });
-    if !armed {
+    if !watcher_is_armed(settings, |id| {
+        lane_is_available(&TokenAccountStore::new(), id)
+    }) {
         return None;
     }
     let low_power = settings
@@ -632,6 +640,18 @@ fn automatic_interval(requested: Duration, low_power: bool) -> Duration {
         requested
     }
 }
+
+/// Whether the watcher fetches on this wake. `since_last` is the time since its last fetch
+/// started; None means it has not fetched since it was armed, so it fetches now.
+pub fn watcher_fetch_is_due(since_last: Option<Duration>, interval: Duration) -> bool {
+    since_last.is_none_or(|elapsed| elapsed >= interval.saturating_sub(WAKE_JITTER))
+}
+
+#[cfg(test)]
+mod idle_tests;
+
+#[cfg(test)]
+mod watch_cadence_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1035,15 +1055,6 @@ mod tests {
         assert!(state.arms.is_empty());
         assert!(state.resumes_in_progress.is_empty());
         assert_eq!(state.capture_generations.get(&ProviderId::Codex), Some(&1));
-    }
-
-    #[test]
-    fn a_late_round_observation_keeps_the_newer_arm() {
-        let mut state = AutoResumeState::default();
-        state.arms.insert(ProviderId::Codex, arm(ProviderId::Codex));
-        assert!(state.accept_round(2));
-        assert!(!state.accept_round(1));
-        assert!(state.arms.contains_key(&ProviderId::Codex));
     }
 
     #[test]

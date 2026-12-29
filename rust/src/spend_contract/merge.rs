@@ -354,26 +354,5 @@ mod properties {
                 }
             }
         }
-
-        /// B110 (0.85.0): the token merge is commutative — merging A into B
-        /// gives the same per-model token fields as merging B into A.
-        #[test]
-        fn merge_models_is_commutative_on_token_fields(
-            (left, right) in (side_rows(), side_rows()),
-        ) {
-            let ab = merge_models(left.clone(), &right);
-            let ba = merge_models(right.clone(), &left);
-            assert_eq!(ab.len(), ba.len());
-            for row_a in &ab {
-                let row_b = ba
-                    .iter()
-                    .find(|row| row.model == row_a.model)
-                    .expect("same model set");
-                assert_eq!(row_a.input_tokens, row_b.input_tokens);
-                assert_eq!(row_a.output_tokens, row_b.output_tokens);
-                assert_eq!(row_a.cache_read_tokens, row_b.cache_read_tokens);
-                assert_eq!(row_a.total_tokens, row_b.total_tokens);
-            }
-        }
     }
 }

@@ -257,3 +257,21 @@ fn cookie_scope_filter_follows_rfc_6265_scope() {
     ));
     assert!(!cookie_is_sendable_to_host("", "ai.zoom.us"));
 }
+
+#[test]
+fn bare_cookie_paste_drops_the_cookie_label_for_both_hosts() {
+    for (raw, expected) in [
+        ("Cookie: a=b", "a=b"),
+        ("cookie:a=b; c=d", "a=b; c=d"),
+        ("a=b", "a=b"),
+    ] {
+        let by_host = bare_cookie_by_host(raw).unwrap();
+        assert_eq!(by_host.len(), 2, "{raw:?}");
+        for host in ["ai.zoom.us", "zoommate.zoom.us"] {
+            assert_eq!(by_host[host], expected, "{raw:?} for {host}");
+        }
+    }
+    for raw in ["Cookie:", "a=b\nc=d"] {
+        assert_eq!(bare_cookie_by_host(raw), None, "{raw:?}");
+    }
+}

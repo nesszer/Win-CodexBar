@@ -120,6 +120,12 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Whether a fetch starts a CLI child process. Such fetches keep their refresh slot
+    /// until they finish instead of releasing it after `SLOT_HOLD`.
+    fn spawns_cli_child(&self) -> bool {
+        false
+    }
+
     /// Whether an explicitly selected manual cookie outranks a token-account override.
     fn manual_cookie_precedes_token_account(&self) -> bool {
         false
@@ -367,6 +373,13 @@ pub trait Provider: Send + Sync {
     /// [`FetchContext::manual_cookie_missing`], so the provider reads no
     /// browser and uses its key.
     fn cookies_off_keeps_key_lane(&self) -> bool {
+        false
+    }
+
+    /// Whether `serve`, `guard` and the dashboard pass the cookie saved under
+    /// a Manual source, so they never answer with a browser login that may be
+    /// another account.
+    fn polls_use_saved_cookie(&self) -> bool {
         false
     }
 

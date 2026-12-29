@@ -2,39 +2,9 @@
 import { describe, expect, it } from "vitest";
 import {
   resetDescriptionFallback,
-  selectSingleMetricUsageWindow,
   windowDetailText,
 } from "./usageWindows";
 import { makeRateWindow } from "../test/fixtures";
-
-describe("selectSingleMetricUsageWindow", () => {
-  it("returns a normal primary when a secondary exists", () => {
-    const primary = makeRateWindow();
-    const secondary = makeRateWindow(0, { isInformational: true });
-
-    expect(selectSingleMetricUsageWindow({ primary, secondary })).toBe(primary);
-  });
-
-  it("returns a real secondary when the primary is informational", () => {
-    const primary = makeRateWindow(0, { isInformational: true });
-    const secondary = makeRateWindow();
-
-    expect(selectSingleMetricUsageWindow({ primary, secondary })).toBe(secondary);
-  });
-
-  it("returns an informational primary when the secondary is null", () => {
-    const primary = makeRateWindow(0, { isInformational: true });
-
-    expect(selectSingleMetricUsageWindow({ primary, secondary: null })).toBe(primary);
-  });
-
-  it("returns an informational primary when the secondary is informational", () => {
-    const primary = makeRateWindow(0, { isInformational: true });
-    const secondary = makeRateWindow(0, { isInformational: true });
-
-    expect(selectSingleMetricUsageWindow({ primary, secondary })).toBe(primary);
-  });
-});
 
 describe("detail-backed descriptions", () => {
   const amounts = "34.07 EUR / 255.00 EUR · 220.93 EUR remaining";

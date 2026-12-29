@@ -86,19 +86,13 @@ fn tok_persist(
     change: impl FnOnce(&mut ProviderAccountData) -> Result<(), String>,
 ) -> bool {
     let store = TokenAccountStore::new();
-    let mut mapping_before = None;
-    let mut mapping_after = None;
     let mut credentials_changed = false;
     let result = store
         .load_provider(id)
         .map_err(|e| e.to_string())
         .and_then(|mut data| {
             let active_before = active_credentials(&data);
-            mapping_before =
-                codexbar::providers::claude::cost_account::mapped_config_directory(&data);
             change(&mut data)?;
-            mapping_after =
-                codexbar::providers::claude::cost_account::mapped_config_directory(&data);
             credentials_changed = active_before != active_credentials(&data);
             store.save_provider(id, &data).map_err(|e| e.to_string())
         });
@@ -107,10 +101,6 @@ fn tok_persist(
     DRAFTS.with(|d| d.borrow_mut().error = error);
     if ok {
         let has_overview_rows = account_lists_for(id).contains(&AccountList::ClaudeTokens);
-        // Clear after the save, so a failed save keeps the memo for the old mapping.
-        if has_overview_rows && mapping_before != mapping_after {
-            crate::usage_spend::clear_claude_trend_memo();
-        }
         crate::tray::sync(cx);
         crate::settings_changed(cx);
         if credentials_changed {
@@ -289,15 +279,13 @@ fn tok_badge(text: SharedString, warn: bool) -> AnyElement {
     }
 }
 
-/// Mirrors the parent button styles. act == None renders disabled (no click, dimmed).
-fn tok_button(
+/// Mirrors the parent button styles; dimmed when not `enabled`. The caller adds the press.
+pub(super) fn account_button(
     key: (&'static str, usize),
     label: SharedString,
     primary: bool,
-    pid: ProviderId,
-    act: Option<Act>,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
+    enabled: bool,
+) -> gpui::Stateful<Div> {
     let base = div()
         .id(key)
         .focus_ring(crate::theme::current().accent)
@@ -324,16 +312,33 @@ fn tok_button(
             .bg(white(0.06))
             .border_color(white(0.10))
     };
-    let Some(act) = act else {
-        return base.opacity(0.45).into_any_element();
-    };
-    let el = if primary {
+    if !enabled {
+        return base.opacity(0.45);
+    }
+    if primary {
         base.hover(|s| s.bg(gpui::rgba(0x0a84ff40)))
     } else {
         base.hover(|s| s.bg(white(0.10)))
+    }
+}
+
+/// act == None renders disabled (no click, dimmed).
+fn tok_button(
+    key: (&'static str, usize),
+    label: SharedString,
+    primary: bool,
+    pid: ProviderId,
+    act: Option<Act>,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let base = account_button(key, label, primary, act.is_some());
+    let Some(act) = act else {
+        return base.into_any_element();
     };
-    el.on_press(cx.listener(move |this, _ev, window, cx| this.tok_run(pid, act, Some(window), cx)))
-        .into_any_element()
+    base.on_press(
+        cx.listener(move |this, _ev, window, cx| this.tok_run(pid, act, Some(window), cx)),
+    )
+    .into_any_element()
 }
 
 impl SettingsView {

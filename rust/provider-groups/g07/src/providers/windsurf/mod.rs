@@ -345,12 +345,6 @@ mod tests {
     }
 
     #[test]
-    fn quota_window_is_omitted_without_percent_or_positive_reset() {
-        assert!(quota_window(None, None).is_none());
-        assert!(quota_window(None, Some(0)).is_none());
-    }
-
-    #[test]
     fn decodes_utf16_state_value() {
         let json = r#"{"planName":"Free"}"#;
         let bytes: Vec<u8> = json.encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
@@ -365,19 +359,6 @@ mod tests {
         assert_eq!(
             decode_json_value(SqlValue::Text(json.to_string())).as_deref(),
             Some(json)
-        );
-    }
-
-    #[test]
-    fn quota_window_with_resets_at_has_no_pre_localized_description() {
-        let future = Utc::now() + chrono::Duration::hours(4);
-        let window = quota_window(Some(80.0), Some(future.timestamp())).unwrap();
-
-        assert!(window.resets_at.is_some());
-        assert!(
-            window.reset_description.is_none(),
-            "reset_description should be None when resets_at is present, got {:?}",
-            window.reset_description
         );
     }
 

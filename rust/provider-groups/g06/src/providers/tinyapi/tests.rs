@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tinyapi_tests {
-    use crate::core::{Provider, ProviderId};
+    use crate::core::Provider;
     use crate::providers::tinyapi::parse_usage;
     use serde_json::json;
 
@@ -128,40 +128,6 @@ mod tinyapi_tests {
         .unwrap();
 
         assert!(result.usage.primary.hidden_on_card);
-    }
-
-    #[test]
-    fn parse_usage_result_uses_web_source_label() {
-        let result = parse_usage(&json!({
-            "success": true,
-            "data": { "totalAvailable": 125.5 }
-        }))
-        .unwrap();
-
-        assert_eq!(result.source_label, "web");
-    }
-
-    #[test]
-    fn provider_metadata() {
-        use crate::providers::tinyapi::TinyApiProvider;
-        let provider = TinyApiProvider::new();
-        assert_eq!(provider.id(), ProviderId::TinyApi);
-        assert_eq!(provider.metadata().display_name, "TinyApi");
-        assert_eq!(provider.metadata().session_label, "Credits");
-        assert!(!provider.metadata().supports_opus);
-        assert!(!provider.metadata().supports_credits);
-        assert!(!provider.metadata().default_enabled);
-        assert!(!provider.metadata().is_primary);
-    }
-
-    #[test]
-    fn provider_available_sources() {
-        use crate::providers::tinyapi::TinyApiProvider;
-        let provider = TinyApiProvider::new();
-        let sources = provider.available_sources();
-        assert_eq!(sources.len(), 2);
-        assert!(sources.contains(&crate::core::SourceMode::Auto));
-        assert!(sources.contains(&crate::core::SourceMode::Web));
     }
 
     #[test]

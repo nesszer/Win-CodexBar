@@ -77,9 +77,11 @@ export function useUpdateState(): UseUpdateStateResult {
   useEffect(() => {
     let cancelled = false;
 
-    getUpdateState().then((s) => {
-      if (!cancelled) setUpdateState(toUpdateState(s));
-    });
+    getUpdateState()
+      .then((s) => {
+        if (!cancelled) setUpdateState(toUpdateState(s));
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;

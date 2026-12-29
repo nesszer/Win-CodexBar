@@ -65,7 +65,7 @@ pub use crate::claude_cli::locate_claude_binary;
 use admin_api::ClaudeAdminApiFetcher;
 use cli_binary::detect_claude_version;
 use cli_probe::{
-    claude_cli_error_from_output, claude_passive_probe_env, claude_usage_probe_dir,
+    ProbeOutput, claude_cli_error_from_output, claude_passive_probe_env, claude_usage_probe_dir,
     fetch_claude_cli_usage_text, redacted_probe_screen, resolve_claude_cli_path,
 };
 #[cfg(test)]
@@ -140,6 +140,7 @@ fn cached_cli_result() -> Option<ProviderFetchResult> {
             // A retained payload is useful for display, but cannot prove that
             // the current fetch reached Claude CLI successfully.
             result.has_successful_claude_cli_quota = false;
+            result.reused = true;
             result
         })
 }
@@ -365,13 +366,10 @@ fn auth_status_wait(elapsed: Duration) -> Option<Duration> {
 /// Run the CLI probe once with the initial timeout, then retry once with the
 /// longer timeout when the failure is retryable and budget remains. Errors
 /// from the retry are returned as is.
-async fn probe_cli_with_retry<F, Fut>(
-    started: Instant,
-    mut probe: F,
-) -> Result<String, ProviderError>
+async fn probe_cli_with_retry<T, F, Fut>(started: Instant, mut probe: F) -> Result<T, ProviderError>
 where
     F: FnMut(Duration) -> Fut,
-    Fut: std::future::Future<Output = Result<String, ProviderError>>,
+    Fut: std::future::Future<Output = Result<T, ProviderError>>,
 {
     match probe(CLAUDE_CLI_PROBE_TIMEOUT).await {
         Err(error) if is_retryable_cli_probe_error(&error) => {
@@ -422,6 +420,10 @@ fn last_good_failure_policy_for_error(error: &str) -> LastGoodFailurePolicy {
 
 #[async_trait]
 impl Provider for ClaudeProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn manual_cookie_precedes_token_account(&self) -> bool {
         true
     }
@@ -763,34 +765,46 @@ impl ClaudeProvider {
         started: Instant,
     ) -> Result<ProviderFetchResult, ProviderError> {
         let claude_path = claude_path.to_path_buf();
-        let visible = probe_cli_with_retry(started, |timeout| {
+        let probe = probe_cli_with_retry(started, |timeout| {
             let claude_path = claude_path.clone();
             async move {
                 let combined = fetch_claude_cli_usage_text(claude_path, timeout).await?;
                 // Replay cursor redraws once; rendering is idempotent on rendered text.
-                let visible = cli_screen::render(&combined, true);
+                let visible = cli_screen::render(&combined.text, true);
                 // Checked inside the probe so a loading stall gets the longer retry.
                 if claude_cli_usage_still_loading(&visible) {
                     return Err(ProviderError::Parse(
                         "Claude CLI /usage is still loading usage data.".to_string(),
                     ));
                 }
-                Ok(visible)
+                Ok(ProbeOutput {
+                    text: visible,
+                    reused: combined.reused,
+                })
             }
         })
         .await?;
+        self.finish_cli_probe_output(probe)
+    }
+
+    fn finish_cli_probe_output(
+        &self,
+        probe: ProbeOutput,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let visible = &probe.text;
         if tracing::enabled!(tracing::Level::TRACE) {
-            tracing::trace!(output = %redacted_probe_screen(&visible), "Claude CLI probe output");
+            tracing::trace!(output = %redacted_probe_screen(visible), "Claude CLI probe output");
         }
 
-        if let Some(error) = claude_cli_error_from_output(&visible) {
+        if let Some(error) = claude_cli_error_from_output(visible) {
             return Err(error);
         }
 
-        let mut result = self.parse_cli_output(&visible)?;
+        let mut result = self.parse_cli_output(visible)?;
         if let Some(identity) = auto_resume_identity() {
             result = result.with_account_identity(identity);
         }
+        result.reused = probe.reused;
         Ok(mark_live_claude_cli_result(result))
     }
 

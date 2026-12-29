@@ -8,6 +8,9 @@ fn session<'a>(id: &'a str, cwd: Option<&'a str>) -> SessionRef<'a> {
 fn write_state(dir: &Path, file: &str, rows: &[(&str, Option<&str>)]) {
     fs::create_dir_all(dir).unwrap();
     let conn = Connection::open(dir.join(file)).unwrap();
+    // Throwaway fixture: skip disk flushes so the row writes stay cheap.
+    conn.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;")
+        .unwrap();
     conn.execute_batch("CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT)")
         .unwrap();
     for (id, title) in rows {
@@ -119,6 +122,8 @@ fn database_titles_are_bounded_but_index_names_are_not() {
     ] {
         let tmp = TempDir::new().unwrap();
         let conn = Connection::open(tmp.path().join("state_5.sqlite")).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;")
+            .unwrap();
         conn.execute_batch(schema).unwrap();
         for (id, title) in [
             ("prompt", prompt.as_str()),

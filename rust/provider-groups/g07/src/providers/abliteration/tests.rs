@@ -50,31 +50,6 @@ fn detail(result: &ProviderFetchResult, title: &str) -> Option<String> {
         })
 }
 
-#[test]
-fn metadata_matches_the_upstream_descriptor() {
-    let provider = AbliterationProvider::new();
-    assert_eq!(provider.id(), ProviderId::Abliteration);
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "abliteration.ai");
-    assert_eq!(metadata.session_label, "Credits");
-    assert_eq!(metadata.weekly_label, "Usage");
-    assert_eq!(metadata.dashboard_url, Some("https://abliteration.ai"));
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::OAuth]
-    );
-    assert_eq!(ProviderId::Abliteration.cookie_domain(), None);
-    assert_eq!(
-        ProviderId::from_cli_name("abliteration"),
-        Some(ProviderId::Abliteration)
-    );
-    assert_eq!(
-        ProviderId::from_cli_name("abliteration.ai"),
-        Some(ProviderId::Abliteration)
-    );
-}
-
 #[tokio::test]
 async fn contract_response_yields_usd_balance_and_a_cumulative_meter_without_reset() {
     let result = fetch(CONTRACT).await;

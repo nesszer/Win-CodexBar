@@ -213,9 +213,11 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let icon_bytes = include_bytes!("../../../../rust/icons/icon.png");
     let icon = Image::from_bytes(icon_bytes)?;
 
-    let _tray = TrayIconBuilder::with_id("codexbar-main")
+    // Windows 11 puts the text an icon has when it appears on the taskbar before
+    // every later tooltip in its accessible name. Adding a pinned icon without
+    // text avoids that; an icon pinned while the app runs still gets it.
+    let tray = TrayIconBuilder::with_id("codexbar-main")
         .icon(icon)
-        .tooltip("CodexBar Desktop")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
@@ -249,6 +251,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             handle_menu_event(app, event.id().as_ref());
         })
         .build(app)?;
+    let _ = tray.set_tooltip(Some("CodexBar Desktop"));
     crate::proof_tray_menu::record_installed(app.handle(), &menu);
 
     // Apply tray promotion on startup. The NotifyIconSettings entry is created
@@ -554,9 +557,8 @@ fn build_tooltip(
 }
 
 /// `NOTIFYICONDATAW.szTip` holds 128 UTF-16 units; 127 leaves room for the
-/// terminating NUL. The full buffer is only honoured because the vendored
-/// tray-icon sets `cbSize` (see `vendor/tray-icon/PATCHED.md`); with a zeroed
-/// `cbSize` Explorer falls back to the legacy 64-unit tip.
+/// terminating NUL because `tray-icon` copies up to 128 units. `tray-icon`
+/// (>= 0.24.2) sets `cbSize`, so Explorer honours the full buffer.
 const TRAY_TOOLTIP_MAX_UTF16: usize = 127;
 
 fn utf16_len(text: &str) -> usize {
@@ -856,14 +858,6 @@ mod tests {
 
         let props = SurfaceMode::TrayPanel.window_properties();
         assert!(!props.resizable && props.blur_dismiss && props.skip_taskbar);
-    }
-
-    #[test]
-    fn legacy_popout_menu_ids_no_longer_route_anywhere() {
-        // "show_panel" ("Show Window") and "provider:<id>" used to open the
-        // retired PopOut layout on `main`.
-        assert!(resolve_menu_action("show_panel").is_none());
-        assert!(resolve_menu_action("provider:codex").is_none());
     }
 
     #[test]
@@ -1497,14 +1491,13 @@ mod properties {
         ]
     }
 
-    /// A string of at most `cap` UTF-16 units cut from random chars at a char
-    /// boundary, the same rule `take_utf16` applies.
-    fn capped_text_strategy() -> impl Strategy<Value = String> {
-        (
-            prop::collection::vec(mixed_char_strategy(), 0..=160),
-            0usize..=200,
-        )
-            .prop_map(|(chars, cap)| take_utf16(&chars.into_iter().collect::<String>(), cap))
+    /// Cuts consecutive lines of at most `cap` UTF-16 units each out of one pool of random chars, starting over when the pool ends. One pool per tooltip keeps the long case cheap.
+    fn lines_from_pool(chars: &[char], caps: &[usize]) -> String {
+        let mut pool = chars.iter().copied().cycle();
+        caps.iter()
+            .map(|&cap| take_utf16(&pool.by_ref().take(cap).collect::<String>(), cap))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// Random tooltips: short ones whose UTF-16 length lands around the
@@ -1519,8 +1512,11 @@ mod properties {
                 .prop_map(|(units, chars)| {
                     take_utf16(&chars.into_iter().collect::<String>(), units)
                 }),
-            1 => prop::collection::vec(capped_text_strategy(), 0..=30)
-                .prop_map(|lines| lines.join("\n")),
+            1 => (
+                prop::collection::vec(mixed_char_strategy(), 0..=320),
+                prop::collection::vec(0usize..=200, 0..=30),
+            )
+                .prop_map(|(chars, caps)| lines_from_pool(&chars, &caps)),
         ]
     }
 

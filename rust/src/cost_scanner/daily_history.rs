@@ -2,11 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 
 use super::{
-    ClaudeFileScanResult, ClaudeUsageRecord, CostScanner, CostSummary,
-    add_claude_record_to_daily_costs, checked_add_assign, today,
+    ClaudeFileScanResult, ClaudeRecordWalk, ClaudeUsageRecord, CostScanner, CostSummary,
+    checked_add_assign, claude_scan::add_claude_cost_to_day, today,
     zero_fill_uninitialized_claude_daily_costs,
 };
 use crate::core::CostUsageDayRange;
@@ -85,8 +85,7 @@ pub type DailyCostAndIncomplete = (Vec<(String, Option<f64>)>, Vec<(String, u32)
 /// requests (upstream 0.60.5 #3688). Days with no incomplete request are
 /// absent from the second vector; it is empty for every other provider.
 pub fn get_daily_cost_and_incomplete_history(provider: &str, days: u32) -> DailyCostAndIncomplete {
-    let (daily, incomplete, _) = daily_cost_history(provider, days, None);
-    (daily, incomplete)
+    daily_cost_history(provider, days)
 }
 
 /// Daily costs, local-hour costs, and whether the Claude walk was complete.
@@ -97,33 +96,92 @@ pub type ClaudeDailyAndHourlyCosts = (Vec<(String, Option<f64>)>, Vec<HourlyCost
 /// a partial scan never draws an hour lower than it was. The flag reports
 /// whether the walk was complete.
 pub fn get_claude_daily_and_hourly_cost_history(days: u32) -> ClaudeDailyAndHourlyCosts {
-    let mut hourly = HourlyCostAccumulator::default();
-    let (daily, _, complete) = daily_cost_history("claude", days, Some(&mut hourly));
-    let hourly = if complete {
-        hourly.into_points()
-    } else {
-        Vec::new()
-    };
-    (daily, hourly, complete)
+    claude_daily_cost_history(days).0
 }
 
-/// Daily costs, per-day incomplete counts, and whether the Claude walk read
-/// every file.
-type DailyCostHistory = (Vec<(String, Option<f64>)>, Vec<(String, u32)>, bool);
+fn claude_daily_cost_history(days: u32) -> (ClaudeDailyAndHourlyCosts, Vec<(String, u32)>) {
+    let now = Utc::now();
+    let mut costs = ClaudeDailyCosts::new(now, days);
+    let cutoff = costs.cutoff;
+    let walk =
+        CostScanner::new(days).walk_claude_records(&cutoff, None, |record| costs.add(record));
+    costs.finish(walk, false)
+}
 
-fn daily_cost_history(
-    provider: &str,
-    days: u32,
-    mut hourly: Option<&mut HourlyCostAccumulator>,
-) -> DailyCostHistory {
-    let mut daily_incomplete = Vec::new();
-    let mut complete = false;
+/// Builds the daily and local-hour cost series from the rows of a Claude walk.
+pub(super) struct ClaudeDailyCosts {
+    /// Where the walk that supplies the rows starts.
+    pub(super) cutoff: DateTime<Utc>,
+    daily: HashMap<String, Option<f64>>,
+    unknown_dates: HashSet<String>,
+    hourly: HourlyCostAccumulator,
+    day: LastDayKey,
+}
+
+/// The day key of the last date asked for. Neighbouring rows mostly share one,
+/// and writing it out for every row is slow.
+#[derive(Default)]
+pub(super) struct LastDayKey(Option<(NaiveDate, String)>);
+
+impl LastDayKey {
+    pub(super) fn key(&mut self, date: NaiveDate) -> &str {
+        if self.0.as_ref().is_none_or(|(last, _)| *last != date) {
+            self.0 = None;
+        }
+        &self.0.get_or_insert_with(|| (date, today::day_key(date))).1
+    }
+}
+
+impl ClaudeDailyCosts {
+    pub(super) fn new(now: DateTime<Utc>, days: u32) -> Self {
+        Self {
+            cutoff: now - Duration::days(i64::from(days)),
+            daily: day_slots(cost_bucket_zone().date(now), days, None),
+            unknown_dates: HashSet::new(),
+            hourly: HourlyCostAccumulator::default(),
+            day: LastDayKey::default(),
+        }
+    }
+
+    pub(super) fn add(&mut self, record: &ClaudeUsageRecord) -> bool {
+        let Some(timestamp) = record.timestamp else {
+            return true;
+        };
+        let zone = cost_bucket_zone();
+        let day = self.day.key(zone.date(timestamp));
+        if self.daily.contains_key(day) {
+            self.hourly.add(zone, timestamp, record.cost);
+        }
+        add_claude_cost_to_day(&mut self.daily, &mut self.unknown_dates, day, record)
+    }
+
+    /// The series and the incomplete requests per day. Unless the walk read
+    /// every file, no day is a known zero and there are no hours.
+    pub(super) fn finish(
+        mut self,
+        walk: ClaudeRecordWalk,
+        cancelled: bool,
+    ) -> (ClaudeDailyAndHourlyCosts, Vec<(String, u32)>) {
+        let complete = walk.roots_present && !cancelled && walk.scan.is_complete();
+        let mut hourly = Vec::new();
+        if complete {
+            zero_fill_uninitialized_claude_daily_costs(&mut self.daily, &self.unknown_dates);
+            hourly = self.hourly.into_points();
+        }
+        (
+            (sorted_days(self.daily), hourly, complete),
+            walk.incomplete.resolve(&walk.completed_keys).daily_sorted(),
+        )
+    }
+}
+
+fn daily_cost_history(provider: &str, days: u32) -> DailyCostAndIncomplete {
     let scanner = CostScanner::new(days);
     let today = cost_bucket_zone().date(Utc::now());
     let mut daily_costs = day_slots(
         today,
         days,
-        (provider != "codex" && provider != "claude" && provider != "pi").then_some(0.0),
+        (provider != "codex" && provider != "pi").then_some(0.0),
     );
 
     match provider {
@@ -160,24 +218,8 @@ fn daily_cost_history(
             }
         }
         "claude" => {
-            // Real per-day breakdown: walk the project logs once,
-            // de-duplicating records across files.
-            let cutoff = Utc::now() - Duration::days(days as i64);
-            let mut unknown_cost_dates = HashSet::new();
-            let walk = scanner.walk_claude_records(&cutoff, None, |record| {
-                if let (Some(hourly), Some(timestamp)) = (hourly.as_deref_mut(), record.timestamp) {
-                    let zone = cost_bucket_zone();
-                    if daily_costs.contains_key(&today::day_key(zone.date(timestamp))) {
-                        hourly.add(zone, timestamp, record.cost);
-                    }
-                }
-                add_claude_record_to_daily_costs(&mut daily_costs, &mut unknown_cost_dates, record)
-            });
-            daily_incomplete = walk.incomplete.resolve(&walk.completed_keys).daily_sorted();
-            complete = walk.roots_present && walk.scan.is_complete();
-            if complete {
-                zero_fill_uninitialized_claude_daily_costs(&mut daily_costs, &unknown_cost_dates);
-            }
+            let ((daily, _, _), incomplete) = claude_daily_cost_history(days);
+            return (daily, incomplete);
         }
         "opencodego" => {
             // Per-day cost from the local OpenCode SQLite reader (upstream #2649).
@@ -206,7 +248,7 @@ fn daily_cost_history(
         _ => {}
     }
 
-    (sorted_days(daily_costs), daily_incomplete, complete)
+    (sorted_days(daily_costs), Vec::new())
 }
 
 /// Add this device's opt-in OpenCode recorded spend (upstream #4786) to the
@@ -319,8 +361,17 @@ pub(super) fn add_claude_record_to_daily_tokens(
     let Some(timestamp) = record.timestamp else {
         return true;
     };
-    let date_str = today::day_key(cost_bucket_zone().date(timestamp));
-    if let Some(slot) = daily_tokens.get_mut(&date_str) {
+    let day = today::day_key(cost_bucket_zone().date(timestamp));
+    add_claude_tokens_to_day(daily_tokens, &day, record)
+}
+
+/// Add the tokens of a record that falls on `day`.
+pub(super) fn add_claude_tokens_to_day(
+    daily_tokens: &mut HashMap<String, u64>,
+    day: &str,
+    record: &ClaudeUsageRecord,
+) -> bool {
+    if let Some(slot) = daily_tokens.get_mut(day) {
         // Claude reports cache reads and writes separately from input, so the
         // day total includes them (same rule as the window and model totals).
         let Some(tokens) = record

@@ -20,4 +20,6 @@ pub struct CostScanStats {
     /// Lazy-read state kept separate so callers can prove cache-only refreshes.
     pub codex_read_receipt: CodexScanReadReceipt,
     pub used_cache_debounce: bool,
+    /// The Codex cache was over its size or entry limit, so saving it dropped files.
+    pub codex_cache_trimmed: bool,
 }

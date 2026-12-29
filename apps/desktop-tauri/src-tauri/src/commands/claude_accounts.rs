@@ -653,14 +653,6 @@ mod tests {
     }
 
     #[test]
-    fn applied_but_unconfirmed_outcome_remains_refreshable() {
-        let outcome = ClaudeSwapMutationOutcome::applied_unconfirmed("confirmation unavailable");
-        assert!(outcome.applied);
-        assert_eq!(outcome.error.as_deref(), Some("confirmation unavailable"));
-        assert_eq!(ClaudeSwapMutationOutcome::confirmed().error, None);
-    }
-
-    #[test]
     fn grace_timeout_returns_the_explicit_pending_snapshot() {
         let pending = claude_reconciliation::ClaudeReconciliationSnapshot {
             generation: 7,

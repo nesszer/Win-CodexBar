@@ -184,9 +184,6 @@ fn replace_token(
     account_ref: &str,
     token: &str,
 ) -> anyhow::Result<String> {
-    if account_ref.trim().is_empty() {
-        anyhow::bail!("Choose an account label, ID or number.");
-    }
     if token.trim().is_empty() {
         anyhow::bail!("The token is empty.");
     }
@@ -290,6 +287,11 @@ fn find_account<'a>(
     data: &'a ProviderAccountData,
     account_ref: &str,
 ) -> anyhow::Result<&'a TokenAccount> {
+    // Every ID starts with "", so an empty reference would match the first account.
+    if account_ref.trim().is_empty() {
+        anyhow::bail!("Choose an account label, ID or number.");
+    }
+
     // Try parsing as index first (1-based)
     if let Ok(idx) = account_ref.parse::<usize>()
         && idx > 0
@@ -325,10 +327,13 @@ fn find_account<'a>(
 /// Mask a token for display (show first 4 and last 4 chars)
 fn mask_token(token: &str) -> String {
     let trimmed = token.trim();
-    if trimmed.len() > 12 {
-        format!("{}...{}", &trimmed[..4], &trimmed[trimmed.len() - 4..])
-    } else if trimmed.len() > 4 {
-        format!("{}...", &trimmed[..4])
+    let count = trimmed.chars().count();
+    let first: String = trimmed.chars().take(4).collect();
+    if count > 12 {
+        let last: String = trimmed.chars().skip(count - 4).collect();
+        format!("{first}...{last}")
+    } else if count > 4 {
+        format!("{first}...")
     } else {
         "****".to_string()
     }
@@ -408,5 +413,30 @@ mod tests {
         settings.set_cookie_source(ProviderId::Kimi, "auto");
 
         assert_eq!(active_marker(&settings, ProviderId::Kimi, &data, 0), "");
+    }
+
+    #[test]
+    fn masks_tokens_by_character() {
+        for (token, masked) in [
+            ("", "****"),
+            ("abcd", "****"),
+            ("abcde", "abcd..."),
+            ("abcdefghijkl", "abcd..."),
+            ("abcdefghijklm", "abcd...jklm"),
+            ("aaaé", "****"),
+            ("aaaéb", "aaaé..."),
+            ("ééééééé", "éééé..."),
+            ("aaaébbbbbbéccc", "aaaé...éccc"),
+        ] {
+            assert_eq!(mask_token(token), masked, "{token:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_reference_never_picks_an_account() {
+        let data = two_accounts();
+        for empty in ["", "  "] {
+            assert!(find_account(&data, empty).is_err(), "{empty:?}");
+        }
     }
 }

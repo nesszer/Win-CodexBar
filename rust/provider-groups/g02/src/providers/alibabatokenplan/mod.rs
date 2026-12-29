@@ -8,7 +8,8 @@
 //! Personal/Solo path: OneConsole personal token-plan APIs (+ best-effort sec_token).
 
 mod cli;
-mod fields;
+pub(crate) mod fields;
+pub(crate) use personal::{display_plan_name, plan_code_from_bytes};
 #[cfg(test)]
 mod monthly_tests;
 mod personal;
@@ -371,6 +372,10 @@ impl Provider for AlibabaTokenPlanProvider {
         ProviderId::AlibabaTokenPlan
     }
 
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         let (first, fallback) = match ctx.source_mode {
             SourceMode::Auto if ctx.auto_prefer_web => ("web", Some("cli")),
@@ -626,7 +631,7 @@ fn extract_sec_token(html: &str) -> Option<String> {
     None
 }
 
-pub(super) fn is_likely_login_html(data: &[u8]) -> bool {
+pub(crate) fn is_likely_login_html(data: &[u8]) -> bool {
     let text = String::from_utf8_lossy(data).to_lowercase();
     (text.contains("<html") || text.contains("<!doctype html"))
         && (text.contains("sign in")
@@ -635,13 +640,21 @@ pub(super) fn is_likely_login_html(data: &[u8]) -> bool {
             || text.contains("log in"))
 }
 
-fn used_percent(used: Option<f64>, total: Option<f64>, remaining: Option<f64>) -> Option<f64> {
+pub(crate) fn used_percent(
+    used: Option<f64>,
+    total: Option<f64>,
+    remaining: Option<f64>,
+) -> Option<f64> {
     let total = total.filter(|total| *total > 0.0)?;
     let used = used.or_else(|| remaining.map(|remaining| total - remaining))?;
     Some((used.clamp(0.0, total) / total * 100.0).clamp(0.0, 100.0))
 }
 
-fn quota_detail(used: Option<f64>, total: Option<f64>, remaining: Option<f64>) -> Option<String> {
+pub(crate) fn quota_detail(
+    used: Option<f64>,
+    total: Option<f64>,
+    remaining: Option<f64>,
+) -> Option<String> {
     if let (Some(used), Some(total)) = (used, total.filter(|total| *total > 0.0)) {
         return Some(format!(
             "{} / {} credits used",
@@ -659,7 +672,7 @@ fn quota_detail(used: Option<f64>, total: Option<f64>, remaining: Option<f64>) -
     remaining.map(|remaining| format!("{} credits left", format_quota(remaining)))
 }
 
-fn quota_detail_percent(used_percent: f64, total: Option<f64>) -> Option<String> {
+pub(crate) fn quota_detail_percent(used_percent: f64, total: Option<f64>) -> Option<String> {
     let total = total.filter(|total| *total > 0.0)?;
     let used = total * used_percent / 100.0;
     Some(format!(
@@ -669,7 +682,7 @@ fn quota_detail_percent(used_percent: f64, total: Option<f64>) -> Option<String>
     ))
 }
 
-fn format_quota(value: f64) -> String {
+pub(crate) fn format_quota(value: f64) -> String {
     if (value.round() - value).abs() < f64::EPSILON {
         // Guarded above: value is within EPSILON of a whole number, so the
         // fractional part is zero.

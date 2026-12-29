@@ -46,7 +46,6 @@ export interface InlineDashboardModel {
 }
 
 export interface InlineDashboardInput {
-  providerId: string;
   summary: ProviderLocalUsageSummary | null | undefined;
   costHistory: DailyCostPoint[];
   tokensHistory: DailyTokenPoint[];

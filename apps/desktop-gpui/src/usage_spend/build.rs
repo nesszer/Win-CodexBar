@@ -7,7 +7,6 @@ use codexbar::cost_scanner::CostSummary;
 use codexbar::spend_model_ranking::{
     SpendModelCurrencyGroup, SpendModelSource, build_model_currency_groups,
 };
-use std::sync::Mutex;
 
 pub(super) fn build_usage_spend_summary(
     cached: &[ProviderUsageSnapshot],
@@ -24,8 +23,8 @@ pub(super) fn build_usage_spend_summary(
     let include_pi_in_native = !session_replaying_row_selected(&settings.enabled_providers, cached);
 
     // Upstream 0.55.0 #3105: independent provider baselines load in parallel.
-    // Keep each provider's 7d/30d scans serial so they can safely share that
-    // provider's incremental cache, while Codex and Claude run concurrently.
+    // Codex and Claude read all their periods from one scan each. Pi keeps its
+    // 7d/30d scans serial.
     let codex_scan_options = if force_refresh {
         codexbar::core::CostScanOptions::app_driven()
     } else {
@@ -33,39 +32,22 @@ pub(super) fn build_usage_spend_summary(
     };
     let mut codex_scan_options = codex_scan_options;
     codex_scan_options.include_pi_sessions = include_pi_in_native;
-    // Any period other than 7d/30d costs one extra scan per provider.
+    // Any period other than 7d/30d costs Pi one extra scan.
     let (
         (codex_7_summary, codex_30_summary, codex_period_summary, codex_activity),
-        (claude_7_summary, claude_30_summary, claude_period_summary, claude_activity),
+        claude_windows,
         (pi_7_summary, pi_30_summary, pi_period_summary),
     ) = std::thread::scope(|scope| {
         let codex = scope.spawn(move || {
-            let seven = CostScanner::new(7)
-                .with_options(codex_scan_options)
-                .scan_codex();
-            let thirty = CostScanner::new(30)
-                .with_options(codex_scan_options)
-                .scan_codex();
-            let selected = selected_period_scan(period, &seven, &thirty, || {
-                CostScanner::for_period(period)
-                    .with_options(codex_scan_options)
-                    .scan_codex()
-            });
-            let activity = daily_token_activity("codex", TOKEN_ACTIVITY_DAYS);
-            (seven, thirty, selected, activity)
+            let windows = scan_codex_spend_windows(period, codex_scan_options);
+            (
+                windows.seven,
+                windows.thirty,
+                windows.selected,
+                windows.activity,
+            )
         });
-        let claude = scope.spawn(|| {
-            let seven = CostScanner::new(7)
-                .scan_claude_with_cancel_and_pi_sessions(None, include_pi_in_native);
-            let thirty = CostScanner::new(30)
-                .scan_claude_with_cancel_and_pi_sessions(None, include_pi_in_native);
-            let selected = selected_period_scan(period, &seven, &thirty, || {
-                CostScanner::for_period(period)
-                    .scan_claude_with_cancel_and_pi_sessions(None, include_pi_in_native)
-            });
-            let activity = daily_token_activity("claude", TOKEN_ACTIVITY_DAYS);
-            (seven, thirty, selected, activity)
-        });
+        let claude = scope.spawn(|| scan_claude_spend_windows(period, include_pi_in_native));
         let pi = scope.spawn(|| {
             let seven = CostScanner::new(7).scan_pi();
             let thirty = CostScanner::new(30).scan_pi();
@@ -81,26 +63,19 @@ pub(super) fn build_usage_spend_summary(
         )
     });
 
+    let ClaudeSpendWindows {
+        seven: claude_7_summary,
+        thirty: claude_30_summary,
+        selected: claude_period_summary,
+        activity: claude_activity,
+        trend: (claude_daily, claude_hourly, _),
+    } = claude_windows;
+
     let codex_stale = !codex_30_summary.history_coverage_established;
-    let codex_stale_updated_at = codex_stale
-        .then(|| {
-            // The owner claim may write codex-v1.owner.json beside the legacy artifact.
-            codexbar::core::JsonlScanner::load_cache_status_at(
-                codexbar::core::ProviderId::Codex,
-                &codexbar::core::CodexHomeScope::current().map_or_else(
-                    || {
-                        codexbar::core::JsonlScanner::cache_path(
-                            codexbar::core::ProviderId::Codex,
-                            None,
-                        )
-                    },
-                    |scope| scope.artifact_path(None),
-                ),
-            )
-            .previous_report
-            .and_then(|report| report.updated_at)
-        })
-        .flatten();
+    let codex_stale_updated_at = codex_30_summary
+        .saved_report_updated_at
+        .clone()
+        .filter(|_| codex_stale);
 
     let codex_7_contract = build_local_spend_contract_from_summary(
         "codex",
@@ -435,10 +410,14 @@ pub(super) fn build_usage_spend_summary(
     let model_groups =
         model_groups_for_view(&model_sources, &settings.spend_dashboard_hidden_source_ids);
     let contract = codex_period_contract;
-    let claude_trend = rows.iter().any(|row| row.provider_id == "claude").then(|| {
-        let (daily, hourly) = claude_trend_history(period.sidecar_days(now), now);
-        (claude_period_summary.known_zero, daily, hourly)
-    });
+    let claude_trend = rows
+        .iter()
+        .any(|row| row.provider_id == "claude")
+        .then_some((
+            claude_period_summary.known_zero,
+            claude_daily,
+            claude_hourly,
+        ));
     let trend = build_spend_trend(&rows, &contract, claude_trend, period, now);
     let reporting_day = last_included_reporting_day(&contract);
     let dashboard_timezone = codexbar::core::local_timezone_name();
@@ -477,61 +456,6 @@ pub(super) fn cost_tracking_off_summary(period: CostReportingPeriod) -> UsageSpe
 type DailyCosts = Vec<(String, Option<f64>)>;
 type HourlyCosts = Vec<codexbar::cost_scanner::HourlyCostPoint>;
 
-/// Window length, local reporting day, and cost bucket zone of one Claude
-/// trend walk.
-type ClaudeTrendKey = (u32, chrono::NaiveDate, String);
-
-struct ClaudeTrendMemo {
-    key: ClaudeTrendKey,
-    stored_at: std::time::Instant,
-    daily: DailyCosts,
-    hourly: HourlyCosts,
-}
-
-/// The last complete Claude trend walk. Keyed by window, zone and day only, so
-/// a change of the mapped config directory must call `clear_claude_trend_memo`.
-static CLAUDE_TREND_MEMO: Mutex<Option<ClaudeTrendMemo>> = Mutex::new(None);
-
-/// Drops the Claude trend memo so the next rebuild re-walks the transcripts.
-/// Called when the active account's Claude config directory mapping changes.
-pub(crate) fn clear_claude_trend_memo() {
-    *CLAUDE_TREND_MEMO
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-}
-
-/// The Claude trend walk reads every transcript in the window with no
-/// incremental cache, so a complete result is reused for the cost scan
-/// debounce interval instead of re-walking on every summary rebuild.
-fn claude_trend_history(days: u32, now: chrono::DateTime<Utc>) -> (DailyCosts, HourlyCosts) {
-    let zone = codexbar::cost_reporting_period::cost_bucket_zone();
-    let key: ClaudeTrendKey = (days, zone.date(now), zone.identifier());
-    let ttl = std::time::Duration::from_secs(
-        codexbar::core::CostScanOptions::default().refresh_min_interval_secs,
-    );
-    if let Some(memo) = CLAUDE_TREND_MEMO
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .as_ref()
-        .filter(|memo| memo.key == key && memo.stored_at.elapsed() <= ttl)
-    {
-        return (memo.daily.clone(), memo.hourly.clone());
-    }
-    let (daily, hourly, complete) =
-        codexbar::cost_scanner::get_claude_daily_and_hourly_cost_history(days);
-    // A partial walk is never reused, so the next rebuild retries it.
-    if complete {
-        *CLAUDE_TREND_MEMO
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ClaudeTrendMemo {
-            key,
-            stored_at: std::time::Instant::now(),
-            daily: daily.clone(),
-            hourly: hourly.clone(),
-        });
-    }
-    (daily, hourly)
-}
 /// Claude's window known-zero flag with its daily and hourly cost series.
 type ClaudeTrendSeries = (bool, DailyCosts, HourlyCosts);
 

@@ -36,8 +36,7 @@ pub use account_manager::{
 };
 pub use api::{CodexAccountApi, CodexApiError};
 pub use codex_desktop::{
-    CodexDesktopControlError, build_restart_command, build_restart_script,
-    encode_powershell_script, restart_codex_desktop,
+    CodexDesktopControlError, build_restart_command, build_restart_script, restart_codex_desktop,
 };
 pub use credentials::{AuthBackedIdentity, AuthCredentials, load_identity};
 pub use labels::{display_names_by_id, ordinals_by_id};

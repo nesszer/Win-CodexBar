@@ -112,6 +112,60 @@ fn sums_cycle_fields_across_one_off_and_monthly_packages() {
 }
 
 #[test]
+fn missing_remain_is_worked_out_per_package() {
+    for (name, accounts, remaining) in [
+        (
+            "no remain fields",
+            serde_json::json!([{ "CapacitySize": 2100, "CapacityUsed": 100 }]),
+            2000.0,
+        ),
+        (
+            "reported zero",
+            serde_json::json!([
+                { "CapacitySize": 2100, "CapacityUsed": 100, "CapacityRemain": 0 }
+            ]),
+            0.0,
+        ),
+        (
+            "only one package reports",
+            serde_json::json!([
+                { "CapacitySize": 500, "CapacityUsed": 100, "CapacityRemain": 350 },
+                { "CapacitySize": 1000, "CapacityUsed": 300 }
+            ]),
+            1050.0,
+        ),
+        (
+            "reported zero beside a missing field",
+            serde_json::json!([
+                { "CapacitySize": 500, "CapacityUsed": 100, "CapacityRemain": 0 },
+                { "CapacitySize": 1000, "CapacityUsed": 300 }
+            ]),
+            700.0,
+        ),
+        (
+            "used above size",
+            serde_json::json!([{ "CapacitySize": 100, "CapacityUsed": 150 }]),
+            0.0,
+        ),
+        (
+            "used above size does not reduce another package",
+            serde_json::json!([
+                { "CapacitySize": 100, "CapacityUsed": 150 },
+                { "CapacitySize": 1000, "CapacityUsed": 300 }
+            ]),
+            700.0,
+        ),
+    ] {
+        let payload = serde_json::json!({
+            "code": 0,
+            "data": { "Response": { "Data": { "Accounts": accounts } } }
+        });
+        let totals = totals_from_api_payload(&payload).unwrap();
+        assert_eq!(totals.remaining, remaining, "{name}");
+    }
+}
+
+#[test]
 fn auth_flavoured_payload_maps_to_auth_required() {
     for msg in ["未登录", "登录已过期", "auth token expired"] {
         let payload = serde_json::json!({ "code": 14001, "msg": msg });
@@ -739,11 +793,6 @@ async fn reads_login_token_from_auth_file_and_resolves_it() {
         CodeBuddyProvider::new().resolve_credential(&selected),
         Ok(Credential::Bearer(_))
     ));
-}
-
-#[test]
-fn codebuddy_owns_browser_cookie_resolution() {
-    assert!(CodeBuddyProvider::new().owns_browser_cookie_resolution());
 }
 
 #[tokio::test]

@@ -185,7 +185,11 @@ mod tests {
     #[test]
     fn app_support_default_resolves_to_config_dir() {
         clear_app_support_directory_override();
-        let dir = app_support_directory();
-        assert!(dir.to_string_lossy().contains("codex-accounts"));
+        // Without a config directory the accounts live in the current folder.
+        let expected = dirs::config_dir().map_or_else(
+            || PathBuf::from("./codex-accounts"),
+            |dir| dir.join("CodexBar").join("codex-accounts"),
+        );
+        assert_eq!(app_support_directory(), expected);
     }
 }

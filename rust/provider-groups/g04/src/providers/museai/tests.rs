@@ -1031,37 +1031,10 @@ async fn a_missing_manual_cookie_asks_for_a_sign_in() {
 }
 
 #[test]
-fn metadata_is_distinct_from_muse_code() {
+fn an_empty_manual_cookie_fails_closed() {
     let provider = MuseAIProvider::new();
-    let metadata = provider.metadata();
-    assert_eq!(provider.id(), ProviderId::MuseAI);
-    assert_eq!(metadata.display_name, "Muse (muse.ai)");
-    assert_eq!(metadata.session_label, "Weekly");
-    assert_eq!(metadata.weekly_label, "Plan");
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://muse.ai/?settings_tab=general")
-    );
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web]
-    );
-    assert!(provider.supports_web());
     assert_eq!(
         provider.manual_empty_cookie_policy(),
         ManualEmptyCookiePolicy::FailClosedWeb
     );
-    assert_eq!(ProviderId::MuseAI.cli_name(), "museai");
-    assert_eq!(ProviderId::MuseAI.cookie_domain(), Some("muse.ai"));
-    assert_eq!(
-        ProviderId::from_cli_name("museai"),
-        Some(ProviderId::MuseAI)
-    );
-    assert_eq!(
-        ProviderId::from_cli_name("Muse (muse.ai)"),
-        Some(ProviderId::MuseAI)
-    );
-    assert_eq!(ProviderId::from_cli_name("muse"), Some(ProviderId::Muse));
-    assert_eq!(ProviderId::Muse.display_name(), "Muse Code");
 }

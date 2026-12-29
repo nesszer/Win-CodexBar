@@ -3,11 +3,11 @@ use std::collections::HashMap;
 
 use super::cli_probe::{
     CLAUDE_PROBE_CACHE_FILE, CLAUDE_PROBE_CACHE_TTL, ClaudeProbeCache, ClaudeProbeLock,
-    claude_passive_probe_env, claude_passive_probe_env_for, claude_probe_launch_args,
+    ProbeOutput, claude_passive_probe_env, claude_passive_probe_env_for, claude_probe_launch_args,
     claude_project_dir_name, claude_usage_settings_args, cleanup_probe_session_jsonl,
-    cleanup_probe_transcripts_in, javascript_hash_base36, load_cached_probe_output,
-    load_or_create_probe_session_id, login_fingerprint_at, run_locked_probe,
-    store_cached_probe_output,
+    cleanup_probe_transcripts_in, fetch_claude_cli_usage_text_with, javascript_hash_base36,
+    load_cached_probe_output, load_or_create_probe_session_id, login_fingerprint_at,
+    run_locked_probe, store_cached_probe_output,
 };
 use super::*;
 
@@ -83,7 +83,8 @@ fn locked_probe_reuses_a_screen_stored_while_it_waited() {
         panic!("a fresh shared screen must not launch another probe")
     })
     .unwrap();
-    assert_eq!(output, SHAREABLE_USAGE_SCREEN);
+    assert_eq!(output.text, SHAREABLE_USAGE_SCREEN);
+    assert!(output.reused);
 }
 
 #[test]
@@ -92,13 +93,17 @@ fn locked_probe_shares_only_parseable_usage_screens() {
     let output = run_locked_probe(dir.path(), Some(&login_a), || {
         Ok("Not logged in".to_string())
     });
-    assert_eq!(output.unwrap(), "Not logged in");
+    let output = output.unwrap();
+    assert_eq!(output.text, "Not logged in");
+    assert!(!output.reused);
     assert!(load_cached_probe_output(dir.path(), LOGIN_A).is_none());
 
     let output = run_locked_probe(dir.path(), Some(&login_a), || {
         Ok(SHAREABLE_USAGE_SCREEN.into())
     });
-    assert_eq!(output.unwrap(), SHAREABLE_USAGE_SCREEN);
+    let output = output.unwrap();
+    assert_eq!(output.text, SHAREABLE_USAGE_SCREEN);
+    assert!(!output.reused);
     assert_eq!(
         load_cached_probe_output(dir.path(), LOGIN_A).as_deref(),
         Some(SHAREABLE_USAGE_SCREEN)
@@ -124,7 +129,9 @@ fn locked_probe_keeps_a_screen_private_when_the_login_changed_meanwhile() {
     let output = run_locked_probe(dir.path(), Some(&switching_login), || {
         Ok(SHAREABLE_USAGE_SCREEN.into())
     });
-    assert_eq!(output.unwrap(), SHAREABLE_USAGE_SCREEN);
+    let output = output.unwrap();
+    assert_eq!(output.text, SHAREABLE_USAGE_SCREEN);
+    assert!(!output.reused);
     assert_eq!(calls.get(), 2, "the login is read before and after");
     assert!(load_cached_probe_output(dir.path(), "login-1").is_none());
     assert!(load_cached_probe_output(dir.path(), "login-2").is_none());
@@ -142,11 +149,148 @@ fn unshared_probe_neither_reuses_nor_stores_screens() {
     let dir = tempfile::tempdir().unwrap();
     store_cached_probe_output(dir.path(), LOGIN_A, SHAREABLE_USAGE_SCREEN);
     let output = run_locked_probe(dir.path(), None, || Ok("trust preflight".into()));
-    assert_eq!(output.unwrap(), "trust preflight");
+    let output = output.unwrap();
+    assert_eq!(output.text, "trust preflight");
+    assert!(!output.reused);
 
     let other = tempfile::tempdir().unwrap();
     run_locked_probe(other.path(), None, || Ok(SHAREABLE_USAGE_SCREEN.into())).unwrap();
     assert!(!other.path().join(CLAUDE_PROBE_CACHE_FILE).exists());
+}
+
+#[tokio::test]
+async fn fetch_claude_cli_usage_text_marks_cached_and_live_outputs() {
+    let dir = tempfile::tempdir().unwrap();
+    store_cached_probe_output(dir.path(), LOGIN_A, SHAREABLE_USAGE_SCREEN);
+
+    // Place 1: the fast-path cache hit in fetch_claude_cli_usage_text_with.
+    let cached = fetch_claude_cli_usage_text_with(
+        dir.path(),
+        Some(LOGIN_A),
+        || async { panic!("a cached screen must not run the CLI") },
+        || async { panic!("a cached screen needs no trust preflight") },
+    )
+    .await
+    .unwrap();
+    assert_eq!(cached.text, SHAREABLE_USAGE_SCREEN);
+    assert!(cached.reused);
+
+    // Place 2: the outer check misses (no login), then run_locked_probe reuses
+    // a screen stored for the login while it waited on the probe lock.
+    let locked = fetch_claude_cli_usage_text_with(
+        dir.path(),
+        None,
+        || async {
+            run_locked_probe(dir.path(), Some(&login_a), || {
+                panic!("a cached shared screen must not launch another probe")
+            })
+        },
+        || async { panic!("a cached screen needs no trust preflight") },
+    )
+    .await
+    .unwrap();
+    assert_eq!(locked.text, SHAREABLE_USAGE_SCREEN);
+    assert!(locked.reused);
+
+    // A real probe stays fresh.
+    let fresh_dir = tempfile::tempdir().unwrap();
+    let fresh = fetch_claude_cli_usage_text_with(
+        fresh_dir.path(),
+        Some(LOGIN_A),
+        || async {
+            Ok(ProbeOutput {
+                text: SHAREABLE_USAGE_SCREEN.into(),
+                reused: false,
+            })
+        },
+        || async { panic!("a fresh usage screen needs no trust preflight") },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fresh.text, SHAREABLE_USAGE_SCREEN);
+    assert!(!fresh.reused);
+}
+
+#[tokio::test]
+async fn finish_cli_probe_output_carries_reused_without_changing_displayed_usage() {
+    let config = tempfile::tempdir().unwrap();
+    crate::settings::set_settings_file_override(config.path().join("settings.json"));
+    let screen = "Login: someone@example.com (Claude Max)\n\
+                  Current session\n\
+                  ████████▌ 17% used\n\
+                  Resets 12pm (America/Bogota)\n\
+                  Current week (all models)\n\
+                  ████████████████████ 40% used\n\
+                  Resets Apr 3, 2pm (America/Bogota)\n";
+    let provider = ClaudeProvider::new();
+    let cached = provider
+        .finish_cli_probe_output(ProbeOutput {
+            text: screen.to_string(),
+            reused: true,
+        })
+        .unwrap();
+    let fresh = provider
+        .finish_cli_probe_output(ProbeOutput {
+            text: screen.to_string(),
+            reused: false,
+        })
+        .unwrap();
+
+    assert!(cached.reused);
+    assert!(!fresh.reused);
+    assert_eq!(cached.usage.primary.used_percent, 17.0);
+    assert_eq!(
+        cached.usage.primary.used_percent,
+        fresh.usage.primary.used_percent
+    );
+    assert_eq!(
+        cached.usage.secondary.as_ref().map(|w| w.used_percent),
+        fresh.usage.secondary.as_ref().map(|w| w.used_percent)
+    );
+    assert_eq!(
+        cached.usage.account_email.as_deref(),
+        Some("someone@example.com")
+    );
+    assert_eq!(cached.usage.account_email, fresh.usage.account_email);
+    assert_eq!(cached.usage.login_method, fresh.usage.login_method);
+    assert_eq!(cached.usage.login_method.as_deref(), Some("Claude Max"));
+    assert_eq!(cached.source_label, fresh.source_label);
+    assert_eq!(cached.source_label, "cli");
+}
+
+#[tokio::test]
+async fn probe_cached_result_in_cli_result_cache_stays_reused() {
+    let config = tempfile::tempdir().unwrap();
+    crate::settings::set_settings_file_override(config.path().join("settings.json"));
+    let screen = "Current session\n17% used\nResets 12pm (America/Bogota)\n";
+    let provider = ClaudeProvider::new();
+    let cached_probe = provider
+        .finish_cli_probe_output(ProbeOutput {
+            text: screen.to_string(),
+            reused: true,
+        })
+        .unwrap();
+    let fresh_probe = provider
+        .finish_cli_probe_output(ProbeOutput {
+            text: screen.to_string(),
+            reused: false,
+        })
+        .unwrap();
+
+    let _guard = CLI_CACHE_TEST_LOCK.lock().await;
+    clear_cli_result_cache();
+    cache_cli_result(cached_probe.clone());
+    let from_cache = cached_cli_result().expect("cached result within TTL");
+    assert!(from_cache.reused);
+    assert!(!from_cache.has_successful_claude_cli_quota);
+    clear_cli_result_cache();
+
+    cache_cli_result(fresh_probe.clone());
+    assert!(!fresh_probe.reused);
+    let from_cache = cached_cli_result().expect("cached result within TTL");
+    assert!(from_cache.reused);
+    assert!(!from_cache.has_successful_claude_cli_quota);
+    clear_cli_result_cache();
 }
 
 #[test]
@@ -1479,6 +1623,7 @@ fn cli_result_cache_round_trips() {
     assert!((cached.usage.primary.used_percent - 42.0).abs() < 0.01);
     assert_eq!(cached.source_label, "cli");
     assert!(!cached.has_successful_claude_cli_quota);
+    assert!(cached.reused && !result.reused);
 
     // A live non-CLI success clears the cache.
     clear_cli_result_cache();

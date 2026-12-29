@@ -26,10 +26,12 @@ pub(crate) struct DirectManipulationHandler {
     window: HWND,
     scale_factor: Rc<Cell<f32>>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
+    /// CodexBar patch: true from the start to the end of a touchpad interaction.
+    interacting: Rc<Cell<bool>>,
 }
 
 impl DirectManipulationHandler {
-    pub fn new(window: HWND, scale_factor: f32) -> Result<Self> {
+    pub fn new(window: HWND, scale_factor: f32, wake: Rc<dyn Fn()>) -> Result<Self> {
         unsafe {
             let manager: IDirectManipulationManager =
                 CoCreateInstance(&DirectManipulationManager, None, CLSCTX_INPROC_SERVER)?;
@@ -65,12 +67,15 @@ impl DirectManipulationHandler {
 
             let scale_factor = Rc::new(Cell::new(scale_factor));
             let pending_events = Rc::new(RefCell::new(Vec::new()));
+            let interacting = Rc::new(Cell::new(false));
 
             let event_handler: IDirectManipulationViewportEventHandler =
                 DirectManipulationEventHandler::new(
                     window,
                     Rc::clone(&scale_factor),
                     Rc::clone(&pending_events),
+                    Rc::clone(&interacting),
+                    wake,
                 )
                 .into();
 
@@ -86,8 +91,17 @@ impl DirectManipulationHandler {
                 window,
                 scale_factor,
                 pending_events,
+                interacting,
             })
         }
+    }
+
+    /// CodexBar patch: whether a gesture or its inertia still needs `update` calls.
+    pub fn needs_update(&self) -> bool {
+        self.interacting.get()
+            || unsafe { self.viewport.GetStatus() }.is_ok_and(|status| {
+                status == DIRECTMANIPULATION_RUNNING || status == DIRECTMANIPULATION_INERTIA
+            })
     }
 
     pub fn set_scale_factor(&self, scale_factor: f32) {
@@ -133,7 +147,10 @@ enum GestureKind {
     Pinch,
 }
 
-#[windows_core::implement(IDirectManipulationViewportEventHandler)]
+#[windows_core::implement(
+    IDirectManipulationViewportEventHandler,
+    IDirectManipulationInteractionEventHandler
+)]
 struct DirectManipulationEventHandler {
     window: HWND,
     scale_factor: Rc<Cell<f32>>,
@@ -143,6 +160,8 @@ struct DirectManipulationEventHandler {
     last_y_offset: Cell<f32>,
     scroll_phase: Cell<TouchPhase>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
+    interacting: Rc<Cell<bool>>,
+    wake: Rc<dyn Fn()>,
 }
 
 impl DirectManipulationEventHandler {
@@ -150,6 +169,8 @@ impl DirectManipulationEventHandler {
         window: HWND,
         scale_factor: Rc<Cell<f32>>,
         pending_events: Rc<RefCell<Vec<PlatformInput>>>,
+        interacting: Rc<Cell<bool>>,
+        wake: Rc<dyn Fn()>,
     ) -> Self {
         Self {
             window,
@@ -160,6 +181,8 @@ impl DirectManipulationEventHandler {
             last_y_offset: Cell::new(0.0),
             scroll_phase: Cell::new(TouchPhase::Started),
             pending_events,
+            interacting,
+            wake,
         }
     }
 
@@ -201,6 +224,24 @@ impl DirectManipulationEventHandler {
             let _ = ScreenToClient(self.window, &mut point);
             logical_point(point.x as f32, point.y as f32, scale_factor)
         }
+    }
+}
+
+// CodexBar patch: the viewport only moves when `update` runs, and an idle window draws no
+// frames, so an interaction asks for them. Chromium drives its viewport the same way.
+impl IDirectManipulationInteractionEventHandler_Impl for DirectManipulationEventHandler_Impl {
+    fn OnInteraction(
+        &self,
+        _viewport: windows_core::Ref<'_, IDirectManipulationViewport2>,
+        interaction: DIRECTMANIPULATION_INTERACTION_TYPE,
+    ) -> windows_core::Result<()> {
+        match interaction {
+            DIRECTMANIPULATION_INTERACTION_BEGIN => self.interacting.set(true),
+            DIRECTMANIPULATION_INTERACTION_END => self.interacting.set(false),
+            _ => return Ok(()),
+        }
+        (self.wake)();
+        Ok(())
     }
 }
 

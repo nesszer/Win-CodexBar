@@ -20,9 +20,6 @@ describe("selectOverviewProviders", () => {
     expect(selectOverviewProviders(snaps, ["amp", "codex"]).map((p) => p.providerId)).toEqual(["codex", "amp"]);
   });
 
-  it("falls back to the first six when no selected provider is present", () => {
-    expect(selectOverviewProviders(snaps, ["gone"]).map((p) => p.providerId)).toEqual(ids.slice(0, 6));
-  });
 
   it("never shows more than six even for a longer saved list", () => {
     expect(selectOverviewProviders(snaps, ids)).toHaveLength(6);

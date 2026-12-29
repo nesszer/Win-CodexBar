@@ -24,6 +24,7 @@ use crate::core::{
 };
 
 const DEEPSEEK_API_BASE: &str = "https://api.deepseek.com";
+const DEEPSEEK_PLATFORM_BASE: &str = "https://platform.deepseek.com";
 const DEEPSEEK_CREDENTIAL_TARGET: &str = "codexbar-deepseek";
 const DEEPSEEK_API_KEY_ENVS: [&str; 2] = ["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"];
 
@@ -165,6 +166,8 @@ struct DeepSeekUsageSummary {
 
 pub struct DeepSeekProvider {
     client: Client,
+    api_base: String,
+    platform_base: String,
 }
 
 impl DeepSeekProvider {
@@ -174,6 +177,8 @@ impl DeepSeekProvider {
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
                 .unwrap_or_else(|_| Client::new()),
+            api_base: DEEPSEEK_API_BASE.to_string(),
+            platform_base: DEEPSEEK_PLATFORM_BASE.to_string(),
         }
     }
 
@@ -265,9 +270,41 @@ impl DeepSeekProvider {
         &self,
         api_key: &str,
     ) -> Result<ProviderFetchResult, ProviderError> {
+        // The requests need only the key, so they run together. A balance error
+        // ends the join at once; a summary error only drops the summary.
+        let ((mut usage, details), summary) =
+            tokio::try_join!(self.fetch_balance(api_key), async {
+                Ok::<_, ProviderError>(self.fetch_usage_summary(api_key).await.ok())
+            })?;
+        let mut result = ProviderFetchResult::new(usage.clone(), "api");
+
+        if let Some(summary) = summary {
+            usage = Self::apply_usage_summary(usage, &summary);
+            result = ProviderFetchResult::new(usage, "api");
+            if summary.month_cost != 0.0 || !summary.model_costs.is_empty() {
+                let mut cost = CostSnapshot::new(
+                    summary.month_cost,
+                    &summary.currency,
+                    summary.period.label(),
+                );
+                if let Some(symbol) = currency_symbol_for_cost(&summary.currency) {
+                    cost = cost.with_currency_symbol(symbol);
+                }
+                result = result.with_cost(cost);
+            }
+        }
+
+        Ok(result.with_display_details(details))
+    }
+
+    /// Builds the snapshot here so its timestamp is when the balance was known.
+    async fn fetch_balance(
+        &self,
+        api_key: &str,
+    ) -> Result<(UsageSnapshot, Vec<ProviderDisplayDetail>), ProviderError> {
         let resp = self
             .client
-            .get(format!("{DEEPSEEK_API_BASE}/user/balance"))
+            .get(format!("{}/user/balance", self.api_base))
             .header("Authorization", format!("Bearer {api_key}"))
             .header("Accept", "application/json")
             .send()
@@ -287,38 +324,18 @@ impl DeepSeekProvider {
             ProviderError::Parse(format!("Failed to parse DeepSeek balance response: {e}"))
         })?;
         let details = Self::balance_display_details(&balance);
-        let mut usage = Self::snapshot_from_balance(balance);
-        let mut result = ProviderFetchResult::new(usage.clone(), "api");
-
-        if let Ok(summary) = self.fetch_usage_summary(api_key).await {
-            usage = Self::apply_usage_summary(usage, &summary);
-            result = ProviderFetchResult::new(usage, "api");
-            if summary.month_cost != 0.0 || !summary.model_costs.is_empty() {
-                let mut cost = CostSnapshot::new(
-                    summary.month_cost,
-                    &summary.currency,
-                    summary.period.label(),
-                );
-                if let Some(symbol) = currency_symbol_for_cost(&summary.currency) {
-                    cost = cost.with_currency_symbol(symbol);
-                }
-                result = result.with_cost(cost);
-            }
-        }
-
-        Ok(result.with_display_details(details))
+        Ok((Self::snapshot_from_balance(balance), details))
     }
 
     async fn fetch_usage_summary(
         &self,
         api_key: &str,
     ) -> Result<DeepSeekUsageSummary, ProviderError> {
-        let amount: serde_json::Value = self
-            .fetch_usage_endpoint("/api/v0/usage/amount", api_key, "amount")
-            .await?;
-        let cost: serde_json::Value = self
-            .fetch_usage_endpoint("/api/v0/usage/cost", api_key, "cost")
-            .await?;
+        // Stops at the first failure, so a failed request never waits for the other.
+        let (amount, cost) = tokio::try_join!(
+            self.fetch_usage_endpoint("/api/v0/usage/amount", api_key, "amount"),
+            self.fetch_usage_endpoint("/api/v0/usage/cost", api_key, "cost"),
+        )?;
         DeepSeekUsageSummary::from_wire(amount, cost)
     }
 
@@ -330,7 +347,7 @@ impl DeepSeekProvider {
     ) -> Result<T, ProviderError> {
         let resp = self
             .client
-            .get(format!("https://platform.deepseek.com{path}"))
+            .get(format!("{}{path}", self.platform_base))
             .header("Authorization", format!("Bearer {api_key}"))
             .header("Accept", "application/json")
             .send()
@@ -888,3 +905,6 @@ fn currency_symbol(currency: &str) -> &'static str {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod parallel_tests;

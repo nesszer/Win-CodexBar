@@ -16,6 +16,7 @@ use std::path::Path;
 use reqwest::Url;
 
 use super::region::{ZaiRegion, canonical_region_for_host};
+use crate::providers::clean_setting;
 
 /// Environment variable map for testable resolution (production passes
 /// [`process_env`]).
@@ -62,8 +63,8 @@ impl ZaiSettingsReader {
     /// non-empty line, whitespace/quote-trimmed.
     pub fn api_token(env: &EnvMap, home: &Path, region: ZaiRegion) -> Option<String> {
         if let Some(token) = env_get(env, ZAI_API_KEY_ENV)
-            .and_then(cleaned)
-            .or_else(|| env_get(env, ZAI_LEGACY_API_KEY_ENV).and_then(cleaned))
+            .and_then(clean_setting)
+            .or_else(|| env_get(env, ZAI_LEGACY_API_KEY_ENV).and_then(clean_setting))
         {
             return Some(token);
         }
@@ -71,7 +72,7 @@ impl ZaiSettingsReader {
             return None;
         }
         for key in BIGMODEL_API_TOKEN_KEYS {
-            if let Some(token) = env_get(env, key).and_then(cleaned) {
+            if let Some(token) = env_get(env, key).and_then(clean_setting) {
                 return Some(token);
             }
         }
@@ -80,7 +81,7 @@ impl ZaiSettingsReader {
             let Ok(raw) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            if let Some(token) = raw.lines().next().and_then(cleaned) {
+            if let Some(token) = raw.lines().next().and_then(clean_setting) {
                 return Some(token);
             }
         }
@@ -161,7 +162,7 @@ impl ZaiSettingsReader {
 /// for non-HTTPS values so a broken override never silently downgrades.
 fn override_url(env: &EnvMap, key: &'static str) -> Result<Option<Url>, ZaiSettingsError> {
     env_get(env, key)
-        .and_then(cleaned)
+        .and_then(clean_setting)
         .map(|raw| normalized_https_url(&raw).ok_or(ZaiSettingsError::InvalidEndpointOverride(key)))
         .transpose()
 }
@@ -205,25 +206,6 @@ fn normalized_https_url(raw: &str) -> Option<Url> {
         return None;
     }
     Some(url)
-}
-
-/// Upstream `cleaned`: trim, strip one matched quote pair, trim again.
-pub fn cleaned(raw: &str) -> Option<String> {
-    let mut value = raw.trim();
-    if value.is_empty() {
-        return None;
-    }
-    if value.len() >= 2
-        && ((value.starts_with('"') && value.ends_with('"'))
-            || (value.starts_with('\'') && value.ends_with('\'')))
-    {
-        value = value[1..value.len() - 1].trim();
-    }
-    if value.is_empty() {
-        None
-    } else {
-        Some(value.to_string())
-    }
 }
 
 fn env_get<'a>(env: &'a EnvMap, key: &str) -> Option<&'a str> {
@@ -477,11 +459,11 @@ mod tests {
     }
 
     #[test]
-    fn cleaned_strips_quotes_and_whitespace() {
-        assert_eq!(cleaned("  \"token\"  ").as_deref(), Some("token"));
-        assert_eq!(cleaned("'token'").as_deref(), Some("token"));
-        assert_eq!(cleaned("token").as_deref(), Some("token"));
-        assert_eq!(cleaned("   "), None);
-        assert_eq!(cleaned("\"\""), None);
+    fn clean_setting_strips_quotes_and_whitespace() {
+        assert_eq!(clean_setting("  \"token\"  ").as_deref(), Some("token"));
+        assert_eq!(clean_setting("'token'").as_deref(), Some("token"));
+        assert_eq!(clean_setting("token").as_deref(), Some("token"));
+        assert_eq!(clean_setting("   "), None);
+        assert_eq!(clean_setting("\"\""), None);
     }
 }

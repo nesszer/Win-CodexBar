@@ -308,9 +308,11 @@ fn apply_saved_source(
 /// Give `serve`, `guard`, `hooks` and `diagnose` the source, account, key and
 /// cookie rules of `codexbar usage` for a provider that keeps its key lane with
 /// cookies off: a selected account is the only one read, and Off reads no
-/// browser. A provider that keeps Auto under Manual without a saved cookie reads
-/// no browser either. Other providers are left as the caller built them.
-/// `load_cookies` gives a caller's own read of the saved cookies, if it has one.
+/// browser. A provider whose polls use the saved cookie gets only that cookie
+/// (`Provider::polls_use_saved_cookie`). A provider that keeps Auto under Manual
+/// without a saved cookie reads no browser either. Other providers are left as
+/// the caller built them. `load_cookies` gives the saved cookies, or a caller's
+/// own read of them, and runs at most once.
 pub(crate) fn scope_key_lane(
     provider_id: ProviderId,
     settings: &Settings,
@@ -318,21 +320,23 @@ pub(crate) fn scope_key_lane(
     ctx: &mut crate::core::FetchContext,
 ) {
     let provider = instantiate_provider(provider_id);
-    if provider.cookies_off_keeps_key_lane()
+    let accounts = if provider.cookies_off_keeps_key_lane()
         || manual_cookie_keeps_auto(
             provider.as_ref(),
             settings.cookie_source(provider_id),
             ctx.manual_cookie_header.as_deref(),
             ctx.source_mode,
-        )
-    {
-        let accounts = load_cli_accounts(provider_id, settings, None);
-        scope_key_lane_to(provider_id, settings, &accounts, load_cookies, ctx);
-    }
+        ) {
+        load_cli_accounts(provider_id, settings, None)
+    } else {
+        Ok(None)
+    };
+    scope_key_lane_to(provider_id, settings, &accounts, load_cookies, ctx);
 }
 
 /// [`scope_key_lane`] with accounts the caller already read, so the account
-/// it names elsewhere is the one fetched.
+/// it names elsewhere is the one fetched. Only a provider that keeps its key
+/// lane, or keeps Auto under Manual without a saved cookie, uses them.
 pub(crate) fn scope_key_lane_to(
     provider_id: ProviderId,
     settings: &Settings,
@@ -340,7 +344,17 @@ pub(crate) fn scope_key_lane_to(
     load_cookies: impl FnOnce() -> ManualCookies,
     ctx: &mut crate::core::FetchContext,
 ) {
-    if !instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
+    let provider = instantiate_provider(provider_id);
+    if !provider.cookies_off_keeps_key_lane() {
+        let saved_cookies = std::cell::LazyCell::new(load_cookies);
+        if provider.polls_use_saved_cookie() {
+            populate_saved_cookie(
+                provider_id,
+                settings,
+                || ManualCookies::clone(&saved_cookies),
+                ctx,
+            );
+        }
         let accounts = accounts.as_ref().ok().and_then(Option::as_ref);
         skip_browser_without_saved_cookie(
             provider_id,
@@ -348,7 +362,7 @@ pub(crate) fn scope_key_lane_to(
             settings
                 .selected_token_account(provider_id, accounts)
                 .is_some(),
-            load_cookies,
+            || ManualCookies::clone(&saved_cookies),
             ctx,
         );
         return;

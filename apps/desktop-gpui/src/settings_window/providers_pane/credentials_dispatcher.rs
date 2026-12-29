@@ -1,13 +1,10 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/CredentialsDispatcher.tsx.
 //! Routes a provider to its credential rows. One file per kind lives in
 //! `credentials_dispatcher/`. Secrets are never displayed; only a set/not-set state.
-//! Not dispatched: `copilot_seat` (Tauri never renders CopilotSeatCreditOptions), `claude_swap_path`
-//! (already rendered by providers_pane/options.rs under the same key). claude-swap accounts render inside the
-//! Claude accounts section (providers_pane/claude_swap_accounts.rs).
+//! claude-swap accounts render inside the Claude accounts section
+//! (providers_pane/claude_swap_accounts.rs).
 use super::*;
 
-mod claude_swap_path;
-mod copilot_seat;
 mod gemini_cli;
 mod jetbrains;
 mod kiro;

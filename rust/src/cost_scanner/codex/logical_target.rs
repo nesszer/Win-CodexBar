@@ -1,11 +1,11 @@
 use super::*;
 use crate::core::{
-    CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_rollout_presence,
-    codex_rollout_source,
+    CodexArchiveState, CodexLogLineage, CodexRolloutPresence, codex_archive_state,
+    codex_rollout_presence, codex_rollout_source,
 };
 #[cfg(test)]
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg(test)]
 thread_local! { static CODEX_LINEAGE_GRAPH_BUILDS: Cell<usize> = const { Cell::new(0) }; }
@@ -284,8 +284,9 @@ impl CodexLineageGraph {
         // required to resolve an active node.
         let mut relevant = vec![false; self.nodes.len()];
         let mut pending = VecDeque::new();
+        let scan_window = super::CodexScanWindow::new(sessions_dirs, range);
         for (index, node) in self.nodes.iter().enumerate() {
-            if super::is_codex_path_in_scan_window(Path::new(&node.path), sessions_dirs, range) {
+            if scan_window.contains(Path::new(&node.path)) {
                 relevant[index] = true;
                 pending.push_back(index);
             }
@@ -681,15 +682,102 @@ pub(super) fn codex_fork_cached_state_validated(usage: &CostUsageFileUsage) -> b
         })
 }
 
+/// Whether this entry's parsed rows cover `range`. An entry stamped by its own
+/// last parse or resume is judged by that stamp. An unstamped entry (cached
+/// before the stamps existed) falls back to the cache-wide range.
+pub(super) fn codex_entry_covers_range(
+    cache: &CostUsageCache,
+    entry: &CostUsageFileUsage,
+    range: &CostUsageDayRange,
+) -> bool {
+    match (&entry.codex_parsed_since_key, &entry.codex_parsed_until_key) {
+        (Some(parsed_since), Some(parsed_until)) => {
+            let last_day = entry.codex_last_row_day.as_deref();
+            codex_parsed_days_cover_range(parsed_since, parsed_until, last_day, range)
+        }
+        _ => JsonlScanner::cache_covers_range(cache, range),
+    }
+}
+
+/// `codex_entry_covers_range`, except that an archived fork is judged by the
+/// cache-wide range. Archived entries outside a pass's candidates are not checked
+/// against its lineage plan, so a fork kept by its own range could stay billed
+/// after its parent became ambiguous.
+pub(super) fn codex_source_entry_covers_range(
+    cache: &CostUsageCache,
+    entry: &CostUsageFileUsage,
+    archived: bool,
+    range: &CostUsageDayRange,
+) -> bool {
+    if archived && super::codex_usage_uses_parent(entry) {
+        JsonlScanner::cache_covers_range(cache, range)
+    } else {
+        codex_entry_covers_range(cache, entry, range)
+    }
+}
+
+fn codex_mtime_day(mtime_unix_ms: i64) -> Option<String> {
+    let at = DateTime::<Utc>::from_timestamp_millis(mtime_unix_ms)?;
+    Some(CostUsageDayRange::day_key(
+        crate::cost_reporting_period::cost_bucket_zone().date(at),
+    ))
+}
+
+/// `codex_last_row_day` of an entry parsed from byte zero.
+pub(super) fn codex_read_last_row_day(
+    row_day: Option<String>,
+    mtime_unix_ms: i64,
+) -> Option<String> {
+    codex_mtime_day(mtime_unix_ms).max(row_day)
+}
+
+/// `codex_last_row_day` of an entry extended from `entry`. It stays unknown when
+/// the days of the earlier rows are unknown.
+pub(super) fn codex_resumed_last_row_day(
+    entry: &CostUsageFileUsage,
+    row_day: Option<String>,
+    mtime_unix_ms: i64,
+) -> Option<String> {
+    let earlier = entry.codex_last_row_day.clone()?;
+    codex_read_last_row_day(row_day, mtime_unix_ms).max(Some(earlier))
+}
+
+/// Whether the rollout's readable source is still the file this entry was
+/// cached from: same size, mtime and identity.
+pub(super) fn codex_entry_matches_source(path: &Path, entry: &CostUsageFileUsage) -> bool {
+    codex_rollout_source(path).is_some_and(|(source_path, metadata)| {
+        entry.size == file_len_i64(&metadata)
+            && entry.mtime_unix_ms == system_time_to_unix_ms(metadata.modified().ok())
+            && codex_file_identity_matches(
+                entry.codex_file_identity.as_deref(),
+                JsonlScanner::codex_file_identity(&source_path, &metadata).as_deref(),
+            )
+    })
+}
+
+/// Pure form of `codex_entry_covers_range` over day keys. A file whose last
+/// possible row day is on or before the parsed end holds no rows past that end,
+/// so it needs no later parse even when the range reaches beyond it.
+pub(super) fn codex_parsed_days_cover_range(
+    parsed_since_key: &str,
+    parsed_until_key: &str,
+    last_day_key: Option<&str>,
+    range: &CostUsageDayRange,
+) -> bool {
+    parsed_since_key <= range.since_key.as_str()
+        && (parsed_until_key >= range.until_key.as_str()
+            || last_day_key.is_some_and(|day| day <= parsed_until_key))
+}
+
 pub(super) fn cached_codex_file_is_fresh(
     cache: &CostUsageCache,
     planner: &CodexLineagePlanner,
     entry: &CostUsageFileUsage,
-    cache_covers_range: bool,
+    range: &CostUsageDayRange,
     mtime_unix_ms: i64,
     size: i64,
 ) -> bool {
-    cache_covers_range
+    codex_entry_covers_range(cache, entry, range)
         && !entry.codex_unresolved_fork_parent
         && entry.mtime_unix_ms == mtime_unix_ms
         && entry.size == size
@@ -726,19 +814,22 @@ pub(super) fn cached_codex_file_is_complete_for_range(
     path_key: &str,
     range: &CostUsageDayRange,
 ) -> bool {
-    JsonlScanner::cache_covers_range(cache, range)
-        && cache.files.get(path_key).is_some_and(|usage| {
-            // An archived rollout's plain path has no file; its `.zst` twin
-            // supplies the metadata and identity the entry was cached with.
-            let Some((source_path, metadata)) = codex_rollout_source(Path::new(path_key)) else {
-                return false;
-            };
-            let identity_matches = codex_file_identity_matches(
-                usage.codex_file_identity.as_deref(),
-                JsonlScanner::codex_file_identity(&source_path, &metadata).as_deref(),
-            );
-            let size = file_len_i64(&metadata);
-            identity_matches
+    cache.files.get(path_key).is_some_and(|usage| {
+        // An archived rollout's plain path has no file; its `.zst` twin
+        // supplies the metadata and identity the entry was cached with.
+        let Some((source_path, metadata)) = codex_rollout_source(Path::new(path_key)) else {
+            return false;
+        };
+        let archived = source_path.as_path() != Path::new(path_key);
+        if !codex_source_entry_covers_range(cache, usage, archived, range) {
+            return false;
+        }
+        let identity_matches = codex_file_identity_matches(
+            usage.codex_file_identity.as_deref(),
+            JsonlScanner::codex_file_identity(&source_path, &metadata).as_deref(),
+        );
+        let size = file_len_i64(&metadata);
+        identity_matches
                 && usage.mtime_unix_ms == system_time_to_unix_ms(metadata.modified().ok())
                 && usage.size == size
                 && codex_scan_target_size(usage) == size
@@ -749,7 +840,7 @@ pub(super) fn cached_codex_file_is_complete_for_range(
                 // had a chance to discover and cache their parent.
                 && !super::codex_fork_uses_local_inference(usage)
                 && planner.cached_usage_is_safe(cache, usage)
-        })
+    })
 }
 
 /// Process cached local-inference children after all other candidates. A
@@ -790,12 +881,263 @@ pub(super) fn invalidate_codex_unsafe_lineage(cache: &mut CostUsageCache, paths:
         usage.codex_request_split.clear();
         usage.parsed_bytes = Some(0);
         usage.codex_scan_target_size = None;
+        usage.codex_parsed_since_key = None;
+        usage.codex_parsed_until_key = None;
+        usage.codex_last_row_day = None;
         usage.last_model = None;
         usage.last_totals = None;
         usage.codex_token_timestamps_monotonic = None;
         usage.codex_last_token_timestamp = None;
         usage.codex_fork_accounting_state = None;
         usage.codex_unresolved_fork_parent = true;
+    }
+}
+
+/// Archived forks whose baseline comes from a session that two logs claim, and
+/// what the logs above them say.
+/// Their usage cannot be trusted while both claims stand, but the saved entry
+/// may be the only copy of it, so it stays in the cache and is only left out of
+/// the totals. A fork that is already withheld is let back in only once the
+/// files on disk show that its claim ended. `history_read` says that every log
+/// in range has been read.
+pub(super) fn codex_forks_to_withhold(
+    cache: &CostUsageCache,
+    history_read: bool,
+) -> (BTreeSet<String>, BTreeMap<String, CodexLogLineage>) {
+    let saved_forks = &cache.codex_withheld_forks;
+    let logs = CodexKnownLogs::new(cache);
+    let mut withheld = BTreeSet::new();
+    let mut lineage = BTreeMap::new();
+    if saved_forks.is_empty() && logs.owners.values().all(|paths| paths.len() < 2) {
+        return (withheld, lineage);
+    }
+    let mut seen_sessions = HashSet::new();
+    for (path, usage) in &cache.files {
+        let Some(parent) = codex_parent_session(usage) else {
+            continue;
+        };
+        if usage.codex_unresolved_fork_parent {
+            continue;
+        }
+        let was_withheld = saved_forks.contains(path);
+        let claim = logs.claim_above(parent, was_withheld, history_read);
+        if claim == CodexForkClaim::Settled {
+            continue;
+        }
+        let withhold = match codex_archive_state(Path::new(path)) {
+            CodexArchiveState::Archived => true,
+            CodexArchiveState::Unknown => was_withheld,
+            CodexArchiveState::NotArchived => false,
+        };
+        if !withhold {
+            continue;
+        }
+        withheld.insert(path.clone());
+        // An unread claim leaves nothing to save: the read that ends the wait
+        // finds its logs again.
+        if claim == CodexForkClaim::Contested {
+            logs.collect_lineage_above(parent, history_read, &mut seen_sessions, &mut lineage);
+        }
+    }
+    (withheld, lineage)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CodexForkClaim {
+    /// Two logs on disk claim a session above the fork.
+    Contested,
+    /// The fork was withheld, and the logs that show why are not read yet.
+    Unread,
+    /// Nothing above the fork is contested.
+    Settled,
+}
+
+/// The session a log takes its baseline from.
+pub(super) fn codex_parent_session(usage: &CostUsageFileUsage) -> Option<&str> {
+    usage
+        .codex_forked_from_id
+        .as_deref()
+        .filter(|_| codex_usage_uses_parent(usage))
+}
+
+struct CodexKnownLog<'a> {
+    parent: Option<&'a str>,
+    file_identity: Option<&'a str>,
+}
+
+/// Every log whose session is known: the cached ones, and the saved lineage of
+/// logs that are not cached now.
+struct CodexKnownLogs<'a> {
+    logs: HashMap<&'a str, CodexKnownLog<'a>>,
+    owners: HashMap<&'a str, Vec<&'a str>>,
+    /// Sessions whose claims were all read when their lineage was saved.
+    complete_sessions: HashSet<&'a str>,
+}
+
+impl<'a> CodexKnownLogs<'a> {
+    fn new(cache: &'a CostUsageCache) -> Self {
+        let mut logs = HashMap::new();
+        let mut owners = codex_session_owners(cache);
+        for paths in owners.values() {
+            for path in paths {
+                let usage = &cache.files[*path];
+                logs.insert(
+                    *path,
+                    CodexKnownLog {
+                        parent: codex_parent_session(usage),
+                        file_identity: usage.codex_file_identity.as_deref(),
+                    },
+                );
+            }
+        }
+        for (path, saved) in &cache.codex_withheld_lineage {
+            if logs.contains_key(path.as_str()) {
+                continue;
+            }
+            owners
+                .entry(saved.session_id.as_str())
+                .or_default()
+                .push(path);
+            logs.insert(
+                path,
+                CodexKnownLog {
+                    parent: saved.parent_session_id.as_deref(),
+                    file_identity: saved.file_identity.as_deref(),
+                },
+            );
+        }
+        let complete_sessions = cache
+            .codex_withheld_lineage
+            .values()
+            .filter(|saved| saved.session_complete)
+            .map(|saved| saved.session_id.as_str())
+            .collect();
+        Self {
+            logs,
+            owners,
+            complete_sessions,
+        }
+    }
+
+    /// Logs that claim `session` and are not known to be gone. A log whose state
+    /// cannot be read counts as present.
+    fn present_owners(&self, session: &str) -> Vec<&'a str> {
+        let mut present: Vec<&str> = self
+            .owners
+            .get(session)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|path| codex_rollout_presence(Path::new(path)) != CodexRolloutPresence::Absent)
+            .collect();
+        if present.len() > 1 {
+            // Two paths can lead to one file once a root becomes a link to another.
+            let mut files = HashSet::new();
+            present.retain(|path| {
+                files.insert(std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path)))
+            });
+        }
+        present
+    }
+
+    /// Walk up from a fork's `parent` session to the nearest contested one. The
+    /// walk ends at a parent without a plain file: `resolve_parent` treats that
+    /// one as absent, so nothing above it reaches the fork.
+    fn claim_above(
+        &self,
+        parent: &'a str,
+        was_withheld: bool,
+        history_read: bool,
+    ) -> CodexForkClaim {
+        let mut seen = HashSet::new();
+        let mut next = Some(parent);
+        while let Some(session) = next.filter(|session| seen.insert(*session)) {
+            let present = self.present_owners(session);
+            if present.len() > 1 {
+                return CodexForkClaim::Contested;
+            }
+            if was_withheld && !history_read && !self.complete_sessions.contains(session) {
+                return CodexForkClaim::Unread;
+            }
+            let Some(owner) = present.first() else {
+                break;
+            };
+            match codex_rollout_presence(Path::new(owner)) {
+                CodexRolloutPresence::Plain => {}
+                CodexRolloutPresence::Unknown if was_withheld => {}
+                _ => break,
+            }
+            next = self.logs[owner].parent;
+        }
+        CodexForkClaim::Settled
+    }
+
+    /// Save every known log above `parent`, through each log that claims a
+    /// session, so any one claim can end without losing the others.
+    fn collect_lineage_above(
+        &self,
+        parent: &'a str,
+        history_read: bool,
+        seen_sessions: &mut HashSet<&'a str>,
+        lineage: &mut BTreeMap<String, CodexLogLineage>,
+    ) {
+        let mut sessions = vec![parent];
+        while let Some(session) = sessions.pop() {
+            if !seen_sessions.insert(session) {
+                continue;
+            }
+            let session_complete = history_read || self.complete_sessions.contains(session);
+            for path in self.present_owners(session) {
+                let log = &self.logs[path];
+                lineage.insert(
+                    path.to_string(),
+                    CodexLogLineage {
+                        session_id: session.to_string(),
+                        parent_session_id: log.parent.map(str::to_string),
+                        file_identity: log.file_identity.map(str::to_string),
+                        session_complete,
+                    },
+                );
+                sessions.extend(log.parent);
+            }
+        }
+    }
+}
+
+fn codex_session_owners(cache: &CostUsageCache) -> HashMap<&str, Vec<&str>> {
+    let mut owners = HashMap::<&str, Vec<&str>>::new();
+    for (path, usage) in &cache.files {
+        if let Some(session_id) = usage.codex_session_id.as_deref() {
+            owners.entry(session_id).or_default().push(path);
+        }
+    }
+    owners
+}
+
+/// Drop cached logs that are gone from disk while another log on disk claims the
+/// same session, so the remaining one is its only owner before lineage is
+/// planned. Any other missing file waits for the reconciliation after the scan.
+pub(super) fn drop_vanished_codex_session_copies(
+    cache: &mut CostUsageCache,
+    sessions_dirs: &[PathBuf],
+    range: &CostUsageDayRange,
+) {
+    let owners = codex_session_owners(cache);
+    if owners.values().all(|paths| paths.len() < 2) {
+        return;
+    }
+    let vanished: Vec<String> = missing_codex_cache_paths(cache, sessions_dirs, range)
+        .into_iter()
+        .filter(|path| {
+            cache.files[path]
+                .codex_session_id
+                .as_deref()
+                .and_then(|session_id| owners.get(session_id))
+                .is_some_and(|paths| paths.iter().any(|path| codex_cache_path_present(path)))
+        })
+        .collect();
+    for path in &vanished {
+        drop_codex_cache_path(cache, path);
     }
 }
 
@@ -866,4 +1208,103 @@ pub(super) fn codex_cached_entry_is_complete_empty_fragment(usage: &CostUsageFil
         && usage.last_totals.is_none()
         && usage.codex_last_token_timestamp.is_none()
         && usage.codex_token_timestamps_monotonic != Some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::test_fixtures::test_file_usage;
+    use chrono::{NaiveDate, TimeZone, Utc};
+    use std::collections::HashMap;
+
+    fn day(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).unwrap()
+    }
+
+    fn december_range() -> CostUsageDayRange {
+        CostUsageDayRange::new(day(2026, 12, 1), day(2026, 12, 20))
+    }
+
+    #[test]
+    fn parsed_days_need_a_stamped_start_and_an_end_or_a_last_day_inside_it() {
+        let range = december_range();
+        assert!(!codex_parsed_days_cover_range(
+            "2026-12-10",
+            "2026-12-19",
+            None,
+            &range
+        ));
+        assert!(codex_parsed_days_cover_range(
+            "2026-12-01",
+            "2026-12-20",
+            None,
+            &range
+        ));
+        assert!(codex_parsed_days_cover_range(
+            "2026-12-01",
+            "2026-12-19",
+            Some("2026-12-19"),
+            &range
+        ));
+        assert!(!codex_parsed_days_cover_range(
+            "2026-12-01",
+            "2026-12-19",
+            Some("2026-12-20"),
+            &range
+        ));
+    }
+
+    #[test]
+    fn last_row_day_is_the_latest_of_rows_mtime_and_earlier_rows() {
+        let mtime = Utc
+            .with_ymd_and_hms(2026, 12, 19, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let key = |day: &str| Some(day.to_string());
+        assert_eq!(codex_read_last_row_day(None, mtime), key("2026-12-19"));
+        assert_eq!(
+            codex_read_last_row_day(key("2026-12-21"), mtime),
+            key("2026-12-21")
+        );
+
+        let mut entry = test_file_usage(10, HashMap::new());
+        assert_eq!(
+            codex_resumed_last_row_day(&entry, key("2026-12-21"), mtime),
+            None
+        );
+        entry.codex_last_row_day = key("2026-12-23");
+        assert_eq!(
+            codex_resumed_last_row_day(&entry, key("2026-12-21"), mtime),
+            key("2026-12-23")
+        );
+    }
+
+    #[test]
+    fn entry_coverage_uses_its_own_stamps_and_falls_back_to_the_cache_range_when_unstamped() {
+        let range = december_range();
+        let mut entry = test_file_usage(10, HashMap::new());
+        entry.codex_parsed_since_key = Some("2026-12-01".to_string());
+        entry.codex_parsed_until_key = Some("2026-12-19".to_string());
+        entry.codex_last_row_day = Some("2026-12-19".to_string());
+        let mut cache = CostUsageCache::default();
+        assert!(codex_entry_covers_range(&cache, &entry, &range));
+
+        // A row dated past the parsed end, or rows whose days were never
+        // checked: the parsed end proves nothing past itself.
+        entry.codex_last_row_day = Some("2026-12-21".to_string());
+        assert!(!codex_entry_covers_range(&cache, &entry, &range));
+        entry.codex_last_row_day = None;
+        assert!(!codex_entry_covers_range(&cache, &entry, &range));
+        entry.codex_last_row_day = Some("2026-12-19".to_string());
+
+        entry.codex_parsed_until_key = Some("2026-12-18".to_string());
+        assert!(!codex_entry_covers_range(&cache, &entry, &range));
+
+        entry.codex_parsed_since_key = None;
+        entry.codex_parsed_until_key = None;
+        assert!(!codex_entry_covers_range(&cache, &entry, &range));
+        cache.scan_since_key = Some("2026-12-01".to_string());
+        cache.scan_until_key = Some("2026-12-20".to_string());
+        assert!(codex_entry_covers_range(&cache, &entry, &range));
+    }
 }

@@ -1,6 +1,7 @@
 //! Data model for the GPUI tray panel: reads bridge-shaped
 //! `ProviderUsageSnapshot` seeds and ports the row presentation rules of
-//! `apps/desktop-tauri/src/lib/metricRowModel.ts` (English strings only).
+//! `apps/desktop-tauri/src/lib/metricRowModel.ts`. Window labels and provider text stay
+//! English in the model; `row` puts them in `Display::lang` as it builds the text.
 //! Ported to `Provider` for credential alerts and identity: the typed
 //! `error_state` (bridge `errorState`), the organization (bridge
 //! `accountOrganization`) and the token-account id. The bridge snapshot has no
@@ -14,6 +15,11 @@
 
 use codexbar::codex_accounts::AccountUsageSnapshot;
 use codexbar::core::ProviderStateKind;
+use codexbar::locale::dates::{self, Plural};
+use codexbar::locale::provider_text::{localize_provider_text, localize_reset_description};
+use codexbar::locale::window_labels::localize_window_label;
+use codexbar::locale::{LocaleKey as K, format_locale, get_text};
+use codexbar::settings::Language;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -131,6 +137,8 @@ pub struct Spend {
 /// Card display settings (TrayPanel's `display` prop).
 #[derive(Clone, Debug)]
 pub struct Display {
+    /// The UI language every row text is written in.
+    pub lang: Language,
     pub reset_relative: bool,
     /// Settings > Menu > Countdown + Clock time; the tray menu only.
     pub reset_show_both: bool,
@@ -156,6 +164,7 @@ pub type ProviderThreshold = (String, &'static str, Option<(f64, f64)>);
 impl Default for Display {
     fn default() -> Self {
         Self {
+            lang: Language::English,
             reset_relative: true,
             reset_show_both: false,
             show_reset_when_exhausted: false,
@@ -194,6 +203,7 @@ impl Display {
             }
         }
         Self {
+            lang: s.ui_language,
             reset_relative: s.reset_time_relative,
             reset_show_both: s.reset_time_show_both,
             show_reset_when_exhausted: s.show_reset_when_exhausted,
@@ -884,23 +894,49 @@ pub fn parse_rfc3339(s: &str) -> Option<f64> {
     Some((days * 86400 + h * 3600 + mi * 60 + se - offset) as f64 + frac)
 }
 
-pub fn relative_updated(updated: Option<f64>, now: f64) -> String {
+pub fn relative_updated(updated: Option<f64>, now: f64, lang: Language) -> String {
     let Some(t) = updated else {
-        return "Never updated".into();
+        return get_text(lang, K::NeverUpdated);
     };
     let secs = (now - t).max(0.0).floor() as i64;
-    let unit = |n: i64, one: &str, many: &str| {
-        if n == 1 {
-            format!("1 {one} ago")
-        } else {
-            format!("{n} {many} ago")
-        }
+    let ago = |n: i64, [one, few, many, other]: [K; 4]| {
+        let key = match dates::plural(lang, n) {
+            Plural::One => one,
+            Plural::Few => few,
+            Plural::Many => many,
+            Plural::Other => other,
+        };
+        format_locale(lang, key, &[&n.to_string()])
     };
     match secs {
-        s if s < 60 => "Just now".into(),
-        s if s < 3600 => unit(s / 60, "minute", "minutes"),
-        s if s < 86400 => unit(s / 3600, "hour", "hours"),
-        s => unit(s / 86400, "day", "days"),
+        s if s < 60 => get_text(lang, K::UpdatedJustNow),
+        s if s < 3600 => ago(
+            s / 60,
+            [
+                K::UpdatedMinutesAgoOne,
+                K::UpdatedMinutesAgoFew,
+                K::UpdatedMinutesAgoMany,
+                K::UpdatedMinutesAgo,
+            ],
+        ),
+        s if s < 86400 => ago(
+            s / 3600,
+            [
+                K::UpdatedHoursAgoOne,
+                K::UpdatedHoursAgoFew,
+                K::UpdatedHoursAgoMany,
+                K::UpdatedHoursAgo,
+            ],
+        ),
+        s => ago(
+            s / 86400,
+            [
+                K::UpdatedDaysAgoOne,
+                K::UpdatedDaysAgoFew,
+                K::UpdatedDaysAgoMany,
+                K::UpdatedDaysAgo,
+            ],
+        ),
     }
 }
 
@@ -913,29 +949,48 @@ fn round_half_even(v: f64) -> f64 {
     }
 }
 
-pub fn countdown(seconds: f64) -> Option<String> {
+/// Texts for days+hours, days+minutes, days, hours+minutes, hours and minutes.
+type CountdownKeys = [K; 6];
+const DURATION: CountdownKeys = [
+    K::DurationDaysHours,
+    K::DurationDaysMinutes,
+    K::DurationDays,
+    K::DurationHoursMinutes,
+    K::DurationHours,
+    K::DurationMinutes,
+];
+const RESETS_IN: CountdownKeys = [
+    K::ResetsInDaysHours,
+    K::ResetsInDaysMinutes,
+    K::ResetsInDaysOnly,
+    K::ResetsInHoursMinutes,
+    K::ResetsInHoursOnly,
+    K::ResetsInMinutes,
+];
+
+fn countdown(seconds: f64, keys: CountdownKeys, lang: Language) -> Option<String> {
     if seconds < 1.0 {
         return None;
     }
     let total = (seconds / 60.0).ceil().max(1.0) as i64;
     let (days, hours, minutes) = (total / 1440, (total / 60) % 24, total % 60);
-    Some(if days > 0 {
-        if hours > 0 {
-            format!("{days}d {hours}h")
-        } else if minutes > 0 {
-            format!("{days}d {minutes}m")
-        } else {
-            format!("{days}d")
-        }
-    } else if hours > 0 {
-        if minutes > 0 {
-            format!("{hours}h {minutes}m")
-        } else {
-            format!("{hours}h")
-        }
-    } else {
-        format!("{minutes}m")
-    })
+    let [
+        days_hours,
+        days_minutes,
+        days_only,
+        hours_minutes,
+        hours_only,
+        minutes_only,
+    ] = keys;
+    let (key, a, b) = match (days, hours, minutes) {
+        (0, 0, m) => (minutes_only, m, 0),
+        (0, h, 0) => (hours_only, h, 0),
+        (0, h, m) => (hours_minutes, h, m),
+        (d, 0, 0) => (days_only, d, 0),
+        (d, 0, m) => (days_minutes, d, m),
+        (d, h, _) => (days_hours, d, h),
+    };
+    Some(format_locale(lang, key, &[&a.to_string(), &b.to_string()]))
 }
 
 #[derive(PartialEq)]
@@ -968,102 +1023,102 @@ fn pace_direction(stage: &str) -> &'static str {
     }
 }
 
-fn countdown_or(seconds: f64, some: &str, none: &str) -> String {
-    countdown(seconds).map_or_else(|| none.to_string(), |d| format!("{some} {d}"))
+/// The time left inside the `within` text, or the `now` text when it is due.
+fn countdown_in(seconds: f64, within: K, now: K, lang: Language) -> String {
+    countdown(seconds, DURATION, lang).map_or_else(
+        || get_text(lang, now),
+        |duration| format_locale(lang, within, &[&duration]),
+    )
 }
 
-/// Local "3:45 PM", "tomorrow, 3:45 PM", "Thu 9:00 AM" or "Dec 18, 3:45 PM" (en-US Intl).
+/// Local "3:45 PM", "tomorrow, 3:45 PM", "Thu 9:00 AM" or "Dec 18, 3:45 PM", in
+/// the UI language's own formats.
 fn absolute_reset(
     target: chrono::DateTime<chrono::Utc>,
     now: chrono::DateTime<chrono::Utc>,
+    lang: Language,
 ) -> String {
-    use chrono::{Datelike, Days, Local, Weekday};
+    use chrono::{Datelike, Days, Local, Timelike};
     let (t, n) = (target.with_timezone(&Local), now.with_timezone(&Local));
-    let time = t.format("%-I:%M %p").to_string();
+    let time = dates::clock_time(lang, t.hour(), t.minute());
     if t.date_naive() == n.date_naive() {
         time
     } else if n.date_naive().succ_opt() == Some(t.date_naive()) {
-        format!("tomorrow, {time}")
+        format_locale(lang, K::ResetTomorrowAt, &[&time])
     } else if target > now && t.date_naive() < n.date_naive() + Days::new(7) {
-        let weekday = match t.weekday() {
-            Weekday::Mon => "Mon",
-            Weekday::Tue => "Tue",
-            Weekday::Wed => "Wed",
-            Weekday::Thu => "Thu",
-            Weekday::Fri => "Fri",
-            Weekday::Sat => "Sat",
-            Weekday::Sun => "Sun",
-        };
-        format!("{weekday} {time}")
+        format!("{} {time}", dates::short_weekday(lang, t.weekday()))
     } else {
-        format!("{}, {time}", t.format("%b %-d"))
+        let date = dates::short_date(lang, t.month(), t.day(), None);
+        dates::with_time(lang, &date, &time)
     }
 }
 
-/// metricRowModel.ts `metricResetText` (English).
+/// metricRowModel.ts `metricResetText`.
 pub fn reset_text(
     w: &RateWindow,
     relative: bool,
     show_both: bool,
     now: chrono::DateTime<chrono::Utc>,
+    lang: Language,
 ) -> Option<String> {
     let Some(target) = w.resets_at else {
-        return if w.description_is_detail {
-            None
-        } else {
-            w.reset.clone()
-        };
+        let description = w.reset.as_deref().filter(|_| !w.description_is_detail)?;
+        return localize_reset_description(description, lang);
     };
     let secs = (target - now).num_milliseconds() as f64 / 1000.0;
-    Some(if w.regenerates {
-        countdown_or(secs, "Regenerates in", "Regenerates now")
-    } else if show_both {
-        let countdown = countdown_or(secs, "Resets in", "Resets now");
-        if secs < 1.0 {
-            countdown
-        } else {
-            format!("{countdown} ({})", absolute_reset(target, now))
-        }
-    } else if !relative {
-        format!("Resets {}", absolute_reset(target, now))
-    } else {
-        countdown_or(secs, "Resets in", "Resets now")
+    if w.regenerates {
+        return Some(countdown_in(
+            secs,
+            K::RegeneratesCountdown,
+            K::RegeneratesNow,
+            lang,
+        ));
+    }
+    let absolute = || absolute_reset(target, now, lang);
+    if !relative && !show_both {
+        return Some(format_locale(lang, K::ResetsAtLabel, &[&absolute()]));
+    }
+    Some(match countdown(secs, RESETS_IN, lang) {
+        None => get_text(lang, K::ProviderTextResetsNow),
+        Some(countdown) if show_both => format!("{countdown} ({})", absolute()),
+        Some(countdown) => countdown,
     })
 }
 
-/// en-US `Intl.NumberFormat` with a maximum of `digits` fraction digits.
-fn format_amount(v: f64, digits: usize) -> String {
+/// `Intl.NumberFormat` with a maximum of `digits` fraction digits.
+fn format_amount(v: f64, digits: usize, lang: Language) -> String {
     // Intl rounds half away from zero.
     let scale = 10f64.powi(digits as i32);
     let s = format!("{:.*}", digits, (v.max(0.0) * scale).round() / scale);
     let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
     let frac = frac.trim_end_matches('0');
+    let (thousands, decimal) = dates::number_separators(lang);
     let mut grouped = String::new();
     for (i, c) in int.chars().enumerate() {
         if i > 0 && (int.len() - i) % 3 == 0 {
-            grouped.push(',');
+            grouped.push(thousands);
         }
         grouped.push(c);
     }
     if frac.is_empty() {
         grouped
     } else {
-        format!("{grouped}.{frac}")
+        format!("{grouped}{decimal}{frac}")
     }
 }
 
-fn daily_target_text(t: &DailyTarget) -> Option<String> {
+fn daily_target_text(t: &DailyTarget, lang: Language) -> Option<String> {
     if !t.amount.is_finite() {
         return None;
     }
-    let digits = if t.unit == "%" { 1 } else { 2 };
-    let amount = format_amount(t.amount, digits);
-    match t.unit.as_str() {
-        "%" => Some(format!("≈ {amount}% / day to last until reset")),
-        "credits" => Some(format!("≈ {amount} credits / day to last until reset")),
-        "requests" => Some(format!("≈ {amount} requests / day to last until reset")),
-        _ => None,
-    }
+    let (key, digits) = match t.unit.as_str() {
+        "%" => (K::PaceDailyTargetPercent, 1),
+        "credits" => (K::PaceDailyTargetCredits, 2),
+        "requests" => (K::PaceDailyTargetRequests, 2),
+        _ => return None,
+    };
+    let amount = format_amount(t.amount, digits, lang);
+    Some(format_locale(lang, key, &[&amount]))
 }
 
 fn normalized_markers(values: impl IntoIterator<Item = f64>) -> Vec<f64> {
@@ -1122,9 +1177,9 @@ fn blocked(w: &RateWindow, now: chrono::DateTime<chrono::Utc>) -> bool {
     w.block.is_some_and(|reset| reset.is_none_or(|r| r > now))
 }
 
-fn bare(label: &str, kind: RowKind, d: &Display) -> Row {
+fn bare(label: String, kind: RowKind, d: &Display) -> Row {
     Row {
-        label: label.to_string(),
+        label,
         kind,
         percent_text: None,
         reset_text: None,
@@ -1142,7 +1197,7 @@ fn bare(label: &str, kind: RowKind, d: &Display) -> Row {
 /// A balance as its own row, when no other row shows the amount: the only window
 /// is hidden (Proton Lumo), or the headline is text without it (Nous top-up credits).
 pub fn balance_row(p: &Provider, d: &Display) -> Option<Row> {
-    let primary = p.balance()?.to_string();
+    let primary = p.balance()?;
     let label = match (p.windows.as_slice(), p.balance_label.as_deref()) {
         ([], Some(title)) => title,
         ([], None) => &p.hidden_windows.first()?.0,
@@ -1157,8 +1212,32 @@ pub fn balance_row(p: &Provider, d: &Display) -> Option<Row> {
         }
         _ => return None,
     };
-    let secondary = None;
-    Some(bare(label, RowKind::Info { primary, secondary }, d))
+    let kind = RowKind::Info {
+        primary: localize_provider_text(primary, d.lang),
+        secondary: None,
+    };
+    let label = localize_window_label(label, d.lang, None, None, None);
+    Some(bare(label, kind, d))
+}
+
+/// A window's title in the UI language (MenuCard.tsx). The model keeps the English
+/// one: `usage_key` and the Settings lists compare it.
+fn window_label(label: &str, w: &RateWindow, lane: Lane, lang: Language) -> String {
+    let key = match label {
+        "Primary" => K::DetailWindowPrimary,
+        "Secondary" => K::DetailWindowSecondary,
+        "Tertiary" => K::DetailWindowTertiary,
+        "Model-specific" => K::DetailWindowModelSpecific,
+        _ => {
+            // Only these two lanes name a session by its length.
+            let (language, minutes) = match lane {
+                Lane::Primary | Lane::Extra => (Some(lang), w.minutes),
+                Lane::Secondary | Lane::Tertiary => (None, None),
+            };
+            return localize_window_label(label, lang, language, minutes, w.extra_id.as_deref());
+        }
+    };
+    get_text(lang, key)
 }
 
 /// CardMetricRow.tsx plus metricRowModel.ts `metricRowPresentation`.
@@ -1171,24 +1250,28 @@ pub fn row(
     compact: bool,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Row {
+    let lang = d.lang;
+    let label = window_label(label, w, lane, lang);
     if blocked(w, now) {
         return bare(label, RowKind::Blocked, d);
     }
     let detail_text = (!compact && w.description_is_detail && !w.informational)
-        .then(|| w.reset.clone())
-        .flatten();
+        .then_some(w.reset.as_deref())
+        .flatten()
+        .map(|text| localize_provider_text(text, lang));
     if w.informational {
         let formatted = w.resets_at.and_then(|_| {
             if d.reset_show_both && w.extra_id.as_deref() == Some("reset-credits") {
                 // Reset-credit expiry keeps the countdown under Countdown + Clock time.
-                reset_text(w, true, false, now)
+                reset_text(w, true, false, now, lang)
             } else {
-                reset_text(w, d.reset_relative, d.reset_show_both, now)
+                reset_text(w, d.reset_relative, d.reset_show_both, now, lang)
             }
         });
         let primary = w
             .reset
-            .clone()
+            .as_deref()
+            .map(|text| localize_provider_text(text, lang))
             .or_else(|| formatted.clone())
             .unwrap_or_else(|| "—".into());
         let secondary = formatted.filter(|f| !compact && w.reset.is_some() && *f != primary);
@@ -1201,8 +1284,15 @@ pub fn row(
         0.0
     };
     let shown = (if d.show_as_used { used } else { 100.0 - used }).clamp(0.0, 100.0);
-    let suffix = if d.show_as_used { "used" } else { "left" };
-    let reset = reset_text(w, d.reset_relative, d.reset_show_both, now);
+    let suffix = get_text(
+        lang,
+        if d.show_as_used {
+            K::PanelUsedSuffix
+        } else {
+            K::PanelLeftSuffix
+        },
+    );
+    let reset = reset_text(w, d.reset_relative, d.reset_show_both, now, lang);
     let replaces_percent = d.show_reset_when_exhausted
         && w.exhausted
         && w.resets_at.is_some_and(|r| r > now)
@@ -1236,21 +1326,23 @@ pub fn row(
         let delta = p.delta.abs().round();
         let dir = pace_direction(&p.stage);
         let left = if delta == 0.0 || dir == "onPace" {
-            "On pace".to_string()
-        } else if dir == "deficit" {
-            format!("{delta}% in deficit")
+            get_text(lang, K::PaceOnPace)
         } else {
-            format!("{delta}% in reserve")
+            let key = if dir == "deficit" {
+                K::PaceInDeficit
+            } else {
+                K::PaceInReserve
+            };
+            format_locale(lang, key, &[&delta.to_string()])
         };
         let right = if p.will_last {
-            Some("Lasts until reset".to_string())
+            Some(get_text(lang, K::PaceLastsUntilReset))
         } else {
-            p.eta.map(|eta| match (countdown(eta), kind) {
-                (Some(d), PaceKind::Session) => format!("Projected empty in {d}"),
-                (None, PaceKind::Session) => "Projected empty now".into(),
-                (Some(d), PaceKind::Weekly) => format!("Runs out in {d}"),
-                (None, PaceKind::Weekly) => "Runs out now".into(),
-            })
+            let (within, due) = match kind {
+                PaceKind::Session => (K::PaceProjectedEmptyIn, K::PaceProjectedEmptyNow),
+                PaceKind::Weekly => (K::PaceRunsOutIn, K::PaceRunsOutNow),
+            };
+            p.eta.map(|eta| countdown_in(eta, within, due, lang))
         };
         match right {
             Some(r) => format!("{left} · {r}"),
@@ -1261,7 +1353,7 @@ pub fn row(
         .daily_target
         .as_ref()
         .filter(|_| d.show_pace && !compact)
-        .and_then(daily_target_text);
+        .and_then(|target| daily_target_text(target, lang));
     let meta: Vec<String> = pace_text.into_iter().chain(daily).collect();
 
     let fill = match shown.round() {
@@ -1284,7 +1376,7 @@ pub fn row(
         None => (None, false),
     };
     Row {
-        label: label.to_string(),
+        label,
         kind: RowKind::Metric,
         percent_text,
         reset_text: if compact && !replaces_percent {
@@ -1490,12 +1582,21 @@ mod tests {
         assert_eq!(t, 1_797_494_400.0);
         assert_eq!(parse_rfc3339("2026-12-17T09:00:00+01:00"), Some(t));
         assert_eq!(
-            relative_updated(Some(t), t + 4.0 * 3600.0 + 59.0),
+            relative_updated(Some(t), t + 4.0 * 3600.0 + 59.0, Language::English),
             "4 hours ago"
         );
-        assert_eq!(relative_updated(Some(t), t + 61.0), "1 minute ago");
-        assert_eq!(countdown(2400.0).as_deref(), Some("40m"));
-        assert_eq!(countdown(90061.0).as_deref(), Some("1d 1h"));
+        assert_eq!(
+            relative_updated(Some(t), t + 61.0, Language::English),
+            "1 minute ago"
+        );
+        assert_eq!(
+            countdown(2400.0, DURATION, Language::English).as_deref(),
+            Some("40m")
+        );
+        assert_eq!(
+            countdown(90061.0, DURATION, Language::English).as_deref(),
+            Some("1d 1h")
+        );
     }
     // CardMetricRow.tsx branches: blocked, informational, detail, exhausted.
     #[test]
@@ -1645,29 +1746,129 @@ mod tests {
         let mut x = w(10.0, 300.0, None);
         x.resets_at = Some(now() + chrono::Duration::minutes(90));
         assert_eq!(
-            reset_text(&x, true, false, now()).as_deref(),
+            reset_text(&x, true, false, now(), Language::English).as_deref(),
             Some("Resets in 1h 30m")
         );
         x.regenerates = true;
         assert_eq!(
-            reset_text(&x, true, false, now()).as_deref(),
+            reset_text(&x, true, false, now(), Language::English).as_deref(),
             Some("Regenerates in 1h 30m")
         );
         x.resets_at = Some(now());
         assert_eq!(
-            reset_text(&x, true, false, now()).as_deref(),
+            reset_text(&x, true, false, now(), Language::English).as_deref(),
             Some("Regenerates now")
         );
         x.regenerates = false;
         assert_eq!(
-            reset_text(&x, true, false, now()).as_deref(),
+            reset_text(&x, true, false, now(), Language::English).as_deref(),
             Some("Resets now")
         );
         assert!(
-            reset_text(&x, false, false, now())
+            reset_text(&x, false, false, now(), Language::English)
                 .unwrap()
                 .starts_with("Resets ")
         );
+    }
+
+    /// Every text the panel builds for a row, plus the card's "updated" line.
+    fn panel_texts(lang: Language) -> Vec<String> {
+        let pace = |stage: &str, will_last: bool, eta: Option<f64>| Pace {
+            stage: stage.into(),
+            delta: 12.0,
+            expected: 40.0,
+            actual: 52.0,
+            eta,
+            will_last,
+            reset_window: false,
+        };
+        let show = |label: &str, w: &RateWindow, lane, d: &Display| {
+            let r = row(label, w, lane, "codex", d, false, now());
+            let info = match r.kind {
+                RowKind::Info { primary, secondary } => vec![Some(primary), secondary],
+                _ => Vec::new(),
+            };
+            let mut texts = vec![Some(r.label), r.percent_text, r.reset_text, r.detail_text];
+            texts.extend(info);
+            let meta = r.meta_text.unwrap_or_default();
+            let mut texts: Vec<String> = texts.into_iter().flatten().collect();
+            texts.extend(meta.split(" · ").map(String::from));
+            texts
+        };
+        let at = |minutes| Some(now() + chrono::Duration::minutes(minutes));
+        let clock = Display {
+            lang,
+            show_as_used: true,
+            reset_relative: false,
+            ..Display::default()
+        };
+        let d = Display {
+            lang,
+            ..Display::default()
+        };
+        let mut texts = Vec::new();
+        let paces = [
+            pace("ahead", false, Some(4800.0)),
+            pace("behind", true, None),
+            pace("on_track", false, Some(0.0)),
+        ];
+        for (pace, minutes) in paces.into_iter().zip([90, 60 * 26, 1440 * 3]) {
+            let mut x = w(52.0, 300.0, Some(pace));
+            x.resets_at = at(minutes);
+            x.daily_target = Some(DailyTarget {
+                amount: 1234.5,
+                unit: "credits".into(),
+            });
+            texts.extend(show("Session", &x, Lane::Primary, &d));
+            x.minutes = Some(WEEK_MINUTES);
+            texts.extend(show("Weekly", &x, Lane::Secondary, &clock));
+            x.regenerates = true;
+            texts.extend(show("Model-specific", &x, Lane::Tertiary, &d));
+        }
+        let mut x = w(10.0, 300.0, None);
+        texts.extend(show("Secondary", &x, Lane::Secondary, &d));
+        x.description_is_detail = true;
+        x.reset = Some("5 of 50 credits".into());
+        texts.extend(show("Tertiary", &x, Lane::Tertiary, &d));
+        x.informational = true;
+        x.resets_at = at(5);
+        texts.extend(show("Credits", &x, Lane::Extra, &d));
+        for age in [0.0, 60.0, 180.0, 7200.0, 86400.0 * 5.0] {
+            texts.push(relative_updated(Some(0.0), age, lang));
+        }
+        texts.push(relative_updated(None, 0.0, lang));
+        texts.retain(|text| !text.is_empty());
+        texts
+    }
+
+    #[test]
+    fn no_panel_text_stays_english_in_another_language() {
+        let english = panel_texts(Language::English);
+        for lang in Language::all() {
+            if *lang == Language::English {
+                continue;
+            }
+            let texts = panel_texts(*lang);
+            assert_eq!(texts.len(), english.len(), "{lang:?}");
+            for (text, english) in texts.iter().zip(&english) {
+                assert_ne!(text, english, "{lang:?}");
+                assert!(!text.contains("{}"), "{lang:?}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_chinese_row_reads_as_chinese() {
+        let mut x = w(26.0, 300.0, None);
+        x.resets_at = Some(now() + chrono::Duration::minutes(90));
+        let d = Display {
+            lang: Language::Chinese,
+            ..Display::default()
+        };
+        let r = row("Session", &x, Lane::Primary, "codex", &d, false, now());
+        assert_eq!(r.label, "5 小时");
+        assert_eq!(r.percent_text.as_deref(), Some("74% 剩余"));
+        assert_eq!(r.reset_text.as_deref(), Some("1 小时 30 分钟后重置"));
     }
 
     #[test]
@@ -1675,30 +1876,34 @@ mod tests {
         let mut x = w(10.0, 300.0, None);
         let target = now() + chrono::Duration::minutes(120);
         x.resets_at = Some(target);
-        let expected = format!("Resets in 2h ({})", absolute_reset(target, now()));
+        let expected = format!(
+            "Resets in 2h ({})",
+            absolute_reset(target, now(), Language::English)
+        );
         assert_eq!(
-            reset_text(&x, true, true, now()).as_deref(),
+            reset_text(&x, true, true, now(), Language::English).as_deref(),
             Some(expected.as_str())
         );
         // A passed reset shows only the due-now wording.
         x.resets_at = Some(now());
         assert_eq!(
-            reset_text(&x, true, true, now()).as_deref(),
+            reset_text(&x, true, true, now(), Language::English).as_deref(),
             Some("Resets now")
         );
         // No resetsAt keeps the provided description.
         x.resets_at = None;
         assert_eq!(
-            reset_text(&x, true, true, now()).as_deref(),
+            reset_text(&x, true, true, now(), Language::English).as_deref(),
             Some("Resets in 2h 10m")
         );
         x.reset = None;
-        assert_eq!(reset_text(&x, true, true, now()), None);
+        assert_eq!(reset_text(&x, true, true, now(), Language::English), None);
     }
 
     #[test]
     fn absolute_reset_uses_weekdays_two_to_six_days_ahead() {
         use chrono::{Datelike, Days, TimeZone, Weekday};
+        let absolute_reset = |target, now| super::absolute_reset(target, now, Language::English);
         let now = chrono::DateTime::from_timestamp(1_797_465_600, 0).unwrap();
         let today = now.with_timezone(&chrono::Local).date_naive();
         let at_date = |date: chrono::NaiveDate, hour: u32, minute: u32, second: u32| {

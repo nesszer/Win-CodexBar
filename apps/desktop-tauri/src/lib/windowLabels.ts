@@ -1,4 +1,5 @@
 import type { LocaleKey } from "../i18n/keys";
+import { fill } from "./localeText";
 
 const CLAUDE_SCOPED_WEEKLY_ID_PREFIX = "claude-weekly-scoped-";
 
@@ -250,10 +251,6 @@ const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   "input tokens": "ProviderLabelInputTokens",
   "output tokens": "ProviderLabelOutputTokens",
 };
-
-function fill(template: string, ...values: string[]): string {
-  return values.reduce<string>((text, value) => text.replace("{}", value), template);
-}
 
 /** Exact generic labels and numbered window shapes; null when nothing matches. */
 function genericLabel(trimmed: string, t: (key: LocaleKey) => string): string | null {

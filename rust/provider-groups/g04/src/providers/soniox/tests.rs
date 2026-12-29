@@ -87,37 +87,6 @@ fn utc(year: i32, month: u32, day: u32) -> DateTime<Utc> {
         .expect("valid fixture date")
 }
 
-#[test]
-fn metadata_and_source_contract_match_the_api_key_provider() {
-    let provider = SonioxProvider::new();
-    assert_eq!(provider.id(), ProviderId::Soniox);
-    assert_eq!(provider.metadata().display_name, "Soniox");
-    assert_eq!(provider.metadata().session_label, "Monthly budget");
-    assert_eq!(provider.metadata().weekly_label, "Usage");
-    assert_eq!(
-        provider.metadata().dashboard_url,
-        Some("https://console.soniox.com")
-    );
-    assert_eq!(
-        provider.metadata().status_page_url,
-        Some("https://status.soniox.com")
-    );
-    assert!(!provider.metadata().default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::OAuth]
-    );
-    assert_eq!(ProviderId::Soniox.cookie_domain(), None);
-    assert_eq!(
-        ProviderId::from_cli_name("soniox"),
-        Some(ProviderId::Soniox)
-    );
-    assert_eq!(
-        ProviderId::from_cli_name("SONIOX"),
-        Some(ProviderId::Soniox)
-    );
-}
-
 #[tokio::test]
 async fn budget_meter_and_prepaid_balance_stay_separate() {
     let result = fetch().await;

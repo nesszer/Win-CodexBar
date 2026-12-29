@@ -1,9 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import type { SpendContract, SpendModelRow } from "../../../types/bridge";
+import type { SpendModelRow } from "../../../types/bridge";
 import type { LocaleKey } from "../../../i18n/keys";
-import { buildSpendProviderGroups } from "../../../lib/usageSpendBreakdown";
+import type { SpendProviderGroup } from "../../../lib/usageSpendBreakdown";
 import { UsageSpendProviderGroups } from "./UsageSpendProviderGroups";
 
 const t = (key: LocaleKey) => key;
@@ -18,22 +18,8 @@ const models: SpendModelRow[] = Array.from({ length: 8 }, (_, index) => ({
   customPricing: false,
 }));
 
-const contract = {
-  providerId: "codex",
-  historyDays: 30,
-  knownCostUsd: 36,
-  historyCoverageEstablished: false,
-  priceCoverage: { priced: 8, unpriced: 0, unmetered: 0, estimated: 0 },
-  models,
-  daily: [
-    { day: "2026-09-18", costUsd: 4, totalTokens: 40 },
-    { day: "2026-09-19", costUsd: 2, totalTokens: 20 },
-  ],
-  hourlyActivity: [{ weekday: 0, hour: 9, conversations: 3 }],
-} as unknown as SpendContract;
-
 describe("UsageSpendProviderGroups", () => {
-  const groups = buildSpendProviderGroups(contract, "Codex");
+  const groups: SpendProviderGroup[] = [{ providerId: "codex", displayName: "Codex", costUsd: 36, totalTokens: 80, costIsPartial: false, hasPartialModelHistory: true, models }];
 
   it("shows six models per provider, expands, and collapses the group", () => {
     render(<UsageSpendProviderGroups groups={groups} caption="Models for: Last 30 days" t={t} />);

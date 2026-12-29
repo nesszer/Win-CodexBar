@@ -147,16 +147,17 @@ fn cookie_and_region_options_are_localized_for_every_provider() {
         (Language::PortugueseBrazil, "minimax", "global"),
         (Language::PortugueseBrazil, "zai", "global"),
     ];
-    for &lang in Language::all() {
-        if lang == Language::English {
-            continue;
-        }
-        for provider in codexbar::core::ProviderId::all() {
-            let id = provider.cli_name();
-            let en = crate::commands::cookie_source_options_for(id, Language::English);
+    for provider in codexbar::core::ProviderId::all() {
+        let id = provider.cli_name();
+        let en_cookies = crate::commands::cookie_source_options_for(id, Language::English);
+        let en_regions = crate::commands::region_options_for(id, Language::English);
+        for &lang in Language::all() {
+            if lang == Language::English {
+                continue;
+            }
             let other = crate::commands::cookie_source_options_for(id, lang);
-            assert_eq!(en.len(), other.len(), "{lang:?} {id}");
-            for (en, other) in en.iter().zip(&other) {
+            assert_eq!(en_cookies.len(), other.len(), "{lang:?} {id}");
+            for (en, other) in en_cookies.iter().zip(&other) {
                 if let Some(text) = &en.description {
                     assert_ne!(
                         Some(text),
@@ -166,10 +167,9 @@ fn cookie_and_region_options_are_localized_for_every_provider() {
                     );
                 }
             }
-            let en = crate::commands::region_options_for(id, Language::English);
             let other = crate::commands::region_options_for(id, lang);
-            assert_eq!(en.len(), other.len(), "{lang:?} {id} regions");
-            for (en, other) in en.iter().zip(&other) {
+            assert_eq!(en_regions.len(), other.len(), "{lang:?} {id} regions");
+            for (en, other) in en_regions.iter().zip(&other) {
                 if id == "gemini" && en.value != "auto" {
                     continue;
                 }

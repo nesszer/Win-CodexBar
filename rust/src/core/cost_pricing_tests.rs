@@ -385,16 +385,23 @@ fn codex_routed_model_with_unknown_prefix_stays_unpriced() {
 }
 
 #[test]
-fn codex_routed_model_strips_prefix_for_lookup() {
-    // A known route prefix produces a clean model id for models.dev lookup.
-    // A nonexistent sub-model returns None (cleanly unpriced) rather than
-    // falling back to the OpenAI catalog.
-    assert!(
-        CostUsagePricing::codex_cost_usd("deepseek/nonexistent-model-xyz", 1_000, 0, 500).is_none()
-    );
-    assert!(
-        CostUsagePricing::codex_cost_usd("kimi/nonexistent-model-xyz", 1_000, 0, 500).is_none()
-    );
+fn codex_routed_model_missing_from_its_catalog_stays_unpriced() {
+    // A known route whose own catalog lacks the model stays unpriced, even when OpenAI lists the same id.
+    let snapshot = crate::core::ModelsDevPricingSnapshot::from_catalog_json_for_tests(r#"{"openai":{"models":{"gpt-fixture-only":{"id":"gpt-fixture-only","cost":{"input":2,"output":8}}}},"deepseek":{"models":{"other":{"id":"other","cost":{"input":1,"output":1}}}}}"#).expect("catalog");
+    let cost = |model: &str| {
+        CostUsagePricing::codex_cost_usd_with_cache_write_and_pricing_snapshot(
+            model,
+            1_000,
+            0,
+            0,
+            500,
+            Some(&snapshot),
+        )
+    };
+    let native = cost("gpt-fixture-only").expect("OpenAI lists the model");
+    assert!((native - 0.006).abs() < 1e-12, "{native}");
+    assert!(cost("deepseek/gpt-fixture-only").is_none());
+    assert!(cost("kimi/gpt-fixture-only").is_none());
 }
 
 // ── Upstream 0.53: Claude first-party models.dev routing ───────────────
@@ -1192,5 +1199,26 @@ fn normalize_codex_model_matches_old_regex_path() {
             old_normalize_codex_model(name),
             "{name:?}"
         );
+    }
+}
+
+#[test]
+fn a_codex_model_with_its_own_rates_is_not_priced_as_its_base_model() {
+    for name in [
+        "gpt-5.1-codex-mini",
+        "gpt-5.1-codex-mini-2025-11-13",
+        "openai/gpt-5.1-codex-mini",
+    ] {
+        assert_eq!(
+            CostUsagePricing::normalize_codex_model(name),
+            "gpt-5.1-codex-mini"
+        );
+        // 1000 * 2.5e-7 + 500 * 2e-6
+        let cost = CostUsagePricing::codex_cost_usd(name, 1000, 0, 500).unwrap();
+        assert!((cost - 0.00125).abs() < 1e-9, "{name}: {cost}");
+    }
+    // Same rates as the base model: still grouped under it.
+    for name in ["gpt-5.1-codex", "gpt-5.1-codex-max"] {
+        assert_eq!(CostUsagePricing::normalize_codex_model(name), "gpt-5.1");
     }
 }

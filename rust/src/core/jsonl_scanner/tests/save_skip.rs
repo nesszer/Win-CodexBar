@@ -190,6 +190,17 @@ fn budget_pruning_changes_the_payload_and_is_written() {
             file_usage("2026-01-10", "m", vec![1]),
         );
     }
+    // The scan range pads the reported window by a day on each side.
+    for (day, input) in [
+        ("2026-01-10", 25_001),
+        ("2026-06-01", 500),
+        ("2026-06-02", 7),
+    ] {
+        seeded.days.insert(
+            day.to_string(),
+            HashMap::from([("m".to_string(), vec![input, 0, 0])]),
+        );
+    }
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, serde_json::to_vec(&seeded).unwrap()).unwrap();
 
@@ -200,7 +211,12 @@ fn budget_pruning_changes_the_payload_and_is_written() {
 
     let on_disk: CostUsageCache = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert!(on_disk.files.is_empty(), "out-of-window entries are pruned");
-    assert!(on_disk.previous_report.is_some());
+    let saved = on_disk.previous_report.expect("a report is saved");
+    assert_eq!(saved.input_tokens, 7, "only the reported window counts");
+    assert_eq!(
+        on_disk.codex_previous_report_since_key.as_deref(),
+        Some("2026-06-02")
+    );
     assert_eq!(on_disk.last_scan_unix_ms, 5_000);
 }
 

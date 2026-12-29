@@ -7,10 +7,11 @@ mod parser;
 pub(crate) mod priority;
 mod request_ledger;
 pub(crate) mod source_rows;
+mod zst_prefix;
 
 use self::codex_zst::{CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexZstReader, codex_zst_twin_path};
 pub(crate) use self::codex_zst::{
-    codex_listing_rollout_path, codex_rollout_source, open_codex_rollout,
+    CodexRolloutReader, codex_listing_rollout_path, codex_rollout_source, open_codex_rollout,
 };
 use helpers::{
     BoundedJsonlLine, CODEX_JSONL_MAX_LINE_BYTES, nonempty_json_string, parse_rfc3339_timestamp,
@@ -434,8 +435,11 @@ impl JsonlScanner {
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl")) =>
             {
-                let mut reader =
-                    CodexZstReader::open(&codex_zst_twin_path(file_path)).map_err(|_| error)?;
+                let twin = codex_zst_twin_path(file_path);
+                if let Some(metadata) = zst_prefix::read_session_metadata(&twin, lineage_path) {
+                    return Ok(metadata);
+                }
+                let mut reader = CodexZstReader::open(&twin).map_err(|_| error)?;
                 Self::read_codex_session_metadata_prefix(&mut reader, lineage_path)
             }
             Err(error) => Err(error),
@@ -691,6 +695,18 @@ impl JsonlScanner {
         )
     }
 
+    /// Whether the readable source behind `path` is an archive whose frame can be
+    /// opened. A file that is still being written or is damaged cannot.
+    pub(crate) fn codex_archive_opens(path: &Path) -> bool {
+        codex_zst::codex_rollout_source(path)
+            .is_some_and(|(source, _)| CodexZstReader::open(&source).is_ok())
+    }
+
+    /// How many decompressed bytes of an archive one decode may read.
+    pub(crate) fn codex_zst_decompressed_limit(limit: Option<u64>) -> u64 {
+        limit.unwrap_or(CODEX_ZST_MAX_DECOMPRESSED_BYTES)
+    }
+
     /// Parse an archived `X.jsonl.zst` rollout through its `.zst` twin. The
     /// decoded stream has no seekable size, so the pass runs to EOF — or the
     /// decompressed-byte cap and `max_bytes_to_read` — with no resume cursor:
@@ -708,7 +724,7 @@ impl JsonlScanner {
     ) -> std::io::Result<CodexParseResult> {
         let mut reader = CodexZstReader::open_with_limit(
             zst_path,
-            decompressed_limit.unwrap_or(CODEX_ZST_MAX_DECOMPRESSED_BYTES),
+            Self::codex_zst_decompressed_limit(decompressed_limit),
         )?;
         let mut result = Self::parse_codex_reader(
             &mut reader,
@@ -864,6 +880,8 @@ impl JsonlScanner {
         };
         let request_ledger = parser.finish_request_ledger();
         Ok(CodexParseResult {
+            scan_day_bounds: parser.scan_day_bounds,
+            last_row_day: parser.last_row_day,
             records: parser.records,
             full_request_inputs: parser.full_request_inputs,
             retracted_records: parser.retracted,

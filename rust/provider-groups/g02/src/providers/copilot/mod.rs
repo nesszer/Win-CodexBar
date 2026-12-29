@@ -67,6 +67,10 @@ const SETUP: ProviderSetup = ProviderSetup {
 
 #[async_trait]
 impl Provider for CopilotProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn setup(&self) -> ProviderSetup {
         SETUP
     }

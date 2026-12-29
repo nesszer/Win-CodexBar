@@ -3,6 +3,10 @@
 //! Provides localized strings for the application UI surfaces.
 //! The locale is determined by the user's language setting in Settings.
 
+pub mod dates;
+pub mod provider_text;
+pub mod window_labels;
+
 use crate::settings::Language;
 use crate::settings::Settings;
 use fluent_templates::FluentBundle;

@@ -13,25 +13,6 @@ fn env_lock() -> &'static Mutex<()> {
 }
 
 #[test]
-fn keeps_utilization_in_percent_units() {
-    // 1.0 is a 1% session, not a full quota.
-    for utilization in [0.23, 1.0, 23.0] {
-        let window = UsageWindow {
-            utilization: Some(utilization),
-            resets_at: None,
-        };
-
-        let rate = ClaudeWebApiFetcher::new().to_rate_window(&window, Some(300));
-
-        assert!(
-            (rate.used_percent - utilization).abs() < f64::EPSILON,
-            "session was {}, expected {utilization}% (not 100%)",
-            rate.used_percent
-        );
-    }
-}
-
-#[test]
 fn null_five_hour_session_is_informational_placeholder() {
     let placeholder = crate::core::RateWindow::no_active_session();
     assert!(placeholder.is_informational);

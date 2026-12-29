@@ -4,8 +4,6 @@
   --menu-card-x: 20px;
   --menu-card-header-only-y: 7px;
   --menu-card-section-y: 6px;
-  --menu-card-header-line-gap: 4px;
-  --menu-card-header-column-gap: 12px;
   display: flex;
   flex-direction: column;
   /* outer VStack(alignment:.leading, spacing: 6) */
@@ -307,4 +305,3 @@
 /* ── Cost section (upstream `tokenUsage` block) ─────────────────────── */
 
 /* ── Pace section (Tauri-only; sits below cost in the same card) ────── */
-

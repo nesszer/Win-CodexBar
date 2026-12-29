@@ -304,7 +304,7 @@ pub(super) fn to_result(team: &TeamUsage) -> ProviderFetchResult {
         .with_primary_label("Team")
         .with_login_method(team.login_method.clone());
 
-    let format = super::format_quota;
+    let format = crate::providers::alibabatokenplan::format_quota;
     let mut rows = vec![
         ProviderDisplayDetail::new(
             "team-credits",

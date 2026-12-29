@@ -81,9 +81,8 @@ pub(crate) fn codex_cache_sessions_in_range(
     range: &CostUsageDayRange,
 ) -> usize {
     cache
-        .files
-        .values()
-        .filter(|usage| {
+        .counted_files()
+        .filter(|(_, usage)| {
             usage
                 .days
                 .keys()

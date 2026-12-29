@@ -7,6 +7,8 @@ This file is dot-sourced by the preflight, manifest, publisher, and focused test
 Set-StrictMode -Version Latest
 
 $ReleaseVpkVersion = '1.2.161'
+# The programs that can be built apart: part name and the exe name it is stored under.
+$ReleaseParts = [ordered]@{ tauri = 'codexbar-legacy.exe'; gpui = 'codexbar.exe'; cli = 'codexbar-cli.exe' }
 
 function Get-GlobalVpkPath {
     $root = $env:DOTNET_CLI_HOME
@@ -164,6 +166,117 @@ function Get-AssetSha256 {
         throw "Missing release asset: $Path"
     }
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+# Stores one built program with its logs. part.json is written last, so a half-saved part has no record.
+function Save-ReleasePart {
+    param(
+        [Parameter(Mandatory)][string]$Part, [Parameter(Mandatory)][string]$ExePath, [Parameter(Mandatory)][string]$Commit,
+        [Parameter(Mandatory)][string]$LogDir, [Parameter(Mandatory)][string]$PartsDir
+    )
+    $name = $Part.ToLowerInvariant()
+    if (-not $ReleaseParts.Contains($name)) { throw "Unknown release part '$Part'." }
+    if ($Commit -cnotmatch '^[0-9a-f]{40}$') { throw "Release part '$name' needs a full commit SHA; got '$Commit'." }
+    $folder = Join-Path $PartsDir $name
+    if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    Copy-Item -LiteralPath $ExePath -Destination (Join-Path $folder $ReleaseParts[$name])
+    foreach ($log in @("$name-build.log", "$name-build.err.log")) { Copy-Item -LiteralPath (Join-Path $LogDir $log) -Destination $folder }
+    $record = [ordered]@{ part = $name; commit = $Commit; exe = $ReleaseParts[$name]; sha256 = Get-AssetSha256 $ExePath }
+    (ConvertTo-JsonString $record) | Set-Content -LiteralPath (Join-Path $folder 'part.json') -Encoding ASCII
+    Write-Host "[ok] stored release part $name ($($record.sha256))"
+}
+
+# Works on a private copy, so a part replaced meanwhile can't slip in after its check. All three are checked
+# before the first one is installed, so a bad part never leaves a mix behind.
+function Import-ReleaseParts {
+    param(
+        [Parameter(Mandatory)][string]$PartsDir, [Parameter(Mandatory)][string]$Commit,
+        [Parameter(Mandatory)][string]$BinDir, [Parameter(Mandatory)][string]$LogDir
+    )
+    $stage = "$BinDir-parts"
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    try {
+        foreach ($name in $ReleaseParts.Keys) {
+            $source = Join-Path $PartsDir $name
+            if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "Release part '$name' is missing: $source" }
+            Copy-Item -LiteralPath $source -Destination $stage -Recurse
+            $folder = Join-Path $stage $name
+            $recordPath = Join-Path $folder 'part.json'
+            $exePath = Join-Path $folder $ReleaseParts[$name]
+            if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { throw "Release part '$name' has no record: $(Join-Path $source 'part.json')" }
+            if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) { throw "Release part '$name' has no program: $(Join-Path $source $ReleaseParts[$name])" }
+            $record = Get-Content -Raw -LiteralPath $recordPath | ConvertFrom-Json
+            if ($record.part -cne $name -or $record.exe -cne $ReleaseParts[$name]) { throw "Release part '$name' has the record of another part." }
+            if ($record.commit -cne $Commit) { throw "Release part '$name' was built from $($record.commit), not from $Commit." }
+            $actual = Get-AssetSha256 $exePath
+            if ($record.sha256 -cne $actual) { throw "Release part '$name' has SHA-256 $actual, but its build recorded $($record.sha256)." }
+        }
+        New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+        foreach ($name in $ReleaseParts.Keys) {
+            $folder = Join-Path $stage $name
+            Copy-Item -LiteralPath (Join-Path $folder $ReleaseParts[$name]) -Destination $BinDir -Force
+            Get-ChildItem -LiteralPath $folder -Filter '*.log' -File | Copy-Item -Destination $LogDir -Force
+        }
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
+    # The installer also ships the desktop program under its old name.
+    Copy-Item -LiteralPath (Join-Path $BinDir 'codexbar.exe') -Destination (Join-Path $BinDir 'codexbar-desktop.exe') -Force
+    Write-Host "[ok] all three release parts match commit $Commit and their recorded SHA-256"
+}
+
+# Where a path really is on disk, with every junction, symbolic link, mapped folder and short name in it
+# followed. The part that doesn't exist yet is kept as written. For comparing paths only: it starts with \\?\.
+function Resolve-FinalPath {
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not ('CodexBarRelease.FinalPath' -as [type])) {
+        Add-Type -Namespace CodexBarRelease -Name FinalPath -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+private static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, System.Text.StringBuilder path, uint size, uint flags);
+public static string Get(string path) {
+    // No access rights, shared with everyone, existing only, folders allowed.
+    using (var file = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+        if (file.IsInvalid) throw new System.ComponentModel.Win32Exception();
+        var text = new System.Text.StringBuilder(32768);
+        uint length = GetFinalPathNameByHandle(file, text, (uint)text.Capacity, 0);
+        if (length == 0 || length >= text.Capacity) throw new System.ComponentModel.Win32Exception();
+        return text.ToString();
+    }
+}
+'@
+    }
+    $existing = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+    $missing = ''
+    while (-not (Test-Path -LiteralPath $existing)) {
+        $parent = [IO.Path]::GetDirectoryName($existing)
+        if (-not $parent) { throw "No existing folder above $Path" }
+        $missing = '\' + [IO.Path]::GetFileName($existing) + $missing
+        $existing = $parent
+    }
+    return [CodexBarRelease.FinalPath]::Get($existing).TrimEnd('\') + $missing
+}
+
+# Whether a path is the folder itself or leads into or through it. Every step of the path counts: a link
+# that sits inside the folder is lost when the folder is cleaned, even if its target is elsewhere.
+function Test-PathInside {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Folder)
+
+    $prefix = (Resolve-FinalPath $Folder).TrimEnd('\') + '\'
+    $step = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)).TrimEnd('\')
+    $place = Resolve-FinalPath $Path
+    while ($true) {
+        if (($place.TrimEnd('\') + '\').StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        $parent = [IO.Path]::GetDirectoryName($step)
+        if (-not $parent) { return $false }
+        # Where this step itself sits, before following it.
+        $place = (Resolve-FinalPath $parent).TrimEnd('\') + '\' + [IO.Path]::GetFileName($step)
+        $step = $parent
+    }
 }
 
 function Get-SidecarSha256 {

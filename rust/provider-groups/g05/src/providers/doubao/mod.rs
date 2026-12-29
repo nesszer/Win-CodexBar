@@ -384,14 +384,19 @@ struct DoubaoCodingPlanCredentials {
 
 impl DoubaoCodingPlanCredentials {
     fn from_env() -> Option<Self> {
+        Self::from_env_with(|name| std::env::var(name).ok())
+    }
+
+    fn from_env_with(env: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let cleaned = |name: &str| crate::providers::clean_setting(&env(name)?);
         let access_key_id = DOUBAO_ACCESS_KEY_ID_ENVS
             .iter()
-            .find_map(|name| cleaned_env(name))?;
+            .find_map(|name| cleaned(name))?;
         let secret_access_key = DOUBAO_SECRET_ACCESS_KEY_ENVS
             .iter()
-            .find_map(|name| cleaned_env(name))?;
-        let region = cleaned_env("VOLCENGINE_REGION")
-            .or_else(|| cleaned_env("DOUBAO_REGION"))
+            .find_map(|name| cleaned(name))?;
+        let region = cleaned("VOLCENGINE_REGION")
+            .or_else(|| cleaned("DOUBAO_REGION"))
             .unwrap_or_else(|| "cn-beijing".to_string());
         Some(Self {
             access_key_id,
@@ -442,13 +447,6 @@ impl DoubaoCodingPlanCredentials {
         }
         None
     }
-}
-
-fn cleaned_env(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
 }
 
 fn string_key(value: &serde_json::Value, keys: &[&str]) -> Option<String> {
@@ -728,8 +726,20 @@ impl Default for DoubaoProvider {
     }
 }
 
+/// Runs the arkcli subprocess on the blocking pool; it polls for up to 15 s and must not
+/// hold an async worker thread.
+async fn fetch_arkcli_usage_off_thread() -> Result<UsageSnapshot, ProviderError> {
+    tokio::task::spawn_blocking(fetch_arkcli_usage)
+        .await
+        .map_err(|err| ProviderError::Other(err.to_string()))?
+}
+
 #[async_trait]
 impl Provider for DoubaoProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::Doubao
     }
@@ -761,7 +771,7 @@ impl Provider for DoubaoProvider {
                 // Prefer arkcli when available so Agent Plan / team quotas surface
                 // without signed API credentials (upstream 0.45).
                 if resolve_arkcli_binary().is_some() {
-                    match fetch_arkcli_usage() {
+                    match fetch_arkcli_usage_off_thread().await {
                         Ok(snap) => return Ok(ProviderFetchResult::new(snap, "arkcli")),
                         Err(ProviderError::AuthRequired) => {
                             return Err(ProviderError::AuthRequired);
@@ -779,7 +789,7 @@ impl Provider for DoubaoProvider {
                 ))
             }
             SourceMode::Cli => {
-                let snap = fetch_arkcli_usage()?;
+                let snap = fetch_arkcli_usage_off_thread().await?;
                 Ok(ProviderFetchResult::new(snap, "arkcli"))
             }
             SourceMode::Web => Err(ProviderError::UnsupportedSource(ctx.source_mode)),
