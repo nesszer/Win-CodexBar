@@ -554,9 +554,8 @@ fn build_tooltip(
 }
 
 /// `NOTIFYICONDATAW.szTip` holds 128 UTF-16 units; 127 leaves room for the
-/// terminating NUL. The full buffer is only honoured because the vendored
-/// tray-icon sets `cbSize` (see `vendor/tray-icon/PATCHED.md`); with a zeroed
-/// `cbSize` Explorer falls back to the legacy 64-unit tip.
+/// terminating NUL because `tray-icon` copies up to 128 units. `tray-icon`
+/// (>= 0.24.2) sets `cbSize`, so Explorer honours the full buffer.
 const TRAY_TOOLTIP_MAX_UTF16: usize = 127;
 
 fn utf16_len(text: &str) -> usize {
