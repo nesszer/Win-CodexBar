@@ -1940,6 +1940,28 @@ fn a_selected_mistral_account_never_runs_with_the_stored_key() {
 }
 
 #[test]
+fn polls_send_the_saved_cookie_only_under_a_manual_source() {
+    crate::cli::fetch_context::test_support::with_empty_config(|| {
+        let saved = "curl 'https://t3.chat/api' -b 'session=fixture'";
+        for id in [ProviderId::T3Chat, ProviderId::Mistral] {
+            for (cookie_source, sent) in [("manual", Some(saved)), ("auto", None)] {
+                let mut settings = Settings::default();
+                settings.set_cookie_source(id, cookie_source);
+                let mut cookies = crate::settings::ManualCookies::default();
+                cookies.set(id.cli_name(), saved);
+                let mut ctx = FetchContext::default();
+                super::scope_key_lane(id, &settings, || cookies, &mut ctx);
+                assert_eq!(
+                    ctx.manual_cookie_header.as_deref(),
+                    sent,
+                    "{id:?} {cookie_source}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
 fn polls_apply_cookies_off_only_to_a_provider_with_a_key_lane() {
     for (provider, missing) in [(ProviderId::Mistral, true), (ProviderId::Cursor, false)] {
         let mut settings = Settings::default();
