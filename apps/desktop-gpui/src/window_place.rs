@@ -121,6 +121,28 @@ pub fn window_display_id(window: &Window) -> Option<gpui::DisplayId> {
     }
 }
 
+/// The monitor origin of a display in physical pixels (None off Windows or on failure).
+pub fn display_origin(id: gpui::DisplayId) -> Option<(i32, i32)> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
+        let monitor = HMONITOR(u64::from(id) as *mut core::ffi::c_void);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+            return None;
+        }
+        Some((info.rcMonitor.left, info.rcMonitor.top))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        None
+    }
+}
+
 /// The DPI scale of a display (None off Windows or when the display is gone).
 pub fn display_dpi_scale(id: gpui::DisplayId) -> Option<f32> {
     #[cfg(windows)]

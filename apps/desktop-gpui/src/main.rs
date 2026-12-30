@@ -1370,7 +1370,9 @@ impl Panel {
             return;
         };
         let height = self.held_height * zoom;
-        let (x, y) = rezoom_origin(old, PANEL_W * zoom, height, area);
+        let grows_up =
+            self.grows_up && !(self.movable_saved && flyout_placement::stored().is_some());
+        let (x, y) = rezoom_origin(old, PANEL_W * zoom, height, area, grows_up);
         self.reanchored_to = Some((x, y));
         self.bottom = Some(y + height);
         self.move_to_anchor(window, cx);
@@ -2275,10 +2277,16 @@ fn rezoom_origin(
     width: f32,
     height: f32,
     area: flyout_placement::Rect,
+    grows_up: bool,
 ) -> (f32, f32) {
     let centre_x = old.x + old.w / 2.0;
     let x = clamp_panel_x(centre_x - width / 2.0, area.x, area.x + area.w, width);
-    let y = old.y.clamp(area.y, (area.y + area.h - height).max(area.y));
+    let y = if grows_up {
+        old.y + old.h - height
+    } else {
+        old.y
+    };
+    let y = y.clamp(area.y, (area.y + area.h - height).max(area.y));
     (x, y)
 }
 
@@ -2309,54 +2317,67 @@ fn place_in_area(
     )
 }
 
-fn flyout_origin(
+/// Where the panel opens: the index of its display, its origin and its size.
+#[derive(Debug, PartialEq)]
+struct PlacedPanel {
+    display: usize,
+    origin: (f32, f32),
+    size: (f32, f32),
+}
+
+/// Chooses the display, caps the panel to that display's work area, and places it
+/// there. A saved position picks the display by the uncapped scaled size and is
+/// clamped into it; otherwise `anchor_display` is the display under the tray icon,
+/// placed next to `anchor` (or the bottom-right corner).
+fn placed_panel(
+    areas: &[flyout_placement::Rect],
+    content: f32,
+    zoom: f32,
+    stored: Option<(f32, f32)>,
     anchor: Option<tray::Anchor>,
-    width: f32,
-    height: f32,
-    settings: &codexbar::settings::Settings,
-    cx: &App,
-) -> (gpui::Point<gpui::Pixels>, Option<gpui::DisplayId>) {
-    if let Some(p) = proof_origin() {
-        let display = display_at(Some((f32::from(p.x), f32::from(p.y))), cx);
-        return (p, display.map(|d| d.id()));
-    }
-    if let Some((p, display)) = stored_origin(width, height, settings, cx) {
-        return (p, Some(display));
-    }
-    // The same display the height was capped to: the one under the tray icon.
-    let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
-    let Some(display) = display_at(anchor_point, cx) else {
-        return (point(px(0.0), px(0.0)), None);
+    anchor_display: Option<usize>,
+    stored_display: Option<usize>,
+) -> Option<PlacedPanel> {
+    let (display, origin, size) = if let Some(stored) = stored {
+        let uncapped = scaled_size(content, zoom, None);
+        let panel = flyout_placement::Rect {
+            x: stored.0,
+            y: stored.1,
+            w: uncapped.0,
+            h: uncapped.1,
+        };
+        let display = stored_display
+            .filter(|&i| i < areas.len())
+            .or_else(|| flyout_placement::best_work_area(areas, panel))?;
+        let area = areas[display];
+        let size = scaled_size(content, zoom, Some(area.h));
+        let origin = flyout_placement::clamp_into(stored, size, area);
+        (display, origin, size)
+    } else {
+        let display = anchor_display?;
+        let area = *areas.get(display)?;
+        let size = scaled_size(content, zoom, Some(area.h));
+        let origin = place_in_area(anchor, size.0, size.1, area);
+        (display, origin, size)
     };
-    let b = display.visible_bounds();
-    let area = flyout_placement::Rect {
-        x: f32::from(b.origin.x),
-        y: f32::from(b.origin.y),
-        w: f32::from(b.size.width),
-        h: f32::from(b.size.height),
-    };
-    let (x, y) = place_in_area(anchor, width, height, area);
-    (point(px(x), px(y)), Some(display.id()))
+    Some(PlacedPanel {
+        display,
+        origin,
+        size,
+    })
 }
 
-/// Tray menu "Open CodexBar": open the flyout unless it is already open.
-pub fn show_flyout(cx: &mut App) {
-    let open = cx.default_global::<Flyout>().handle.is_some();
-    if !open {
-        open_flyout(None, cx);
-    }
-}
-
-/// The saved position when the panel is movable and the position still fits a display.
-fn stored_origin(
-    width: f32,
-    height: f32,
+fn place_flyout(
+    anchor: Option<tray::Anchor>,
+    content: f32,
+    zoom: f32,
     settings: &codexbar::settings::Settings,
     cx: &App,
-) -> Option<(gpui::Point<gpui::Pixels>, gpui::DisplayId)> {
-    if !settings.tray_panel_movable {
-        return None;
-    }
+) -> (
+    gpui::Point<gpui::Pixels>,
+    Option<gpui::DisplayId>,
+    (f32, f32),
+) {
     let displays = cx.displays();
     let areas: Vec<flyout_placement::Rect> = displays
         .iter()
@@ -2371,9 +2392,60 @@ fn stored_origin(
             }
         })
         .collect();
-    let (index, (x, y)) =
-        flyout_placement::placed_origin(flyout_placement::stored()?, (width, height), &areas)?;
-    Some((point(px(x), px(y)), displays[index].id()))
+    let index_of = |display: &Option<std::rc::Rc<dyn gpui::PlatformDisplay>>| {
+        display
+            .as_ref()
+            .and_then(|d| displays.iter().position(|x| x.id() == d.id()))
+    };
+    if let Some(p) = proof_origin() {
+        let display = display_at(Some((f32::from(p.x), f32::from(p.y))), cx);
+        let index = index_of(&display);
+        let size = scaled_size(content, zoom, index.map(|i| areas[i].h));
+        return (p, display.map(|d| d.id()), size);
+    }
+    let stored = settings
+        .tray_panel_movable
+        .then(flyout_placement::stored)
+        .flatten();
+    let stored_display = settings
+        .tray_panel_movable
+        .then(flyout_placement::stored_display)
+        .flatten()
+        .and_then(|origin| {
+            displays
+                .iter()
+                .position(|d| window_place::display_origin(d.id()) == Some(origin))
+        });
+    let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
+    let anchor_display = index_of(&display_at(anchor_point, cx));
+    if let Some(placed) = placed_panel(
+        &areas,
+        content,
+        zoom,
+        stored,
+        anchor,
+        anchor_display,
+        stored_display,
+    ) {
+        return (
+            point(px(placed.origin.0), px(placed.origin.1)),
+            displays.get(placed.display).map(|d| d.id()),
+            placed.size,
+        );
+    }
+    (
+        point(px(0.0), px(0.0)),
+        None,
+        scaled_size(content, zoom, None),
+    )
+}
+
+/// Tray menu "Open CodexBar": open the flyout unless it is already open.
+pub fn show_flyout(cx: &mut App) {
+    let open = cx.default_global::<Flyout>().handle.is_some();
+    if !open {
+        open_flyout(None, cx);
+    }
 }
 
 /// A moved panel stays open when it loses focus (Tauri: no blur dismiss while placed).
@@ -2424,13 +2496,15 @@ impl Panel {
         }
         if let Some(ticket) = self.tracker.moved(origin, self.opened_at.elapsed()) {
             self.bottom = None;
+            let display =
+                window_place::window_display_id(window).and_then(window_place::display_origin);
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
                     .timer(flyout_placement::SAVE_DEBOUNCE)
                     .await;
                 this.update(cx, |this, _| {
                     if this.tracker.is_current(ticket) {
-                        let _ = flyout_placement::save(origin.0, origin.1);
+                        let _ = flyout_placement::save(origin.0, origin.1, display);
                     }
                 })
                 .ok();
@@ -2650,12 +2724,9 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     let zoom = panel_zoom(&settings);
     let mut parts = flyout_parts(cx, &settings);
     let content = parts.content_height;
-    let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
-    let area_h = work_area(anchor_point, cx).map(|b| f32::from(b.size.height));
-    let (width, height) = scaled_size(content, zoom, area_h);
-    parts.content_height = height / zoom;
     let grows_up = tray_grows_up(anchor.as_ref(), cx);
-    let (origin, display) = flyout_origin(anchor, width, height, &settings, cx);
+    let (origin, display, (width, height)) = place_flyout(anchor, content, zoom, &settings, cx);
+    parts.content_height = height / zoom;
     let bounds = Bounds::new(origin, size(px(width), px(height)));
     let opened_bottom = f32::from(bounds.origin.y) + height;
     let blur_dismiss = !seed_mode() && std::env::var_os("CODEXBAR_PROOF_MODE").is_none();
@@ -3336,6 +3407,80 @@ mod flyout_height_tests {
     }
 
     #[test]
+    fn placed_panel_needs_a_known_display() {
+        assert_eq!(
+            placed_panel(&[], 500.0, 1.0, Some((10.0, 10.0)), None, None, None),
+            None
+        );
+        let placed =
+            placed_panel(&[WORK], 400.0, 1.0, Some((10.0, 10.0)), None, None, None).unwrap();
+        assert_eq!(placed.display, 0);
+        assert_eq!(placed.origin, (10.0, 10.0));
+        assert_eq!(placed.size, (310.0, 400.0));
+        assert_eq!(
+            placed_panel(&[WORK], 400.0, 1.0, None, None, None, None),
+            None
+        );
+    }
+
+    #[test]
+    fn placed_panel_caps_on_the_saved_position_display() {
+        let tall = flyout_placement::Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1040.0,
+        };
+        let short = flyout_placement::Rect {
+            x: 1920.0,
+            y: 0.0,
+            w: 1200.0,
+            h: 600.0,
+        };
+        let areas = [tall, short];
+        let stored = (2000.0, 100.0);
+        let placed = placed_panel(&areas, 500.0, 2.0, Some(stored), None, None, None).unwrap();
+        assert_eq!(placed.display, 1);
+        assert_eq!(placed.size.1, 584.0);
+        assert!(
+            placed.origin.1 + placed.size.1 <= 600.0,
+            "origin={:?} size={:?}",
+            placed.origin,
+            placed.size
+        );
+        let placed = placed_panel(&areas, 500.0, 1.0, Some(stored), None, None, None).unwrap();
+        assert_eq!(placed.size.1, 500.0);
+    }
+
+    #[test]
+    fn placed_panel_names_the_display_when_displays_overlap() {
+        // 1920 px at 100%, then 2560 px at 150% to its right: in screen units the second
+        // starts at 1280, inside the first.
+        let primary = flyout_placement::Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1040.0,
+        };
+        let secondary = flyout_placement::Rect {
+            x: 1280.0,
+            y: 0.0,
+            w: 1706.7,
+            h: 920.0,
+        };
+        let stored = (1460.0, 150.0);
+        let placed = |areas: &[flyout_placement::Rect], saved: Option<usize>| {
+            placed_panel(areas, 300.0, 1.0, Some(stored), None, None, saved)
+                .map(|placed| (placed.display, placed.origin))
+        };
+        assert_eq!(placed(&[primary, secondary], None), Some((1, stored)));
+        assert_eq!(placed(&[secondary, primary], None), Some((0, stored)));
+        assert_eq!(placed(&[primary, secondary], Some(0)), Some((0, stored)));
+        assert_eq!(placed(&[secondary, primary], Some(1)), Some((1, stored)));
+        assert_eq!(placed(&[primary, secondary], Some(5)), Some((1, stored)));
+    }
+
+    #[test]
     fn content_below_the_cap_is_unchanged() {
         assert_eq!(capped_height(500.0, 1400.0), 500.0);
     }
@@ -3424,7 +3569,7 @@ mod flyout_height_tests {
             w: 310.0,
             h: 400.0,
         };
-        assert_eq!(rezoom_origin(old, 620.0, 500.0, WORK), (45.0, 100.0));
+        assert_eq!(rezoom_origin(old, 620.0, 500.0, WORK, false), (45.0, 100.0));
     }
 
     #[test]
@@ -3435,7 +3580,28 @@ mod flyout_height_tests {
             w: 310.0,
             h: 200.0,
         };
-        assert_eq!(rezoom_origin(old, 620.0, 500.0, WORK), (380.0, 300.0));
+        assert_eq!(
+            rezoom_origin(old, 620.0, 500.0, WORK, false),
+            (380.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn rezoom_growing_up_keeps_the_bottom_edge() {
+        let area = flyout_placement::Rect {
+            x: 40.0,
+            y: 0.0,
+            w: 1880.0,
+            h: 1080.0,
+        };
+        let old = flyout_placement::Rect {
+            x: 40.0,
+            y: 492.0,
+            w: 310.0,
+            h: 400.0,
+        };
+        assert_eq!(rezoom_origin(old, 620.0, 800.0, area, true), (40.0, 92.0));
+        assert_eq!(rezoom_origin(old, 620.0, 800.0, area, false), (40.0, 280.0));
     }
 
     #[test]
@@ -3447,7 +3613,7 @@ mod flyout_height_tests {
             h: 400.0,
         };
         let area = flyout_placement::Rect { h: 300.0, ..WORK };
-        assert_eq!(rezoom_origin(old, 620.0, 500.0, area), (0.0, 0.0));
+        assert_eq!(rezoom_origin(old, 620.0, 500.0, area, false), (0.0, 0.0));
     }
 }
 

@@ -22,6 +22,8 @@ const GEOMETRY_FILE: &str = "window_geometry.json";
 const GEOMETRY_VERSION: u32 = 1;
 /// The entry key the flyout uses in the geometry file.
 const FLYOUT_KEY: &str = "flyout_gpui";
+/// The entry key for the flyout display's monitor origin.
+const DISPLAY_KEY: &str = "flyout_gpui_display";
 /// Set once the Tauri geometry has been imported.
 const IMPORT_MARKER: &str = "gpui_imported";
 /// Keeps the panel this far from the edges of its display (Tauri's `MARGIN`).
@@ -78,9 +80,13 @@ pub fn stored() -> Option<(f32, f32)> {
     Some((entry.x as f32, entry.y as f32))
 }
 
-/// Stores the flyout origin, keeping the other entries in the file.
-pub fn save(x: f32, y: f32) -> Result<(), String> {
-    let mut file = load_file();
+/// The stored flyout display's monitor origin in physical pixels, if any.
+pub fn stored_display() -> Option<(i32, i32)> {
+    let entry = load_file().entries.get(DISPLAY_KEY).copied()?;
+    Some((entry.x, entry.y))
+}
+
+fn set_flyout_entry(file: &mut GeometryFile, x: f32, y: f32, display: Option<(i32, i32)>) {
     file.version = GEOMETRY_VERSION;
     file.entries.insert(
         FLYOUT_KEY.to_string(),
@@ -91,16 +97,46 @@ pub fn save(x: f32, y: f32) -> Result<(), String> {
             height: None,
         },
     );
+    match display {
+        Some((dx, dy)) => {
+            file.entries.insert(
+                DISPLAY_KEY.to_string(),
+                StoredGeometry {
+                    x: dx,
+                    y: dy,
+                    width: None,
+                    height: None,
+                },
+            );
+        }
+        None => {
+            file.entries.remove(DISPLAY_KEY);
+        }
+    }
+}
+
+fn clear_flyout_entry(file: &mut GeometryFile) -> bool {
+    let removed = file.entries.remove(FLYOUT_KEY).is_some();
+    let removed_display = file.entries.remove(DISPLAY_KEY).is_some();
+    if removed || removed_display {
+        file.version = GEOMETRY_VERSION;
+    }
+    removed || removed_display
+}
+
+/// Stores the flyout origin and display origin, keeping the other entries in the file.
+pub fn save(x: f32, y: f32, display: Option<(i32, i32)>) -> Result<(), String> {
+    let mut file = load_file();
+    set_flyout_entry(&mut file, x, y, display);
     save_file(&file)
 }
 
-/// Removes the stored flyout origin. Nothing stored is not an error.
+/// Removes the stored flyout origin and display. Nothing stored is not an error.
 pub fn clear() -> Result<(), String> {
     let mut file = load_file();
-    if file.entries.remove(FLYOUT_KEY).is_none() {
+    if !clear_flyout_entry(&mut file) {
         return Ok(());
     }
-    file.version = GEOMETRY_VERSION;
     save_file(&file)
 }
 
@@ -255,25 +291,6 @@ pub fn clamp_into(stored: (f32, f32), size: (f32, f32), area: Rect) -> (f32, f32
     (stored.0.clamp(min_x, max_x), stored.1.clamp(min_y, max_y))
 }
 
-/// Where a panel of `size` opens at a stored origin: clamped into the display it
-/// mostly covers, with that display's index in `areas`. The caller needs the index because
-/// displays with different scales can overlap in screen units, so the origin alone does not
-/// say which one was picked. None when no display is known.
-pub fn placed_origin(
-    stored: (f32, f32),
-    size: (f32, f32),
-    areas: &[Rect],
-) -> Option<(usize, (f32, f32))> {
-    let panel = Rect {
-        x: stored.0,
-        y: stored.1,
-        w: size.0,
-        h: size.1,
-    };
-    let index = best_work_area(areas, panel)?;
-    Some((index, clamp_into(stored, size, areas[index])))
-}
-
 /// Turns the user's drags into saves. Moves inside `SETTLE` of opening only record
 /// the origin. A later move returns a ticket; the save runs only if no newer move
 /// has taken a newer ticket by then.
@@ -372,42 +389,6 @@ mod tests {
         };
         assert_eq!(best_work_area(&[left, right], panel), Some(1));
         assert_eq!(best_work_area(&[], panel), None);
-    }
-
-    #[test]
-    fn placed_origin_needs_a_known_display() {
-        assert_eq!(placed_origin((10.0, 10.0), (300.0, 400.0), &[]), None);
-        assert_eq!(
-            placed_origin((10.0, 10.0), (300.0, 400.0), &[SCREEN]),
-            Some((0, (10.0, 10.0)))
-        );
-    }
-
-    #[test]
-    fn placed_origin_names_the_display_when_displays_overlap() {
-        // 1920 px at 100%, then 2560 px at 150% to its right: in screen units the second
-        // starts at 1280, inside the first.
-        let primary = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: 1920.0,
-            h: 1040.0,
-        };
-        let secondary = Rect {
-            x: 1280.0,
-            y: 0.0,
-            w: 1706.7,
-            h: 920.0,
-        };
-        let (stored, size) = ((1460.0, 150.0), (418.5, 300.0));
-        assert_eq!(
-            placed_origin(stored, size, &[primary, secondary]),
-            Some((1, stored))
-        );
-        assert_eq!(
-            placed_origin(stored, size, &[secondary, primary]),
-            Some((0, stored))
-        );
     }
 
     #[test]
@@ -558,6 +539,24 @@ mod tests {
         assert_eq!(plan_import(&mut f, |_, _| Some(1.5)), Some(None));
         assert_eq!(f.entries.get(FLYOUT_KEY), Some(&entry(100, 200)));
         assert!(f.entries.contains_key(IMPORT_MARKER));
+    }
+
+    #[test]
+    fn geometry_entries_save_display_and_clear_both() {
+        let mut f = geo(1, &[("floatbar", entry(12, 34))]);
+        set_flyout_entry(&mut f, 10.4, 20.6, Some((1920, 0)));
+        assert_eq!(f.entries.get(FLYOUT_KEY), Some(&entry(10, 21)));
+        assert_eq!(f.entries.get(DISPLAY_KEY), Some(&entry(1920, 0)));
+        set_flyout_entry(&mut f, 11.0, 22.0, None);
+        assert_eq!(f.entries.get(FLYOUT_KEY), Some(&entry(11, 22)));
+        assert!(!f.entries.contains_key(DISPLAY_KEY));
+        assert_eq!(f.entries.get("floatbar"), Some(&entry(12, 34)));
+        set_flyout_entry(&mut f, 11.0, 22.0, Some((0, 0)));
+        assert!(clear_flyout_entry(&mut f));
+        assert!(!f.entries.contains_key(FLYOUT_KEY));
+        assert!(!f.entries.contains_key(DISPLAY_KEY));
+        assert_eq!(f.entries.get("floatbar"), Some(&entry(12, 34)));
+        assert!(!clear_flyout_entry(&mut f));
     }
 
     #[test]
