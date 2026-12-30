@@ -425,61 +425,43 @@ function Install-NodeWithFallback {
     throw "Unable to provision Node $Version or newer (major $RequiredMajor). $($attempts -join '; ')"
 }
 
-function Install-InnoSetupFallback {
-    if ($AssertOnly) {
-        throw 'Inno Setup 6 ISCC.exe is unavailable.'
-    }
-    $attempts = New-Object System.Collections.Generic.List[string]
-    if (Get-CommandPath 'winget') {
-        try {
-            Install-WingetPackage 'JRSoftware.InnoSetup' | Out-Null
-            $iscc = Get-InnoSetupCompiler
-            if ($iscc) { return $iscc }
-            $attempts.Add('winget: ISCC.exe was still unavailable')
-        } catch {
-            $attempts.Add("winget: $($_.Exception.Message)")
-        }
-    } else {
-        $attempts.Add('winget: unavailable')
-    }
-    if (Get-CommandPath 'choco') {
-        try {
-            Install-ChocoPackageFallback 'innosetup' | Out-Null
-            $iscc = Get-InnoSetupCompiler
-            if ($iscc) { return $iscc }
-            $attempts.Add('choco: ISCC.exe was still unavailable')
-        } catch {
-            $attempts.Add("choco: $($_.Exception.Message)")
-        }
-    } else {
-        $attempts.Add('choco: unavailable')
-    }
-    $innoMaxAttempts = 3
-    for ($innoAttempt = 1; $innoAttempt -le $innoMaxAttempts; $innoAttempt++) {
-        try {
-            $root = Join-Path ([IO.Path]::GetTempPath()) 'codexbar-inno-bootstrap'
-            New-Item -ItemType Directory -Force -Path $root | Out-Null
-            $installer = Join-Path $root 'innosetup.exe'
-            Invoke-PrerequisiteDownload 'https://jrsoftware.org/download.php/is.exe' $installer
-            Write-Host 'Installing Inno Setup 6 from jrsoftware.org (attempt $innoAttempt/$innoMaxAttempts)'
-            & $installer '/VERYSILENT' '/SUPPRESSMSGBOXES' '/NORESTART' '/SP-'
-            if ($LASTEXITCODE -ne 0) {
-                throw "Inno Setup installer exited with code $LASTEXITCODE."
-            }
-            Refresh-PrerequisitePath
-            $iscc = Get-InnoSetupCompiler
-            if ($iscc) { return $iscc }
-            $attempts.Add('official installer: ISCC.exe was still unavailable')
-            break
-        } catch {
-            $attempts.Add("official installer (attempt $innoAttempt): $($_.Exception.Message)")
-            if ($innoAttempt -lt $innoMaxAttempts) {
-                Write-Warning "Inno Setup install failed (attempt $innoAttempt/$innoMaxAttempts), retrying in 10s"
-                Start-Sleep -Seconds 10
-            }
+function Get-InnoSetupVersion {
+    param([Parameter(Mandatory)][string]$CompilerPath)
+
+    # ISCC.exe carries no usable file version, so read the one Setup registered for its folder.
+    $folder = (Split-Path -Parent $CompilerPath).TrimEnd('\')
+    foreach ($root in @(
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+    )) {
+        $entry = Get-ItemProperty -LiteralPath (Join-Path $root 'Inno Setup 6_is1') -ErrorAction SilentlyContinue
+        if ($entry -and ([string]$entry.InstallLocation).TrimEnd('\') -eq $folder) {
+            return [string]$entry.DisplayVersion
         }
     }
-    throw "Unable to provision Inno Setup 6. $($attempts -join '; ')"
+    return 'unknown'
+}
+
+# One exact release, checked by hash. winget and choco would install the newest one;
+# rust/installer/codexbar.iss says why the version matters and refuses any other.
+function Install-PinnedInnoSetup {
+    $root = Join-Path ([IO.Path]::GetTempPath()) 'codexbar-inno-bootstrap'
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    $installer = Join-Path $root "innosetup-$innoSetupVersion.exe"
+    $tag = 'is-' + $innoSetupVersion.Replace('.', '_')
+    Invoke-PrerequisiteDownload "https://github.com/jrsoftware/issrc/releases/download/$tag/innosetup-$innoSetupVersion.exe" $installer
+    $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+    if ($hash -ne $innoSetupSha256) {
+        throw "Inno Setup $innoSetupVersion download has SHA-256 $hash; expected $innoSetupSha256."
+    }
+    Write-Host "Installing Inno Setup $innoSetupVersion"
+    $setup = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -PassThru
+    $setup.WaitForExit()
+    if ($setup.ExitCode -ne 0) {
+        throw "Inno Setup installer exited with code $($setup.ExitCode)."
+    }
+    Refresh-PrerequisitePath
 }
 
 $packageJsonPath = Join-Path $RepoRoot 'apps\desktop-tauri\package.json'
@@ -597,26 +579,20 @@ if ($installedTargets -notcontains $target) {
 }
 Write-Host "[ok] Rust target $target ($toolchain)"
 
+$innoSetupVersion = '6.5.4'
+$innoSetupSha256 = 'FA73BF47A4DA250D185D07561C2BFDA387E5E20DB77E4570004CF6A133CC10B1'
 $iscc = Get-InnoSetupCompiler
-if (-not $iscc) {
-    $iscc = Install-InnoSetupFallback
-}
-if (-not $iscc) {
-    throw 'Inno Setup 6 ISCC.exe is unavailable after provisioning.'
-}
-$innoVersion = (Get-Item -LiteralPath $iscc).VersionInfo.FileVersion
-if ($innoVersion -notmatch '^6\.') {
-    $previousErrorActionPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'Continue'
-        $compilerHelp = (& $iscc '/?' 2>&1 | Out-String)
-    } finally {
-        $ErrorActionPreference = $previousErrorActionPreference
+$innoVersion = if ($iscc) { Get-InnoSetupVersion $iscc } else { 'none' }
+if ($innoVersion -ne $innoSetupVersion) {
+    if ($AssertOnly) {
+        throw "Inno Setup $innoSetupVersion is required; found $innoVersion."
     }
-    if ($compilerHelp -notmatch '(?i)(Inno Setup 6|Usage:\s+iscc)') {
-        throw "Inno Setup 6.x is required; found '$innoVersion'."
-    }
-    $innoVersion = '6.x (compiler verified)'
+    Install-PinnedInnoSetup
+    $iscc = Get-InnoSetupCompiler
+    $innoVersion = if ($iscc) { Get-InnoSetupVersion $iscc } else { 'none' }
+}
+if ($innoVersion -ne $innoSetupVersion) {
+    throw "Inno Setup $innoSetupVersion is unavailable after provisioning (found $innoVersion)."
 }
 Write-Host "[ok] Inno Setup $innoVersion ($iscc)"
 
@@ -675,4 +651,4 @@ if (-not $SkipVelopack) {
 
 Write-Host ''
 $velopackSummary = if ($SkipVelopack) { 'Velopack skipped' } else { ".NET SDK 8+, vpk $ReleaseVpkVersion" }
-Write-Host "Release prerequisites passed (Git, Node $requiredNodeMajor, pnpm $expectedPnpm, Rust MSVC target, Inno Setup 6, $velopackSummary)."
+Write-Host "Release prerequisites passed (Git, Node $requiredNodeMajor, pnpm $expectedPnpm, Rust MSVC target, Inno Setup $innoSetupVersion, $velopackSummary)."
