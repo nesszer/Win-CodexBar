@@ -553,6 +553,7 @@ fn oversized_credit_totals_do_not_render_non_finite_descriptions() {
 fn provider_for(server: &mockito::ServerGuard) -> PerplexityProvider {
     let mut provider = PerplexityProvider::new();
     provider.credits_url = format!("{}/rest/billing/credits", server.url());
+    provider.session_url = format!("{}/api/auth/session", server.url());
     provider
 }
 
@@ -702,4 +703,191 @@ async fn invalid_payloads_are_parse_failures_with_a_friendly_reason() {
         .await
         .expect_err("not json");
     assert!(error.to_string().contains("invalid JSON"));
+}
+
+#[test]
+fn session_email_is_the_only_signed_in_proof() {
+    let signed_in =
+        signed_in_session(r#"{"user":{"email":" person@example.com ","subscriptionTier":"free"}}"#)
+            .expect("email");
+    assert_eq!(signed_in.email, "person@example.com");
+    assert_eq!(signed_in.plan, Some("Free"));
+    assert_eq!(
+        signed_in_session(r#"{"user":{"email":"person@example.com","subscription_tier":"max"}}"#)
+            .expect("max")
+            .plan,
+        Some("Max")
+    );
+    assert!(
+        signed_in_session(
+            r#"{"user":{"email":"person@example.com","subscription_tier":"enterprise"}}"#
+        )
+        .expect("unknown tier")
+        .plan
+        .is_none()
+    );
+
+    for body in [
+        "{}",
+        r#"{"user":{}}"#,
+        r#"{"user":null}"#,
+        r#"{"user":{"email":""}}"#,
+        r#"{"user":{"email":"Sign in"}}"#,
+        r#"{"user":{"email":"not-an-email"}}"#,
+        r#"{"user":{"email":"@example.com"}}"#,
+        r#"{"user":{"email":"person@"}}"#,
+        r#"{"user":{"email":"a@b"}}"#,
+        r#"{"user":{"email":"Sign@in"}}"#,
+        r#"{"user":{"email":"person@ex ample.com"}}"#,
+        r#"{"user":{"email":"a@b@c.com"}}"#,
+        r#"{"email":"person@example.com"}"#,
+        r#"{"user":{"name":"person@example.com"}}"#,
+        r#"{"user":"person@example.com"}"#,
+        "<html>person@example.com</html>",
+        "not json",
+    ] {
+        assert!(signed_in_session(body).is_none(), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn free_account_404_with_session_email_reports_no_quota() {
+    let mut server = mockito::Server::new_async().await;
+    let credits = server
+        .mock("GET", "/rest/billing/credits")
+        .match_header("cookie", "authjs.session-token=free")
+        .with_status(404)
+        .expect(1)
+        .create_async()
+        .await;
+    let session = server
+        .mock("GET", "/api/auth/session")
+        .match_header("cookie", "authjs.session-token=free")
+        .match_header("origin", ORIGIN)
+        .match_header("referer", REFERER)
+        .with_status(200)
+        .with_body(r#"{"user":{"email":"person@example.com","subscription_tier":"free"}}"#)
+        .expect(1)
+        .create_async()
+        .await;
+
+    let usage = provider_for(&server)
+        .fetch_credits("authjs.session-token=free")
+        .await
+        .expect("signed-in free account")
+        .expect("snapshot");
+
+    credits.assert_async().await;
+    session.assert_async().await;
+    assert_eq!(description(&usage.primary), "No quota reported");
+    assert!(usage.primary.is_informational);
+    assert!(usage.primary.hidden_on_card);
+    assert!(!usage.primary.usage_known);
+    assert!(usage.secondary.is_none());
+    assert_eq!(usage.account_email.as_deref(), Some("person@example.com"));
+    assert_eq!(usage.login_method.as_deref(), Some("Free"));
+}
+
+async fn credits_404_is_rejected(session_status: usize, session_body: &str) {
+    let mut server = mockito::Server::new_async().await;
+    let credits = server
+        .mock("GET", "/rest/billing/credits")
+        .with_status(404)
+        .expect(1)
+        .create_async()
+        .await;
+    let session = server
+        .mock("GET", "/api/auth/session")
+        .with_status(session_status)
+        .with_body(session_body)
+        .expect(1)
+        .create_async()
+        .await;
+
+    let error = provider_for(&server)
+        .fetch_credits("authjs.session-token=x")
+        .await
+        .expect_err("no signed-in proof");
+
+    credits.assert_async().await;
+    session.assert_async().await;
+    assert!(error.to_string().contains("HTTP 404"));
+    assert!(!matches!(error, ProviderError::AuthRequired));
+}
+
+#[tokio::test]
+async fn credits_404_without_a_session_email_stays_an_error() {
+    for body in [
+        "{}",
+        r#"{"user":{}}"#,
+        r#"{"user":{"email":"Sign in"}}"#,
+        r#"{"user":{"email":"not-an-email"}}"#,
+        r#"{"email":"person@example.com"}"#,
+        r#"{"user":{"name":"person@example.com"}}"#,
+        r#"{"user":"person@example.com"}"#,
+        "<html>person@example.com</html>",
+        "not json",
+    ] {
+        credits_404_is_rejected(200, body).await;
+    }
+}
+
+#[tokio::test]
+async fn credits_404_with_a_non_ok_session_stays_an_error() {
+    credits_404_is_rejected(401, r#"{"user":{"email":"person@example.com"}}"#).await;
+}
+
+#[tokio::test]
+async fn invalid_cookie_is_still_auth_required_without_a_session_lookup() {
+    let mut server = mockito::Server::new_async().await;
+    let credits = server
+        .mock("GET", "/rest/billing/credits")
+        .match_header("cookie", "authjs.session-token=dead")
+        .with_status(401)
+        .expect(1)
+        .create_async()
+        .await;
+    let session = server
+        .mock("GET", "/api/auth/session")
+        .with_status(200)
+        .with_body(r#"{"user":{"email":"person@example.com"}}"#)
+        .expect(0)
+        .create_async()
+        .await;
+
+    let error = provider_for(&server)
+        .fetch_first_accepted(&["authjs.session-token=dead".to_string()])
+        .await
+        .expect_err("rejected cookie");
+
+    credits.assert_async().await;
+    session.assert_async().await;
+    assert!(matches!(error, ProviderError::AuthRequired));
+}
+
+#[tokio::test]
+async fn server_error_is_not_a_free_account_even_if_a_session_would_match() {
+    let mut server = mockito::Server::new_async().await;
+    let credits = server
+        .mock("GET", "/rest/billing/credits")
+        .with_status(500)
+        .expect(1)
+        .create_async()
+        .await;
+    let session = server
+        .mock("GET", "/api/auth/session")
+        .with_status(200)
+        .with_body(r#"{"user":{"email":"person@example.com"}}"#)
+        .expect(0)
+        .create_async()
+        .await;
+
+    let error = provider_for(&server)
+        .fetch_credits("authjs.session-token=x")
+        .await
+        .expect_err("HTTP 500");
+
+    credits.assert_async().await;
+    session.assert_async().await;
+    assert!(error.to_string().contains("HTTP 500"));
 }
