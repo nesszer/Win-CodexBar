@@ -22,6 +22,20 @@ use crate::graphics::GraphicsSession;
 use crate::*;
 use gpui::*;
 
+/// CodexBar patch: sets the window origin from the real client top-left at `scale`.
+/// Windows sends no WM_MOVE when a DPI change keeps the position, so the origin must
+/// be refreshed from the window instead.
+pub(crate) fn refresh_origin(state: &WindowsWindowState, handle: HWND, scale: f32) {
+    let mut client = POINT::default();
+    if unsafe { ClientToScreen(handle, &mut client) }.as_bool() {
+        state.origin.set(logical_point(
+            client.x as f32,
+            client.y as f32,
+            scale,
+        ));
+    }
+}
+
 pub(crate) const WM_GPUI_CURSOR_STYLE_CHANGED: u32 = WM_USER + 1;
 pub(crate) const WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD: u32 = WM_GPUI_CURSOR_STYLE_CHANGED + 1;
 pub(crate) const WM_GPUI_DOCK_MENU_ACTION: u32 = WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD + 1;
@@ -949,6 +963,10 @@ impl WindowsWindowInner {
                 .log_err();
             }
         }
+
+        // CodexBar patch: when the position does not change Windows sends no WM_MOVE,
+        // so refresh the origin from the real client top-left at the new scale.
+        refresh_origin(&self.state, handle, new_scale_factor);
 
         Some(0)
     }

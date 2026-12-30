@@ -1372,7 +1372,8 @@ impl Panel {
         let height = self.held_height * zoom;
         let grows_up =
             self.grows_up && !(self.movable_saved && flyout_placement::stored().is_some());
-        let (x, y) = rezoom_origin(old, PANEL_W * zoom, height, area, grows_up);
+        let bottom = grows_up.then(|| self.bottom.unwrap_or(old.y + old.h));
+        let (x, y) = rezoom_origin(old, PANEL_W * zoom, height, area, bottom);
         self.reanchored_to = Some((x, y));
         self.bottom = Some(y + height);
         self.move_to_anchor(window, cx);
@@ -2272,19 +2273,19 @@ fn clamp_panel_x(x: f32, left: f32, right: f32, width: f32) -> f32 {
 }
 
 /// Origin after a zoom change: keeps the horizontal centre, then clamps into `area`.
+/// `bottom` is the bottom edge to keep when growing up, or None to keep the top edge.
 fn rezoom_origin(
     old: flyout_placement::Rect,
     width: f32,
     height: f32,
     area: flyout_placement::Rect,
-    grows_up: bool,
+    bottom: Option<f32>,
 ) -> (f32, f32) {
     let centre_x = old.x + old.w / 2.0;
     let x = clamp_panel_x(centre_x - width / 2.0, area.x, area.x + area.w, width);
-    let y = if grows_up {
-        old.y + old.h - height
-    } else {
-        old.y
+    let y = match bottom {
+        Some(b) => b - height,
+        None => old.y,
     };
     let y = y.clamp(area.y, (area.y + area.h - height).max(area.y));
     (x, y)
@@ -2326,9 +2327,10 @@ struct PlacedPanel {
 }
 
 /// Chooses the display, caps the panel to that display's work area, and places it
-/// there. A saved position picks the display by the uncapped scaled size and is
-/// clamped into it; otherwise `anchor_display` is the display under the tray icon,
-/// placed next to `anchor` (or the bottom-right corner).
+/// there. A saved position picks the display by the scaled size capped to the tallest
+/// work area (so it is never taller than any display) and is clamped into it, then
+/// the final size caps on the chosen display; otherwise `anchor_display` is the
+/// display under the tray icon, placed next to `anchor` (or the bottom-right corner).
 fn placed_panel(
     areas: &[flyout_placement::Rect],
     content: f32,
@@ -2339,12 +2341,13 @@ fn placed_panel(
     stored_display: Option<usize>,
 ) -> Option<PlacedPanel> {
     let (display, origin, size) = if let Some(stored) = stored {
-        let uncapped = scaled_size(content, zoom, None);
+        let tallest = areas.iter().map(|a| a.h).fold(0.0_f32, f32::max);
+        let chosen = scaled_size(content, zoom, Some(tallest));
         let panel = flyout_placement::Rect {
             x: stored.0,
             y: stored.1,
-            w: uncapped.0,
-            h: uncapped.1,
+            w: chosen.0,
+            h: chosen.1,
         };
         let display = stored_display
             .filter(|&i| i < areas.len())
@@ -3453,6 +3456,28 @@ mod flyout_height_tests {
     }
 
     #[test]
+    fn placed_panel_ignores_displays_below_the_saved_position() {
+        let areas = [
+            flyout_placement::Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1920.0,
+                h: 1040.0,
+            },
+            flyout_placement::Rect {
+                x: 0.0,
+                y: 1080.0,
+                w: 1920.0,
+                h: 1040.0,
+            },
+        ];
+        let placed =
+            placed_panel(&areas, 1200.0, 2.0, Some((100.0, 100.0)), None, None, None).unwrap();
+        assert_eq!(placed.display, 0);
+        assert_eq!(placed.origin, (100.0, 8.0));
+    }
+
+    #[test]
     fn placed_panel_names_the_display_when_displays_overlap() {
         // 1920 px at 100%, then 2560 px at 150% to its right: in screen units the second
         // starts at 1280, inside the first.
@@ -3569,7 +3594,7 @@ mod flyout_height_tests {
             w: 310.0,
             h: 400.0,
         };
-        assert_eq!(rezoom_origin(old, 620.0, 500.0, WORK, false), (45.0, 100.0));
+        assert_eq!(rezoom_origin(old, 620.0, 500.0, WORK, None), (45.0, 100.0));
     }
 
     #[test]
@@ -3580,10 +3605,7 @@ mod flyout_height_tests {
             w: 310.0,
             h: 200.0,
         };
-        assert_eq!(
-            rezoom_origin(old, 620.0, 500.0, WORK, false),
-            (380.0, 300.0)
-        );
+        assert_eq!(rezoom_origin(old, 620.0, 500.0, WORK, None), (380.0, 300.0));
     }
 
     #[test]
@@ -3600,8 +3622,35 @@ mod flyout_height_tests {
             w: 310.0,
             h: 400.0,
         };
-        assert_eq!(rezoom_origin(old, 620.0, 800.0, area, true), (40.0, 92.0));
-        assert_eq!(rezoom_origin(old, 620.0, 800.0, area, false), (40.0, 280.0));
+        assert_eq!(
+            rezoom_origin(old, 620.0, 800.0, area, Some(old.y + old.h)),
+            (40.0, 92.0)
+        );
+        assert_eq!(rezoom_origin(old, 620.0, 800.0, area, None), (40.0, 280.0));
+    }
+
+    #[test]
+    fn rezoom_growing_up_prefers_the_tracked_bottom() {
+        let area = flyout_placement::Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1400.0,
+        };
+        let old = flyout_placement::Rect {
+            x: 40.0,
+            y: 600.0,
+            w: 310.0,
+            h: 400.0,
+        };
+        assert_eq!(
+            rezoom_origin(old, 620.0, 800.0, area, Some(1200.0)),
+            (0.0, 400.0)
+        );
+        assert_eq!(
+            rezoom_origin(old, 620.0, 800.0, area, Some(1000.0)),
+            (0.0, 200.0)
+        );
     }
 
     #[test]
@@ -3613,7 +3662,7 @@ mod flyout_height_tests {
             h: 400.0,
         };
         let area = flyout_placement::Rect { h: 300.0, ..WORK };
-        assert_eq!(rezoom_origin(old, 620.0, 500.0, area, false), (0.0, 0.0));
+        assert_eq!(rezoom_origin(old, 620.0, 500.0, area, None), (0.0, 0.0));
     }
 }
 
