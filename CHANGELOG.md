@@ -1,5 +1,13 @@
 # Changelog
 
+## [Windows] Unreleased
+
+### Fixed
+
+- Tray panel: **Panel scale** works again in the new app: width, text and spacing follow the setting. (#1563)
+
+---
+
 ## [Windows] 0.88.4 - 2026-12-30
 
 Windows fixes on top of 0.88.3. The ported upstream version is still CodexBar **0.88.3**; nothing from upstream 0.88.4 is included yet. Quota history is recorded again, the float bar shows short reset times, the tray panel scrolls with a touchpad, and usage and cost data load faster.
