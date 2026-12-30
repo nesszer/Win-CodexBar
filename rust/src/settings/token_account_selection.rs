@@ -13,10 +13,11 @@ use crate::core::{
 };
 
 impl Settings {
-    /// True when `account` is a saved cookie account that an explicitly
-    /// selected Automatic cookie source leaves inactive.
+    /// True when `account` is a saved cookie account left inactive by either
+    /// an explicitly selected Automatic cookie source or a manual cookie
+    /// chosen ahead of token accounts (such as the cookie sign-in window).
     pub fn token_account_is_inactive(&self, id: ProviderId, account: &TokenAccount) -> bool {
-        if !self.cookie_source_is_explicitly_automatic(id) {
+        if !self.cookie_source_is_explicitly_automatic(id) && !self.prefer_manual_cookie(id) {
             return false;
         }
         let Some(support) = TokenAccountSupport::for_provider(id) else {
@@ -57,11 +58,14 @@ impl Settings {
             .filter(|account| !self.token_account_is_inactive(id, account))
     }
 
-    /// Selecting an inactive account switches its cookie source back to Manual.
-    /// Returns whether the setting changed.
+    /// Selecting an inactive account restores its Manual cookie source and
+    /// clears any manual-cookie precedence. Returns whether the setting changed.
     pub fn activate_token_account(&mut self, id: ProviderId, account: &TokenAccount) -> bool {
         if self.token_account_is_inactive(id, account) {
-            self.set_cookie_source(id, "manual");
+            if self.cookie_source_is_explicitly_automatic(id) {
+                self.set_cookie_source(id, "manual");
+            }
+            self.set_prefer_manual_cookie(id, false);
             true
         } else {
             false
@@ -184,6 +188,40 @@ mod tests {
                 .selected_token_account(ProviderId::Claude, None)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn prefer_manual_cookie_deactivates_ollama_token_account_until_reactivated() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Ollama, "manual");
+        let data = data_with(TokenAccount::new("Work", "__Secure-session=old-token"));
+        let account = data.active_account().expect("active account");
+
+        assert!(!settings.token_account_is_inactive(ProviderId::Ollama, account));
+        assert!(
+            settings
+                .selected_token_account(ProviderId::Ollama, Some(&data))
+                .is_some()
+        );
+
+        settings.set_prefer_manual_cookie(ProviderId::Ollama, true);
+        assert!(settings.token_account_is_inactive(ProviderId::Ollama, account));
+        assert!(
+            settings
+                .selected_token_account(ProviderId::Ollama, Some(&data))
+                .is_none()
+        );
+
+        assert!(settings.activate_token_account(ProviderId::Ollama, account));
+        assert!(!settings.prefer_manual_cookie(ProviderId::Ollama));
+        assert_eq!(settings.cookie_source(ProviderId::Ollama), "manual");
+        assert_eq!(
+            settings
+                .selected_token_account(ProviderId::Ollama, Some(&data))
+                .map(|selected| selected.label.as_str()),
+            Some("Work")
+        );
+        assert!(!settings.activate_token_account(ProviderId::Ollama, account));
     }
 
     #[test]

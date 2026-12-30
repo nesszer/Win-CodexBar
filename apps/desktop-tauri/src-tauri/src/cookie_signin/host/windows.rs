@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use codexbar::core::{SignInCookie, WebviewProxy, WebviewProxyKind, webview_proxy};
 use tauri::{AppHandle, Url};
@@ -124,8 +124,9 @@ struct SignInWebview {
 }
 
 impl SignInWebview {
-    fn open_window(self, title: String) -> Result<(), String> {
-        let builder = window_builder(&self.app, title);
+    fn open_window(self, base_title: String) -> Result<(), String> {
+        let initial_title = title_for_url(&base_title, &self.login_url);
+        let builder = window_builder(&self.app, initial_title);
         let window = self
             .app
             .create_tao_window(move || (WINDOW_LABEL.to_string(), builder))
@@ -133,10 +134,12 @@ impl SignInWebview {
             .upgrade()
             .ok_or("The sign-in window closed while it was opening")?;
         let app = self.app.clone();
-        match self.build(&window) {
+        let window_id = window.id();
+        let title_tracker = Mutex::new(HostTitleTracker::new(base_title, &self.login_url));
+        match self.build(&window, window_id, title_tracker) {
             Ok(webview) => {
                 OPEN.set(Some(Rc::new(OpenWindow {
-                    id: window.id(),
+                    id: window_id,
                     webview,
                 })));
                 window.set_visible(true);
@@ -146,7 +149,7 @@ impl SignInWebview {
                 Ok(())
             }
             Err(error) => {
-                destroy(&app, window.id());
+                destroy(&app, window_id);
                 Err(format!("Could not open the sign-in window: {error}"))
             }
         }
@@ -154,7 +157,12 @@ impl SignInWebview {
 
     /// Sets no IPC handler, custom protocol or script, so the page can't reach
     /// the app.
-    fn build(self, window: &Window) -> wry::Result<WebView> {
+    fn build(
+        self,
+        window: &Window,
+        window_id: TaoWindowId,
+        title_tracker: Mutex<HostTitleTracker>,
+    ) -> wry::Result<WebView> {
         let Self {
             app,
             login_url,
@@ -162,6 +170,7 @@ impl SignInWebview {
             proxy,
             signals,
         } = self;
+        let title_app = app.clone();
         let mut context = WebContext::new(Some(profile));
         let mut builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_incognito(true)
@@ -175,6 +184,14 @@ impl SignInWebview {
                 NewWindowResponse::Deny
             })
             .with_on_page_load_handler(move |event, url| {
+                if matches!(event, PageLoadEvent::Started | PageLoadEvent::Finished)
+                    && let Some(next_title) = title_tracker
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .update(&url)
+                {
+                    update_title(&title_app, window_id, next_title);
+                }
                 if matches!(event, PageLoadEvent::Finished) {
                     signals.page_loaded(&url);
                 }
@@ -229,6 +246,65 @@ fn is_allowed_page(url: &str) -> bool {
 
 fn is_https(url: &str) -> bool {
     Url::parse(url).is_ok_and(|url| url.scheme() == "https")
+}
+
+/// HTTPS host (plus non-default port, if any) shown in the sign-in window's
+/// title bar so the user can always verify which site is loaded without an
+/// address bar. Never includes userinfo, path, query, or fragment.
+fn page_host(url: &str) -> Option<String> {
+    let parsed = Url::parse(url).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    match parsed.port() {
+        Some(port) => Some(format!("{host}:{port}")),
+        None => Some(host),
+    }
+}
+
+/// Formats the window title with the current host first so it stays visible
+/// even on narrow windows or long translations.
+fn title_for_url(base_title: &str, url: &str) -> String {
+    match page_host(url) {
+        Some(host) => format!("{host} — {base_title}"),
+        None => base_title.to_string(),
+    }
+}
+
+/// Tracks the last displayed host and emits a new window title only when
+/// navigation moves to a different host (or leaves HTTPS).
+struct HostTitleTracker {
+    base_title: String,
+    last_host: Option<String>,
+}
+
+impl HostTitleTracker {
+    fn new(base_title: String, initial_url: &str) -> Self {
+        Self {
+            base_title,
+            last_host: page_host(initial_url),
+        }
+    }
+
+    fn update(&mut self, url: &str) -> Option<String> {
+        let next_host = page_host(url);
+        if next_host == self.last_host {
+            return None;
+        }
+        let title = match &next_host {
+            Some(host) => format!("{host} — {}", self.base_title),
+            None => self.base_title.clone(),
+        };
+        self.last_host = next_host;
+        Some(title)
+    }
+}
+
+fn update_title(app: &AppHandle, id: TaoWindowId, title: String) {
+    if let Err(error) = app.send_tao_window_event(id, WindowMessage::SetTitle(title)) {
+        tracing::warn!("failed to update the sign-in window title: {error}");
+    }
 }
 
 fn proxy_config(proxy: WebviewProxy) -> ProxyConfig {

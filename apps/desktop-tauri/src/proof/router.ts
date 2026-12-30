@@ -358,6 +358,7 @@ export function createProofRouter(
     has_openrouter_management_api_key: () => false,
     has_vercel_access_token: () => false,
     get_manual_cookies: () => [],
+    get_cookie_sign_in_state: () => null,
     list_detected_browsers: (args) =>
       scenario.detectedBrowsers ?? [
         { browserType: "edge", displayName: "Microsoft Edge", profileCount: 1 },

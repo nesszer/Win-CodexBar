@@ -11,7 +11,7 @@ mod watch;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use codexbar::core::CookieSignInSpec;
+use codexbar::core::{CookieSignInSpec, ProviderId};
 use tauri::{AppHandle, RunEvent, WindowEvent};
 
 use host::SignInHost;
@@ -26,21 +26,35 @@ const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// on anything older without reporting it.
 const FIRST_IN_PRIVATE_WEBVIEW2: [u32; 4] = [101, 0, 1210, 39];
 
+struct ActiveState {
+    provider_id: ProviderId,
+    signals: Arc<SignInSignals>,
+}
+
 /// The sign-in in progress; only one window is open at a time.
-static ACTIVE: Mutex<Option<Arc<SignInSignals>>> = Mutex::new(None);
+static ACTIVE: Mutex<Option<ActiveState>> = Mutex::new(None);
 
 /// Holds the only sign-in slot until dropped.
-struct ActiveSignIn(Arc<SignInSignals>);
+pub(crate) struct ActiveSignIn {
+    signals: Arc<SignInSignals>,
+}
 
 impl ActiveSignIn {
-    fn begin() -> Result<Self, String> {
+    pub(crate) fn begin(provider_id: ProviderId) -> Result<Self, String> {
         let mut active = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
         if active.is_some() {
             return Err("A sign-in window is already open".to_string());
         }
         let signals = Arc::new(SignInSignals::default());
-        *active = Some(Arc::clone(&signals));
-        Ok(Self(signals))
+        *active = Some(ActiveState {
+            provider_id,
+            signals: Arc::clone(&signals),
+        });
+        Ok(Self { signals })
+    }
+
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.signals.is_stopped()
     }
 }
 
@@ -50,13 +64,17 @@ impl Drop for ActiveSignIn {
     }
 }
 
-/// Opens the window and waits until the user signs in, closes it, cancels or
-/// runs out of time. The window and its profile are gone afterwards.
-pub(crate) async fn run(
-    app: &AppHandle,
-    spec: &CookieSignInSpec,
-    title: &str,
-) -> Result<SignInResult, String> {
+/// The provider whose sign-in is currently in progress, if any.
+pub(crate) fn active_provider() -> Option<ProviderId> {
+    ACTIVE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|state| state.provider_id)
+}
+
+/// Verifies this build and WebView2 runtime support InPrivate sign-in.
+pub(crate) fn ensure_available() -> Result<(), String> {
     if !host::AVAILABLE {
         return Err("The sign-in window is not available in this build".to_string());
     }
@@ -67,9 +85,18 @@ pub(crate) async fn run(
                 .to_string(),
         );
     }
+    Ok(())
+}
 
-    let active = ActiveSignIn::begin()?;
-    let signals = &active.0;
+/// Opens the window for an already-claimed [`ActiveSignIn`] slot and waits
+/// until the user signs in, closes it, cancels, or runs out of time.
+pub(crate) async fn run_active(
+    app: &AppHandle,
+    active: &ActiveSignIn,
+    spec: &CookieSignInSpec,
+    title: &str,
+) -> Result<SignInResult, String> {
+    let signals = &active.signals;
     let profile = PrivateProfile::create()?;
     let opened = host::open(app, title, spec.login_url, profile.path(), signals).await;
     let result = wait_and_close(spec, signals, opened).await;
@@ -77,6 +104,18 @@ pub(crate) async fn run(
     // does not wait for this.
     tauri::async_runtime::spawn(profile.remove());
     result
+}
+
+/// Convenience entry point for tests that run the sign-in window directly.
+#[cfg(test)]
+pub(crate) async fn run(
+    app: &AppHandle,
+    spec: &CookieSignInSpec,
+    title: &str,
+) -> Result<SignInResult, String> {
+    ensure_available()?;
+    let active = ActiveSignIn::begin(ProviderId::Ollama)?;
+    run_active(app, &active, spec, title).await
 }
 
 /// Closes the window however the wait ends, errors included.
@@ -94,8 +133,8 @@ async fn wait_and_close<H: SignInHost>(
 /// Cancels the sign-in in progress, if there is one.
 pub(crate) fn cancel() {
     let active = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(signals) = active.as_ref() {
-        signals.stop();
+    if let Some(state) = active.as_ref() {
+        state.signals.stop();
     }
 }
 
@@ -151,15 +190,24 @@ mod tests {
 
     #[test]
     fn one_sign_in_at_a_time_and_cancel_stops_it() {
-        let first = ActiveSignIn::begin().unwrap();
-        assert!(ActiveSignIn::begin().is_err());
-        assert!(!first.0.is_stopped());
+        assert_eq!(active_provider(), None);
+        let first = ActiveSignIn::begin(ProviderId::Ollama).unwrap();
+        assert_eq!(active_provider(), Some(ProviderId::Ollama));
+        assert!(ActiveSignIn::begin(ProviderId::Perplexity).is_err());
+        assert!(!first.signals.is_stopped());
         cancel();
-        assert!(first.0.is_stopped());
+        assert!(first.signals.is_stopped());
         drop(first);
+        assert_eq!(active_provider(), None);
 
         cancel();
-        let second = ActiveSignIn::begin().unwrap();
-        assert!(!second.0.is_stopped(), "an old cancel must not carry over");
+        let second = ActiveSignIn::begin(ProviderId::Perplexity).unwrap();
+        assert_eq!(active_provider(), Some(ProviderId::Perplexity));
+        assert!(
+            !second.signals.is_stopped(),
+            "an old cancel must not carry over"
+        );
+        drop(second);
+        assert_eq!(active_provider(), None);
     }
 }

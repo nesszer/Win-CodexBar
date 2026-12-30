@@ -360,6 +360,11 @@ export function cancelCookieSignIn(): Promise<void> {
   return invoke<void>(COMMANDS.cancel_cookie_sign_in);
 }
 
+/** CLI id of the provider whose sign-in window is currently open, or null. */
+export function getCookieSignInState(): Promise<string | null> {
+  return invoke<string | null>(COMMANDS.get_cookie_sign_in_state);
+}
+
 export function getAppInfo(): Promise<AppInfoBridge> {
   return invoke<AppInfoBridge>(COMMANDS.get_app_info);
 }

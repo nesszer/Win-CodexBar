@@ -5,6 +5,8 @@ import type {
 } from "../../../types/bridge";
 import { useLocale } from "../../../hooks/useLocale";
 import { useLoginPhase } from "../../../hooks/useLoginPhase";
+import { useTauriEvent } from "../../../hooks/useTauriEvent";
+import { EVENTS } from "../../../types/generated/bridgeNames";
 import { LoginProgressNotice } from "../LoginProgressNotice";
 import {
   addTokenAccount,
@@ -99,6 +101,14 @@ export function TokenAccountsPanel({
     lastCookieSource.current = cookieSource;
     void load();
   }, [cookieSource, load]);
+
+  useTauriEvent(
+    EVENTS.SETTINGS_CHANGED,
+    () => {
+      void load();
+    },
+    [load],
+  );
 
   const startEdit = (account: TokenAccountBridge) => {
     setEditingId(account.id);

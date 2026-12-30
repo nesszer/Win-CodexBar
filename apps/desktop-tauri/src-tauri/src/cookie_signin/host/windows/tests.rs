@@ -43,6 +43,43 @@ fn the_app_proxy_keeps_its_kind_and_address() {
     assert!(matches!(proxy(WebviewProxyKind::Socks5), ProxyConfig::Socks5(e) if is_same(&e)));
 }
 
+#[test]
+fn window_title_shows_only_the_https_host_and_tracks_navigation() {
+    let base = "Sign in to Ollama - CodexBar";
+    assert_eq!(
+        title_for_url(base, "https://OLLAMA.COM/signin?code=secret#frag"),
+        "ollama.com — Sign in to Ollama - CodexBar"
+    );
+    assert_eq!(
+        title_for_url(base, "https://user:pass@auth.example.com:8443/oauth"),
+        "auth.example.com:8443 — Sign in to Ollama - CodexBar"
+    );
+    assert_eq!(title_for_url(base, "about:blank"), base);
+    assert_eq!(title_for_url(base, "http://ollama.com/signin"), base);
+
+    let mut tracker = HostTitleTracker::new(base.to_string(), "https://ollama.com/signin");
+    assert_eq!(tracker.update("https://ollama.com/settings"), None);
+    assert_eq!(
+        tracker
+            .update("https://signin.ollama.com/?client_id=123")
+            .as_deref(),
+        Some("signin.ollama.com — Sign in to Ollama - CodexBar")
+    );
+    assert_eq!(tracker.update("https://signin.ollama.com/step2"), None);
+    assert_eq!(
+        tracker
+            .update("https://accounts.google.com/o/oauth2/v2/auth")
+            .as_deref(),
+        Some("accounts.google.com — Sign in to Ollama - CodexBar")
+    );
+    assert_eq!(
+        tracker.update("https://ollama.com/settings").as_deref(),
+        Some("ollama.com — Sign in to Ollama - CodexBar")
+    );
+    assert_eq!(tracker.update("about:blank").as_deref(), Some(base));
+    assert_eq!(tracker.update("about:blank"), None);
+}
+
 const SPEC: CookieSignInSpec = CookieSignInSpec {
     login_url: "https://example.com/",
     cookie_url: "https://example.com/",

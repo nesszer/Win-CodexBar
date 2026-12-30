@@ -53,6 +53,8 @@ event_names! {
     TRAY_PANEL_SHOWN = "tray-panel-shown";
     /// Sent only to the tray panel when the shell hides it.
     TRAY_PANEL_HIDDEN = "tray-panel-hidden";
+    /// Emitted when the private cookie sign-in window starts or ends.
+    COOKIE_SIGN_IN_CHANGED = "cookie-sign-in-changed";
 }
 
 // ── Payloads ─────────────────────────────────────────────────────────
@@ -132,6 +134,23 @@ pub struct LoginPhasePayload {
     pub user_code_copied: Option<bool>,
 }
 
+/// State update for the cookie sign-in window (#988). Never carries a cookie.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/types/generated/")]
+pub struct CookieSignInStatePayload {
+    pub active_provider_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub finished_provider_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub outcome: Option<crate::commands::CookieSignInOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
 // ── Emit helpers ─────────────────────────────────────────────────────
 
 pub fn emit_surface_mode_changed(
@@ -207,6 +226,10 @@ pub fn emit_settings_changed(app: &AppHandle) {
 
 pub fn emit_stay_awake_changed(app: &AppHandle, held: bool) {
     let _emit_stay_awake = app.emit(STAY_AWAKE_CHANGED, held);
+}
+
+pub fn emit_cookie_sign_in_changed(app: &AppHandle, payload: CookieSignInStatePayload) {
+    let _emit_cookie_sign_in = app.emit(COOKIE_SIGN_IN_CHANGED, payload);
 }
 
 pub fn emit_login_phase(

@@ -409,7 +409,9 @@ pub fn providers_with_changed_inputs(before: &Settings, after: &Settings) -> Vec
         .iter()
         .copied()
         .filter(|&id| {
-            if common(before, id) != common(after, id) {
+            if common(before, id) != common(after, id)
+                || before.prefer_manual_cookie(id) != after.prefer_manual_cookie(id)
+            {
                 return true;
             }
             if !has_extra_fetch_inputs(id) {

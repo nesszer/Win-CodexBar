@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   cancelCookieSignIn,
+  getCookieSignInState,
   getManualCookies,
   importBrowserCookies,
   listDetectedBrowsers,
@@ -10,8 +11,12 @@ import {
 } from "../../../lib/tauri";
 import { Select } from "../../../components/FormControls";
 import { useLocale } from "../../../hooks/useLocale";
+import { useTauriEvent } from "../../../hooks/useTauriEvent";
+import { EVENTS } from "../../../types/generated/bridgeNames";
 import type {
   CookieInfoBridge,
+  CookieSignInOutcome,
+  CookieSignInStatePayload,
   DetectedBrowserBridge,
 } from "../../../types/bridge";
 
@@ -59,11 +64,25 @@ export function CookieSection({
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
-  const [signingIn, setSigningIn] = useState(false);
+  const [activeSignInProvider, setActiveSignInProvider] = useState<string | null>(null);
   const [signInStatus, setSignInStatus] = useState<string | null>(null);
   const [signInError, setSignInError] = useState<string | null>(null);
 
   const [pasteValue, setPasteValue] = useState("");
+
+  const mountedRef = useRef(true);
+  const ownsInFlightRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const signingIn = activeSignInProvider === providerId;
+  const otherSigningIn =
+    activeSignInProvider !== null && activeSignInProvider !== providerId;
+  const controlsBusy = busy || signingIn;
 
   const reload = useCallback(async (signal: { stale: boolean }) => {
     try {
@@ -92,6 +111,65 @@ export function CookieSection({
     void reload(signal);
     return () => { signal.stale = true; };
   }, [reload, cookieDomain]);
+
+  useEffect(() => {
+    if (cookieDomain === null || !signInSupported) {
+      setActiveSignInProvider(null);
+      return;
+    }
+    let stale = false;
+    void getCookieSignInState()
+      .then((active) => {
+        if (!stale) setActiveSignInProvider(active);
+      })
+      .catch(() => {
+        // A failed lookup leaves the button usable; starting sign-in reports any real error.
+      });
+    return () => {
+      stale = true;
+    };
+  }, [cookieDomain, providerId, signInSupported]);
+
+  const applySignInOutcome = useCallback(
+    async (outcome: CookieSignInOutcome) => {
+      if (outcome === "saved") {
+        try {
+          const next = await getManualCookies();
+          if (!mountedRef.current) return;
+          setSaved(next.find((c) => c.providerId === providerId) ?? null);
+        } catch {
+          // The cookie is already saved; keep the status banner and let onChanged refresh.
+        }
+        if (!mountedRef.current) return;
+        setSignInStatus(t("CookieSignInSaved"));
+        onChanged?.();
+      } else if (outcome === "timed-out") {
+        setSignInError(t("CookieSignInTimedOut"));
+      }
+    },
+    [onChanged, providerId, t],
+  );
+
+  useTauriEvent<CookieSignInStatePayload>(
+    EVENTS.COOKIE_SIGN_IN_CHANGED,
+    ({ payload }) => {
+      if (!signInSupported) return;
+      setActiveSignInProvider(payload.activeProviderId ?? null);
+      if (
+        payload.finishedProviderId === providerId &&
+        !ownsInFlightRef.current
+      ) {
+        if (payload.error) {
+          setSignInStatus(null);
+          setSignInError(payload.error);
+        } else if (payload.outcome) {
+          setSignInError(null);
+          void applySignInOutcome(payload.outcome);
+        }
+      }
+    },
+    [signInSupported, providerId, applySignInOutcome],
+  );
 
   useEffect(() => {
     if (cookieDomain === null) return;
@@ -143,24 +221,25 @@ export function CookieSection({
 
   const handleSignIn = async () => {
     setBusy(true);
-    setSigningIn(true);
+    setActiveSignInProvider(providerId);
+    ownsInFlightRef.current = true;
     setSignInError(null);
     setSignInStatus(null);
     try {
       const outcome = await startCookieSignIn(providerId);
-      if (outcome === "saved") {
-        const next = await getManualCookies();
-        setSaved(next.find((c) => c.providerId === providerId) ?? null);
-        setSignInStatus(t("CookieSignInSaved"));
-        onChanged?.();
-      } else if (outcome === "timed-out") {
-        setSignInError(t("CookieSignInTimedOut"));
-      }
+      if (!mountedRef.current) return;
+      await applySignInOutcome(outcome);
     } catch (err: unknown) {
+      if (!mountedRef.current) return;
       setSignInError(err instanceof Error ? err.message : String(err));
     } finally {
-      setSigningIn(false);
-      setBusy(false);
+      ownsInFlightRef.current = false;
+      if (mountedRef.current) {
+        setActiveSignInProvider((current) =>
+          current === providerId ? null : current,
+        );
+        setBusy(false);
+      }
     }
   };
 
@@ -212,7 +291,7 @@ export function CookieSection({
                 <button
                   type="button"
                   className="credential-btn credential-btn--danger"
-                  disabled={busy}
+                  disabled={controlsBusy}
                   onClick={() => void handleRemove()}
                 >
                   {t("BrowserCookieRemove")}
@@ -253,7 +332,7 @@ export function CookieSection({
               <button
                 type="button"
                 className="credential-btn credential-btn--primary"
-                disabled={busy}
+                disabled={controlsBusy || otherSigningIn}
                 onClick={() => void handleSignIn()}
               >
                 {t("CookieSignInButton")}
@@ -291,12 +370,12 @@ export function CookieSection({
                 })`,
               }))}
               onChange={setBrowserType}
-              disabled={busy}
+              disabled={controlsBusy}
             />
             <button
               type="button"
               className="credential-btn credential-btn--primary"
-              disabled={busy || !browserType}
+              disabled={controlsBusy || !browserType}
               onClick={() => void handleImport()}
             >
               {t("BrowserCookieImportFromBrowser")}
@@ -312,12 +391,12 @@ export function CookieSection({
           rows={3}
           value={pasteValue}
           onChange={(e) => setPasteValue(e.target.value)}
-          disabled={busy}
+          disabled={controlsBusy}
         />
         <button
           type="button"
           className="credential-btn credential-btn--primary"
-          disabled={busy || !pasteValue.trim()}
+          disabled={controlsBusy || !pasteValue.trim()}
           onClick={() => void handlePaste()}
         >
           {t("BrowserCookieSave")}

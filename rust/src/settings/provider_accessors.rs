@@ -53,6 +53,18 @@ impl Settings {
         self.provider_config_mut(id).cookie_source = Some(source.into());
     }
 
+    /// Whether the saved manual cookie takes precedence over saved cookie
+    /// token accounts for `id`.
+    pub fn prefer_manual_cookie(&self, id: ProviderId) -> bool {
+        self.provider_configs
+            .get(&id)
+            .is_some_and(|c| c.prefer_manual_cookie)
+    }
+
+    pub fn set_prefer_manual_cookie(&mut self, id: ProviderId, value: bool) {
+        self.provider_config_mut(id).prefer_manual_cookie = value;
+    }
+
     /// Browser for automatic cookie import, or `""` for Automatic.
     pub fn browser_id(&self, id: ProviderId) -> &str {
         self.provider_configs

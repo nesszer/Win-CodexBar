@@ -118,6 +118,7 @@ macro_rules! bridge_commands {
         commands::import_browser_cookies,
         commands::start_cookie_sign_in,
         commands::cancel_cookie_sign_in,
+        commands::get_cookie_sign_in_state,
         commands::get_token_account_providers,
         commands::get_token_accounts,
         commands::add_token_account,

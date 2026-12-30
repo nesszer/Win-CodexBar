@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EVENTS } from "../../../types/generated/bridgeNames";
 
 const tauriMocks = vi.hoisted(() => ({
   cancelCookieSignIn: vi.fn(),
+  getCookieSignInState: vi.fn(),
   getManualCookies: vi.fn(),
   importBrowserCookies: vi.fn(),
   listDetectedBrowsers: vi.fn(),
@@ -11,7 +13,16 @@ const tauriMocks = vi.hoisted(() => ({
   startCookieSignIn: vi.fn(),
 }));
 
+const eventMocks = vi.hoisted(() => ({
+  listeners: new Map<string, (event: { payload: unknown }) => void>(),
+  listen: vi.fn((name: string, handler: (event: { payload: unknown }) => void) => {
+    eventMocks.listeners.set(name, handler);
+    return Promise.resolve(() => eventMocks.listeners.delete(name));
+  }),
+}));
+
 vi.mock("../../../lib/tauri", () => tauriMocks);
+vi.mock("@tauri-apps/api/event", () => ({ listen: eventMocks.listen }));
 vi.mock("../../../hooks/useLocale", () => ({
   useLocale: () => ({ t: (key: string) => key }),
 }));
@@ -19,12 +30,17 @@ vi.mock("../../../hooks/useLocale", () => ({
 import { CookieSection } from "./CookieSection";
 
 function renderSection({
+  providerId = "codex",
   signInSupported = false,
   onChanged,
-}: { signInSupported?: boolean; onChanged?: () => void } = {}) {
+}: {
+  providerId?: string;
+  signInSupported?: boolean;
+  onChanged?: () => void;
+} = {}) {
   return render(
     <CookieSection
-      providerId="codex"
+      providerId={providerId}
       cookieDomain="example.com"
       signInSupported={signInSupported}
       onChanged={onChanged}
@@ -34,6 +50,8 @@ function renderSection({
 
 describe("CookieSection browser detection", () => {
   beforeEach(() => {
+    tauriMocks.getCookieSignInState.mockReset();
+    tauriMocks.getCookieSignInState.mockResolvedValue(null);
     tauriMocks.getManualCookies.mockReset();
     tauriMocks.getManualCookies.mockResolvedValue([]);
     tauriMocks.listDetectedBrowsers.mockReset();
@@ -97,6 +115,14 @@ describe("CookieSection sign-in window", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    eventMocks.listeners.clear();
+    eventMocks.listen.mockImplementation(
+      (name: string, handler: (event: { payload: unknown }) => void) => {
+        eventMocks.listeners.set(name, handler);
+        return Promise.resolve(() => eventMocks.listeners.delete(name));
+      },
+    );
+    tauriMocks.getCookieSignInState.mockResolvedValue(null);
     tauriMocks.getManualCookies.mockResolvedValue([]);
     tauriMocks.listDetectedBrowsers.mockResolvedValue([]);
     tauriMocks.cancelCookieSignIn.mockResolvedValue(undefined);
@@ -151,6 +177,65 @@ describe("CookieSection sign-in window", () => {
     ).toBeEnabled();
     expect(screen.queryByText("CookieSignInTimedOut")).not.toBeInTheDocument();
     expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("keeps the cancel button after leaving and returning to settings", async () => {
+    const onChanged = vi.fn();
+    tauriMocks.startCookieSignIn.mockReturnValue(new Promise(() => {}));
+    const first = renderSection({
+      providerId: "ollama",
+      signInSupported: true,
+      onChanged,
+    });
+    await clickSignIn();
+    expect(await screen.findByText("CookieSignInWaiting")).toBeInTheDocument();
+
+    // Simulate leaving Settings (unmounting the pane while sign-in is still open).
+    first.unmount();
+
+    // Returning to Settings queries the backend and restores the waiting/cancel UI.
+    tauriMocks.getCookieSignInState.mockResolvedValue("ollama");
+    renderSection({ providerId: "ollama", signInSupported: true, onChanged });
+    expect(await screen.findByText("CookieSignInWaiting")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "CookieSignInCancel" }));
+    expect(tauriMocks.cancelCookieSignIn).toHaveBeenCalledTimes(1);
+
+    // Backend notifies that the sign-in ended as cancelled.
+    act(() => {
+      eventMocks.listeners.get(EVENTS.COOKIE_SIGN_IN_CHANGED)?.({
+        payload: {
+          activeProviderId: null,
+          finishedProviderId: "ollama",
+          outcome: "cancelled",
+        },
+      });
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "CookieSignInButton" }),
+    ).toBeEnabled();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("disables sign-in on another provider while a sign-in window is open", async () => {
+    tauriMocks.getCookieSignInState.mockResolvedValue("ollama");
+    renderSection({ providerId: "perplexity", signInSupported: true });
+
+    const button = await screen.findByRole("button", {
+      name: "CookieSignInButton",
+    });
+    await waitFor(() => expect(button).toBeDisabled());
+
+    act(() => {
+      eventMocks.listeners.get(EVENTS.COOKIE_SIGN_IN_CHANGED)?.({
+        payload: {
+          activeProviderId: null,
+          finishedProviderId: "ollama",
+          outcome: "cancelled",
+        },
+      });
+    });
+    await waitFor(() => expect(button).toBeEnabled());
   });
 
   it("explains a timeout and a failure", async () => {
