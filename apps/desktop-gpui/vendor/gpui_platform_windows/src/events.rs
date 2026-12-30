@@ -182,8 +182,11 @@ impl WindowsWindowInner {
         );
         self.state.origin.set(origin);
         let size = self.state.logical_size.get();
-        let center_x = origin.x.as_f32() + size.width.as_f32() / 2.;
-        let center_y = origin.y.as_f32() + size.height.as_f32() / 2.;
+        // CodexBar patch: display bounds are screen units (physical / DPI), while the
+        // window origin is panel units (physical / (DPI * content_scale)).
+        let content_scale = self.state.content_scale.get();
+        let center_x = (origin.x.as_f32() + size.width.as_f32() / 2.) * content_scale;
+        let center_y = (origin.y.as_f32() + size.height.as_f32() / 2.) * content_scale;
         let monitor_bounds = self.state.display.get().bounds();
         if center_x < monitor_bounds.left().as_f32()
             || center_x > monitor_bounds.right().as_f32()
@@ -256,7 +259,7 @@ impl WindowsWindowInner {
         Some(0)
     }
 
-    fn handle_size_change(
+    pub(crate) fn handle_size_change(
         &self,
         device_size: Size<DevicePixels>,
         scale_factor: f32,
@@ -883,7 +886,9 @@ impl WindowsWindowInner {
         let new_dpi = wparam.loword() as f32;
 
         let is_maximized = self.state.is_maximized();
-        let new_scale_factor = new_dpi / USER_DEFAULT_SCREEN_DPI as f32;
+        // CodexBar patch: the window scale is monitor DPI times the content scale.
+        let new_scale_factor =
+            new_dpi / USER_DEFAULT_SCREEN_DPI as f32 * self.state.content_scale.get();
         self.state.scale_factor.set(new_scale_factor);
         self.state.border_offset.update(handle).log_err();
 

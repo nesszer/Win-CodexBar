@@ -72,6 +72,37 @@ pub fn raw_hwnd(_: &Window) -> Option<isize> {
     None
 }
 
+/// Sets the content scale of the window. Call it outside an update: GPUI drops
+/// callbacks while the app is borrowed. No-op off Windows.
+pub fn set_content_scale(hwnd: isize, zoom: f32) {
+    #[cfg(windows)]
+    gpui_platform_windows::set_content_scale(hwnd, zoom);
+    #[cfg(not(windows))]
+    let _ = (hwnd, zoom);
+}
+
+/// The content scale applied to the window right now (1.0 off Windows or without an HWND).
+pub fn content_scale(window: &Window) -> f32 {
+    #[cfg(windows)]
+    if let Some(hwnd) = raw_hwnd(window) {
+        return gpui_platform_windows::content_scale(hwnd);
+    }
+    let _ = window;
+    1.0
+}
+
+/// The monitor DPI scale of the window (window.scale_factor() off Windows or without an HWND).
+pub fn dpi_scale(window: &Window) -> f32 {
+    #[cfg(windows)]
+    if let Some(hwnd) = raw_hwnd(window) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::HiDpi::GetDpiForWindow;
+        let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+        return unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    }
+    window.scale_factor()
+}
+
 /// Shows a hidden window without activating it, with its client area at
 /// `x, y` and `w` x `h` (physical pixels), on top of the topmost band.
 #[cfg(windows)]

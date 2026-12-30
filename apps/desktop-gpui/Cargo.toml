@@ -37,6 +37,8 @@ gpui_platform = { version = "0.3.0", features = ["test-support"] }
 # Float bar: WS_EX_NOACTIVATE and click-through on its HWND. Both are already
 # in the lockfile through gpui_platform_windows.
 [target.'cfg(windows)'.dependencies]
+# Same version as gpui_platform (the workspace [patch] points to vendor).
+gpui_platform_windows = "0.3.0"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",

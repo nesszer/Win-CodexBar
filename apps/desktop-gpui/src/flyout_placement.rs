@@ -283,7 +283,10 @@ impl MoveTracker {
             self.last = Some(origin);
             return None;
         }
-        if self.last == Some(origin) {
+        if let Some((x, y)) = self.last
+            && (x - origin.0).abs() < 0.5
+            && (y - origin.1).abs() < 0.5
+        {
             return None;
         }
         self.last = Some(origin);
@@ -372,6 +375,18 @@ mod tests {
             placed_origin((10.0, 10.0), (300.0, 400.0), &[SCREEN]),
             Some((10.0, 10.0))
         );
+    }
+
+    #[test]
+    fn tracker_ignores_rounding_below_half_a_pixel() {
+        let mut t = MoveTracker::default();
+        assert_eq!(t.moved((100.0, 200.0), Duration::from_millis(100)), None);
+        assert_eq!(
+            t.moved((100.4, 199.6), Duration::from_secs(4)),
+            None,
+            "a rounding error must not be saved as a drag"
+        );
+        assert_eq!(t.moved((100.6, 200.0), Duration::from_secs(4)), Some(1));
     }
 
     #[test]
