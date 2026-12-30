@@ -428,18 +428,19 @@ function Install-NodeWithFallback {
 function Get-InnoSetupVersion {
     param([Parameter(Mandatory)][string]$CompilerPath)
 
-    # ISCC.exe carries no usable file version, so read the one Setup registered for its folder.
-    $folder = (Split-Path -Parent $CompilerPath).TrimEnd('\')
-    foreach ($root in @(
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
-        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
-    )) {
-        $entry = Get-ItemProperty -LiteralPath (Join-Path $root 'Inno Setup 6_is1') -ErrorAction SilentlyContinue
-        if ($entry -and ([string]$entry.InstallLocation).TrimEnd('\') -eq $folder) {
-            return [string]$entry.DisplayVersion
-        }
+    # ISCC.exe carries no usable file version, so a one-line script makes the
+    # compiler report its own. This also works for a portable copy.
+    $probe = Join-Path ([IO.Path]::GetTempPath()) "codexbar-inno-version-$PID.iss"
+    Set-Content -LiteralPath $probe -Encoding ASCII -Value '#pragma error "inno-version=" + DecodeVer(Ver, 3)'
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = (& $CompilerPath '/Q' $probe 2>&1 | Out-String)
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
     }
+    if ($output -match 'inno-version=(\d+\.\d+\.\d+)') { return $Matches[1] }
     return 'unknown'
 }
 
