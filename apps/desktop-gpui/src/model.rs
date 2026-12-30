@@ -122,6 +122,8 @@ pub struct Provider {
     /// This row is the kept last-good reading after a failed refresh. Set from the same result as
     /// the row, so an overlapping refresh round cannot change it.
     pub retained: bool,
+    /// Provider display-detail rows from the last fetch or seed.
+    pub display_details: Vec<DisplayDetail>,
 }
 
 #[derive(Clone, Debug)]
@@ -156,6 +158,8 @@ pub struct Display {
     pub thresholds: (f64, f64),
     /// Per provider window: `(cli id, "session"|"weekly", thresholds or None when Off)`.
     pub provider_thresholds: Vec<ProviderThreshold>,
+    /// Hidden usage-item ids per provider cli id, from Settings.
+    pub hidden_usage_item_ids: HashMap<String, Vec<String>>,
 }
 
 /// `(cli id, "session"|"weekly", (warn, critical) or None when Off)`.
@@ -178,6 +182,7 @@ impl Default for Display {
             classic: false,
             thresholds: WARNING_USED,
             provider_thresholds: Vec::new(),
+            hidden_usage_item_ids: HashMap::new(),
         }
     }
 }
@@ -188,10 +193,12 @@ impl Display {
         use codexbar::core::ProviderId;
         use codexbar::settings::WorkdayTickStyle;
         let mut provider_thresholds = Vec::new();
+        let mut hidden_usage_item_ids = HashMap::new();
         for p in providers {
             let Some(id) = ProviderId::from_cli_name(&p.id) else {
                 continue;
             };
+            hidden_usage_item_ids.insert(p.id.clone(), s.hidden_usage_item_ids(id));
             for window in ["session", "weekly"] {
                 let t = s.usage_thresholds(id, window);
                 let on = s.quota_warning_enabled(id, window);
@@ -217,6 +224,7 @@ impl Display {
             classic: s.tray_panel_style == "classic",
             thresholds: (s.high_usage_threshold, s.critical_usage_threshold),
             provider_thresholds,
+            hidden_usage_item_ids,
         }
     }
 
@@ -237,6 +245,14 @@ pub enum RowKind {
     Info {
         primary: String,
         secondary: Option<String>,
+    },
+    /// One provider display-detail row; `section` is set on the first row of a group.
+    Detail {
+        section: Option<String>,
+        value: String,
+        secondary: Option<String>,
+        percent: Option<f64>,
+        chart: Vec<u64>,
     },
 }
 
@@ -391,6 +407,7 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
         account_identity: None,
         has_successful_claude_cli_quota: flag(v, "hasSuccessfulClaudeCliQuota"),
         retained: false,
+        display_details: detail_from_value(v).display_details,
     })
 }
 
@@ -436,6 +453,29 @@ pub struct DisplayDetail {
     pub secondary_value: Option<String>,
     pub progress: Option<(f64, f64)>,
     pub chart: Option<Vec<DisplayChartPoint>>,
+    pub hides_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl From<&codexbar::core::ProviderDisplayDetail> for DisplayDetail {
+    fn from(d: &codexbar::core::ProviderDisplayDetail) -> Self {
+        Self {
+            section_title: d.section_title().map(str::to_owned),
+            title: d.title().to_owned(),
+            value: Some(d.value().to_owned()),
+            secondary_value: d.secondary_value().map(str::to_owned),
+            progress: d.progress().map(|p| (p.used(), p.total())),
+            chart: d.chart().map(|c| {
+                c.points()
+                    .iter()
+                    .map(|point| DisplayChartPoint {
+                        label: point.label().to_owned(),
+                        value: point.value(),
+                    })
+                    .collect()
+            }),
+            hides_at: d.hides_at(),
+        }
+    }
 }
 
 /// Plan dates from the seed subscription block.
@@ -462,6 +502,8 @@ pub struct LiveDetail {
     /// OpenAI API usage history (Tauri `openAiApiUsage`), taken from
     /// `ProviderFetchResult::open_ai_api_usage`.
     pub open_ai_api_usage: Option<codexbar::core::OpenAiApiUsageHistory>,
+    /// Provider display-detail rows from the last fetch.
+    pub display_details: Vec<DisplayDetail>,
 }
 
 /// Seed fields that `Provider` does not carry.
@@ -667,6 +709,7 @@ pub fn provider_detail(id: &str) -> Option<ProviderDetail> {
             if let Some(live) = live {
                 detail.burndown = live.burndown;
                 detail.open_ai_api_usage = live.open_ai_api_usage;
+                detail.display_details = live.display_details;
             }
             Some(detail)
         }
@@ -731,6 +774,7 @@ fn detail_from_value(v: &Value) -> ProviderDetail {
                             .collect::<Vec<_>>()
                     })
                     .filter(|points| !points.is_empty()),
+                hides_at: None,
             })
         })
         .collect();
@@ -968,6 +1012,11 @@ const RESETS_IN: CountdownKeys = [
     K::ResetsInMinutes,
 ];
 
+/// Compact localized duration countdown ("1h 57m"), or None when due.
+pub(crate) fn duration_countdown(seconds: f64, lang: Language) -> Option<String> {
+    countdown(seconds, DURATION, lang)
+}
+
 fn countdown(seconds: f64, keys: CountdownKeys, lang: Language) -> Option<String> {
     if seconds < 1.0 {
         return None;
@@ -1033,7 +1082,7 @@ fn countdown_in(seconds: f64, within: K, now: K, lang: Language) -> String {
 
 /// Local "3:45 PM", "tomorrow, 3:45 PM", "Thu 9:00 AM" or "Dec 18, 3:45 PM", in
 /// the UI language's own formats.
-fn absolute_reset(
+pub(crate) fn absolute_reset(
     target: chrono::DateTime<chrono::Utc>,
     now: chrono::DateTime<chrono::Utc>,
     lang: Language,
@@ -2168,6 +2217,7 @@ mod live_detail_tests {
 
     #[test]
     fn live_burndown_merges_into_provider_detail() {
+        let _guard = crate::view_tests::save_lock();
         let id = "r4-live-merge-test";
         let start = chrono::DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z")
             .expect("valid timestamp")
@@ -2187,6 +2237,7 @@ mod live_detail_tests {
             LiveDetail {
                 burndown: Some(QuotaBurndown { model }),
                 open_ai_api_usage: None,
+                display_details: Vec::new(),
             },
         )]);
         let detail = provider_detail(id).expect("live detail is present");
@@ -2195,6 +2246,35 @@ mod live_detail_tests {
         assert!(detail.subscription.is_none());
         set_live_details(Vec::new());
         assert!(provider_detail(id).is_none());
+    }
+
+    #[test]
+    fn live_display_details_merge_into_provider_detail() {
+        let _guard = crate::view_tests::save_lock();
+        let id = "r4-live-display-details-test";
+        set_live_details(vec![(
+            id.to_string(),
+            LiveDetail {
+                display_details: vec![DisplayDetail {
+                    section_title: Some("Section".into()),
+                    title: "Live detail".into(),
+                    value: Some("42".into()),
+                    secondary_value: None,
+                    progress: Some((1.0, 2.0)),
+                    chart: None,
+                    hides_at: None,
+                }],
+                ..Default::default()
+            },
+        )]);
+        let detail = provider_detail(id).expect("live detail is present");
+        assert_eq!(detail.display_details.len(), 1);
+        assert_eq!(detail.display_details[0].title, "Live detail");
+        assert_eq!(
+            detail.display_details[0].section_title.as_deref(),
+            Some("Section")
+        );
+        set_live_details(Vec::new());
     }
 
     #[test]

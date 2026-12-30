@@ -3,15 +3,17 @@
 //! the pace tick, workday markers, Blocked and Info rows, the Exhausted label, the hidden-item filter (keys or window titles in
 //! the provider's hidden list), the usage inventory with its expiry, the Claude plan note, and the display-detail groups
 //! (consecutive rows by section title, 24 rows per section, progress bar when the seed has used and total).
-//! Detail fields come from model.rs provider_detail (the seed file).
+//! Detail fields come from model.rs provider_detail (the last fetch, or the seed file).
 
-use super::usage_items::usage_window_hidden;
+use super::usage_items::{hide_emails_in_title, redact_emails_in_text, usage_window_hidden};
 use super::*;
 use crate::model::{
     Display, DisplayDetail, Expiry, Lane, PlanNote, Row, RowKind, balance_row, claude_plan_note,
     expiry, provider_detail, row,
 };
 use crate::white;
+use codexbar::locale::provider_text::localize_provider_text;
+use codexbar::locale::window_labels::localize_window_label;
 use gpui::{FontWeight, Hsla, relative, rgba};
 
 const USAGE_LINE_H: f32 = 13.0;
@@ -154,6 +156,7 @@ fn usage_row(r: &Row, lang: codexbar::settings::Language) -> Div {
                     .children(secondary.clone().map(usage_small)),
             );
         }
+        RowKind::Detail { .. } => return col,
         RowKind::Metric => {}
     }
     let head = (r.percent_text.is_some() || r.reset_text.is_some()).then(|| {
@@ -243,12 +246,20 @@ fn detail_bar(pct: f32) -> Div {
         )
 }
 
-/// One display detail: title and value on a line, then the bar when the seed has progress.
-fn detail_row(item: &DisplayDetail) -> Div {
+/// One display detail: title and value on a line, then the bar when it has progress.
+fn detail_row(item: &DisplayDetail, lang: codexbar::settings::Language, hide: bool) -> Div {
+    let text = |value: &str| localize_provider_text(&redact_emails_in_text(value, hide), lang);
+    let title = localize_window_label(
+        &hide_emails_in_title(&item.title, hide),
+        lang,
+        None,
+        None,
+        None,
+    );
     let value = match (&item.value, &item.secondary_value) {
-        (Some(v), Some(s)) => format!("{v} {s}"),
-        (Some(v), None) => v.clone(),
-        (None, Some(s)) => s.clone(),
+        (Some(v), Some(s)) => format!("{} {}", text(v), text(s)),
+        (Some(v), None) => text(v),
+        (None, Some(s)) => text(s),
         (None, None) => String::new(),
     };
     let mut head = div()
@@ -256,7 +267,7 @@ fn detail_row(item: &DisplayDetail) -> Div {
         .flex()
         .justify_between()
         .gap(px(8.0))
-        .child(usage_small(item.title.clone()));
+        .child(usage_small(title));
     if !value.is_empty() {
         head = head.child(usage_small(value).text_color(rgb(crate::theme::current().text)));
     }
@@ -378,13 +389,27 @@ impl SettingsView {
             rows.push(col.into_any_element());
         }
         if let Some(d) = &detail {
-            for (title, items) in detail_groups(&d.display_details) {
+            let hide = self.settings.hide_personal_info;
+            let visible: Vec<DisplayDetail> = d
+                .display_details
+                .iter()
+                .filter(|item| item.hides_at.is_none_or(|at| at > now))
+                .cloned()
+                .collect();
+            for (title, items) in detail_groups(&visible) {
                 let mut col = div().flex().flex_col().gap(px(6.0));
                 if let Some(title) = title {
+                    let title = localize_window_label(
+                        &hide_emails_in_title(&title, hide),
+                        lang,
+                        None,
+                        None,
+                        None,
+                    );
                     col = col.child(usage_title(title));
                 }
                 for item in items.into_iter().take(DETAIL_ROWS_PER_SECTION) {
-                    col = col.child(detail_row(item));
+                    col = col.child(detail_row(item, lang, hide));
                 }
                 rows.push(col.into_any_element());
             }

@@ -42,7 +42,7 @@ mod hooks_pane;
 mod menu_bar_pane;
 mod menu_pane;
 mod notifications_pane;
-mod providers_pane;
+pub(crate) mod providers_pane;
 mod switcher_dialog;
 mod usage_pane;
 

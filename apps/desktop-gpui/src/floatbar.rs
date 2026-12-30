@@ -87,6 +87,32 @@ fn inline_reset(w: &RateWindow) -> Option<String> {
     (!r.is_empty()).then(|| r.to_string())
 }
 
+/// Inline reset text from the absolute reset time, like FloatBar.tsx `inlineResetTime`.
+fn inline_reset_at(
+    w: &RateWindow,
+    s: &Settings,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<String> {
+    if w.informational {
+        return None;
+    }
+    let target = w.resets_at?;
+    if s.reset_time_relative {
+        let secs = (target - now).num_milliseconds() as f64 / 1000.0;
+        Some(
+            crate::model::duration_countdown(secs, s.ui_language).unwrap_or_else(|| {
+                if s.ui_language == Language::English {
+                    "now".to_string()
+                } else {
+                    get_text(s.ui_language, LocaleKey::ProviderTextResetsNow).to_string()
+                }
+            }),
+        )
+    } else {
+        Some(crate::model::absolute_reset(target, now, s.ui_language))
+    }
+}
+
 fn label_for(w: &RateWindow, s: &Settings) -> String {
     if w.informational {
         return w.reset.as_deref().map_or_else(
@@ -196,6 +222,10 @@ fn visible<'a>(providers: &'a [Provider], s: &Settings) -> Vec<&'a Provider> {
 }
 
 fn pills(providers: &[Provider], s: &Settings) -> Vec<Pill> {
+    pills_at(providers, s, chrono::Utc::now())
+}
+
+fn pills_at(providers: &[Provider], s: &Settings, now: chrono::DateTime<chrono::Utc>) -> Vec<Pill> {
     visible(providers, s)
         .into_iter()
         .map(|p| {
@@ -234,12 +264,18 @@ fn pills(providers: &[Provider], s: &Settings) -> Vec<Pill> {
                     if t as u8 > tone as u8 {
                         tone = t;
                     }
+                    let reset = if s.float_bar_show_reset_inline {
+                        inline_reset_at(&w, s, now).or_else(|| {
+                            (!w.description_is_detail)
+                                .then(|| inline_reset(&w))
+                                .flatten()
+                        })
+                    } else {
+                        None
+                    };
                     Segment {
                         label: label_for(&w, s),
-                        reset: s
-                            .float_bar_show_reset_inline
-                            .then(|| inline_reset(&w))
-                            .flatten(),
+                        reset,
                     }
                 })
                 .collect();
@@ -405,9 +441,32 @@ pub struct FloatBar {
     settings_changed_again: bool,
     usage_loading: bool,
     usage_changed_again: bool,
+    /// Repaints every 60 s while the inline reset countdown is on.
+    _tick: gpui::Task<()>,
 }
 
 impl FloatBar {
+    /// Starts the 60 s repaint loop; it ends when the view is dropped.
+    fn tick_task(cx: &mut Context<Self>) -> gpui::Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(60))
+                    .await;
+                if this
+                    .update(cx, |this, cx| {
+                        if this.settings.float_bar_show_reset_inline {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    }
+
     /// Remembers where the user moved the bar (floatbar/placement.rs: only
     /// user-driven moves persist). Size-only changes are skipped.
     fn on_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -577,7 +636,7 @@ fn hex_alpha(color: u32, alpha: f32) -> Hsla {
 #[cfg(test)]
 impl FloatBar {
     /// A float bar view with the saved settings and no local usage, for view tests.
-    pub(crate) fn for_test(_cx: &mut Context<Self>) -> Self {
+    pub(crate) fn for_test(cx: &mut Context<Self>) -> Self {
         let mut settings = Settings::load();
         settings.cost_usage_enabled = false;
         FloatBar {
@@ -593,6 +652,7 @@ impl FloatBar {
             settings_changed_again: false,
             usage_loading: false,
             usage_changed_again: false,
+            _tick: Self::tick_task(cx),
         }
     }
 }
@@ -1004,6 +1064,7 @@ pub fn open(cx: &mut App) {
                     settings_changed_again: false,
                     usage_loading: false,
                     usage_changed_again: false,
+                    _tick: FloatBar::tick_task(cx),
                 }
             });
             view.update(cx, |this, cx| {
@@ -1141,6 +1202,90 @@ mod tests {
             pills[0].items[0].starts_with(&today),
             "{:?}",
             pills[0].items
+        );
+    }
+
+    fn reset_provider(
+        reset: &str,
+        resets_at: Option<chrono::DateTime<chrono::Utc>>,
+        description_is_detail: bool,
+    ) -> Provider {
+        use codexbar::core::{ProviderFetchResult, RateWindow as CoreWindow, UsageSnapshot};
+        let mut window =
+            CoreWindow::with_details(37.0, Some(300), resets_at, Some(reset.to_string()));
+        window.description_is_detail = description_is_detail;
+        let result = ProviderFetchResult::new(UsageSnapshot::new(window), "test");
+        crate::live::to_provider(ProviderId::Codex, Ok(result), None, chrono::Utc::now())
+    }
+
+    fn reset_text_for(
+        provider: Provider,
+        settings: &Settings,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Option<String> {
+        let pills = pills_at(&[provider], settings, now);
+        pills[0].segments[0].reset.clone()
+    }
+
+    fn reset_settings() -> Settings {
+        Settings {
+            enabled_providers: std::iter::once("codex".to_string()).collect(),
+            float_bar_show_reset_inline: true,
+            reset_time_relative: true,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn inline_reset_from_resets_at_shows_a_compact_countdown_not_prose() {
+        let now = chrono::Utc::now();
+        let prose =
+            "You have used some of your 5-hour limit, it will fully refresh in 1 hour, 57 minutes.";
+        let p = reset_provider(prose, Some(now + chrono::Duration::minutes(117)), false);
+        assert_eq!(
+            reset_text_for(p, &reset_settings(), now).as_deref(),
+            Some("1h 57m")
+        );
+
+        let p = reset_provider(prose, Some(now + chrono::Duration::hours(45)), false);
+        assert_eq!(
+            reset_text_for(p, &reset_settings(), now).as_deref(),
+            Some("1d 21h")
+        );
+    }
+
+    #[test]
+    fn inline_reset_clock_mode_shows_only_the_clock_time() {
+        let now = chrono::Utc::now();
+        let target = now + chrono::Duration::hours(2);
+        let p = reset_provider("refresh soon", Some(target), false);
+        let settings = Settings {
+            reset_time_relative: false,
+            ..reset_settings()
+        };
+        let text = reset_text_for(p, &settings, now).expect("clock time");
+        assert_eq!(
+            text,
+            crate::model::absolute_reset(target, now, Language::English)
+        );
+        assert!(!text.contains("Resets"));
+        assert!(!text.contains("refresh"));
+    }
+
+    #[test]
+    fn inline_reset_description_detail_has_no_inline_text() {
+        let now = chrono::Utc::now();
+        let p = reset_provider("Resets in 2h 10m", None, true);
+        assert_eq!(reset_text_for(p, &reset_settings(), now), None);
+    }
+
+    #[test]
+    fn inline_reset_falls_back_to_reset_description_without_resets_at() {
+        let now = chrono::Utc::now();
+        let p = reset_provider("Resets in 2h 10m", None, false);
+        assert_eq!(
+            reset_text_for(p, &reset_settings(), now).as_deref(),
+            Some("2h 10m")
         );
     }
 
