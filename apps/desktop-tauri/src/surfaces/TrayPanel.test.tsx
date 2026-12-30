@@ -67,8 +67,12 @@ const windowMocks = vi.hoisted(() => ({
     close: vi.fn().mockResolvedValue(undefined),
     innerSize: vi.fn().mockResolvedValue({ width: 310, height: 200 }),
   })),
-  LogicalSize: vi.fn((width: number, height: number) => ({ width, height })),
-  PhysicalSize: vi.fn((width: number, height: number) => ({ width, height })),
+  LogicalSize: vi.fn(function (width: number, height: number) {
+    return { width, height };
+  }),
+  PhysicalSize: vi.fn(function (width: number, height: number) {
+    return { width, height };
+  }),
 }));
 
 vi.mock("../lib/tauri", () => tauriMocks);
@@ -567,6 +571,45 @@ describe("TrayPanel provider grid", () => {
       currency: "USD",
       maximumFractionDigits: 2,
     }).format(2)}`;
+    expect(await screen.findByText((_, element) =>
+      element?.tagName === "STRONG" && element.textContent === expectedTotal,
+    )).toBeInTheDocument();
+  });
+
+  it("adds a partly priced row's known subtotal to the Overview spend total as a lower bound", async () => {
+    const row = {
+      sevenDay: null,
+      thirtyDay: null,
+      periodTokens: 900,
+      currency: "USD",
+      source: "local",
+      includedInOverview: true,
+    };
+    tauriMocks.getUsageSpendSummary.mockResolvedValue({
+      contract: {},
+      reportingPeriod: "rolling:30",
+      reportingDay: "2026-09-19",
+      dashboardTimezone: "UTC",
+      rows: [
+        { ...row, providerId: "codex", displayName: "Codex", periodCost: 2 },
+        {
+          ...row,
+          providerId: "grok",
+          displayName: "Grok",
+          periodCost: null,
+          periodCostIsPartial: true,
+          periodEstimate: { knownSubtotalUsd: 0.5, coverage: {} },
+        },
+      ],
+    });
+
+    renderTrayPanel([provider("codex", "Codex", 35)]);
+
+    const expectedTotal = `≥${new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 2,
+    }).format(2.5)}`;
     expect(await screen.findByText((_, element) =>
       element?.tagName === "STRONG" && element.textContent === expectedTotal,
     )).toBeInTheDocument();

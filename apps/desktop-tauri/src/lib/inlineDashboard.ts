@@ -46,7 +46,6 @@ export interface InlineDashboardModel {
 }
 
 export interface InlineDashboardInput {
-  providerId: string;
   summary: ProviderLocalUsageSummary | null | undefined;
   costHistory: DailyCostPoint[];
   tokensHistory: DailyTokenPoint[];
@@ -235,11 +234,11 @@ export function inlineDashboardModel(input: InlineDashboardInput): InlineDashboa
   const maxValue = Math.max(0, ...points.flatMap((point) => (point.value == null ? [] : [point.value])));
   const scaleLabel = points.length > 0 && maxValue > 0 ? compactCurrency(maxValue) : null;
 
-  // Tokens-only layout: Muse and Grok use it only when no cost is priced yet;
+  // Tokens-only layout: the provider's summary asks for it until a cost is priced;
   // upstream `showsTokensOnly(hasEstimates:)` / `tokenHistoryInlineDashboard`.
   const hasAnyCost =
     summary.thirtyDayCost != null || summary.periodCost != null || summary.todayCost != null;
-  if ((input.providerId === "muse" || input.providerId === "grok") && !hasAnyCost) {
+  if (summary.tokensOnlyUntilPriced && !hasAnyCost) {
     return {
       kpis: [
         {

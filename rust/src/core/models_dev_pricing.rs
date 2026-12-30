@@ -380,6 +380,9 @@ struct ModelsDevCacheArtifact {
     version: u32,
     fetched_at_unix_ms: u64,
     catalog: ModelsDevCatalog,
+    /// The server's name for the download this catalog came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    entity_tag: Option<String>,
 }
 
 impl ModelsDevCacheArtifact {
@@ -388,6 +391,7 @@ impl ModelsDevCacheArtifact {
             version: ModelsDevCache::ARTIFACT_VERSION,
             fetched_at_unix_ms: unix_ms(fetched_at),
             catalog,
+            entity_tag: None,
         }
     }
 
@@ -516,7 +520,12 @@ fn standardized_cache_path(path: &Path) -> PathBuf {
 }
 
 impl ModelsDevCache {
+    #[cfg(any(test, feature = "test-support"))]
     fn save(catalog: ModelsDevCatalog, fetched_at: SystemTime, cache_root: Option<&Path>) -> bool {
+        Self::save_artifact(ModelsDevCacheArtifact::new(catalog, fetched_at), cache_root)
+    }
+
+    fn save_artifact(artifact: ModelsDevCacheArtifact, cache_root: Option<&Path>) -> bool {
         let cache_path = Self::cache_path(cache_root);
         if cache_path.as_os_str().is_empty() {
             return false;
@@ -528,7 +537,7 @@ impl ModelsDevCache {
         if fs::create_dir_all(parent).is_err() {
             return false;
         }
-        let artifact = Arc::new(ModelsDevCacheArtifact::new(catalog, fetched_at));
+        let artifact = Arc::new(artifact);
         let Ok(contents) = serde_json::to_vec(&*artifact) else {
             return false;
         };
@@ -548,6 +557,19 @@ impl ModelsDevCache {
                 },
             );
         true
+    }
+
+    /// Records that the server still has the catalog with this tag. A catalog
+    /// that another process saved meanwhile has a different tag and ignores the record.
+    fn confirm(known_tag: Option<String>, now: SystemTime, cache_root: Option<&Path>) -> bool {
+        let Some(mut artifact) = Self::load(now, cache_root).artifact.as_deref().cloned() else {
+            return false;
+        };
+        if artifact.entity_tag != known_tag {
+            return false;
+        }
+        artifact.fetched_at_unix_ms = unix_ms(now);
+        Self::save_artifact(artifact, cache_root)
     }
 }
 
@@ -792,8 +814,8 @@ async fn refresh_exact_pricing_targets_with<F, Fut>(
     cache_root: Option<&Path>,
     fetch: F,
 ) where
-    F: FnOnce() -> Fut + Clone + Send + 'static,
-    Fut: Future<Output = Option<ModelsDevCatalog>> + Send + 'static,
+    F: FnOnce(Option<String>) -> Fut + Clone + Send + 'static,
+    Fut: Future<Output = Option<CatalogFetch>> + Send + 'static,
 {
     if targets.is_empty() {
         return;
@@ -831,8 +853,8 @@ async fn refresh_unknown_models_at<F, Fut>(
     fetch: F,
 ) -> bool
 where
-    F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = Option<ModelsDevCatalog>> + Send + 'static,
+    F: FnOnce(Option<String>) -> Fut + Send + 'static,
+    Fut: Future<Output = Option<CatalogFetch>> + Send + 'static,
 {
     // A stale catalog prices nothing (see `pricing_snapshot_at`).
     let is_priced = |load: &ModelsDevCacheLoad, model_id: &str| {
@@ -879,8 +901,8 @@ async fn coordinated_refresh<F, Fut>(
     fetch: F,
 ) -> bool
 where
-    F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = Option<ModelsDevCatalog>> + Send + 'static,
+    F: FnOnce(Option<String>) -> Fut + Send + 'static,
+    Fut: Future<Output = Option<CatalogFetch>> + Send + 'static,
 {
     let cache_path = ModelsDevCache::cache_path(cache_root);
     if cache_path.as_os_str().is_empty() {
@@ -895,18 +917,39 @@ where
             {
                 return true;
             }
-            match fetch().await {
-                Some(catalog) => store_refreshed_catalog(catalog, now, cache_root),
+            let known_tag = ModelsDevCache::load(now, cache_root)
+                .artifact
+                .as_ref()
+                .and_then(|artifact| artifact.entity_tag.clone());
+            match fetch(known_tag.clone()).await {
+                Some(CatalogFetch::Unchanged) => {
+                    ModelsDevCache::confirm(known_tag, now, cache_root)
+                }
+                Some(CatalogFetch::Downloaded {
+                    catalog,
+                    entity_tag,
+                }) => store_refreshed_catalog(catalog, entity_tag, now, cache_root),
                 None => false,
             }
         })
         .await
 }
 
+/// Result of one conditional models.dev catalog fetch.
+enum CatalogFetch {
+    /// The server still has the catalog with the tag that was sent.
+    Unchanged,
+    Downloaded {
+        catalog: ModelsDevCatalog,
+        entity_tag: Option<String>,
+    },
+}
+
 /// Saves a plausible fetched catalog, keeping priceable entries that the
 /// previous catalog had and the new one dropped.
 fn store_refreshed_catalog(
     mut catalog: ModelsDevCatalog,
+    entity_tag: Option<String>,
     now: SystemTime,
     cache_root: Option<&Path>,
 ) -> bool {
@@ -916,19 +959,41 @@ fn store_refreshed_catalog(
     if let Some(cached) = ModelsDevCache::load(now, cache_root).artifact {
         catalog.merge_priceable_entries_from(&cached.catalog);
     }
-    ModelsDevCache::save(catalog, now, cache_root)
+    let mut artifact = ModelsDevCacheArtifact::new(catalog, now);
+    artifact.entity_tag = entity_tag;
+    ModelsDevCache::save_artifact(artifact, cache_root)
 }
 
-async fn fetch_catalog() -> Option<ModelsDevCatalog> {
+async fn fetch_catalog(known_tag: Option<String>) -> Option<CatalogFetch> {
+    fetch_catalog_from(MODELS_DEV_URL, known_tag).await
+}
+
+async fn fetch_catalog_from(url: &str, known_tag: Option<String>) -> Option<CatalogFetch> {
     let client = crate::core::apply_app_proxy(reqwest::Client::builder())
         .timeout(Duration::from_secs(20))
         .build()
         .ok()?;
-    let response = client.get(MODELS_DEV_URL).send().await.ok()?;
+    let mut request = client.get(url);
+    if let Some(known_tag) = known_tag.as_deref() {
+        request = request.header(reqwest::header::IF_NONE_MATCH, known_tag);
+    }
+    let response = request.send().await.ok()?;
+    if response.status() == reqwest::StatusCode::NOT_MODIFIED && known_tag.is_some() {
+        return Some(CatalogFetch::Unchanged);
+    }
     if !response.status().is_success() {
         return None;
     }
-    response.json::<ModelsDevCatalog>().await.ok()
+    let entity_tag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .map(ToOwned::to_owned);
+    let catalog = response.json::<ModelsDevCatalog>().await.ok()?;
+    Some(CatalogFetch::Downloaded {
+        catalog,
+        entity_tag,
+    })
 }
 
 /// Saves `json` as the models.dev cache under `cache_root`, as a refresh at
@@ -972,10 +1037,19 @@ pub async fn refresh_exact_pricing_targets_for_tests(
 fn counting_fetch(
     response_json: Option<String>,
     calls: Arc<std::sync::atomic::AtomicUsize>,
-) -> impl FnOnce() -> std::future::Ready<Option<ModelsDevCatalog>> + Clone + Send + 'static {
-    move || {
+) -> impl FnOnce(Option<String>) -> std::future::Ready<Option<CatalogFetch>> + Clone + Send + 'static
+{
+    move |_known_tag| {
         calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        std::future::ready(response_json.as_deref().and_then(ModelsDevCatalog::decode))
+        std::future::ready(
+            response_json
+                .as_deref()
+                .and_then(ModelsDevCatalog::decode)
+                .map(|catalog| CatalogFetch::Downloaded {
+                    catalog,
+                    entity_tag: None,
+                }),
+        )
     }
 }
 

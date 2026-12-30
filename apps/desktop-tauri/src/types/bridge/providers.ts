@@ -1,6 +1,5 @@
 import type { AccountUsageEntry } from "../generated/AccountUsageEntry";
 import type { AccountUsageWindow } from "../generated/AccountUsageWindow";
-import type { ClaudeSwapOverviewAccount } from "../generated/ClaudeSwapOverviewAccount";
 import type { UpdateStatePayload } from "../generated/UpdateStatePayload";
 import type { Language } from "./settings";
 
@@ -25,6 +24,7 @@ export type { KiroStatus } from "../generated/KiroStatus";
 export type { LocaleStrings } from "../generated/LocaleStrings";
 export type { NamedExtraMetricOption } from "../generated/NamedExtraMetricOption";
 export type { ProviderAccountUsageBridge } from "../generated/ProviderAccountUsageBridge";
+export type { ProviderBrowserChoice } from "../generated/ProviderBrowserChoice";
 export type { ProviderChartData } from "../generated/ProviderChartData";
 export type { ProviderDetail } from "../generated/ProviderDetail";
 export type { PaceBudgetSnapshot } from "../generated/PaceBudgetSnapshot";
@@ -47,12 +47,6 @@ export type AccountUsageWindowBridge = AccountUsageWindow;
 
 /** A saved token account's last successful usage. Holds no identity, plan or error. */
 export type AccountUsageEntryBridge = AccountUsageEntry;
-
-/**
- * One claude-swap or tcr pool account for Overview rows. `label` is the unmasked
- * label; the frontend shows `Account <slot>` instead while personal info is hidden.
- */
-export type ClaudeSwapOverviewAccountBridge = ClaudeSwapOverviewAccount;
 
 // ── Frontend-only narrowings of generated string fields ─────────────
 

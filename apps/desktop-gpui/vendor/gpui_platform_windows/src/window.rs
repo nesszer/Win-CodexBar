@@ -189,7 +189,16 @@ impl WindowsWindowState {
         let fullscreen = None;
         let initial_placement = None;
 
-        let direct_manipulation = DirectManipulationHandler::new(hwnd, scale_factor)
+        // CodexBar patch: made here so a touchpad gesture can ask for frames too.
+        let frame_wanted = Arc::new(AtomicBool::new(true));
+        let wake: Rc<dyn Fn()> = Rc::new({
+            let frame_wanted = frame_wanted.clone();
+            move || {
+                frame_wanted.store(true, std::sync::atomic::Ordering::Release);
+                wake_vsync_thread();
+            }
+        });
+        let direct_manipulation = DirectManipulationHandler::new(hwnd, scale_factor, wake)
             .context("initializing Direct Manipulation")?;
 
         Ok(Self {
@@ -204,7 +213,7 @@ impl WindowsWindowState {
             min_size,
             callbacks,
             frame_signal: Arc::new(PlatformFrameSignal::new()),
-            frame_wanted: Arc::new(AtomicBool::new(true)),
+            frame_wanted,
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
             pending_surrogate: Cell::new(pending_surrogate),
@@ -640,6 +649,23 @@ impl WindowsWindow {
             unsafe { SetWindowPlacement(hwnd, &placement)? };
             codexbar_trace("SetWindowPlacement end");
         } else {
+            // CodexBar patch: CW_USEDEFAULT makes a WS_POPUP window 0x0, so the forced
+            // draw below would lay out at 1x1 and squeeze icons to nothing.
+            if params.kind == WindowKind::PopUp {
+                let rect = placement.rcNormalPosition;
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        None,
+                        0,
+                        0,
+                        rect.right - rect.left,
+                        rect.bottom - rect.top,
+                        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    )
+                }
+                .log_err();
+            }
             this.state.initial_placement.set(Some(WindowOpenStatus {
                 placement,
                 state: WindowOpenState::Windowed,

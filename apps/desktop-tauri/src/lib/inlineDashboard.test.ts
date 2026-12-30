@@ -69,7 +69,6 @@ const days: DailyCostPoint[] = [
 ];
 
 const base = {
-  providerId: "codex",
   costHistory: days,
   tokensHistory: [{ date: "2026-10-11", tokens: 380_000 }],
   t,
@@ -217,8 +216,12 @@ describe("inlineDashboardModel", () => {
   it("shows a tokens-only dashboard for Muse without priced cost", () => {
     const model = inlineDashboardModel({
       ...base,
-      providerId: "muse",
-      summary: summary({ todayCost: null, thirtyDayCost: null, periodCost: null }),
+      summary: summary({
+        todayCost: null,
+        thirtyDayCost: null,
+        periodCost: null,
+        tokensOnlyUntilPriced: true,
+      }),
       quotaHistory: null,
     });
     expect(model?.kpis).toEqual([
@@ -227,30 +230,30 @@ describe("inlineDashboardModel", () => {
     ]);
   });
 
-  it("shows the cost layout for Muse once any cost is priced", () => {
+  it("uses the cost layout for Muse without the tokens-only flag and no priced cost", () => {
     const model = inlineDashboardModel({
       ...base,
-      providerId: "muse",
-      summary: summary({ todayCost: 1.25, thirtyDayCost: 40, periodCost: 40 }),
+      summary: summary({ todayCost: null, thirtyDayCost: null, periodCost: null }),
       quotaHistory: null,
     });
     expect(model?.kpis).toEqual([
-      { title: "Today", value: "$1.25", emphasis: true },
-      { title: "30d cost", value: "$40.00", emphasis: false },
+      { title: "Today", value: "—", emphasis: true },
+      { title: "30d cost", value: "—", emphasis: false },
       { title: "Latest tokens", value: "380K", emphasis: false },
       { title: "30d tokens", value: "12.4M", emphasis: false },
     ]);
   });
 
+
   it("prefixes partial Muse tokens with ≥ in the tokens-only layout", () => {
     const model = inlineDashboardModel({
       ...base,
-      providerId: "muse",
       summary: summary({
         todayCost: null,
         thirtyDayCost: null,
         periodCost: null,
         tokensAreLowerBound: true,
+        tokensOnlyUntilPriced: true,
       }),
       quotaHistory: null,
     });
@@ -260,48 +263,8 @@ describe("inlineDashboardModel", () => {
     ]);
   });
 
-  it("prefixes partial priced Muse history with ≥ in the cost layout", () => {
-    const model = inlineDashboardModel({
-      ...base,
-      providerId: "muse",
-      summary: summary({ tokensAreLowerBound: true }),
-      quotaHistory: null,
-    });
-    expect(model?.kpis.map((kpi) => kpi.value)).toEqual([
-      "≥$1.25",
-      "≥$40.00",
-      "≥380K",
-      "≥12.4M",
-    ]);
-  });
 
-  it("uses the tokens-only layout for Grok without priced cost", () => {
-    const model = inlineDashboardModel({
-      ...base,
-      providerId: "grok",
-      summary: summary({ todayCost: null, thirtyDayCost: null, periodCost: null }),
-      quotaHistory: null,
-    });
-    expect(model?.kpis).toEqual([
-      { title: "Latest", value: "380K tokens", emphasis: true },
-      { title: "30d tokens", value: "12.4M", emphasis: false },
-    ]);
-  });
 
-  it("uses the cost layout for Grok once any cost is priced", () => {
-    const model = inlineDashboardModel({
-      ...base,
-      providerId: "grok",
-      summary: summary(),
-      quotaHistory: null,
-    });
-    expect(model?.kpis).toEqual([
-      { title: "Today", value: "$1.25", emphasis: true },
-      { title: "30d cost", value: "$40.00", emphasis: false },
-      { title: "Latest tokens", value: "380K", emphasis: false },
-      { title: "30d tokens", value: "12.4M", emphasis: false },
-    ]);
-  });
 
   it("uses dashes for missing values", () => {
     const model = inlineDashboardModel({
@@ -364,7 +327,6 @@ describe("inlineDashboardModel lower-bound tokens", () => {
   it("marks only the cost of the window that has unpriced requests", () => {
     const periodModel = inlineDashboardModel({
       ...base,
-      providerId: "grok",
       summary: summary({ periodUnpricedRequestCount: 1 }),
       quotaHistory: null,
     });
@@ -372,7 +334,6 @@ describe("inlineDashboardModel lower-bound tokens", () => {
 
     const todayModel = inlineDashboardModel({
       ...base,
-      providerId: "grok",
       summary: summary({ todayUnpricedRequestCount: 1 }),
       quotaHistory: null,
     });

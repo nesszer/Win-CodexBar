@@ -24,7 +24,7 @@ import type {
   Language,
   LocaleStrings,
   NotificationSoundEvent,
-  ProviderCatalogEntry,
+  ProviderBrowserChoice,
   ProviderStatusEntry,
   ProviderStatusEntryWire,
   ProviderChartData,
@@ -103,10 +103,6 @@ export const claudeSwapAccountReauthenticate = (slot: number) =>
 
 export function getBootstrapState(): Promise<BootstrapState> {
   return invoke<BootstrapStateWire>(COMMANDS.get_bootstrap_state).then(toBootstrapState);
-}
-
-export function getProviderCatalog(): Promise<ProviderCatalogEntry[]> {
-  return invoke<ProviderCatalogEntry[]>(COMMANDS.get_provider_catalog);
 }
 
 export function getProviderStatuses(): Promise<ProviderStatusEntry[]> {
@@ -202,11 +198,6 @@ export function endFlyoutGesture(): Promise<void> {
 
 export function openSettingsWindow(tab: string): Promise<void> {
   return invoke<void>(COMMANDS.open_settings_window, { tab });
-}
-
-/** Open (or focus) the detached flyout ("Pop Out Dashboard") window. */
-export function openFlyoutWindow(): Promise<void> {
-  return invoke<void>(COMMANDS.open_flyout_window);
 }
 
 export function closeSettingsWindow(): Promise<void> {
@@ -582,6 +573,14 @@ export function getProviderCookieSourceOptions(
   });
 }
 
+export function getProviderBrowserChoice(
+  providerId: string,
+): Promise<ProviderBrowserChoice> {
+  return invoke<ProviderBrowserChoice>(COMMANDS.get_provider_browser_choice, {
+    providerId,
+  });
+}
+
 export function getProviderRegionOptions(providerId: string): Promise<RegionOption[]> {
   return invoke<RegionOption[]>(COMMANDS.get_provider_region_options, { providerId });
 }
@@ -619,6 +618,10 @@ export function setProviderAutoResumeAfterQuotaReset(
 
 export function setProviderCookieSource(providerId: string, source: string): Promise<void> {
   return invoke<void>(COMMANDS.set_provider_cookie_source, { providerId, source });
+}
+
+export function setProviderBrowser(providerId: string, browser: string): Promise<void> {
+  return invoke<void>(COMMANDS.set_provider_browser, { providerId, browser });
 }
 
 export function setProviderRegion(providerId: string, region: string): Promise<void> {

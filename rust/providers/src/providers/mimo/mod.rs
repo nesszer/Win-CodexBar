@@ -154,10 +154,14 @@ impl MiMoProvider {
             .ok_or_else(|| ProviderError::Parse("MiMo balance payload missing".into()))?;
         let balance_row = balance_row_from_data(&data)?;
 
-        let detail: Option<TokenPlanDetailResponse> =
-            self.get_json("tokenPlan/detail", &cookie).await.ok();
-        let usage: Option<TokenPlanUsageResponse> =
-            self.get_json("tokenPlan/usage", &cookie).await.ok();
+        let detail = token_plan_part(
+            self.get_json("tokenPlan/detail", &cookie).await,
+            |response: &TokenPlanDetailResponse| response.code,
+        )?;
+        let usage = token_plan_part(
+            self.get_json("tokenPlan/usage", &cookie).await,
+            |response: &TokenPlanUsageResponse| response.code,
+        )?;
         let snapshot = snapshot_from_parts(detail, usage);
         Ok(ProviderFetchResult::new(snapshot, "web").with_display_detail(balance_row))
     }
@@ -201,6 +205,12 @@ impl MiMoProvider {
         store: S,
     ) -> Result<ProviderFetchResult, ProviderError> {
         if let Some(cookie) = ctx.manual_cookie_header.as_deref() {
+            if is_old_console_header(cookie) {
+                return Err(ProviderError::BrowserSignInRequired {
+                    message: OLD_CONSOLE_COOKIE.to_string(),
+                    sign_in_url: CONSOLE_URL.to_string(),
+                });
+            }
             return self.fetch_web(cookie).await;
         }
         if ctx.manual_cookie_missing {
@@ -241,22 +251,69 @@ impl MiMoProvider {
             .send()
             .await?;
 
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED
-            || response.status() == reqwest::StatusCode::FORBIDDEN
+        let status = response.status();
+        if status.is_redirection()
+            || status == reqwest::StatusCode::UNAUTHORIZED
+            || status == reqwest::StatusCode::FORBIDDEN
         {
             return Err(ProviderError::AuthRequired);
         }
-        if !response.status().is_success() {
+        if !status.is_success() {
             return Err(ProviderError::Other(format!(
-                "MiMo API returned status {}",
-                response.status()
+                "MiMo API returned status {status}"
             )));
         }
-        response
-            .json::<T>()
-            .await
-            .map_err(|e| ProviderError::Parse(format!("Failed to parse MiMo response: {e}")))
+        let is_html = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| {
+                value
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .eq_ignore_ascii_case("text/html")
+            })
+            .unwrap_or(false);
+        if is_html {
+            return Err(ProviderError::AuthRequired);
+        }
+        let body = response.bytes().await?;
+        serde_json::from_slice::<T>(&body).map_err(|_| {
+            let text = String::from_utf8_lossy(&body);
+            let trimmed =
+                text.trim_start_matches(|ch: char| ch.is_whitespace() || ch == '\u{FEFF}');
+            if trimmed.starts_with('<') {
+                ProviderError::AuthRequired
+            } else {
+                ProviderError::Parse("Failed to parse MiMo response".into())
+            }
+        })
     }
+}
+
+/// Shown when the saved header holds only cookies of the console MiMo used
+/// before mimo.mi.com. It blocks the browser lane, so it must be replaced.
+const OLD_CONSOLE_COOKIE: &str = "The saved MiMo cookie is from the old console. Replace it in Settings with one from mimo.mi.com, or clear it.";
+
+const CONSOLE_URL: &str = "https://mimo.mi.com/platform/console/balance";
+
+/// A pasted header may keep its `Cookie:` name.
+fn strip_cookie_header_name(raw: &str) -> &str {
+    let raw = raw.trim();
+    match raw.split_once(':') {
+        Some((name, rest)) if name.trim().eq_ignore_ascii_case("cookie") => rest.trim(),
+        _ => raw,
+    }
+}
+
+/// Whether an unusable header carries the old console's `api-platform_*` cookies.
+fn is_old_console_header(raw: &str) -> bool {
+    normalize_cookie_header(raw).is_none()
+        && strip_cookie_header_name(raw)
+            .split(';')
+            .any(|chunk| chunk.trim().starts_with("api-platform_"))
 }
 
 fn normalize_cookie_header(raw: &str) -> Option<String> {
@@ -268,7 +325,7 @@ fn normalize_cookie_header(raw: &str) -> Option<String> {
         "mimo-mi-st_slh",
     ];
     let mut values: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    for chunk in raw.trim().split(';') {
+    for chunk in strip_cookie_header_name(raw).split(';') {
         let Some((name, value)) = chunk.trim().split_once('=') else {
             continue;
         };
@@ -352,17 +409,35 @@ fn cookie_path_matches(cookie_path: &str, request_path: &str) -> bool {
         .is_some_and(|rest| cookie_path.ends_with('/') || rest.starts_with('/'))
 }
 
+/// A Token Plan call that failed is `None`, so the balance can still be shown.
+/// A rejected session stays an error: the caller tries the next profile.
+fn token_plan_part<T>(
+    response: Result<T, ProviderError>,
+    code: impl Fn(&T) -> i64,
+) -> Result<Option<T>, ProviderError> {
+    match response {
+        Ok(response) => match code(&response) {
+            0 => Ok(Some(response)),
+            401 => Err(ProviderError::AuthRequired),
+            _ => Ok(None),
+        },
+        Err(ProviderError::AuthRequired) => Err(ProviderError::AuthRequired),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Mirrors upstream `MiMoUsageSnapshot.toUsageSnapshot()`: the token plan is the
 /// only bar, the plan code is the title-cased plan label, and the balance is a
 /// "Credits" detail row (see [`balance_detail`]), not a second bar.
+/// `None` is a call that failed, not an account without a plan.
 fn snapshot_from_parts(
     detail: Option<TokenPlanDetailResponse>,
     usage: Option<TokenPlanUsageResponse>,
 ) -> UsageSnapshot {
-    let detail_data =
-        detail.and_then(|response| (response.code == 0).then_some(response.data).flatten());
+    let both_succeeded = detail.is_some() && usage.is_some();
+    let detail_data = detail.and_then(|response| response.data);
     let usage_item = usage
-        .and_then(|response| (response.code == 0).then_some(response.data).flatten())
+        .and_then(|response| response.data)
         .and_then(|data| data.month_usage)
         .and_then(|month| month.items.into_iter().next());
 
@@ -390,13 +465,15 @@ fn snapshot_from_parts(
             )),
         )
         .with_description_as_detail()
-    } else {
+    } else if both_succeeded {
         RateWindow::with_details(
             0.0,
             RateWindow::monthly_window_minutes(period_end),
             period_end,
             Some("No token-plan usage".into()),
         )
+    } else {
+        RateWindow::informational("Usage unavailable")
     };
 
     let snapshot = UsageSnapshot::new(primary);
@@ -611,6 +688,7 @@ impl Provider for MiMoProvider {
             ProviderError::Other(message) if message == token_plan::KEY_REJECTED => {
                 ProviderStateKind::ExpiredSession
             }
+            ProviderError::BrowserSignInRequired { .. } => ProviderStateKind::ExpiredSession,
             _ => error.state_kind(),
         }
     }
@@ -890,7 +968,11 @@ mod tests {
     }
 
     fn snapshot_with_usage(usage: Option<TokenPlanUsageResponse>) -> UsageSnapshot {
-        snapshot_from_parts(None, usage)
+        let detail = TokenPlanDetailResponse {
+            code: 0,
+            data: None,
+        };
+        snapshot_from_parts(Some(detail), usage)
     }
 
     fn usage_item_json(used: i64, limit: i64, percent: f64) -> String {
@@ -923,10 +1005,10 @@ mod tests {
             usage_response(r#"{"code":0,"data":{"monthUsage":{"items":[{"used":1,"limit":10}]}}}"#);
         assert!(usage.is_none());
         let snapshot = snapshot_with_usage(usage);
-        assert_eq!(snapshot.primary.used_percent, 0.0);
+        assert!(!snapshot.primary.usage_known);
         assert_eq!(
             snapshot.primary.reset_description.as_deref(),
-            Some("No token-plan usage")
+            Some("Usage unavailable")
         );
     }
 

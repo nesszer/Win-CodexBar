@@ -14,6 +14,10 @@ pub enum ProviderError {
     #[error("Authentication required")]
     AuthRequired,
 
+    /// A confirmed sign-in failure whose message is shown as is.
+    #[error("{0}")]
+    SignInRequired(String),
+
     #[error("OAuth error: {0}")]
     OAuth(String),
 

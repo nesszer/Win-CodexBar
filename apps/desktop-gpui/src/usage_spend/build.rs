@@ -7,7 +7,6 @@ use codexbar::cost_scanner::CostSummary;
 use codexbar::spend_model_ranking::{
     SpendModelCurrencyGroup, SpendModelSource, build_model_currency_groups,
 };
-use std::sync::Mutex;
 
 pub(super) fn build_usage_spend_summary(
     cached: &[ProviderUsageSnapshot],
@@ -24,8 +23,8 @@ pub(super) fn build_usage_spend_summary(
     let include_pi_in_native = !session_replaying_row_selected(&settings.enabled_providers, cached);
 
     // Upstream 0.55.0 #3105: independent provider baselines load in parallel.
-    // Keep each provider's 7d/30d scans serial so they can safely share that
-    // provider's incremental cache, while Codex and Claude run concurrently.
+    // Codex and Claude read all their periods from one scan each. Pi keeps its
+    // 7d/30d scans serial.
     let codex_scan_options = if force_refresh {
         codexbar::core::CostScanOptions::app_driven()
     } else {
@@ -33,39 +32,22 @@ pub(super) fn build_usage_spend_summary(
     };
     let mut codex_scan_options = codex_scan_options;
     codex_scan_options.include_pi_sessions = include_pi_in_native;
-    // Any period other than 7d/30d costs one extra scan per provider.
+    // Any period other than 7d/30d costs Pi one extra scan.
     let (
         (codex_7_summary, codex_30_summary, codex_period_summary, codex_activity),
-        (claude_7_summary, claude_30_summary, claude_period_summary, claude_activity),
+        claude_windows,
         (pi_7_summary, pi_30_summary, pi_period_summary),
     ) = std::thread::scope(|scope| {
         let codex = scope.spawn(move || {
-            let seven = CostScanner::new(7)
-                .with_options(codex_scan_options)
-                .scan_codex();
-            let thirty = CostScanner::new(30)
-                .with_options(codex_scan_options)
-                .scan_codex();
-            let selected = selected_period_scan(period, &seven, &thirty, || {
-                CostScanner::for_period(period)
-                    .with_options(codex_scan_options)
-                    .scan_codex()
-            });
-            let activity = daily_token_activity("codex", TOKEN_ACTIVITY_DAYS);
-            (seven, thirty, selected, activity)
+            let windows = scan_codex_spend_windows(period, codex_scan_options);
+            (
+                windows.seven,
+                windows.thirty,
+                windows.selected,
+                windows.activity,
+            )
         });
-        let claude = scope.spawn(|| {
-            let seven = CostScanner::new(7)
-                .scan_claude_with_cancel_and_pi_sessions(None, include_pi_in_native);
-            let thirty = CostScanner::new(30)
-                .scan_claude_with_cancel_and_pi_sessions(None, include_pi_in_native);
-            let selected = selected_period_scan(period, &seven, &thirty, || {
-                CostScanner::for_period(period)
-                    .scan_claude_with_cancel_and_pi_sessions(None, include_pi_in_native)
-            });
-            let activity = daily_token_activity("claude", TOKEN_ACTIVITY_DAYS);
-            (seven, thirty, selected, activity)
-        });
+        let claude = scope.spawn(|| scan_claude_spend_windows(period, include_pi_in_native));
         let pi = scope.spawn(|| {
             let seven = CostScanner::new(7).scan_pi();
             let thirty = CostScanner::new(30).scan_pi();
@@ -81,26 +63,19 @@ pub(super) fn build_usage_spend_summary(
         )
     });
 
+    let ClaudeSpendWindows {
+        seven: claude_7_summary,
+        thirty: claude_30_summary,
+        selected: claude_period_summary,
+        activity: claude_activity,
+        trend: (claude_daily, claude_hourly, _),
+    } = claude_windows;
+
     let codex_stale = !codex_30_summary.history_coverage_established;
-    let codex_stale_updated_at = codex_stale
-        .then(|| {
-            // The owner claim may write codex-v1.owner.json beside the legacy artifact.
-            codexbar::core::JsonlScanner::load_cache_status_at(
-                codexbar::core::ProviderId::Codex,
-                &codexbar::core::CodexHomeScope::current().map_or_else(
-                    || {
-                        codexbar::core::JsonlScanner::cache_path(
-                            codexbar::core::ProviderId::Codex,
-                            None,
-                        )
-                    },
-                    |scope| scope.artifact_path(None),
-                ),
-            )
-            .previous_report
-            .and_then(|report| report.updated_at)
-        })
-        .flatten();
+    let codex_stale_updated_at = codex_30_summary
+        .saved_report_updated_at
+        .clone()
+        .filter(|_| codex_stale);
 
     let codex_7_contract = build_local_spend_contract_from_summary(
         "codex",
@@ -203,186 +178,168 @@ pub(super) fn build_usage_spend_summary(
         let mut local_period_estimate = None;
         let mut period_cost_is_partial = false;
         let mut token_lower_bounds = (false, false, false);
-        let mut spend = match provider_id.as_str() {
-            "codex" => {
-                token_lower_bounds = (
-                    !codex_7_summary.history_coverage_established,
-                    !codex_30_summary.history_coverage_established,
-                    codex_period_lower_bound,
+        let mut spend = match codexbar::providers::dispatch::own_log_usage(&provider_id) {
+            Some(logs) => {
+                let seven = logs.history(7);
+                let thirty = logs.history(30);
+                let selected = logs.history(period_scan_days);
+                let (spend, state) = local_history_spend_values(
+                    cached_spend(cached_snapshot, period, now),
+                    &seven,
+                    &thirty,
+                    &selected,
+                    logs.spend_source_name(),
                 );
-                contract_spend_values(
-                    &codex_7_contract,
-                    &codex_30_contract,
-                    &codex_period_contract,
-                    &provider_id,
-                    if include_opencodex && !codex_30_contract.imports.is_empty() {
-                        "local logs + OpenCodex".to_string()
-                    } else {
-                        "local logs".to_string()
-                    },
-                    codex_stale,
-                    codex_stale_updated_at.clone(),
-                )
+                if let Some(state) = state {
+                    token_lower_bounds = state.lower_bounds;
+                    local_cost_estimates = Some(state.estimates);
+                    local_period_estimate = Some(state.period_estimate);
+                    period_cost_is_partial = state.period_cost_is_partial;
+                }
+                spend
             }
-            "claude" => claude_spend_values(
-                &claude_7_summary,
-                &claude_30_summary,
-                &claude_period_summary,
-                &provider_id,
-            ),
-            "pi" => contract_spend_values(
-                &pi_7_contract,
-                &pi_30_contract,
-                &pi_period_contract,
-                &provider_id,
-                "local Pi/OMP history".to_string(),
-                !pi_30_summary.history_coverage_established,
-                None,
-            ),
-            "opencodego" | "kimi" | "deepseek" | "nous" if include_opencodex => {
-                let seven = build_local_spend_contract(&provider_id, 7, true);
-                let thirty = build_local_spend_contract(&provider_id, 30, true);
-                if !thirty.imports.is_empty() {
-                    let selected =
-                        build_local_spend_contract_for_period(&provider_id, period, true);
+            None => match provider_id.as_str() {
+                "codex" => {
+                    token_lower_bounds = (
+                        !codex_7_summary.history_coverage_established,
+                        !codex_30_summary.history_coverage_established,
+                        codex_period_lower_bound,
+                    );
                     contract_spend_values(
-                        &seven,
-                        &thirty,
-                        &selected,
+                        &codex_7_contract,
+                        &codex_30_contract,
+                        &codex_period_contract,
                         &provider_id,
-                        if provider_id == "opencodego" {
+                        if include_opencodex && !codex_30_contract.imports.is_empty() {
                             "local logs + OpenCodex".to_string()
                         } else {
-                            "OpenCodex".to_string()
+                            "local logs".to_string()
                         },
-                        false,
-                        None,
+                        codex_stale,
+                        codex_stale_updated_at.clone(),
                     )
-                } else {
-                    cached_spend(cached_snapshot, period, now)
                 }
-            }
-            "opencodego" => {
-                // Cost stays the provider's; recorded local tokens fill the token columns.
-                let mut spend = cached_spend(cached_snapshot, period, now);
-                let seven = CostScanner::new(7).scan_opencodego_usage_tokens_with_cancel(None);
-                let thirty = CostScanner::new(30).scan_opencodego_usage_tokens_with_cancel(None);
-                spend.period_tokens = selected_period_scan(period, &seven, &thirty, || {
-                    CostScanner::for_period(period).scan_opencodego_usage_tokens_with_cancel(None)
-                });
-                spend.seven_day_tokens = seven;
-                spend.thirty_day_tokens = thirty;
-                spend
-            }
-            "cursor" => {
-                let seven = codexbar::providers::cursor::local_csv::summarize(7);
-                let thirty = codexbar::providers::cursor::local_csv::summarize(30);
-                if thirty.row_count > 0 {
-                    let selected =
-                        codexbar::providers::cursor::local_csv::summarize(period_scan_days);
-                    SpendValues {
-                        seven_day: (seven.row_count > 0).then_some(seven.total_cost_usd),
-                        thirty_day: Some(thirty.total_cost_usd),
-                        seven_day_tokens: (seven.row_count > 0).then_some(seven.total_tokens),
-                        thirty_day_tokens: Some(thirty.total_tokens),
-                        period_cost: (selected.row_count > 0).then_some(selected.total_cost_usd),
-                        period_tokens: (selected.row_count > 0).then_some(selected.total_tokens),
-                        source: "local Cursor tokscale cache".to_string(),
-                        refreshing: false,
-                        stale_updated_at: None,
-                        model_source: None,
-                    }
-                } else {
-                    cached_spend(cached_snapshot, period, now)
-                }
-            }
-            "grok" => {
-                let seven = codexbar::providers::grok::local_sessions::summarize(7).history();
-                let thirty = codexbar::providers::grok::local_sessions::summarize(30).history();
-                let selected =
-                    codexbar::providers::grok::local_sessions::summarize(period_scan_days)
-                        .history();
-                let (spend, state) = local_history_spend_values(
-                    cached_spend(cached_snapshot, period, now),
-                    &seven,
-                    &thirty,
-                    &selected,
-                    "local Grok sessions",
-                );
-                if let Some(state) = state {
-                    token_lower_bounds = state.lower_bounds;
-                    local_cost_estimates = Some(state.estimates);
-                    local_period_estimate = Some(state.period_estimate);
-                    period_cost_is_partial = state.period_cost_is_partial;
-                }
-                spend
-            }
-            "muse" => {
-                let seven: codexbar::spend_contract::LocalTokenHistorySummary =
-                    codexbar::providers::muse::local_usage::scan(7, None).into();
-                let thirty: codexbar::spend_contract::LocalTokenHistorySummary =
-                    codexbar::providers::muse::local_usage::scan(30, None).into();
-                let selected: codexbar::spend_contract::LocalTokenHistorySummary =
-                    codexbar::providers::muse::local_usage::scan(period_scan_days, None).into();
-                let (spend, state) = local_history_spend_values(
-                    cached_spend(cached_snapshot, period, now),
-                    &seven,
-                    &thirty,
-                    &selected,
-                    "local Muse logs",
-                );
-                if let Some(state) = state {
-                    token_lower_bounds = state.lower_bounds;
-                    local_cost_estimates = Some(state.estimates);
-                    local_period_estimate = Some(state.period_estimate);
-                    period_cost_is_partial = state.period_cost_is_partial;
-                }
-                spend
-            }
-            "antigravity" => {
-                use codexbar::providers::antigravity::local_sessions;
-                let seven = local_sessions::summarize(7);
-                let thirty = local_sessions::summarize(30);
-                let selected = local_sessions::summarize(period_scan_days);
-                let mut spend = cached_spend(cached_snapshot, period, now);
-                // A provider-reported period cost is exact and stays authoritative.
-                let provider_reported_period_cost = spend.period_cost.is_some();
-                // Upstream 0.64: the app refreshes unknown-model pricing in the
-                // background; a later read (provider refresh or Refresh) reprices.
-                if let Some(refresh) = local_sessions::background_pricing_refresh(&thirty) {
-                    super::spawn_background(refresh);
-                }
-                let local_history_available =
-                    thirty.coverage != local_sessions::LocalHistoryCoverage::Unavailable;
-                {
-                    use codexbar::providers::antigravity::local_sessions::LocalHistoryCoverage;
-                    spend.seven_day_tokens =
-                        matches!(seven.coverage, LocalHistoryCoverage::Complete)
-                            .then_some(seven.total_tokens);
-                    spend.thirty_day_tokens =
-                        matches!(thirty.coverage, LocalHistoryCoverage::Complete)
-                            .then_some(thirty.total_tokens);
-                    spend.period_tokens =
-                        matches!(selected.coverage, LocalHistoryCoverage::Complete)
-                            .then_some(selected.total_tokens);
-                    if !provider_reported_period_cost {
-                        spend.period_cost = selected.total_usd();
-                    }
-                    if matches!(thirty.coverage, LocalHistoryCoverage::Complete) {
-                        spend.source = "local Antigravity history".to_string();
+                "claude" => claude_spend_values(
+                    &claude_7_summary,
+                    &claude_30_summary,
+                    &claude_period_summary,
+                    &provider_id,
+                ),
+                "pi" => contract_spend_values(
+                    &pi_7_contract,
+                    &pi_30_contract,
+                    &pi_period_contract,
+                    &provider_id,
+                    "local Pi/OMP history".to_string(),
+                    !pi_30_summary.history_coverage_established,
+                    None,
+                ),
+                "opencodego" | "kimi" | "deepseek" | "nous" if include_opencodex => {
+                    let seven = build_local_spend_contract(&provider_id, 7, true);
+                    let thirty = build_local_spend_contract(&provider_id, 30, true);
+                    if !thirty.imports.is_empty() {
+                        let selected =
+                            build_local_spend_contract_for_period(&provider_id, period, true);
+                        contract_spend_values(
+                            &seven,
+                            &thirty,
+                            &selected,
+                            &provider_id,
+                            if provider_id == "opencodego" {
+                                "local logs + OpenCodex".to_string()
+                            } else {
+                                "OpenCodex".to_string()
+                            },
+                            false,
+                            None,
+                        )
+                    } else {
+                        cached_spend(cached_snapshot, period, now)
                     }
                 }
-                let spend = antigravity_spend_values(spend, &seven, &thirty);
-                token_lower_bounds = (seven.lower_bound, thirty.lower_bound, false);
-                local_cost_estimates =
-                    Some((seven.cost_estimate.clone(), thirty.cost_estimate.clone()));
-                if local_history_available && !provider_reported_period_cost {
-                    local_period_estimate = Some(selected.cost_estimate.clone());
-                    period_cost_is_partial = selected.total_usd().is_none();
+                "opencodego" => {
+                    // Cost stays the provider's; recorded local tokens fill the token columns.
+                    let mut spend = cached_spend(cached_snapshot, period, now);
+                    let seven = CostScanner::new(7).scan_opencodego_usage_tokens_with_cancel(None);
+                    let thirty =
+                        CostScanner::new(30).scan_opencodego_usage_tokens_with_cancel(None);
+                    spend.period_tokens = selected_period_scan(period, &seven, &thirty, || {
+                        CostScanner::for_period(period)
+                            .scan_opencodego_usage_tokens_with_cancel(None)
+                    });
+                    spend.seven_day_tokens = seven;
+                    spend.thirty_day_tokens = thirty;
+                    spend
                 }
-                spend
-            }
-            _ => cached_spend(cached_snapshot, period, now),
+                "cursor" => {
+                    let seven = codexbar::providers::cursor::local_csv::summarize(7);
+                    let thirty = codexbar::providers::cursor::local_csv::summarize(30);
+                    if thirty.row_count > 0 {
+                        let selected =
+                            codexbar::providers::cursor::local_csv::summarize(period_scan_days);
+                        SpendValues {
+                            seven_day: (seven.row_count > 0).then_some(seven.total_cost_usd),
+                            thirty_day: Some(thirty.total_cost_usd),
+                            seven_day_tokens: (seven.row_count > 0).then_some(seven.total_tokens),
+                            thirty_day_tokens: Some(thirty.total_tokens),
+                            period_cost: (selected.row_count > 0)
+                                .then_some(selected.total_cost_usd),
+                            period_tokens: (selected.row_count > 0)
+                                .then_some(selected.total_tokens),
+                            source: "local Cursor tokscale cache".to_string(),
+                            refreshing: false,
+                            stale_updated_at: None,
+                            model_source: None,
+                        }
+                    } else {
+                        cached_spend(cached_snapshot, period, now)
+                    }
+                }
+                "antigravity" => {
+                    use codexbar::providers::antigravity::local_sessions;
+                    let seven = local_sessions::summarize(7);
+                    let thirty = local_sessions::summarize(30);
+                    let selected = local_sessions::summarize(period_scan_days);
+                    let mut spend = cached_spend(cached_snapshot, period, now);
+                    // A provider-reported period cost is exact and stays authoritative.
+                    let provider_reported_period_cost = spend.period_cost.is_some();
+                    // Upstream 0.64: the app refreshes unknown-model pricing in the
+                    // background; a later read (provider refresh or Refresh) reprices.
+                    if let Some(refresh) = local_sessions::background_pricing_refresh(&thirty) {
+                        super::spawn_background(refresh);
+                    }
+                    let local_history_available =
+                        thirty.coverage != local_sessions::LocalHistoryCoverage::Unavailable;
+                    {
+                        use codexbar::providers::antigravity::local_sessions::LocalHistoryCoverage;
+                        spend.seven_day_tokens =
+                            matches!(seven.coverage, LocalHistoryCoverage::Complete)
+                                .then_some(seven.total_tokens);
+                        spend.thirty_day_tokens =
+                            matches!(thirty.coverage, LocalHistoryCoverage::Complete)
+                                .then_some(thirty.total_tokens);
+                        spend.period_tokens =
+                            matches!(selected.coverage, LocalHistoryCoverage::Complete)
+                                .then_some(selected.total_tokens);
+                        if !provider_reported_period_cost {
+                            spend.period_cost = selected.total_usd();
+                        }
+                        if matches!(thirty.coverage, LocalHistoryCoverage::Complete) {
+                            spend.source = "local Antigravity history".to_string();
+                        }
+                    }
+                    let spend = antigravity_spend_values(spend, &seven, &thirty);
+                    token_lower_bounds = (seven.lower_bound, thirty.lower_bound, false);
+                    local_cost_estimates =
+                        Some((seven.cost_estimate.clone(), thirty.cost_estimate.clone()));
+                    if local_history_available && !provider_reported_period_cost {
+                        local_period_estimate = Some(selected.cost_estimate.clone());
+                        period_cost_is_partial = selected.total_usd().is_none();
+                    }
+                    spend
+                }
+                _ => cached_spend(cached_snapshot, period, now),
+            },
         };
         if let Some(model_source) = spend.model_source.take() {
             period_model_sources.insert(provider_id.clone(), model_source);
@@ -453,10 +410,14 @@ pub(super) fn build_usage_spend_summary(
     let model_groups =
         model_groups_for_view(&model_sources, &settings.spend_dashboard_hidden_source_ids);
     let contract = codex_period_contract;
-    let claude_trend = rows.iter().any(|row| row.provider_id == "claude").then(|| {
-        let (daily, hourly) = claude_trend_history(period.sidecar_days(now), now);
-        (claude_period_summary.known_zero, daily, hourly)
-    });
+    let claude_trend = rows
+        .iter()
+        .any(|row| row.provider_id == "claude")
+        .then_some((
+            claude_period_summary.known_zero,
+            claude_daily,
+            claude_hourly,
+        ));
     let trend = build_spend_trend(&rows, &contract, claude_trend, period, now);
     let reporting_day = last_included_reporting_day(&contract);
     let dashboard_timezone = codexbar::core::local_timezone_name();
@@ -495,61 +456,6 @@ pub(super) fn cost_tracking_off_summary(period: CostReportingPeriod) -> UsageSpe
 type DailyCosts = Vec<(String, Option<f64>)>;
 type HourlyCosts = Vec<codexbar::cost_scanner::HourlyCostPoint>;
 
-/// Window length, local reporting day, and cost bucket zone of one Claude
-/// trend walk.
-type ClaudeTrendKey = (u32, chrono::NaiveDate, String);
-
-struct ClaudeTrendMemo {
-    key: ClaudeTrendKey,
-    stored_at: std::time::Instant,
-    daily: DailyCosts,
-    hourly: HourlyCosts,
-}
-
-/// The last complete Claude trend walk. Keyed by window, zone and day only, so
-/// a change of the mapped config directory must call `clear_claude_trend_memo`.
-static CLAUDE_TREND_MEMO: Mutex<Option<ClaudeTrendMemo>> = Mutex::new(None);
-
-/// Drops the Claude trend memo so the next rebuild re-walks the transcripts.
-/// Called when the active account's Claude config directory mapping changes.
-pub(crate) fn clear_claude_trend_memo() {
-    *CLAUDE_TREND_MEMO
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-}
-
-/// The Claude trend walk reads every transcript in the window with no
-/// incremental cache, so a complete result is reused for the cost scan
-/// debounce interval instead of re-walking on every summary rebuild.
-fn claude_trend_history(days: u32, now: chrono::DateTime<Utc>) -> (DailyCosts, HourlyCosts) {
-    let zone = codexbar::cost_reporting_period::cost_bucket_zone();
-    let key: ClaudeTrendKey = (days, zone.date(now), zone.identifier());
-    let ttl = std::time::Duration::from_secs(
-        codexbar::core::CostScanOptions::default().refresh_min_interval_secs,
-    );
-    if let Some(memo) = CLAUDE_TREND_MEMO
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .as_ref()
-        .filter(|memo| memo.key == key && memo.stored_at.elapsed() <= ttl)
-    {
-        return (memo.daily.clone(), memo.hourly.clone());
-    }
-    let (daily, hourly, complete) =
-        codexbar::cost_scanner::get_claude_daily_and_hourly_cost_history(days);
-    // A partial walk is never reused, so the next rebuild retries it.
-    if complete {
-        *CLAUDE_TREND_MEMO
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ClaudeTrendMemo {
-            key,
-            stored_at: std::time::Instant::now(),
-            daily: daily.clone(),
-            hourly: hourly.clone(),
-        });
-    }
-    (daily, hourly)
-}
 /// Claude's window known-zero flag with its daily and hourly cost series.
 type ClaudeTrendSeries = (bool, DailyCosts, HourlyCosts);
 

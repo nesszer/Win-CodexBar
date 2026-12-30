@@ -288,9 +288,6 @@ impl TraeCnProvider {
                 timeout,
             )
             .await?;
-        if payload.get("code").and_then(Value::as_i64) == Some(SESSION_EXPIRED_CODE) {
-            return Err(SessionError::Rejected);
-        }
         let entitlements = parse_entitlements(&payload)?;
         Ok(build_result(&entitlements))
     }
@@ -353,7 +350,19 @@ impl TraeCnProvider {
                     BoundedBodyError::TooLarge => malformed(),
                 })
             })?;
-        serde_json::from_slice(&bytes).map_err(|_| malformed().into())
+        let payload: Value =
+            serde_json::from_slice(&bytes).map_err(|_| SessionError::Failed(malformed()))?;
+        if payload.get("code").and_then(Value::as_i64) == Some(SESSION_EXPIRED_CODE)
+            || payload
+                .get("ResponseMetadata")
+                .and_then(|metadata| metadata.get("Error"))
+                .and_then(|error| error.get("Code"))
+                .and_then(Value::as_str)
+                == Some("Unauthorized")
+        {
+            return Err(SessionError::Rejected);
+        }
+        Ok(payload)
     }
 }
 

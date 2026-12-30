@@ -32,6 +32,8 @@ export interface MinimalOverviewRow {
 export interface MinimalOverviewOptions {
   showAsUsed: boolean;
   resetTimeRelative: boolean;
+  /** Countdown + Clock time: shows both and wins over `resetTimeRelative`. */
+  resetTimeShowBoth: boolean;
   hidePersonalInfo: boolean;
   providerMetrics: Readonly<Record<string, MetricPreference>>;
   now: number;
@@ -85,7 +87,7 @@ export function minimalOverviewRows(
 function minimalOverviewRow(
   { key, provider, accountId }: OverviewEntry,
   window: RateWindowSnapshot | null,
-  { showAsUsed, resetTimeRelative, hidePersonalInfo, now }: MinimalOverviewOptions,
+  { showAsUsed, resetTimeRelative, resetTimeShowBoth, hidePersonalInfo, now }: MinimalOverviewOptions,
   t: Translate,
 ): { row: MinimalOverviewRow; sortKey: number } {
   const resetsAt = window?.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
@@ -114,7 +116,7 @@ function minimalOverviewRow(
   const name = account ? `${provider.displayName} · ${account}` : provider.displayName;
   const details = failed
     ? [localizeProviderText(hidePersonalInfo ? hideEmailsInText(error) : error, t)]
-    : [spokenValue, reading ? metricResetText(reading, resetTimeRelative, now, t) : null];
+    : [spokenValue, reading ? metricResetText(reading, resetTimeRelative, now, t, resetTimeShowBoth) : null];
 
   return {
     row: {
@@ -125,7 +127,7 @@ function minimalOverviewRow(
       reset:
         proximity === "unknown"
           ? NO_VALUE
-          : metricResetShortText(resetsAt, resetTimeRelative, now, t),
+          : metricResetShortText(resetsAt, resetTimeRelative, now, t, resetTimeShowBoth),
       proximity,
       description: [name, ...details].filter(Boolean).join(", "),
     },

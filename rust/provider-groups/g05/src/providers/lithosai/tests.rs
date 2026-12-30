@@ -684,22 +684,3 @@ fn money_matches_upstream_formatting() {
     assert_eq!(model::money(0.004), "Less than $0.01");
     assert_eq!(model::money(0.0), "$0.00");
 }
-
-#[test]
-fn metadata_matches_the_upstream_descriptor() {
-    let provider = LithosAIProvider::new();
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "LithosAI");
-    assert_eq!(metadata.session_label, "Balance");
-    assert_eq!(metadata.weekly_label, "Spend");
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://console.lithosai.cloud")
-    );
-    assert!(!metadata.default_enabled);
-    assert!(provider.owns_browser_cookie_resolution());
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web]
-    );
-}

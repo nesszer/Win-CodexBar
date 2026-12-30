@@ -12,6 +12,8 @@ mod throughput;
 #[cfg(test)]
 mod throughput_tests;
 #[cfg(test)]
+mod value_places_tests;
+#[cfg(test)]
 mod wire_shape_tests;
 pub(crate) use openai_live::{ModelRateLimitSnapshot, OrgRateLimitsSnapshot};
 pub(crate) use openai_usage::OpenAiApiUsageSnapshot;
@@ -1025,7 +1027,7 @@ fn quota_burndown_for(
     session: &RateWindow,
     weekly: Option<&RateWindow>,
 ) -> Option<QuotaBurndownSnapshot> {
-    if !matches!(id, ProviderId::Claude | ProviderId::Codex) {
+    if !codexbar::providers::records_quota_burndown(id) {
         return None;
     }
     let now = chrono::Utc::now();

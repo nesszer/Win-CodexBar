@@ -14,8 +14,6 @@ use crate::providers::{BoundedBodyError, format, read_bounded_response};
 const BALANCE_URL: &str = "https://api.atlascloud.ai/public/v1/balance";
 const CREDENTIAL_TARGET: &str = "codexbar-atlascloud";
 const API_KEY_ENV: &str = "ATLASCLOUD_API_KEY";
-/// Single canonical console URL, shared with the API-key settings catalog.
-pub const DASHBOARD_URL: &str = crate::provider_config::defaults::ATLASCLOUD_DASHBOARD_URL;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 

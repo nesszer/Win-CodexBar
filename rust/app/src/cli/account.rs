@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use crate::core::{
     ProviderAccountData, ProviderId, TokenAccount, TokenAccountStore, TokenAccountSupport,
 };
+use crate::settings::Settings;
 
 /// Arguments for the account command
 #[derive(Parser, Debug)]
@@ -103,12 +104,9 @@ async fn list_accounts(provider_name: &str) -> anyhow::Result<()> {
     }
 
     println!("{} accounts:", provider.display_name());
+    let settings = Settings::load();
     for (i, account) in data.accounts.iter().enumerate() {
-        let active = if i == data.clamped_active_index() {
-            " (active)"
-        } else {
-            ""
-        };
+        let active = active_marker(&settings, provider, &data, i);
         let masked_token = mask_token(&account.token);
         println!("  {}. {}{}", i + 1, account.label, active);
         println!("     Token: {}", masked_token);
@@ -122,6 +120,22 @@ async fn list_accounts(provider_name: &str) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// " (active)" for the selected account, unless Automatic leaves it inactive.
+fn active_marker(
+    settings: &Settings,
+    provider: ProviderId,
+    data: &ProviderAccountData,
+    index: usize,
+) -> &'static str {
+    if index == data.clamped_active_index()
+        && !settings.token_account_is_inactive(provider, &data.accounts[index])
+    {
+        " (active)"
+    } else {
+        ""
+    }
 }
 
 /// Add a new account
@@ -140,6 +154,11 @@ async fn add_account(provider_name: &str, label: &str, token: &str) -> anyhow::R
     let account = TokenAccount::new(label, token);
     data.add_account(account);
     store.save_provider(provider, &data)?;
+    if data.accounts.len() == 1
+        && let Some(active) = data.active_account()
+    {
+        activate_saved_token_account(&store, provider, active)?;
+    }
 
     println!("Added account '{}' for {}.", label, provider.display_name());
     Ok(())
@@ -165,9 +184,6 @@ fn replace_token(
     account_ref: &str,
     token: &str,
 ) -> anyhow::Result<String> {
-    if account_ref.trim().is_empty() {
-        anyhow::bail!("Choose an account label, ID or number.");
-    }
     if token.trim().is_empty() {
         anyhow::bail!("The token is empty.");
     }
@@ -206,6 +222,9 @@ async fn switch_account(provider_name: &str, account_ref: &str) -> anyhow::Resul
 
     data.set_active_by_id(id);
     store.save_provider(provider, &data)?;
+    if let Some(active) = data.active_account() {
+        activate_saved_token_account(&store, provider, active)?;
+    }
 
     println!(
         "Switched to account '{}' for {}.",
@@ -213,6 +232,32 @@ async fn switch_account(provider_name: &str, account_ref: &str) -> anyhow::Resul
         provider.display_name()
     );
     Ok(())
+}
+
+/// Selecting an inactive cookie account switches its cookie source back to
+/// Manual. The account is already saved, so an error says how to finish.
+fn activate_saved_token_account(
+    store: &TokenAccountStore,
+    provider: ProviderId,
+    account: &TokenAccount,
+) -> anyhow::Result<()> {
+    Settings::activate_saved_token_account(store, provider, account.id)
+        .map(|_| ())
+        .map_err(|error| activation_error(provider, account, &error))
+}
+
+fn activation_error(
+    provider: ProviderId,
+    account: &TokenAccount,
+    error: &anyhow::Error,
+) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Account '{}' is saved, but its cookie source couldn't be switched to Manual: {error:#}. \
+         To finish, run: codexbar account switch {} {}",
+        account.label,
+        provider.cli_name(),
+        account.id
+    )
 }
 
 /// Resolve a provider that supports token accounts and load its stored accounts.
@@ -242,6 +287,11 @@ fn find_account<'a>(
     data: &'a ProviderAccountData,
     account_ref: &str,
 ) -> anyhow::Result<&'a TokenAccount> {
+    // Every ID starts with "", so an empty reference would match the first account.
+    if account_ref.trim().is_empty() {
+        anyhow::bail!("Choose an account label, ID or number.");
+    }
+
     // Try parsing as index first (1-based)
     if let Ok(idx) = account_ref.parse::<usize>()
         && idx > 0
@@ -277,10 +327,13 @@ fn find_account<'a>(
 /// Mask a token for display (show first 4 and last 4 chars)
 fn mask_token(token: &str) -> String {
     let trimmed = token.trim();
-    if trimmed.len() > 12 {
-        format!("{}...{}", &trimmed[..4], &trimmed[trimmed.len() - 4..])
-    } else if trimmed.len() > 4 {
-        format!("{}...", &trimmed[..4])
+    let count = trimmed.chars().count();
+    let first: String = trimmed.chars().take(4).collect();
+    if count > 12 {
+        let last: String = trimmed.chars().skip(count - 4).collect();
+        format!("{first}...{last}")
+    } else if count > 4 {
+        format!("{first}...")
     } else {
         "****".to_string()
     }
@@ -296,6 +349,18 @@ mod tests {
         data.add_account(TokenAccount::new("Home", "old-home"));
         data.set_active(1);
         data
+    }
+
+    #[test]
+    fn a_failed_activation_says_the_account_is_saved_and_how_to_finish() {
+        let data = two_accounts();
+        let account = &data.accounts[0];
+        let message =
+            activation_error(ProviderId::Kimi, account, &anyhow::anyhow!("disk full")).to_string();
+        assert!(message.contains("'Work' is saved"), "{message}");
+        assert!(message.contains("disk full"), "{message}");
+        let finish = format!("codexbar account switch kimi {}", account.id);
+        assert!(message.ends_with(&finish), "{message}");
     }
 
     #[test]
@@ -332,5 +397,46 @@ mod tests {
         assert!(replace_token(&mut data, "Work", "  ").is_err());
         assert_eq!(data.accounts[0].token, "old-work");
         assert_eq!(data.accounts[1].token, "old-home");
+    }
+
+    #[test]
+    fn automatic_hides_the_active_marker_of_a_cookie_account() {
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("Work", "kimi-auth=fixture"));
+        let mut settings = Settings::default();
+
+        assert_eq!(
+            active_marker(&settings, ProviderId::Kimi, &data, 0),
+            " (active)"
+        );
+
+        settings.set_cookie_source(ProviderId::Kimi, "auto");
+
+        assert_eq!(active_marker(&settings, ProviderId::Kimi, &data, 0), "");
+    }
+
+    #[test]
+    fn masks_tokens_by_character() {
+        for (token, masked) in [
+            ("", "****"),
+            ("abcd", "****"),
+            ("abcde", "abcd..."),
+            ("abcdefghijkl", "abcd..."),
+            ("abcdefghijklm", "abcd...jklm"),
+            ("aaaé", "****"),
+            ("aaaéb", "aaaé..."),
+            ("ééééééé", "éééé..."),
+            ("aaaébbbbbbéccc", "aaaé...éccc"),
+        ] {
+            assert_eq!(mask_token(token), masked, "{token:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_reference_never_picks_an_account() {
+        let data = two_accounts();
+        for empty in ["", "  "] {
+            assert!(find_account(&data, empty).is_err(), "{empty:?}");
+        }
     }
 }

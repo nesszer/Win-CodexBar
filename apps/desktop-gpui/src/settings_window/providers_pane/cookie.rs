@@ -13,8 +13,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use codexbar::browser::cookies::{CookieExtractor, CookieRequestScope};
-use codexbar::browser::detection::{BrowserDetector, DetectedBrowser};
-use codexbar::providers::{instantiate_provider, provider_cookie_domain};
+use codexbar::browser::detection::{BrowserDetector, BrowserType, DetectedBrowser};
+use codexbar::providers::{
+    browser_choice_applies, instantiate_provider, manual_cookie_saved, provider_cookie_domain,
+};
 use codexbar::settings::{ManualCookies, Settings};
 
 /// Same limit as Tauri's commands::MAX_COOKIE_HEADER_LEN.
@@ -33,6 +35,8 @@ struct BrowserChoice {
 struct CookieBrowsers {
     /// Detection has been started (it runs once per provider per session).
     loaded: bool,
+    /// Detection has finished; `detected` holds the result.
+    ready: bool,
     detected: Vec<BrowserChoice>,
     /// The key the user picked; None means the first detected browser.
     selected: Option<String>,
@@ -65,6 +69,18 @@ fn cookie_header_error(value: &str) -> Option<K> {
     } else {
         None
     }
+}
+
+fn store_manual_cookie(cookies: &mut ManualCookies, provider: &str, value: &str) -> bool {
+    let before = cookies.get(provider).map(str::to_owned);
+    cookies.set(provider, value);
+    before.as_deref() != cookies.get(provider)
+}
+
+fn remove_stored_cookie(cookies: &mut ManualCookies, provider: &str) -> bool {
+    let before = cookies.get(provider).map(str::to_owned);
+    cookies.remove(provider);
+    before.as_deref() != cookies.get(provider)
 }
 
 /// The key the select shows: the picked one if it is still detected, else the first one.
@@ -121,7 +137,10 @@ fn ensure_browsers_loaded(id: ProviderId, cx: &mut Context<SettingsView>) {
     cx.spawn(async move |this, cx| {
         let found = task.await;
         COOKIE_BROWSERS.with(|m| {
-            m.borrow_mut().entry(cli).or_default().detected = found;
+            let mut m = m.borrow_mut();
+            let s = m.entry(cli).or_default();
+            s.detected = found;
+            s.ready = true;
         });
         this.update(cx, |_, cx| cx.notify()).ok();
     })
@@ -146,6 +165,22 @@ fn pick_cookie_browser(this: &mut SettingsView, value: &str, cx: &mut Context<Se
         }
     });
     cx.notify();
+}
+
+/// Select pick: stores the browser for automatic cookie imports for this provider.
+fn pick_provider_browser(this: &mut SettingsView, value: &str, cx: &mut Context<SettingsView>) {
+    let Some(id) = this
+        .nav
+        .provider
+        .as_deref()
+        .and_then(ProviderId::from_cli_name)
+    else {
+        return;
+    };
+    let v = value.to_string();
+    this.update(cx, move |s| {
+        codexbar::browser::choice::set_browser_id(s, id, &v);
+    });
 }
 
 /// Where the import reads cookies: the provider's scan domain, plus the request scope that
@@ -174,7 +209,7 @@ fn import_browser_cookies(
     id: ProviderId,
     key: &str,
     lang: codexbar::settings::Language,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let settings = Settings::load();
     let target = import_target(id, &settings)
         .ok_or_else(|| format_locale(lang, K::CookieImportUnsupported, &[id.cli_name()]))?;
@@ -218,16 +253,60 @@ fn import_browser_cookies(
     if let Some(reason) = cookie_header_error(&header) {
         return Err(get_text(lang, reason));
     }
-    let mut manual = ManualCookies::load();
-    manual.set(id.cli_name(), &header);
-    manual
-        .save()
-        .map_err(|_| get_text(lang, K::CookieImportSaveFailed))?;
-    crate::auto_resume::clear(id);
-    Ok(())
+    let changed =
+        ManualCookies::update(|manual| store_manual_cookie(manual, id.cli_name(), &header))
+            .map_err(|_| get_text(lang, K::CookieImportSaveFailed))?;
+    if changed {
+        crate::auto_resume::clear(id);
+    }
+    Ok(changed)
 }
 
 impl SettingsView {
+    /// Per-provider browser choice for automatic cookie imports. None until
+    /// detection finishes and while there is nothing to choose.
+    pub(crate) fn prov_browser_choice(
+        &self,
+        id: ProviderId,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if !browser_choice_applies(id, &self.settings, || manual_cookie_saved(id)) {
+            return None;
+        }
+        ensure_browsers_loaded(id, cx);
+        let cli = id.cli_name();
+        let browsers = COOKIE_BROWSERS.with(|m| m.borrow().get(cli).cloned().unwrap_or_default());
+        if !browsers.ready {
+            return None;
+        }
+        let installed: Vec<BrowserType> = browsers
+            .detected
+            .iter()
+            .filter_map(|c| BrowserType::from_key(c.key))
+            .collect();
+        let saved = self.settings.browser_id(id).to_string();
+        let options = codexbar::browser::choice::picker_options(
+            self.settings.ui_language,
+            &installed,
+            &saved,
+        );
+        if options.is_empty() {
+            return None;
+        }
+        let options: Vec<(String, SharedString)> = options
+            .into_iter()
+            .map(|(value, label)| (value, SharedString::from(label)))
+            .collect();
+        let control = self.select(
+            "provider-cookie-browser",
+            options,
+            &saved,
+            pick_provider_browser,
+            cx,
+        );
+        Some(div().child(Self::field(self.t(K::ProviderCookieBrowser), None, control)))
+    }
+
     /// Import from Browser: guarded against a second click while one runs and against no selection.
     fn cookie_import(&mut self, id: ProviderId, cx: &mut Context<Self>) {
         let cli = id.cli_name();
@@ -254,21 +333,21 @@ impl SettingsView {
             .spawn(async move { import_browser_cookies(id, &browser, lang) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
+            let imported = result.is_ok();
+            let changed = matches!(&result, Ok(true));
+            let error = result.err();
             COOKIE_BROWSERS.with(|m| {
                 let mut m = m.borrow_mut();
                 let s = m.entry(cli).or_default();
                 s.busy = false;
-                s.imported = result.is_ok();
+                s.imported = imported;
             });
+            if changed {
+                // On the app, so the change counts when Settings has closed.
+                cx.update(|cx| crate::credentials_changed(cx, id));
+            }
             this.update(cx, |this, cx| {
-                let imported = result.is_ok();
-                if imported {
-                    crate::credentials_changed(cx, id);
-                }
-                this.prov_error_set(&error_key, result.err());
-                if imported {
-                    crate::refresh_all(cx);
-                }
+                this.prov_error_set(&error_key, error);
                 cx.notify();
             })
             .ok();
@@ -310,12 +389,12 @@ impl SettingsView {
                 let rk = save_key.clone();
                 let remove = Self::button("cookie-remove", self.t(K::BrowserCookieRemove), false)
                     .on_press(cx.listener(move |this, _, _, cx| {
-                        let mut cookies = ManualCookies::load();
-                        cookies.remove(cli);
-                        match cookies.save() {
-                            Ok(()) => {
+                        match ManualCookies::update(|cookies| remove_stored_cookie(cookies, cli)) {
+                            Ok(changed) => {
                                 this.prov_error_set(&rk, None);
-                                crate::credentials_changed(cx, id);
+                                if changed {
+                                    crate::credentials_changed(cx, id);
+                                }
                             }
                             Err(_) => {
                                 let msg = get_text(this.lang(), K::CookieRemoveFailed);
@@ -418,16 +497,18 @@ impl SettingsView {
                     cx.notify();
                     return;
                 }
-                let mut cookies = ManualCookies::load();
-                cookies.set(cli, &value);
-                if cookies.save().is_err() {
+                let saved =
+                    ManualCookies::update(|cookies| store_manual_cookie(cookies, cli, &value));
+                let Ok(changed) = saved else {
                     let msg = get_text(this.lang(), K::CookieSaveFailed);
                     this.prov_error_set(&sk, Some(msg));
                     cx.notify();
                     return;
-                }
+                };
                 this.prov_error_set(&sk, None);
-                crate::credentials_changed(cx, id);
+                if changed {
+                    crate::credentials_changed(cx, id);
+                }
                 this.prov_field_clear(&kb, cx);
                 cx.notify();
             },
@@ -470,8 +551,22 @@ impl SettingsView {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_COOKIE_HEADER_LEN, cookie_header_error, effective_selection};
+    use super::{
+        MAX_COOKIE_HEADER_LEN, cookie_header_error, effective_selection, remove_stored_cookie,
+        store_manual_cookie,
+    };
     use codexbar::locale::LocaleKey as K;
+    use codexbar::settings::ManualCookies;
+
+    #[test]
+    fn storing_the_same_cookie_reports_unchanged() {
+        let mut cookies = ManualCookies::default();
+        assert!(store_manual_cookie(&mut cookies, "codex", "session=a"));
+        assert!(!store_manual_cookie(&mut cookies, "codex", "session=a"));
+        assert!(store_manual_cookie(&mut cookies, "codex", "session=b"));
+        assert!(remove_stored_cookie(&mut cookies, "codex"));
+        assert!(!remove_stored_cookie(&mut cookies, "codex"));
+    }
 
     #[test]
     fn header_rules_match_tauri() {

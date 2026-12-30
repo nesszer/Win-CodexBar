@@ -28,10 +28,10 @@ O Win-CodexBar é um aplicativo para a bandeja do sistema do Windows que mantém
 - **Versões instalável e portátil**, com inicialização do runtime do WebView2 e do runtime do VC++, além de arquivos de verificação SHA-256.
 
 > [!WARNING]
-> **O Windows Defender ou o SmartScreen podem alertar sobre o Win-CodexBar ou bloqueá-lo.** As versões ainda não têm assinatura de código: a SignPath Foundation aprovou o projeto e a assinatura será ativada quando o certificado Release for emitido. Alguns antivírus também sinalizam a importação de cookies do navegador (ela lê cookies com o Windows DPAPI, como os malwares fazem) com detecções de aprendizado de máquina como `Trojan:Win32/Wacatac.B!ml`. São falsos positivos. Antes de executar, na pasta de downloads rode `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) no arquivo baixado (por exemplo `Get-FileHash .\CodexBar-0.87.0-Setup.exe`) e compare o hash com o do arquivo `.sha256` correspondente; se forem diferentes, apague o arquivo. Só se forem iguais: se aparecer "O Windows protegeu o computador", clique em **Mais informações** e depois em **Executar assim mesmo**. As versões novas são verificadas no VirusTotal após a publicação; quando a verificação termina, os links ficam no fim das notas da versão. Novidades e relatos: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
+> **O Windows Defender ou o SmartScreen podem alertar sobre o Win-CodexBar ou bloqueá-lo.** As versões ainda não têm assinatura de código: a SignPath Foundation aprovou o projeto e a assinatura será ativada quando o certificado Release for emitido. Alguns antivírus também sinalizam a importação de cookies do navegador (ela lê cookies com o Windows DPAPI, como os malwares fazem) com detecções de aprendizado de máquina como `Trojan:Win32/Wacatac.B!ml`. São falsos positivos. Antes de executar, na pasta de downloads rode `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) no arquivo baixado (por exemplo `Get-FileHash .\CodexBar-0.88.3-Setup.exe`) e compare o hash com o do arquivo `.sha256` correspondente; se forem diferentes, apague o arquivo. Só se forem iguais: se aparecer "O Windows protegeu o computador", clique em **Mais informações** e depois em **Executar assim mesmo**. As versões novas são verificadas no VirusTotal após a publicação; quando a verificação termina, os links ficam no fim das notas da versão. Novidades e relatos: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
 
 > [!IMPORTANT]
-> Os únicos downloads oficiais são o [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) e `winget install Finesssee.Win-CodexBar`. Não instale o CodexBar a partir de outros sites nem cole comandos que alguém publique como "correção".
+> Os únicos downloads oficiais são o [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) e `winget install Finesssee.Win-CodexBar`. Não instale o CodexBar a partir de outros sites nem cole comandos que alguém publique como "correção". O site oficial é [wcb.nesszerra.xyz](https://wcb.nesszerra.xyz); ele não hospeda downloads e só aponta para esses dois.
 
 ## Instalação
 
@@ -105,7 +105,7 @@ Consulte todas as alterações em [CHANGELOG.md](CHANGELOG.md).
 | Infini | Chave de API | Sessão, semanal, cota |
 | Perplexity | Cookies | Créditos, plano |
 | Abacus AI | Cookies | Créditos |
-| Mistral | Cookies | Cobrança, uso |
+| Mistral | API / Cookies | Cobrança, uso |
 | OpenCode Go | Cookies | Uso, saldo Zen |
 | Kilo | Chave de API / CLI | Uso |
 | Codebuff | Chave de API / Configuração local | Créditos, semanal |
@@ -168,14 +168,14 @@ codexbar-cli usage -p all
 codexbar-cli cost -p codex
 ```
 
-As compilações do instalador incluem `codexbar.exe` como aplicativo da bandeja e `codexbar-cli.exe` como CLI de console. Os atalhos do menu Iniciar executam o aplicativo desktop; os comandos do terminal usam `codexbar-cli.exe`. O `codexbar-desktop.exe` ainda é instalado como um alias de compatibilidade para atalhos antigos e entradas de inicialização automática.
+As compilações do instalador incluem a CLI de console em `codexbar-cli.exe`. O `codexbar.exe` é o aplicativo da bandeja e o `codexbar-desktop.exe` é uma cópia idêntica mantida para atalhos antigos e entradas de inicialização automática. O `codexbar-legacy.exe` é a versão anterior do aplicativo da bandeja, mantida por uma versão. Para executá-lo, feche o CodexBar e depois inicie "CodexBar (previous version)" no menu Iniciar. O atalho do CodexBar no menu Iniciar executa o aplicativo da bandeja.
 
 ## Compilações de lançamento
 
 Para criar versões locais no Windows, use o gerador de versões com cache:
 
 ```powershell
-.\scripts\windows-release-build.ps1 -Ref v0.33.2 -SmokeInstall
+.\scripts\windows-release-build.ps1 -Ref v0.88.3 -SmokeInstall
 ```
 
 O script compila o binário de lançamento real do Tauri e a CLI de console, verifica as dependências assinadas do instalador, empacota com o Inno Setup, gera os artefatos instalável e portátil, cria os arquivos SHA-256 correspondentes e pode executar um teste rápido de instalação e desinstalação silenciosas.

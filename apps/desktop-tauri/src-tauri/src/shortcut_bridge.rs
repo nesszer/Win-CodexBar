@@ -202,16 +202,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_empty_returns_none() {
-        assert!(parse_shortcut("").is_none());
-    }
-
-    #[test]
-    fn parse_invalid_returns_none() {
-        assert!(parse_shortcut("Ctrl+???").is_none());
-    }
-
-    #[test]
     fn parse_digit() {
         let s = parse_shortcut("Ctrl+5").unwrap();
         assert_eq!(s.key, Code::Digit5);

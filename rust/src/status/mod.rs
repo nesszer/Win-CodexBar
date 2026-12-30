@@ -2,6 +2,8 @@
 //! incidents feed), ported from upstream `ProviderStatus.swift` and
 //! `ProviderStatusFetcher.swift`.
 
+#[cfg(test)]
+mod conditional_tests;
 mod parse;
 #[cfg(test)]
 mod tests;
@@ -11,7 +13,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use crate::core::ProviderId;
+use crate::core::{BoundedBodyError, ProviderId, read_bounded_response};
 
 pub use parse::{ParseError, parse_google_workspace_status, parse_statuspage_status};
 
@@ -132,6 +134,8 @@ const GOOGLE_WORKSPACE_INCIDENTS_URL: &str =
     "https://www.google.com/appsstatus/dashboard/incidents.json";
 const GEMINI_WORKSPACE_PRODUCT_ID: &str = "npdyhgECDJ6tB66MxXyo";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+/// The Google feed, the largest one, is under 0.3 MB.
+const MAX_FEED_BYTES: usize = 8 * 1024 * 1024;
 
 /// The providers upstream polls (`statusPageURL` / `statusWorkspaceProductID`
 /// in each provider descriptor). The arms below are the shared-status
@@ -164,34 +168,71 @@ pub fn status_source(provider: ProviderId) -> Option<StatusSource> {
 /// Fetch one source. Errors carry no URL or response body, so they are safe
 /// to log.
 pub async fn fetch_status(source: StatusSource) -> Result<ProviderStatus, String> {
-    let client = crate::core::apply_app_proxy(reqwest::Client::builder())
-        .timeout(FETCH_TIMEOUT)
-        .build()
-        .map_err(|_| "client build failed".to_string())?;
     let url = match source {
         StatusSource::Statuspage(base) => format!("{base}/api/v2/status.json"),
         StatusSource::GoogleWorkspace(_) => GOOGLE_WORKSPACE_INCIDENTS_URL.to_string(),
     };
-    let response = client
-        .get(&url)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| {
-            if e.is_timeout() {
-                "timeout".to_string()
-            } else {
-                "request failed".to_string()
-            }
-        })?;
+    fetch_status_from(source, &url).await
+}
+
+/// `fetch_status` with the full feed URL passed in. A Google feed that was
+/// fetched before is asked with `If-Modified-Since`; a `304` returns the kept
+/// status.
+async fn fetch_status_from(source: StatusSource, url: &str) -> Result<ProviderStatus, String> {
+    let client = crate::core::apply_app_proxy(reqwest::Client::builder())
+        .gzip(true)
+        .timeout(FETCH_TIMEOUT)
+        .build()
+        .map_err(|_| "client build failed".to_string())?;
+    let known = match source {
+        StatusSource::GoogleWorkspace(_) => workspace_feed_cache()
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&source).cloned()),
+        StatusSource::Statuspage(_) => None,
+    };
+    let mut request = client.get(url).header("Accept", "application/json");
+    if let Some((last_modified, _)) = &known {
+        request = request.header(reqwest::header::IF_MODIFIED_SINCE, last_modified.as_str());
+    }
+    let response = request.send().await.map_err(|e| {
+        if e.is_timeout() {
+            "timeout".to_string()
+        } else {
+            "request failed".to_string()
+        }
+    })?;
+    let last_modified = response
+        .headers()
+        .get(reqwest::header::LAST_MODIFIED)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    if let (reqwest::StatusCode::NOT_MODIFIED, Some((_, status))) = (response.status(), known) {
+        return Ok(status);
+    }
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
     }
-    let body = response
-        .bytes()
+    let body = read_bounded_response(response, MAX_FEED_BYTES)
         .await
-        .map_err(|_| "body read failed".to_string())?;
-    parse_source(source, &body)
+        .map_err(|error| match error {
+            BoundedBodyError::TooLarge => "status feed too large".to_string(),
+            BoundedBodyError::Read(_) => "body read failed".to_string(),
+        })?;
+    let status = parse_source(source, &body)?;
+    if let (StatusSource::GoogleWorkspace(_), Ok(mut cache)) =
+        (source, workspace_feed_cache().lock())
+    {
+        match last_modified {
+            Some(text) => {
+                cache.insert(source, (text, status.clone()));
+            }
+            None => {
+                cache.remove(&source);
+            }
+        }
+    }
+    Ok(status)
 }
 
 /// A decode error can quote feed text, so it is replaced by a fixed string.
@@ -225,5 +266,15 @@ pub async fn fetch_provider_status(provider: ProviderId) -> Option<ProviderStatu
 fn last_success_cache() -> &'static std::sync::Mutex<HashMap<ProviderId, ProviderStatus>> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<ProviderId, ProviderStatus>>> =
         std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Per Google product: the feed's `Last-Modified` text as sent, and the status
+/// parsed from that same body.
+fn workspace_feed_cache()
+-> &'static std::sync::Mutex<HashMap<StatusSource, (String, ProviderStatus)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<HashMap<StatusSource, (String, ProviderStatus)>>,
+    > = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
 }

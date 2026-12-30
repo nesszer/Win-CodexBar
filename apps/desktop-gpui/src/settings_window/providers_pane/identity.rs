@@ -83,7 +83,7 @@ impl SettingsView {
             }
             if let Some(updated) = entry.updated_at {
                 let now = chrono::Utc::now().timestamp() as f64;
-                let text = relative_updated(Some(updated), now);
+                let text = relative_updated(Some(updated), now, self.lang());
                 rows.push(SettingsView::field_in(
                     pal,
                     self.t(K::Updated),
@@ -195,6 +195,9 @@ impl SettingsView {
                     }
                 });
                 if enable {
+                    if let Some(id) = ProviderId::from_cli_name(cli) {
+                        crate::provider_enabled_during_round(cx, id);
+                    }
                     crate::refresh_all(cx);
                 } else {
                     // Same as tray.rs: drop the card, then refresh the rest.

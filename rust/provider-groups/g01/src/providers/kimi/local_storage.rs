@@ -5,8 +5,9 @@
 //! current three-segment ASCII JWTs. It never reads or refreshes refresh tokens, and it runs after
 //! cookie discovery, so a manual credential or a cookie session always takes precedence.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::KimiRegion;
@@ -14,13 +15,40 @@ use crate::browser::detection::BrowserDetector;
 use crate::browser::leveldb::local_storage::{
     LocalStorageEntry, local_storage_dir, read_local_storage_entries_with_budget,
 };
-use crate::browser::leveldb::{LevelDbError, MAX_TOTAL_SCAN_BYTES};
+use crate::browser::leveldb::{FileStamp, LevelDbError, MAX_TOTAL_SCAN_BYTES, files_unchanged};
 use crate::codex_accounts::api::jwt_payload;
 
 const ACCESS_TOKEN_KEY: &str = "access_token";
 const MAX_PROFILE_DIRECTORIES: usize = 128;
 const MAX_STORED_TOKEN_BYTES: usize = 32 * 1024;
 const MAX_JWT_BYTES: usize = 16 * 1024;
+
+/// Earlier scans by `Local Storage/leveldb` directory. Holds tokens, so it stays in memory and
+/// is never logged. Never locked during a disk read, so a slow disk does not make another lookup
+/// wait; each lookup changes only the directory it just read.
+type Scans = Mutex<BTreeMap<PathBuf, Arc<Scan>>>;
+
+static SCANS: Scans = Mutex::new(BTreeMap::new());
+
+fn locked(scans: &Scans) -> MutexGuard<'_, BTreeMap<PathBuf, Arc<Scan>>> {
+    scans.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One complete scan of a directory, reused while its database files are unchanged.
+struct Scan {
+    origin: String,
+    files: Vec<FileStamp>,
+    tokens: Vec<AccessToken>,
+    scanned_bytes: u64,
+}
+
+/// A well-formed access token of at most `MAX_JWT_BYTES`. It may have expired: that is checked on
+/// every use.
+#[derive(Clone)]
+struct AccessToken {
+    value: String,
+    expires_unix: f64,
+}
 
 /// Current Kimi web access tokens stored by Chromium browsers for `region`, in browser and
 /// profile detection order, without duplicates.
@@ -43,20 +71,36 @@ fn chromium_profile_dirs() -> Vec<PathBuf> {
 }
 
 fn tokens_from_profiles(profiles: &[PathBuf], origin: &str, now_unix: f64) -> Vec<String> {
+    tokens_with_scans(&SCANS, profiles, origin, now_unix)
+}
+
+fn tokens_with_scans(
+    scans: &Scans,
+    profiles: &[PathBuf],
+    origin: &str,
+    now_unix: f64,
+) -> Vec<String> {
+    let dirs: Vec<PathBuf> = profiles
+        .iter()
+        .take(MAX_PROFILE_DIRECTORIES)
+        .map(|profile| local_storage_dir(profile))
+        .collect();
+    locked(scans).retain(|dir, _| dirs.contains(dir));
+
     let mut seen = HashSet::new();
     let mut tokens = Vec::new();
     let mut remaining_bytes = MAX_TOTAL_SCAN_BYTES;
-    for profile in profiles.iter().take(MAX_PROFILE_DIRECTORIES) {
-        let dir = local_storage_dir(profile);
+    for dir in &dirs {
         if !dir.is_dir() {
+            locked(scans).remove(dir);
             continue;
         }
-        match read_local_storage_entries_with_budget(&dir, origin, remaining_bytes) {
-            Ok((entries, scanned_bytes)) => {
+        match directory_tokens(scans, dir, origin, remaining_bytes) {
+            Ok((found, scanned_bytes)) => {
                 remaining_bytes = remaining_bytes.saturating_sub(scanned_bytes);
-                for token in access_tokens(&entries, now_unix) {
-                    if seen.insert(token.clone()) {
-                        tokens.push(token);
+                for token in found {
+                    if token.expires_unix > now_unix && seen.insert(token.value.clone()) {
+                        tokens.push(token.value);
                     }
                 }
             }
@@ -70,13 +114,52 @@ fn tokens_from_profiles(profiles: &[PathBuf], origin: &str, now_unix: f64) -> Ve
     tokens
 }
 
-fn access_tokens(entries: &[LocalStorageEntry], now_unix: f64) -> impl Iterator<Item = String> {
+/// The access tokens of `dir` for `origin` and the bytes a full scan reads, from the last scan when
+/// no database file changed since and its bytes still fit in `remaining_bytes`.
+fn directory_tokens(
+    scans: &Scans,
+    dir: &Path,
+    origin: &str,
+    remaining_bytes: u64,
+) -> Result<(Vec<AccessToken>, u64), LevelDbError> {
+    let earlier = locked(scans).get(dir).cloned();
+    if let Some(scan) = earlier
+        && scan.origin == origin
+        && scan.scanned_bytes <= remaining_bytes
+        && files_unchanged(dir, &scan.files)
+    {
+        return Ok((scan.tokens.clone(), scan.scanned_bytes));
+    }
+
+    locked(scans).remove(dir);
+    let read = read_local_storage_entries_with_budget(dir, origin, remaining_bytes)?;
+    let tokens = access_tokens(&read.entries);
+    if let Some(files) = read.files {
+        let scan = Scan {
+            origin: origin.to_string(),
+            files,
+            tokens: tokens.clone(),
+            scanned_bytes: read.scanned_bytes,
+        };
+        locked(scans).insert(dir.to_path_buf(), Arc::new(scan));
+    }
+    Ok((tokens, read.scanned_bytes))
+}
+
+fn access_tokens(entries: &[LocalStorageEntry]) -> Vec<AccessToken> {
     entries
         .iter()
         .filter(|entry| entry.key == ACCESS_TOKEN_KEY)
         .filter(|entry| entry.value.len() <= MAX_STORED_TOKEN_BYTES)
-        .map(|entry| normalized_value(&entry.value))
-        .filter(move |token| is_current_jwt(token, now_unix))
+        .filter_map(|entry| {
+            let value = normalized_value(&entry.value);
+            let expires_unix = jwt_expiry(&value)?;
+            Some(AccessToken {
+                value,
+                expires_unix,
+            })
+        })
+        .collect()
 }
 
 /// Web storage may hold the token as a JSON string (`"eyJ..."`) or as bare text.
@@ -84,16 +167,25 @@ fn normalized_value(value: &str) -> String {
     serde_json::from_str::<String>(value).unwrap_or_else(|_| value.trim().to_string())
 }
 
-fn is_current_jwt(token: &str, now_unix: f64) -> bool {
-    token.len() <= MAX_JWT_BYTES
+/// The expiry of a three-segment ASCII JWT, or `None` for anything Kimi would not send.
+fn jwt_expiry(token: &str) -> Option<f64> {
+    let is_well_formed = token.len() <= MAX_JWT_BYTES
         && token.split('.').count() == 3
         && token
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-        && jwt_payload(token)
-            .and_then(|payload| payload.get("exp").and_then(serde_json::Value::as_f64))
-            .is_some_and(|exp| exp.is_finite() && exp > now_unix)
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+    if !is_well_formed {
+        return None;
+    }
+    jwt_payload(token)?
+        .get("exp")?
+        .as_f64()
+        .filter(|expiry| expiry.is_finite())
 }
+
+#[cfg(test)]
+#[path = "local_storage_cache_tests.rs"]
+mod cache_tests;
 
 #[cfg(test)]
 mod tests {
@@ -113,7 +205,11 @@ mod tests {
     }
 
     fn tokens(entries: &[LocalStorageEntry], now: f64) -> Vec<String> {
-        access_tokens(entries, now).collect()
+        access_tokens(entries)
+            .into_iter()
+            .filter(|token| token.expires_unix > now)
+            .map(|token| token.value)
+            .collect()
     }
 
     #[test]

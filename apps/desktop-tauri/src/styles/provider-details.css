@@ -192,34 +192,6 @@
   font-size: 0.78rem;
 }
 
-.provider-detail-toggle {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  margin: 4px 0 8px;
-  cursor: pointer;
-}
-
-.provider-detail-toggle input[type="checkbox"] {
-  margin-top: 2px;
-}
-
-.provider-detail-toggle__label {
-  display: block;
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--provider-row-text-primary);
-}
-
-.provider-detail-toggle__helper {
-  display: block;
-  font-size: 0.74rem;
-  color: var(--provider-row-text-secondary);
-  margin-top: 2px;
-  line-height: 1.4;
-}
-
-
 /* ── Phase 6e: Token accounts (inline + standalone) ─────────────────── */
 
 .token-accounts-inline {
@@ -420,14 +392,6 @@
   background: var(--provider-row-bg-hover);
   border-color: var(--provider-row-border-selected);
   color: var(--accent);
-}
-
-.sound-enabled-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
 }
 
 .notification-sound-row {
@@ -886,5 +850,3 @@
     transition: none !important;
   }
 }
-
-

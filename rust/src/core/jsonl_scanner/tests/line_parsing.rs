@@ -456,6 +456,7 @@ fn test_codex_scan_counts_unterminated_last_row_ending_exactly_at_allowance() {
         &mut std::io::Cursor::new(bytes.as_bytes()),
         Some(i64::try_from(bytes.len()).unwrap()),
         true,
+        None,
         |obj, _| {
             seen.push(
                 obj.get("timestamp")
@@ -487,6 +488,7 @@ fn test_codex_scan_drops_unterminated_row_cut_by_allowance_with_bytes_after() {
         &mut std::io::Cursor::new(bytes.as_bytes()),
         Some(i64::try_from(limit).unwrap()),
         true,
+        None,
         |obj, _| {
             seen.push(
                 obj.get("timestamp")
@@ -516,6 +518,7 @@ fn test_codex_scan_keeps_dropping_a_row_at_the_allowance_when_eof_may_be_a_cap()
         &mut std::io::Cursor::new(bytes.as_bytes()),
         Some(i64::try_from(bytes.len()).unwrap()),
         false,
+        None,
         |obj, _| {
             seen.push(
                 obj.get("timestamp")

@@ -9,32 +9,37 @@ mod a11y_b;
 mod a11y_c;
 mod a11y_d;
 mod error_report_prompt;
+mod flyout_selection;
 mod focus;
 mod keep_height;
 mod keyboard;
-mod panes_a;
-mod panes_b;
+mod panes;
 mod press;
+mod sessions_list;
 mod settings_changes;
 mod spend_keys;
+mod waits;
 
 use std::sync::{Mutex, MutexGuard, Once};
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, WindowHandle};
 
 use crate::model;
 use crate::settings_window::{Pane, SettingsView};
 
 /// Held by every test that saves settings, because all view tests share one temp settings file.
+/// Isolates the settings first, so a test can't save to the real file by calling
+/// this before `test_cx`.
 pub(super) fn save_lock() -> MutexGuard<'static, ()> {
+    isolate_settings();
     static SAVE_LOCK: Mutex<()> = Mutex::new(());
     SAVE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// A test app context whose settings live in a per-process temp file.
-pub(super) fn test_cx() -> TestAppContext {
+/// Points this process's settings, and the stores beside them, at a temp folder.
+pub(super) fn isolate_settings() {
     static ISOLATE: Once = Once::new();
     ISOLATE.call_once(|| {
         let dir =
@@ -48,7 +53,24 @@ pub(super) fn test_cx() -> TestAppContext {
             "Settings::load must read the temp file"
         );
     });
+}
+
+/// A test app context whose settings live in a per-process temp file.
+pub(super) fn test_cx() -> TestAppContext {
+    isolate_settings();
     TestAppContext::single()
+}
+
+/// Settings open on `pane`, with the store filled from the `seed` JSON (`"[]"` for none).
+/// The window hasn't settled yet, so a caller can change it before background work starts.
+fn add_settings_window(
+    cx: &mut TestAppContext,
+    seed: &str,
+    pane: Pane,
+) -> WindowHandle<SettingsView> {
+    let providers = model::load_providers_from(seed);
+    cx.update(|app| crate::install_store(providers, None, None, app));
+    cx.add_window(move |window, cx| SettingsView::new(pane, window, cx))
 }
 
 #[test]
@@ -76,19 +98,3 @@ const SEED_SNAPSHOT: &str = r#"{
     "accountEmail": "dev@example.com",
     "primary": { "usedPercent": 42.0, "windowMinutes": 300, "resetDescription": "Resets in 2h" }
 }"#;
-
-#[test]
-fn settings_providers_pane_renders_seeded_data() {
-    let mut cx = test_cx();
-    let providers = model::load_providers_from(SEED_SNAPSHOT);
-    assert_eq!(providers.len(), 1, "seed should parse into one provider");
-
-    cx.update(|app| crate::install_store(providers, None, None, app));
-    let window = cx.add_window(|window, cx| SettingsView::new(Pane::Providers, window, cx));
-    cx.run_until_parked();
-
-    window
-        .update(&mut cx, |_, window, _| window.refresh())
-        .expect("settings window should stay open");
-    cx.run_until_parked();
-}

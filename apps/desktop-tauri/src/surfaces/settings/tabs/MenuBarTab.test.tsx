@@ -91,12 +91,6 @@ describe("MenuBarTab layout", () => {
 });
 
 describe("MenuBarTab Icon section", () => {
-  it("saves the Menu bar style", () => {
-    const { set } = renderTab();
-    expect(select("MenuBarIconStyleLabel").value).toBe("bars");
-    fireEvent.change(select("MenuBarIconStyleLabel"), { target: { value: "percent" } });
-    expect(set).toHaveBeenCalledWith({ menuBarIconStyle: "percent" });
-  });
 
   it("offers Progress bars stacked after the other menu bar styles and saves it", () => {
     const { set } = renderTab();

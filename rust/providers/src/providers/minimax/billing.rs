@@ -14,6 +14,8 @@ struct MiniMaxBillingHistoryPayload {
     base_resp: Option<MiniMaxBaseResponse>,
     #[serde(default)]
     charge_records: Vec<MiniMaxBillingRecord>,
+    #[serde(default)]
+    total_cnt: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,9 +57,15 @@ pub(super) struct MiniMaxBillingBreakdown {
     pub(super) cash: Option<f64>,
 }
 
-pub(super) fn parse_billing_summary(
+#[derive(Debug)]
+pub(super) struct MiniMaxBillingPage {
+    pub(super) records: Vec<MiniMaxBillingRecord>,
+    pub(super) total_cnt: Option<i64>,
+}
+
+pub(super) fn parse_billing_page(
     json: &serde_json::Value,
-) -> Result<MiniMaxBillingSummary, ProviderError> {
+) -> Result<MiniMaxBillingPage, ProviderError> {
     let payload: MiniMaxBillingHistoryPayload = serde_json::from_value(json.clone())
         .map_err(|e| ProviderError::Parse(format!("Failed to parse MiniMax billing: {e}")))?;
     if let Some(base) = payload.base_resp
@@ -69,12 +77,34 @@ pub(super) fn parse_billing_summary(
                 .unwrap_or_else(|| format!("MiniMax billing status {status}")),
         ));
     }
-    if payload.charge_records.is_empty() {
+    Ok(MiniMaxBillingPage {
+        records: payload.charge_records,
+        total_cnt: value_i64(payload.total_cnt.as_ref()),
+    })
+}
+
+pub(super) fn parse_billing_summary(
+    json: &serde_json::Value,
+) -> Result<MiniMaxBillingSummary, ProviderError> {
+    let page = parse_billing_page(json)?;
+    if page.records.is_empty() {
         return Err(ProviderError::Parse(
             "MiniMax billing records not present".to_string(),
         ));
     }
-    Ok(aggregate_billing(&payload.charge_records, Utc::now()))
+    Ok(aggregate_billing(&page.records, Utc::now()))
+}
+
+pub(super) fn billing_window_start(now: DateTime<Utc>) -> DateTime<Utc> {
+    let today_start = now.date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc();
+    today_start - Duration::days(29)
+}
+
+pub(super) fn billing_record_predates_window(
+    record: &MiniMaxBillingRecord,
+    now: DateTime<Utc>,
+) -> bool {
+    record_date(record).is_some_and(|date| date < billing_window_start(now))
 }
 
 pub(super) fn aggregate_billing(
@@ -82,7 +112,7 @@ pub(super) fn aggregate_billing(
     now: DateTime<Utc>,
 ) -> MiniMaxBillingSummary {
     let today_start = now.date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc();
-    let window_start = today_start - Duration::days(29);
+    let window_start = billing_window_start(now);
     let mut today_tokens = 0;
     let mut last_30_days_tokens = 0;
     let mut today_cash = 0.0;
@@ -249,7 +279,7 @@ fn record_cash(record: &MiniMaxBillingRecord) -> Option<f64> {
 }
 
 fn record_date(record: &MiniMaxBillingRecord) -> Option<DateTime<Utc>> {
-    if let Some(created_at) = value_i64(record.created_at.as_ref()) {
+    if let Some(created_at) = value_i64(record.created_at.as_ref()).filter(|v| *v > 0) {
         let seconds = if created_at > 1_000_000_000_000 {
             created_at / 1000
         } else {

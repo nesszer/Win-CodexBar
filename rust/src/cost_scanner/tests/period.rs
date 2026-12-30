@@ -41,14 +41,6 @@ fn scan_input_tokens(period: CostReportingPeriod, sessions: &Path, cache: &Path)
 }
 
 #[test]
-fn for_period_rolling_matches_new() {
-    assert_eq!(
-        CostScanner::new(14).period(),
-        CostScanner::for_period(CostReportingPeriod::Rolling(14)).period()
-    );
-}
-
-#[test]
 fn zero_day_scanner_still_resolves_a_one_day_window() {
     let now = Utc::now();
     let window = CostScanner::new(0).calendar_window(now, None);

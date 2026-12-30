@@ -27,6 +27,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       { value: "russian", display: "Русский" },
       { value: "turkish", display: "Türkçe" },
       { value: "ukrainian", display: "Українська" },
+      { value: "czech", display: "Čeština" },
     ];
   }),
 }));

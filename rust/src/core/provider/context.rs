@@ -56,6 +56,11 @@ pub struct FetchContext {
     /// skips its session lane.
     pub manual_cookie_missing: bool,
 
+    /// The saved cookie source is Automatic, so a `manual_cookie_header` that
+    /// was passed along is a leftover and must not block the browser login.
+    /// False for Manual, Off and whenever the caller does not know the source.
+    pub automatic_cookie_source: bool,
+
     /// API key for providers that require authentication
     pub api_key: Option<String>,
 
@@ -112,6 +117,13 @@ pub struct FetchContext {
     /// (upstream `OPENAI_LIVE_MINUTES`). The app sets it from settings (default on);
     /// paths with no throughput consumer leave it off to save the request.
     pub live_usage_enabled: bool,
+
+    /// A provider whose key may belong to another account than the selected one
+    /// (`Provider::cookies_off_keeps_key_lane`) may use its key. Off by default:
+    /// only a path that applied the saved source, cookie choice and account
+    /// selection turns it on, so a path that forgets reports an error instead of
+    /// another account's usage.
+    pub key_lane_allowed: bool,
 }
 
 impl Default for FetchContext {
@@ -123,6 +135,7 @@ impl Default for FetchContext {
             verbose: false,
             manual_cookie_header: None,
             manual_cookie_missing: false,
+            automatic_cookie_source: false,
             api_key: None,
             token_account_kind: None,
             token_account_isolated: false,
@@ -137,6 +150,7 @@ impl Default for FetchContext {
             requires_optional_usage_completeness: false,
             optional_details_enabled: false,
             live_usage_enabled: false,
+            key_lane_allowed: false,
         }
     }
 }
@@ -163,6 +177,7 @@ mod tests {
         assert_eq!(ctx.web_timeout, 60);
         assert!(!ctx.verbose);
         assert!(ctx.manual_cookie_header.is_none());
+        assert!(!ctx.automatic_cookie_source);
         assert!(ctx.api_key.is_none());
     }
 }

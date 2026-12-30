@@ -355,6 +355,196 @@ async fn cached_status_survives_a_later_validation_outage() {
     );
 }
 
+#[tokio::test]
+async fn profiles_sharing_one_token_auto_select_and_refresh_cleanly() {
+    let candidates = [
+        candidate("chrome:Default", "ok-shared"),
+        candidate("chrome:Profile 1", "ok-shared"),
+    ];
+    let cache = fresh_cache();
+
+    let first = resolve(&candidates, &ProfileSelection::default(), &cache, answer).await;
+    let Resolution::Balance { owner, .. } = first else {
+        panic!("expected balance, got {first:?}");
+    };
+    assert_eq!(owner, Some(owner_of("chrome:Default", "ok-shared")));
+
+    let second = resolve(&candidates, &ProfileSelection::default(), &cache, answer).await;
+    let Resolution::Balance { owner, .. } = second else {
+        panic!("expected balance, got {second:?}");
+    };
+    assert_eq!(owner, Some(owner_of("chrome:Default", "ok-shared")));
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let rejecting = |token: String| {
+        let calls = Arc::clone(&calls);
+        async move {
+            let _ = token;
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err(ProviderError::AuthRequired)
+        }
+    };
+    let third = resolve(
+        &candidates,
+        &ProfileSelection::default(),
+        &cache,
+        &rejecting,
+    )
+    .await;
+    assert!(matches!(third, Resolution::SessionRequired));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn shared_token_keeps_the_balance_already_read_this_round() {
+    let cache = fresh_cache();
+    let known = candidate("chrome:Default", "ok-shared");
+    cache.record(&known, true, Instant::now());
+    let candidates = [known, candidate("chrome:Profile 1", "ok-shared")];
+    let calls = Arc::new(AtomicUsize::new(0));
+    let once = |_token: String| {
+        let calls = Arc::clone(&calls);
+        async move {
+            match calls.fetch_add(1, Ordering::SeqCst) {
+                0 => Ok(balance("5")),
+                _ => Err(ProviderError::Timeout),
+            }
+        }
+    };
+
+    let resolution = resolve(&candidates, &ProfileSelection::default(), &cache, &once).await;
+    let Resolution::Balance { owner, .. } = resolution else {
+        panic!("expected balance, got {resolution:?}");
+    };
+    assert_eq!(owner, Some(owner_of("chrome:Profile 1", "ok-shared")));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn shared_token_outage_belongs_to_the_profile_that_supplied_the_balance() {
+    let cache = fresh_cache();
+    let known = candidate("chrome:Default", "ok-shared");
+    cache.record(&known, true, Instant::now());
+    let candidates = [known, candidate("chrome:Profile 1", "ok-shared")];
+
+    // Only the unchecked Profile 1 is asked, so it supplies the balance.
+    let first = resolve(&candidates, &ProfileSelection::default(), &cache, answer).await;
+    let supplier = owner_of("chrome:Profile 1", "ok-shared");
+    let Resolution::Balance { owner, .. } = first else {
+        panic!("expected balance, got {first:?}");
+    };
+    assert_eq!(owner.as_ref(), Some(&supplier));
+
+    let outage = resolve(
+        &candidates,
+        &ProfileSelection::default(),
+        &cache,
+        |_| async { Err(ProviderError::Timeout) },
+    )
+    .await;
+    assert_eq!(
+        failed(outage).failure_ownership(),
+        FailureOwnership::Owned(supplier)
+    );
+}
+
+#[tokio::test]
+async fn first_pass_rejection_covers_every_profile_with_that_token() {
+    // One profile was never checked, the others are still trusted from before.
+    let cache = fresh_cache();
+    let supplier = candidate("chrome:Default", "ok-shared");
+    let known = candidate("chrome:Profile 1", "ok-shared");
+    cache.record(&supplier, true, Instant::now());
+    cache.record(&known, true, Instant::now());
+    cache.record_balance(Some(owner_of("chrome:Default", "ok-shared")));
+    let candidates = [supplier, known, candidate("chrome:Profile 2", "ok-shared")];
+    let calls = Arc::new(AtomicUsize::new(0));
+    let rejected_then_down = |_token: String| {
+        let calls = Arc::clone(&calls);
+        async move {
+            match calls.fetch_add(1, Ordering::SeqCst) {
+                0 => Err(ProviderError::AuthRequired),
+                _ => Err(ProviderError::Timeout),
+            }
+        }
+    };
+
+    let resolution = resolve(
+        &candidates,
+        &ProfileSelection::default(),
+        &cache,
+        &rejected_then_down,
+    )
+    .await;
+    assert!(
+        matches!(resolution, Resolution::SessionRequired),
+        "{resolution:?}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn first_pass_rejection_outranks_an_outage_on_the_same_token() {
+    let candidates = [
+        candidate("chrome:Default", "ok-shared"),
+        candidate("chrome:Profile 1", "ok-shared"),
+    ];
+    let calls = Arc::new(AtomicUsize::new(0));
+    let down_then_rejected = |_token: String| {
+        let calls = Arc::clone(&calls);
+        async move {
+            match calls.fetch_add(1, Ordering::SeqCst) {
+                0 => Err(ProviderError::Timeout),
+                _ => Err(ProviderError::AuthRequired),
+            }
+        }
+    };
+
+    let resolution = resolve(
+        &candidates,
+        &select("chrome:Default"),
+        &fresh_cache(),
+        &down_then_rejected,
+    )
+    .await;
+    assert!(
+        matches!(resolution, Resolution::SessionRequired),
+        "{resolution:?}"
+    );
+}
+
+#[tokio::test]
+async fn expired_lone_profile_leaves_the_picker_before_it_is_chosen() {
+    let candidates = [candidate("profile-1", "ok-only")];
+    let cache = fresh_cache();
+    let selection = select("removed");
+
+    let first = resolve(&candidates, &selection, &cache, answer).await;
+    assert!(matches!(first, Resolution::SelectionRequired(_)));
+
+    let expired = resolve(&candidates, &selection, &cache, |_| async {
+        Err(ProviderError::AuthRequired)
+    })
+    .await;
+    assert!(matches!(expired, Resolution::SessionRequired));
+}
+
+#[tokio::test]
+async fn identical_tokens_still_respect_an_unknown_saved_profile() {
+    let candidates = [
+        candidate("chrome:Default", "ok-shared"),
+        candidate("chrome:Profile 1", "ok-shared"),
+    ];
+    let resolution = resolve(
+        &candidates,
+        &select("chrome:Missing"),
+        &fresh_cache(),
+        answer,
+    )
+    .await;
+    assert!(matches!(resolution, Resolution::SelectionRequired(_)));
+}
+
 #[test]
 fn validation_cache_stores_no_plain_token() {
     let cache = fresh_cache();

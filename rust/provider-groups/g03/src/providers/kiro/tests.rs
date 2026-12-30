@@ -3,7 +3,7 @@ use chrono::{TimeZone, Utc};
 use std::cell::{Cell, RefCell};
 use std::future::ready;
 
-use super::{CliRun, KiroProvider, resolve_usage, run_usage_command, usage_limits};
+use super::{CliReport, CliRun, KiroProvider, resolve_usage, run_usage_command, usage_limits};
 use crate::core::{Provider, ProviderError, ProviderId, RateWindow};
 
 fn parse(output: &str) -> crate::core::UsageSnapshot {
@@ -484,11 +484,82 @@ async fn resolve_with(
         },
         || {
             cli_calls.set(cli_calls.get() + 1);
+            ready(cli.map(CliReport::from))
+        },
+    )
+    .await;
+    (result.map(|r| r.usage), api_calls.get(), cli_calls.get())
+}
+
+/// Runs `resolve_usage` with scripted API answers and a scripted CLI report.
+async fn resolve_report_with(
+    api: Vec<Option<usage_limits::KiroUsageLimits>>,
+    cli: Result<CliReport, ProviderError>,
+) -> (Result<CliReport, ProviderError>, usize, usize) {
+    let api = RefCell::new(api.into_iter());
+    let api_calls = Cell::new(0);
+    let cli_calls = Cell::new(0);
+    let result = resolve_usage(
+        || {
+            api_calls.set(api_calls.get() + 1);
+            ready(api.borrow_mut().next().expect("unexpected extra API call"))
+        },
+        || {
+            cli_calls.set(cli_calls.get() + 1);
             ready(cli)
         },
     )
     .await;
     (result, api_calls.get(), cli_calls.get())
+}
+
+#[test]
+fn credit_pool_shows_the_credits_used_without_a_gauge_or_total() {
+    for used in ["0.22", "0"] {
+        let output = format!(
+            "Estimated Usage | resets on 2026-12-01 | KIRO CREDIT POOLING\n\
+             Credits ({used} used)\n\
+             Your plan is managed by your organization's administrator.\n"
+        );
+        let report = KiroProvider::new()
+            .parse_cli_report(&output)
+            .expect("credit pool report should parse");
+        assert!(report.usage.primary.is_informational);
+        assert_eq!(
+            report.usage.login_method.as_deref(),
+            Some("KIRO CREDIT POOLING")
+        );
+        let row = report.credits_used_row.expect("credits used row");
+        assert_eq!(row.title(), "Credits used");
+        assert_eq!(row.value(), used);
+        assert_eq!(row.secondary_value(), Some("Resets Dec 1"));
+    }
+}
+
+#[tokio::test]
+async fn credit_pool_row_survives_zero_api_limits_and_is_replaced_by_a_plan_limit() {
+    let pooled = KiroProvider::new()
+        .parse_cli_report("Credits (0.22 used)")
+        .expect("pooled report should parse");
+    let (result, api_calls, cli_calls) =
+        resolve_report_with(vec![Some(limits(0.0, 0.0))], Ok(pooled)).await;
+    let report = result.expect("pooled usage");
+    assert_eq!((api_calls, cli_calls), (1, 1));
+    assert!(report.usage.primary.is_informational);
+    let row = report.credits_used_row.expect("credits used row kept");
+    assert_eq!(row.title(), "Credits used");
+    assert_eq!(row.value(), "0.22");
+
+    let pooled = KiroProvider::new()
+        .parse_cli_report("Credits (0.22 used)")
+        .expect("pooled report should parse");
+    let (result, api_calls, cli_calls) =
+        resolve_report_with(vec![None, Some(limits(1000.0, 282.49))], Ok(pooled)).await;
+    let report = result.expect("enriched usage");
+    assert_eq!((api_calls, cli_calls), (2, 1));
+    assert!(!report.usage.primary.is_informational);
+    assert!((report.usage.primary.used_percent - 28.249).abs() < 0.001);
+    assert!(report.credits_used_row.is_none());
 }
 
 #[tokio::test]

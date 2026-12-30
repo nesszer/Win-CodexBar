@@ -26,6 +26,7 @@ impl Language {
             "ru" => Language::Russian,
             "tr" => Language::Turkish,
             "uk" => Language::Ukrainian,
+            "cs" => Language::Czech,
             _ => return None,
         })
     }
@@ -123,6 +124,7 @@ mod tests {
             ("ru-RU", Some(Language::Russian)),
             ("tr-TR", Some(Language::Turkish)),
             ("uk-UA", Some(Language::Ukrainian)),
+            ("cs-CZ", Some(Language::Czech)),
             ("de-DE", None),
             ("", None),
         ] {

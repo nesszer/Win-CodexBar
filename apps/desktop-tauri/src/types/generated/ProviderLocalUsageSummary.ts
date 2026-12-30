@@ -32,4 +32,4 @@ todayUnpricedRequestCount?: number,
 /**
  * Requests in the selected period with no known price, left out of `period_cost`. Omitted when zero.
  */
-periodUnpricedRequestCount?: number, };
+periodUnpricedRequestCount?: number, tokensOnlyUntilPriced?: boolean, };

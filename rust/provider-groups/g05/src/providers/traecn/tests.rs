@@ -88,24 +88,9 @@ fn assert_malformed(result: Result<ProviderFetchResult, ProviderError>) {
 }
 
 #[test]
-fn metadata_and_source_contract_match_upstream_descriptor() {
+fn cookie_scope_and_empty_manual_policy_match_upstream() {
     let provider = TraeCnProvider::new();
-    assert_eq!(provider.id(), ProviderId::TraeCn);
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "Trae CN");
-    assert_eq!(metadata.session_label, "Usage");
-    assert_ne!(metadata.session_label, CREDITS_SECTION);
-    assert_eq!(metadata.weekly_label, "Window");
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://www.trae.cn/dashboard#usage")
-    );
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web]
-    );
-    assert!(provider.supports_web());
+    assert_ne!(provider.metadata().session_label, CREDITS_SECTION);
     assert!(provider.owns_browser_cookie_resolution());
     assert!(matches!(
         provider.manual_empty_cookie_policy(),
@@ -114,17 +99,8 @@ fn metadata_and_source_contract_match_upstream_descriptor() {
     // Manual cookies stay on the API origin. Automatic sessions and Settings
     // browser import both read the parent `trae.cn` domain (#4732) and keep
     // only the cookies a browser sends to the API origin.
-    assert_eq!(ProviderId::TraeCn.cookie_domain(), Some("api.trae.cn"));
     assert_eq!(provider.cookie_request_scope(), Some(COOKIE_SCOPE));
     assert_eq!(COOKIE_SCOPE.scan_domain, PARENT_DOMAIN);
-    assert_eq!(
-        ProviderId::from_cli_name("traecn"),
-        Some(ProviderId::TraeCn)
-    );
-    assert_eq!(
-        ProviderId::from_cli_name("trae-cn"),
-        Some(ProviderId::TraeCn)
-    );
 }
 
 #[tokio::test]
@@ -350,6 +326,102 @@ async fn a_rejected_profile_advances_to_the_next_browser_session() {
         .unwrap();
     assert_eq!(result.usage.primary.used_percent, 20.0);
     assert_eq!(store.reads().len(), 2);
+}
+
+fn two_browser_store() -> FakeCookieStore {
+    FakeCookieStore::default()
+        .host_cookies(
+            BrowserType::Chrome,
+            PARENT_DOMAIN,
+            &[(".trae.cn", "trae_session", "synthetic-1")],
+        )
+        .host_cookies(
+            BrowserType::Edge,
+            PARENT_DOMAIN,
+            &[(".trae.cn", "trae_session", "synthetic-2")],
+        )
+}
+
+#[tokio::test]
+async fn session_rejections_in_bodies_advance_to_the_next_browser_session() {
+    for rejected_token in [
+        r#"{"code":1001}"#,
+        r#"{"ResponseMetadata":{"Error":{"Code":"Unauthorized"}}}"#,
+    ] {
+        let mut server = Server::new_async().await;
+        let _first = exchange(
+            &mut server,
+            COOKIE,
+            (200, rejected_token),
+            (200, ENTITLEMENTS),
+        )
+        .await;
+        let _second = exchange(
+            &mut server,
+            OTHER_COOKIE,
+            (200, TOKEN_BODY),
+            (200, ENTITLEMENTS),
+        )
+        .await;
+        let store = two_browser_store();
+        let result = fetch(&server, &FetchContext::default(), &store)
+            .await
+            .unwrap();
+        assert_eq!(result.usage.primary.used_percent, 20.0, "{rejected_token}");
+        assert_eq!(store.reads().len(), 2, "{rejected_token}");
+    }
+}
+
+#[tokio::test]
+async fn unauthorized_entitlements_advance_to_the_next_browser_session() {
+    let mut server = Server::new_async().await;
+    let _first = exchange(
+        &mut server,
+        COOKIE,
+        (200, TOKEN_BODY),
+        (
+            200,
+            r#"{"ResponseMetadata":{"Error":{"Code":"Unauthorized"}}}"#,
+        ),
+    )
+    .await;
+    let _second = exchange(
+        &mut server,
+        OTHER_COOKIE,
+        (200, TOKEN_BODY),
+        (200, ENTITLEMENTS),
+    )
+    .await;
+    let store = two_browser_store();
+    let result = fetch(&server, &FetchContext::default(), &store)
+        .await
+        .unwrap();
+    assert_eq!(result.usage.primary.used_percent, 20.0);
+    assert_eq!(store.reads().len(), 2);
+}
+
+#[tokio::test]
+async fn malformed_token_bodies_fail_without_advancing_to_the_next_session() {
+    for token_body in [
+        r#"{"ResponseMetadata":{"Error":{"Code":"Unavailable"}}}"#,
+        r#"{"Result":{"Token":""}}"#,
+        r#"{"Result":{}}"#,
+        "null",
+    ] {
+        let mut server = Server::new_async().await;
+        let _first = exchange(&mut server, COOKIE, (200, token_body), (200, ENTITLEMENTS)).await;
+        let _second = exchange(
+            &mut server,
+            OTHER_COOKIE,
+            (200, TOKEN_BODY),
+            (200, ENTITLEMENTS),
+        )
+        .await;
+        let store = two_browser_store();
+        let result = fetch(&server, &FetchContext::default(), &store).await;
+        assert_malformed(result);
+        assert_eq!(store.reads().len(), 1, "{token_body}");
+    }
 }
 
 #[tokio::test]

@@ -160,7 +160,7 @@ Each provider has different authentication methods:
 | Infini | API key |
 | Perplexity | Browser cookies |
 | Abacus AI | Browser cookies |
-| Mistral | Browser cookies |
+| Mistral | API Key / Cookies |
 | Kilo | API key / local CLI config |
 | Codebuff | API key / local Manicode config |
 | DeepSeek | API key |

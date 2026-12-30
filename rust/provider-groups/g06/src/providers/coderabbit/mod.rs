@@ -61,6 +61,10 @@ impl CodeRabbitProvider {
 
 #[async_trait]
 impl Provider for CodeRabbitProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::CodeRabbit
     }

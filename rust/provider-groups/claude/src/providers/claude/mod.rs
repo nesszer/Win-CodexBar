@@ -2,6 +2,7 @@
 
 pub mod accounts;
 mod admin_api;
+mod auth_status;
 mod auto_precision;
 pub mod claude_swap;
 mod cli_binary;
@@ -32,17 +33,40 @@ use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::agent_sessions::AgentSessionProvider;
 use crate::core::{
-    FetchContext, LastGoodFailurePolicy, Provider, ProviderDisplayDetail, ProviderError,
-    ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
+    AccountList, AutoResumeRules, FetchContext, LastGoodFailurePolicy, Provider,
+    ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
+    ResumeSource, SourceMode, UsageSnapshot,
 };
+use crate::tty::runner::TtyCommandRunner;
+
+/// Account lists the Overview expands Claude over, in preference order.
+pub const ACCOUNT_LISTS: &[AccountList] = &[AccountList::ClaudeSwapPool, AccountList::ClaudeTokens];
+
+/// Auto-resume rules for the Claude CLI session: only a successful CLI quota
+/// snapshot can reopen the Claude CLI with `claude --resume <id>`, and the
+/// transcript must still exist when no live process owns the session.
+pub static AUTO_RESUME_RULES: AutoResumeRules = AutoResumeRules {
+    quota_source: auto_resume_quota_source,
+    session_provider: AgentSessionProvider::Claude,
+    locate_cli: crate::claude_cli::locate_claude_binary,
+    resume_arg: "--resume",
+    current_identity: Some(auto_resume_identity),
+    resumes_from_transcript: true,
+};
+
+fn auto_resume_quota_source(source_label: &str, has_cli_quota: bool) -> Option<ResumeSource> {
+    (has_cli_quota && source_label.trim().to_ascii_lowercase().starts_with("cli"))
+        .then_some(ResumeSource::ClaudeCli)
+}
 
 pub use crate::claude_cli::locate_claude_binary;
 use admin_api::ClaudeAdminApiFetcher;
 use cli_binary::detect_claude_version;
 use cli_probe::{
-    claude_cli_error_from_output, fetch_claude_cli_usage_text, redacted_probe_screen,
-    resolve_claude_cli_path,
+    ProbeOutput, claude_cli_error_from_output, claude_passive_probe_env, claude_usage_probe_dir,
+    fetch_claude_cli_usage_text, redacted_probe_screen, resolve_claude_cli_path,
 };
 #[cfg(test)]
 use cli_reset::parse_claude_reset_date_in_system_zone;
@@ -93,6 +117,15 @@ fn clear_cli_result_cache() {
     }
 }
 
+/// A confirmed sign-out ends the retained reading: it belongs to a login that is
+/// gone. Unconfirmed failures keep it.
+fn drop_cli_result_after_sign_out(error: ProviderError) -> ProviderError {
+    if matches!(error, ProviderError::SignInRequired(_)) {
+        clear_cli_result_cache();
+    }
+    error
+}
+
 /// Return a cached CLI result if it is still within the TTL. Used when
 /// revoked OAuth prevents a live fetch and the CLI should not be re-probed.
 fn cached_cli_result() -> Option<ProviderFetchResult> {
@@ -107,6 +140,7 @@ fn cached_cli_result() -> Option<ProviderFetchResult> {
             // A retained payload is useful for display, but cannot prove that
             // the current fetch reached Claude CLI successfully.
             result.has_successful_claude_cli_quota = false;
+            result.reused = true;
             result
         })
 }
@@ -263,23 +297,28 @@ const CLAUDE_CLI_PROBE_TIMEOUT: Duration = Duration::from_secs(24);
 /// Upstream #4155 (`cliRetryProbeTimeout`): a retry after a transient CLI
 /// timeout gets the longer window. Capped by the remaining fetch budget.
 const CLAUDE_CLI_RETRY_PROBE_TIMEOUT: Duration = Duration::from_secs(60);
-/// Shell per-provider budget for Claude (`SLOW_PROVIDER_FETCH_TIMEOUT` in
-/// `apps/desktop-tauri/src-tauri/src/commands/providers.rs`). The shell drops
-/// the whole fetch future at this point, so a retry must end before it.
+/// Shell per-provider budget for Claude (the provider spec fetch timeout).
+/// The shell drops the whole fetch future at this point, so a retry must end
+/// before it.
 const CLAUDE_FETCH_BUDGET: Duration = Duration::from_secs(75);
 /// Reserved after the last probe for the summary and stale-cache fallback.
 const CLAUDE_FETCH_BUDGET_MARGIN: Duration = Duration::from_secs(5);
 /// Below this a retry cannot finish the PTY handshake and `/usage` render.
 const CLAUDE_CLI_MIN_RETRY_TIMEOUT: Duration = Duration::from_secs(15);
+/// Claude Code gets this long after `/exit` to save a renewed login.
+const CLAUDE_CLI_EXIT_WAIT: Duration = Duration::from_secs(3);
+/// Shown when `claude auth status --json` confirms Claude Code is signed out.
+const CLAUDE_SIGNED_OUT_MESSAGE: &str = "Claude Code is signed out. Run `claude auth login`.";
 
 /// Whether a failed CLI probe is a transient timeout or loading stall that a
 /// longer retry can fix (upstream `isRetryableCLIProbeError`). Auth failures
 /// are never retried.
 fn is_retryable_cli_probe_error(error: &ProviderError) -> bool {
     match error {
-        ProviderError::AuthRequired | ProviderError::OAuth(_) | ProviderError::OAuthExpired(_) => {
-            false
-        }
+        ProviderError::AuthRequired
+        | ProviderError::SignInRequired(_)
+        | ProviderError::OAuth(_)
+        | ProviderError::OAuthExpired(_) => false,
         ProviderError::Timeout => true,
         ProviderError::Parse(message) => message.to_lowercase().contains("still loading usage"),
         other => {
@@ -313,16 +352,24 @@ fn cli_retry_timeout(elapsed: Duration) -> Option<Duration> {
     (timeout >= CLAUDE_CLI_MIN_RETRY_TIMEOUT).then_some(timeout)
 }
 
+/// How long a `claude auth status --json` sign-out check may take, given the
+/// time already spent in this fetch: at most 5 s and leaving the fetch budget
+/// margin. `None` when the remaining budget is too small for a useful check.
+fn auth_status_wait(elapsed: Duration) -> Option<Duration> {
+    let remaining = CLAUDE_FETCH_BUDGET
+        .checked_sub(elapsed)?
+        .checked_sub(Duration::from_secs(1))?;
+    let wait = remaining.min(Duration::from_secs(5));
+    (wait >= Duration::from_secs(1)).then_some(wait)
+}
+
 /// Run the CLI probe once with the initial timeout, then retry once with the
 /// longer timeout when the failure is retryable and budget remains. Errors
 /// from the retry are returned as is.
-async fn probe_cli_with_retry<F, Fut>(
-    started: Instant,
-    mut probe: F,
-) -> Result<String, ProviderError>
+async fn probe_cli_with_retry<T, F, Fut>(started: Instant, mut probe: F) -> Result<T, ProviderError>
 where
     F: FnMut(Duration) -> Fut,
-    Fut: std::future::Future<Output = Result<String, ProviderError>>,
+    Fut: std::future::Future<Output = Result<T, ProviderError>>,
 {
     match probe(CLAUDE_CLI_PROBE_TIMEOUT).await {
         Err(error) if is_retryable_cli_probe_error(&error) => {
@@ -373,6 +420,10 @@ fn last_good_failure_policy_for_error(error: &str) -> LastGoodFailurePolicy {
 
 #[async_trait]
 impl Provider for ClaudeProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn manual_cookie_precedes_token_account(&self) -> bool {
         true
     }
@@ -558,6 +609,7 @@ impl ClaudeProvider {
             tracing::debug!("Claude CLI probe timed out; returning stale cached CLI result");
             return Ok(cached);
         }
+        let signed_out = matches!(&cli_result, Err(ProviderError::SignInRequired(_)));
         if let Some(mut result) = record_auto_source(&mut failures, "CLI", cli_result)? {
             // Without consent for reading Claude Code credentials, label the
             // CLI fallback as reduced fidelity.
@@ -570,6 +622,12 @@ impl ClaudeProvider {
                 cache_cli_result(result.clone());
             }
             return Ok(result);
+        }
+
+        // A confirmed CLI sign-out is definitive: do not mask it with a stale
+        // cached CLI result.
+        if signed_out {
+            return Err(claude_auto_fetch_error(failures));
         }
 
         // Upstream 0.50.1 #2516: when all live sources fail, keep the
@@ -638,35 +696,94 @@ impl ClaudeProvider {
         tracing::debug!("Attempting CLI probe for Claude");
 
         let claude_path = resolve_claude_cli_path()?;
-        let visible = probe_cli_with_retry(started, |timeout| {
+        match self.probe_cli_usage(&claude_path, started).await {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                let explained = self.explain_cli_failure(&claude_path, started, error).await;
+                Err(drop_cli_result_after_sign_out(explained))
+            }
+        }
+    }
+
+    async fn probe_cli_usage(
+        &self,
+        claude_path: &std::path::Path,
+        started: Instant,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let claude_path = claude_path.to_path_buf();
+        let probe = probe_cli_with_retry(started, |timeout| {
             let claude_path = claude_path.clone();
             async move {
                 let combined = fetch_claude_cli_usage_text(claude_path, timeout).await?;
                 // Replay cursor redraws once; rendering is idempotent on rendered text.
-                let visible = cli_screen::render(&combined, true);
+                let visible = cli_screen::render(&combined.text, true);
                 // Checked inside the probe so a loading stall gets the longer retry.
                 if claude_cli_usage_still_loading(&visible) {
                     return Err(ProviderError::Parse(
                         "Claude CLI /usage is still loading usage data.".to_string(),
                     ));
                 }
-                Ok(visible)
+                Ok(ProbeOutput {
+                    text: visible,
+                    reused: combined.reused,
+                })
             }
         })
         .await?;
+        self.finish_cli_probe_output(probe)
+    }
+
+    fn finish_cli_probe_output(
+        &self,
+        probe: ProbeOutput,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let visible = &probe.text;
         if tracing::enabled!(tracing::Level::TRACE) {
-            tracing::trace!(output = %redacted_probe_screen(&visible), "Claude CLI probe output");
+            tracing::trace!(output = %redacted_probe_screen(visible), "Claude CLI probe output");
         }
 
-        if let Some(error) = claude_cli_error_from_output(&visible) {
+        if let Some(error) = claude_cli_error_from_output(visible) {
             return Err(error);
         }
 
-        let mut result = self.parse_cli_output(&visible)?;
+        let mut result = self.parse_cli_output(visible)?;
         if let Some(identity) = auto_resume_identity() {
             result = result.with_account_identity(identity);
         }
+        result.reused = probe.reused;
         Ok(mark_live_claude_cli_result(result))
+    }
+
+    /// Turn a CLI failure into the user-facing error. A screen that says the
+    /// CLI is signed out, or a `claude auth status --json` check that confirms
+    /// it, becomes [`ProviderError::SignInRequired`]; everything else stays.
+    async fn explain_cli_failure(
+        &self,
+        claude_path: &std::path::Path,
+        started: Instant,
+        error: ProviderError,
+    ) -> ProviderError {
+        match error {
+            ProviderError::AuthRequired => {
+                ProviderError::SignInRequired(CLAUDE_SIGNED_OUT_MESSAGE.to_string())
+            }
+            error @ (ProviderError::NotInstalled(_) | ProviderError::SignInRequired(_)) => error,
+            error => {
+                let Some(wait) = auth_status_wait(started.elapsed()) else {
+                    return error;
+                };
+                let Ok(probe_dir) = claude_usage_probe_dir() else {
+                    return error;
+                };
+                let env = claude_passive_probe_env(TtyCommandRunner::enriched_environment());
+                match auth_status::signed_in(claude_path, env, &probe_dir, wait).await {
+                    Some(false) => {
+                        ProviderError::SignInRequired(CLAUDE_SIGNED_OUT_MESSAGE.to_string())
+                    }
+                    _ => error,
+                }
+            }
+        }
     }
 
     /// Parse Claude CLI /usage output
@@ -855,6 +972,21 @@ fn stale_cli_result_on_probe_timeout(
 
 fn claude_auto_fetch_error(failures: Vec<(&'static str, ProviderError)>) -> ProviderError {
     let browser_sign_in = needs_browser_sign_in(&failures);
+    let signed_out = if !browser_sign_in
+        && failures
+            .iter()
+            .any(|(source, error)| *source == "Web" && matches!(error, ProviderError::NoCookies))
+        && !failures.iter().any(|(source, _)| *source == "Admin API")
+    {
+        failures
+            .iter()
+            .find_map(|(source, error)| match (source, error) {
+                (&"CLI", ProviderError::SignInRequired(message)) => Some(message.clone()),
+                _ => None,
+            })
+    } else {
+        None
+    };
     let summary = failures
         .into_iter()
         .map(|(source, error)| format!("{source}: {error}"))
@@ -866,6 +998,9 @@ fn claude_auto_fetch_error(failures: Vec<(&'static str, ProviderError)>) -> Prov
             message: format!("{message} {}", browser_sign_in_hint()),
             sign_in_url: CLAUDE_BROWSER_SIGN_IN_URL.to_string(),
         };
+    }
+    if let Some(message) = signed_out {
+        return ProviderError::SignInRequired(message);
     }
     ProviderError::Other(message)
 }

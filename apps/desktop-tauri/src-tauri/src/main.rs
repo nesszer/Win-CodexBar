@@ -143,6 +143,7 @@ macro_rules! bridge_commands {
         commands::reorder_visible_providers,
         commands::restore_default_provider_order,
         commands::set_provider_cookie_source,
+        commands::set_provider_browser,
         commands::set_provider_usage_source,
         commands::set_provider_auto_resume_after_quota_reset,
         commands::set_provider_optional_details,
@@ -157,6 +158,7 @@ macro_rules! bridge_commands {
         commands::get_provider_azure_api_version,
         commands::set_provider_azure_api_version,
         commands::get_provider_cookie_source_options,
+        commands::get_provider_browser_choice,
         commands::set_provider_region,
         commands::get_provider_region_options,
         commands::set_provider_workspace_id,
@@ -310,6 +312,7 @@ fn main() {
     // its cached handle never blocks the CLI's rotation on Windows.
     // SAFETY: runs before any thread spawns; no concurrent env access exists.
     unsafe { std::env::set_var("CODEXBAR_PROCESS", "desktop") };
+    codexbar::cost_scanner::enable_claude_transcript_store();
     codexbar::logging::install_panic_hook();
     codexbar::logging::init_with_error_reporting(false, false)
         .expect("failed to initialize logging");

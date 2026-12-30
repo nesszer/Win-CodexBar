@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn test_language_table_pins_display_names_serde_tags_and_aliases() {
     // (variant, display name, serde tag, extra inputs `resolve` must accept)
-    let table: [(Language, &str, &str, &[&str]); 10] = [
+    let table: [(Language, &str, &str, &[&str]); 11] = [
         (Language::English, "English", "english", &[]),
         (Language::Chinese, "中文", "chinese", &[]),
         (
@@ -47,6 +47,12 @@ fn test_language_table_pins_display_names_serde_tags_and_aliases() {
             "Українська",
             "ukrainian",
             &["uk", "uk-UA", "Українська"],
+        ),
+        (
+            Language::Czech,
+            "Čeština",
+            "czech",
+            &["cs", "cs-CZ", "Čeština", "cestina"],
         ),
     ];
     let listed: Vec<Language> = table.iter().map(|row| row.0).collect();

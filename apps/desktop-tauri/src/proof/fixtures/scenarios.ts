@@ -84,6 +84,7 @@ export const PROOF_SCENARIO_NAMES = [
   "claude-enterprise-compact",
   "overview-minimal",
   "overview-minimal-clock",
+  "overview-minimal-both",
   "workbuddy-reward-credits",
   "pi-icon",
   "siliconflow-balance",
@@ -2067,7 +2068,7 @@ function agentSessionsHostsScenario(now: Date): ProofScenario {
  */
 function overviewMinimalScenario(
   now: Date,
-  name: "overview-minimal" | "overview-minimal-clock",
+  name: "overview-minimal" | "overview-minimal-clock" | "overview-minimal-both",
 ): ProofScenario {
   const base = defaultScenario(now);
   const weekly: Record<string, [usedPercent: number, resetsInHours: number]> = {
@@ -2084,6 +2085,7 @@ function overviewMinimalScenario(
       overviewLayout: "minimal",
       showAsUsed: false,
       resetTimeRelative: name === "overview-minimal",
+      resetTimeShowBoth: name === "overview-minimal-both",
       hidePersonalInfo: true,
     },
     providers: base.providers
@@ -2246,6 +2248,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "claude-enterprise-compact": claudeEnterpriseCompactScenario,
   "overview-minimal": (now) => overviewMinimalScenario(now, "overview-minimal"),
   "overview-minimal-clock": (now) => overviewMinimalScenario(now, "overview-minimal-clock"),
+  "overview-minimal-both": (now) => overviewMinimalScenario(now, "overview-minimal-both"),
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,
   "siliconflow-balance": siliconflowBalanceScenario,

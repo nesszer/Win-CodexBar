@@ -278,6 +278,8 @@ pub enum Language {
     Turkish,
     /// Ukrainian
     Ukrainian,
+    /// Czech
+    Czech,
 }
 
 impl Language {
@@ -294,6 +296,7 @@ impl Language {
             Language::Russian => "Русский",
             Language::Turkish => "Türkçe",
             Language::Ukrainian => "Українська",
+            Language::Czech => "Čeština",
         }
     }
 
@@ -310,6 +313,7 @@ impl Language {
             Language::Russian,
             Language::Turkish,
             Language::Ukrainian,
+            Language::Czech,
         ]
     }
 
@@ -327,6 +331,7 @@ impl Language {
             Language::Russian => "russian",
             Language::Turkish => "turkish",
             Language::Ukrainian => "ukrainian",
+            Language::Czech => "czech",
         }
     }
 
@@ -351,6 +356,7 @@ impl Language {
             Language::Russian => &["ru", "ru-ru", "русский"],
             Language::Turkish => &["tr", "tr-tr", "türkçe", "turkce"],
             Language::Ukrainian => &["uk", "uk-ua", "українська"],
+            Language::Czech => &["cs", "cs-cz", "čeština", "cestina"],
         }
     }
 
@@ -651,6 +657,9 @@ impl CostSummaryDisplayStyle {
 pub struct ProviderConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cookie_source: Option<String>,
+    /// Browser for automatic cookie import; `None` means Automatic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage_source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -12,8 +12,11 @@ mod fetch_helpers;
 mod parallel;
 mod render;
 
-pub(super) use fetch_helpers::apply_stored_credentials;
+pub(super) use fetch_helpers::{
+    LoadedAccounts, apply_stored_credentials, load_cli_accounts, scope_key_lane, scope_key_lane_to,
+};
 use fetch_helpers::{fetch_provider_json_output, fetch_provider_text_output};
+pub(super) use parallel::fetch_in_selection_order;
 #[cfg(test)]
 use render::render_text;
 use render::status_json;
@@ -73,7 +76,7 @@ pub struct UsageArgs {
     #[arg(long = "account")]
     pub account: Option<String>,
 
-    /// Data source: auto, oauth, web, cli
+    /// Data source: auto, oauth, web, cli (auto follows a saved Mistral usage source)
     #[arg(long, default_value = "auto", value_parser = ["auto", "web", "cli", "oauth"])]
     pub source: String,
 

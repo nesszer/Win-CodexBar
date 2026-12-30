@@ -8,9 +8,10 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use codexbar::core::ProviderId;
+use codexbar::core::{ProviderId, RefreshInteraction};
 use codexbar::currency::CURRENCIES;
 use codexbar::locale::{LocaleKey as K, format_locale, get_text};
+use codexbar::providers::providers_with_changed_inputs;
 use codexbar::settings::{
     Language, LowPowerModePreference, PreferencesDocument, Settings, ThemePreference,
     normalize_provider_order,
@@ -672,7 +673,7 @@ impl SettingsView {
         });
     }
 
-    fn update_with(
+    pub(crate) fn update_with(
         &mut self,
         cx: &mut Context<Self>,
         save: fn(&Settings) -> gpui::Result<()>,
@@ -684,6 +685,7 @@ impl SettingsView {
         change(&mut s);
         let saved = save(&s);
         drop(write_guard);
+        let saved_ok = saved.is_ok();
         match saved {
             Ok(()) => self.save_error = None,
             Err(e) => {
@@ -693,6 +695,18 @@ impl SettingsView {
             }
         }
         let follow_ups = save_follow_ups(&before, &s);
+        if saved_ok {
+            let changed = providers_with_changed_inputs(&before, &s);
+            if !changed.is_empty() {
+                // Turning a provider on or off in the same save makes it a user action.
+                let interaction = if follow_ups.refresh_providers {
+                    RefreshInteraction::UserInitiated
+                } else {
+                    RefreshInteraction::Background
+                };
+                crate::credentials_changed_many(cx, &changed, interaction);
+            }
+        }
         if s.preferred_currency_code != before.preferred_currency_code {
             crate::currency_rates::refresh_if_stale(cx, &s.preferred_currency_code);
         }
@@ -2121,7 +2135,7 @@ impl SettingsView {
             Some(shortcut_footer),
         );
 
-        let version = format!("{} {}", get_text(lang, K::Version), crate::APP_VERSION);
+        let version = format!("{} {}", get_text(lang, K::Version), app_version());
         let footer = div()
             .mt(px(20.0))
             .flex()
@@ -2159,6 +2173,8 @@ impl SettingsView {
         };
         let chip = div()
             .id("shortcut-chip")
+            .role(Role::Group)
+            .aria_label(format!("{}: {text}", self.t(K::GlobalShortcutFieldLabel)))
             .track_focus(&self.chip_focus)
             .min_w(px(160.0))
             .h(px(30.0))
@@ -2351,10 +2367,10 @@ impl SettingsView {
         )
     }
 
-    fn content(&self, cx: &mut Context<Self>) -> Div {
+    fn content(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let body = match self.nav.pane {
             Pane::General => self.general(cx),
-            Pane::UsageSpend => self.usage_spend(cx),
+            Pane::UsageSpend => self.usage_spend(window, cx),
             Pane::Notifications => self.notifications_pane(cx),
             Pane::MenuBar => self.menu_bar_pane(cx),
             Pane::Menu => self.menu_pane(cx),
@@ -2430,10 +2446,12 @@ impl Render for SettingsView {
         let covered = cover_if(self.switcher_sheet || self.spend.share.open);
         let title_bar = self.title_bar(cx);
         let sidebar = self.sidebar(window, cx);
-        let content = self.content(cx);
+        let content = self.content(window, cx);
         drop(covered);
         div()
             .id("settings-root")
+            .role(Role::Group)
+            .aria_label("CodexBar Settings")
             .track_focus(&self.root_focus)
             .focus_nav()
             .size_full()

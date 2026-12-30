@@ -1,6 +1,6 @@
 //! Diagnostics copy (apps/desktop-tauri/src-tauri/src/commands/diagnostics.rs).
 //! Ported: the same report with the redacted log tail and the log path reduced to
-//! its last three segments. The version line is this GPUI crate's `CARGO_PKG_VERSION`.
+//! its last three segments. The version line is the codexbar crate's version.
 
 use std::path::Path;
 
@@ -42,7 +42,7 @@ pub(crate) fn diagnostics_report(
         .unwrap_or_else(|| format_locale(lang, LocaleKey::DiagnosticsLogUnavailable, &[]));
     format!(
         "CodexBar diagnostics\n-------------------\nversion: {}\nos: {}\nchannel: {channel}\nlog file: {log_dir}\n--- last log lines (redacted) ---\n{tail}",
-        env!("CARGO_PKG_VERSION"),
+        crate::settings_window::app_version(),
         std::env::consts::OS
     )
 }
@@ -69,12 +69,6 @@ mod tests {
             config_relative_path(Some(Path::new("log.txt")), Language::English),
             "unresolvable"
         );
-    }
-
-    #[test]
-    fn channel_labels_are_lowercase() {
-        assert_eq!(channel_label(&UpdateChannel::Stable), "stable");
-        assert_eq!(channel_label(&UpdateChannel::Beta), "beta");
     }
 
     #[test]

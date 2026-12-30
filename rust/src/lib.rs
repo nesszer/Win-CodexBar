@@ -29,6 +29,7 @@ pub mod opencodego_local;
 pub mod power_assertion;
 pub mod process_environment;
 pub mod provider_config;
+pub mod refresh_slots;
 pub mod secure_file;
 pub mod settings;
 pub mod sound;

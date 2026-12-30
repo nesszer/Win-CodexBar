@@ -79,6 +79,7 @@ fn fork_baseline_subtracts_known_reasoning_without_affecting_core_tokens() {
         baseline,
         paginated_continuation: false,
         remaining_inherited_totals: None,
+        fork_timestamp: None,
     });
     assert_eq!(
         state.apply_totals_delta(CodexTotals {
@@ -100,6 +101,7 @@ fn fork_baseline_subtracts_known_reasoning_without_affecting_core_tokens() {
         baseline: baseline_without_reasoning,
         paginated_continuation: false,
         remaining_inherited_totals: None,
+        fork_timestamp: None,
     });
     assert_eq!(
         state.apply_totals_delta(CodexTotals {

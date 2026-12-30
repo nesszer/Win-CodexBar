@@ -1,0 +1,69 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "individual",
+    "role": "maintainer",
+    "name": "Phong Truong",
+    "email": "truongnamphong8@gmail.com",
+    "description": "Independent open source developer in Vietnam, known as Finesssee on GitHub. I am the lead maintainer of Win-CodexBar: I write and review most of the code, handle issues and publish releases, alongside outside contributors.",
+    "webpageUrl": {
+      "url": "https://github.com/Finesssee"
+    }
+  },
+  "projects": [
+    {
+      "guid": "win-codexbar",
+      "name": "Win-CodexBar",
+      "description": "Win-CodexBar is a free, MIT-licensed Windows tray app that shows how much of your AI coding-tool quota you have used, across tools such as Codex, Claude and Cursor, without opening each provider's dashboard. It started as a Windows port of CodexBar for macOS (https://github.com/steipete/CodexBar) and is maintained separately. As of 29 December 2026 it has about 1,275 GitHub stars, 99,700 release downloads and merged pull requests from more than 50 outside contributors. The project runs no servers for user data: provider credentials stay on the user's PC and are sent only to the provider they belong to.",
+      "webpageUrl": {
+        "url": "https://github.com/nesszer/Win-CodexBar"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/nesszer/Win-CodexBar"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "developer-tools",
+        "productivity",
+        "artificial-intelligence",
+        "analytics",
+        "programming",
+        "privacy"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank-transfer",
+        "type": "bank",
+        "description": "International bank transfer to the maintainer in Vietnam. Account details are shared privately after approval."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "maintenance-2027",
+        "status": "active",
+        "name": "One year of maintenance and security work",
+        "description": "Pays for maintainer time in 2027. Security, USD 3,500: review how cookies, tokens and API keys are stored, fix vulnerable dependencies, add dependency and code scanning, and write a threat model. Provider upkeep, USD 3,500: keep usage tracking working as AI providers change their APIs, and port upstream CodexBar changes. Releases, USD 2,000: finish code signing and test Windows installs and updates. Contributors, USD 1,000: review pull requests, triage issues and improve the contributor docs.",
+        "amount": 10000,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": [
+          "bank-transfer"
+        ]
+      }
+    ],
+    "history": [
+      {
+        "year": 2026,
+        "income": 0,
+        "currency": "USD",
+        "description": "No cash funding. CodeRabbit sponsors code reviews with free service."
+      }
+    ]
+  }
+}

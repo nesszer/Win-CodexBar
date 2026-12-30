@@ -204,6 +204,7 @@ mod tests {
         let cases = [
             (E::NotInstalled("key missing".into()), true),
             (E::AuthRequired, true),
+            (E::SignInRequired("signed out".into()), true),
             (E::NoCookies, true),
             (E::OAuth("credentials not found".into()), true),
             (E::OAuthRevoked("revoked".into()), true),
@@ -231,6 +232,50 @@ mod tests {
             assert_eq!(alerted, expect_alert, "{error}");
             assert_eq!(toasts.count(), usize::from(expect_alert), "{error}");
         }
+    }
+
+    #[test]
+    fn terminal_native_sign_in_failures_start_only_one_episode_per_account() {
+        let mut manager = NotificationManager::new();
+        let toasts = Toasts::new();
+        let auth = ProviderError::AuthRequired.state_kind();
+        let signed_out = ProviderError::SignInRequired("signed out".into()).state_kind();
+        let cases = [
+            (ProviderId::MiMo, auth),
+            (ProviderId::Doubao, auth),
+            (ProviderId::Alibaba, auth),
+            (ProviderId::QwenCloud, auth),
+            (ProviderId::AlibabaTokenPlan, signed_out),
+        ];
+        for (provider, kind) in cases {
+            let before = toasts.count();
+            assert!(toasts.fail(&mut manager, provider, ACCOUNT, kind, true));
+            assert_eq!(toasts.count(), before + 1, "{provider:?}");
+            assert!(!toasts.fail(&mut manager, provider, ACCOUNT, kind, true));
+            assert_eq!(toasts.count(), before + 1, "{provider:?}");
+            assert!(toasts.fail(&mut manager, provider, "second@example.test", kind, true,));
+            assert_eq!(toasts.count(), before + 2, "{provider:?}");
+        }
+
+        let before_other = toasts.count();
+        for (index, error) in [
+            ProviderError::Other("API error 500".into()),
+            ProviderError::Parse("bad body".into()),
+            network_error(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let account = format!("other-{index}@example.test");
+            assert!(!toasts.fail(
+                &mut manager,
+                ProviderId::Codex,
+                &account,
+                error.state_kind(),
+                true,
+            ));
+        }
+        assert_eq!(toasts.count(), before_other);
     }
 
     #[test]

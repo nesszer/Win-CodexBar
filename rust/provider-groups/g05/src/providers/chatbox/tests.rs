@@ -104,33 +104,6 @@ fn has_primary_meter(result: &ProviderFetchResult) -> bool {
     !result.usage.primary.is_informational
 }
 
-#[test]
-fn metadata_and_source_contract_match_the_license_key_provider() {
-    let provider = ChatboxProvider::new();
-    assert_eq!(provider.id(), ProviderId::Chatbox);
-    assert_eq!(provider.metadata().display_name, "Chatbox AI");
-    assert_eq!(provider.metadata().session_label, "Plan");
-    assert_eq!(provider.metadata().weekly_label, "Top-up credits");
-    assert_eq!(
-        provider.metadata().dashboard_url,
-        Some("https://chatboxai.app")
-    );
-    assert!(!provider.metadata().default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::OAuth]
-    );
-    assert_eq!(ProviderId::Chatbox.cookie_domain(), None);
-    assert_eq!(
-        ProviderId::from_cli_name("chatbox"),
-        Some(ProviderId::Chatbox)
-    );
-    assert_eq!(
-        ProviderId::from_cli_name("Chatbox AI"),
-        Some(ProviderId::Chatbox)
-    );
-}
-
 #[tokio::test]
 async fn plan_rewards_expansion_and_images_preserve_separate_quota_pools() {
     let result = fetch(FIXTURE).await;

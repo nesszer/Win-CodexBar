@@ -93,6 +93,25 @@ impl ClaudePricingResolution {
 }
 
 impl CostUsagePricing {
+    /// Strip a trailing `-vN:M` version suffix (ASCII digits only).
+    fn strip_claude_version_suffix(model: &str) -> Option<&str> {
+        let (head, minor) = model.rsplit_once(':')?;
+        let major = head.trim_end_matches(|c: char| c.is_ascii_digit());
+        let has_major_digits = major.len() < head.len();
+        let minor_ok = !minor.is_empty() && minor.bytes().all(|b| b.is_ascii_digit());
+        (has_major_digits && minor_ok)
+            .then(|| major.strip_suffix("-v"))
+            .flatten()
+    }
+
+    /// Strip a trailing `-YYYYMMDD` snapshot date (ASCII digits only).
+    fn strip_claude_date_suffix(model: &str) -> Option<&str> {
+        let bytes = model.as_bytes();
+        let start = bytes.len().checked_sub(9)?;
+        let tail = &bytes[start..];
+        (tail[0] == b'-' && tail[1..].iter().all(u8::is_ascii_digit)).then(|| &model[..start])
+    }
+
     /// Normalize a Claude model name for pricing lookup
     pub fn normalize_claude_model(raw: &str) -> String {
         let mut trimmed = raw.trim().to_string();
@@ -113,16 +132,15 @@ impl CostUsagePricing {
         }
 
         // Remove version suffix like "-v1:0"
-        let version_pattern = regex_lite::Regex::new(r"-v\d+:\d+$").unwrap();
-        trimmed = version_pattern.replace(&trimmed, "").to_string();
+        if let Some(base) = Self::strip_claude_version_suffix(&trimmed) {
+            trimmed = base.to_string();
+        }
 
         // Try without date suffix if base exists in pricing
-        let date_pattern = regex_lite::Regex::new(r"-\d{8}$").unwrap();
-        if let Some(mat) = date_pattern.find(&trimmed) {
-            let base = &trimmed[..mat.start()];
-            if CLAUDE_PRICING.contains_key(base) {
-                return base.to_string();
-            }
+        if let Some(base) = Self::strip_claude_date_suffix(&trimmed)
+            && CLAUDE_PRICING.contains_key(base)
+        {
+            return base.to_string();
         }
 
         trimmed
@@ -377,6 +395,105 @@ impl CostUsagePricing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CLAUDE_SUFFIX_CASES: &[&str] = &[
+        "claude-3-5-sonnet-v1:0",
+        "claude-3-5-sonnet-v2:0",
+        "claude-3-5-sonnet-v2:10",
+        "claude-3-5-sonnet-v:0",
+        "claude-3-5-sonnet-v1:",
+        "claude-3-5-sonnet-v1:0:0",
+        "claude-3-5-sonnet-v1:0\n",
+        "claude-3-5-sonnet-v1:0 ",
+        "claude-3-5-sonnet-V1:0",
+        "claude-3-5-sonnet-v1:0-v2:3",
+        "claude-v1:0-v1:0",
+        "claude-é-v1:0",
+        "é-claude-v1:0",
+        "claude-3-5-sonnet-v١:0",
+        "claude-3-5-sonnet-v1:٠",
+        "claude-3-5-sonnet-v1:0é",
+        "-v1:0",
+        "",
+        "-",
+        "claude-3-5-sonnet-20241022",
+        "claude-3-5-sonnet-2024102",
+        "claude-3-5-sonnet-202410221",
+        "claude-3-5-sonnet-2024-10-22",
+        "claude-3-5-sonnet-2024102２",
+        "claude-3-5-sonnet-20241022\n",
+        "claude-3-5-sonnet-20241022 ",
+        "claude-3-5-sonnet-20241022-v1:0",
+        "claude-3-5-sonnet-20241022-20241022",
+        "claude-é-20241022",
+        "é-20241022",
+        "claude-3-5-sonnet-x1:0",
+        "claude-3-5-sonnet-v1:-0",
+    ];
+
+    #[test]
+    fn claude_suffix_helpers_match_old_regexes() {
+        let version = regex_lite::Regex::new(r"-v\d+:\d+$").unwrap();
+        let date = regex_lite::Regex::new(r"-\d{8}$").unwrap();
+        for &name in CLAUDE_SUFFIX_CASES {
+            let expected_version = version.find(name).map(|mat| &name[..mat.start()]);
+            assert_eq!(
+                CostUsagePricing::strip_claude_version_suffix(name),
+                expected_version,
+                "{name:?}"
+            );
+            let expected_date = date.find(name).map(|mat| &name[..mat.start()]);
+            assert_eq!(
+                CostUsagePricing::strip_claude_date_suffix(name),
+                expected_date,
+                "{name:?}"
+            );
+        }
+    }
+
+    /// The pre-change normalize_claude_model, kept to pin the new helpers to it.
+    fn old_normalize_claude_model(raw: &str) -> String {
+        let mut trimmed = raw.trim().to_string();
+        if let Some(rest) = trimmed.strip_prefix("anthropic.") {
+            trimmed = rest.to_string();
+        }
+        if trimmed.contains("claude-")
+            && let Some(last_dot) = trimmed.rfind('.')
+        {
+            let tail = &trimmed[last_dot + 1..];
+            if tail.starts_with("claude-") {
+                trimmed = tail.to_string();
+            }
+        }
+        let version_pattern = regex_lite::Regex::new(r"-v\d+:\d+$").unwrap();
+        trimmed = version_pattern.replace(&trimmed, "").to_string();
+        let date_pattern = regex_lite::Regex::new(r"-\d{8}$").unwrap();
+        if let Some(mat) = date_pattern.find(&trimmed) {
+            let base = &trimmed[..mat.start()];
+            if CLAUDE_PRICING.contains_key(base) {
+                return base.to_string();
+            }
+        }
+        trimmed
+    }
+
+    #[test]
+    fn normalize_claude_model_matches_old_regex_path() {
+        let extra = [
+            "anthropic.claude-sonnet-4.claude-sonnet-4-20250514",
+            "anthropic.claude-3-5-sonnet-20241022-v2:0",
+            "claude-sonnet-4-20250514",
+            "claude-sonnet-5-5",
+            "claude-opus-4-1-20250805",
+        ];
+        for name in CLAUDE_SUFFIX_CASES.iter().copied().chain(extra) {
+            assert_eq!(
+                CostUsagePricing::normalize_claude_model(name),
+                old_normalize_claude_model(name),
+                "{name:?}"
+            );
+        }
+    }
 
     fn routed_pricing() -> (models_dev_pricing::DynamicModelPricing, Option<u64>) {
         let snapshot = models_dev_pricing::ModelsDevPricingSnapshot::from_catalog_json_for_tests(

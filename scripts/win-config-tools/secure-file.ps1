@@ -110,7 +110,7 @@ function ConvertTo-RedactedJson([string]$PlainJson) {
 }
 
 function Get-CodexBarProcesses {
-  @(Get-Process -Name @('codexbar', 'codexbar-desktop', 'codexbar-desktop-tauri') -ErrorAction SilentlyContinue)
+  @(Get-Process -Name @('codexbar', 'codexbar-desktop', 'codexbar-desktop-tauri', 'codexbar-legacy') -ErrorAction SilentlyContinue)
 }
 
 function Get-CodexBarDesktopPath {
@@ -118,7 +118,7 @@ function Get-CodexBarDesktopPath {
     return $null
   }
   $installDir = Join-Path $env:LOCALAPPDATA 'Programs\CodexBar'
-  foreach ($name in @('codexbar-desktop-tauri.exe', 'codexbar.exe', 'codexbar-desktop.exe')) {
+  foreach ($name in @('codexbar-desktop-tauri.exe', 'codexbar.exe', 'codexbar-desktop.exe', 'codexbar-legacy.exe')) {
     $candidate = Join-Path $installDir $name
     if (Test-Path -LiteralPath $candidate -PathType Leaf) {
       return (Resolve-Path -LiteralPath $candidate).Path

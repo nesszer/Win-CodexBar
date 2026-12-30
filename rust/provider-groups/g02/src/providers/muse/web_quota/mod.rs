@@ -19,6 +19,7 @@ use serde_json::Value;
 use tokio::time::{Duration, timeout};
 
 use super::{MAX_RESET_SECONDS, WEEKLY_WINDOW_MINUTES};
+use crate::browser::choice;
 use crate::browser::cookies::{CookieError, get_cookie_headers_for_domain};
 use crate::core::{
     FetchContext, ProviderDisplayDetail, ProviderFetchResult, RateWindow, UsageSnapshot,
@@ -240,8 +241,7 @@ async fn resolve_sessions(access: CookieAccess) -> Sessions {
         },
         CookieAccess::Browser => {
             let scan =
-                tokio::task::spawn_blocking(|| get_cookie_headers_for_domain(DEV_META_DOMAIN))
-                    .await;
+                choice::spawn_blocking(|| get_cookie_headers_for_domain(DEV_META_DOMAIN)).await;
             match scan {
                 Ok(Ok(headers)) => {
                     let mut cookies: Vec<String> = Vec::new();

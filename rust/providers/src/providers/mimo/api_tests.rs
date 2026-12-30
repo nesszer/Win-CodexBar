@@ -97,6 +97,40 @@ async fn token_plan_statuses_map_to_upstream_errors_and_states() {
 }
 
 #[tokio::test]
+async fn old_console_cookie_asks_for_a_replacement() {
+    let provider = MiMoProvider::with_origin("http://127.0.0.1:9");
+    let fetch = |header: &str| {
+        let ctx = FetchContext {
+            manual_cookie_header: Some(header.into()),
+            ..context(SourceMode::Web, None)
+        };
+        let provider = &provider;
+        async move { provider.fetch_usage(&ctx).await.expect_err("no session") }
+    };
+
+    for header in [
+        "api-platform_serviceToken=old; userId=1",
+        "Cookie: api-platform_serviceToken=old; userId=1",
+    ] {
+        let old = fetch(header).await;
+        assert_eq!(old.to_string(), OLD_CONSOLE_COOKIE);
+        // This variant is what hooks and `diagnose` report as an auth failure.
+        assert!(matches!(old, ProviderError::BrowserSignInRequired { .. }));
+        assert_eq!(
+            provider.error_state_kind(&old),
+            ProviderStateKind::ExpiredSession
+        );
+    }
+    assert_eq!(
+        normalize_cookie_header("Cookie: mimo-mi-st_serviceToken=t; userId=1").as_deref(),
+        Some("mimo-mi-st_serviceToken=t; userId=1")
+    );
+
+    let unrelated = fetch("userId=1").await;
+    assert!(matches!(unrelated, ProviderError::NoCookies));
+}
+
+#[tokio::test]
 async fn auto_with_a_key_never_falls_back_to_cookies() {
     let mut server = mockito::Server::new_async().await;
     let token_plan = server
@@ -252,6 +286,229 @@ async fn cookie_lane_skips_a_rejected_profile_and_uses_the_next_one() {
     rejected.assert_async().await;
     accepted.assert_async().await;
     assert_eq!(result.source_label, "web");
+}
+
+#[tokio::test]
+async fn cookie_lane_treats_a_login_page_as_signed_out_and_uses_the_next_profile() {
+    let profile_a_cookie = "mimo-mi-st_serviceToken=token-a; userId=user-a";
+    let profile_b_cookie = "mimo-mi-st_serviceToken=token-b; userId=user-b";
+    for (status, content_type, body) in [
+        (302, "application/json", ""),
+        (200, "text/html; charset=utf-8", "Sign in"),
+        (200, "application/json", "\u{FEFF}  <form>Login</form>"),
+    ] {
+        let mut server = mockito::Server::new_async().await;
+        let rejected = server
+            .mock("GET", "/api/v1/balance")
+            .match_header("cookie", profile_a_cookie)
+            .with_status(status)
+            .with_header("content-type", content_type)
+            .with_body(body)
+            .expect(1)
+            .create_async()
+            .await;
+        let accepted = server
+            .mock("GET", "/api/v1/balance")
+            .match_header("cookie", profile_b_cookie)
+            .with_status(200)
+            .with_body(BALANCE_BODY)
+            .expect(1)
+            .create_async()
+            .await;
+
+        let result = MiMoProvider::with_origin(&server.url())
+            .fetch_cookie_lane(&FetchContext::default(), TwoProfileSessions)
+            .await
+            .unwrap();
+
+        rejected.assert_async().await;
+        accepted.assert_async().await;
+        assert_eq!(result.source_label, "web", "{status} {content_type}");
+    }
+}
+
+const PLAN_DETAIL_BODY: &str =
+    r#"{"code":0,"data":{"planCode":"pro","currentPeriodEnd":"2026-11-01 00:00:00"}}"#;
+const PLAN_USAGE_BODY: &str =
+    r#"{"code":0,"data":{"monthUsage":{"items":[{"used":37,"limit":100,"percent":0.37}]}}}"#;
+const EMPTY_BODY: &str = r#"{"code":0,"data":null}"#;
+const SIGNED_OUT_BODY: &str = r#"{"code":401,"message":"signed out"}"#;
+
+async fn mock_console(
+    server: &mut mockito::ServerGuard,
+    token: &str,
+    detail: (usize, &str),
+    usage: (usize, &str),
+) {
+    for (path, (status, body)) in [
+        ("balance", (200, BALANCE_BODY)),
+        ("tokenPlan/detail", detail),
+        ("tokenPlan/usage", usage),
+    ] {
+        server
+            .mock("GET", format!("/api/v1/{path}").as_str())
+            .match_header("cookie", Matcher::Regex(token.into()))
+            .with_status(status)
+            .with_header("content-type", "application/json")
+            .with_body(body)
+            .create_async()
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn failed_token_plan_calls_are_unknown_usage_and_keep_the_balance() {
+    const DETAIL: (usize, &str) = (200, PLAN_DETAIL_BODY);
+    const USAGE: (usize, &str) = (200, PLAN_USAGE_BODY);
+    const EMPTY: (usize, &str) = (200, EMPTY_BODY);
+    const FAILED: (usize, &str) = (500, "");
+    const ERROR_CODE: (usize, &str) = (200, r#"{"code":500}"#);
+    for (name, detail, usage, known, percent, text, plan) in [
+        (
+            "usage failed",
+            DETAIL,
+            FAILED,
+            false,
+            0.0,
+            "Usage unavailable",
+            Some("Pro"),
+        ),
+        (
+            "usage error code",
+            DETAIL,
+            ERROR_CODE,
+            false,
+            0.0,
+            "Usage unavailable",
+            Some("Pro"),
+        ),
+        (
+            "both failed",
+            FAILED,
+            FAILED,
+            false,
+            0.0,
+            "Usage unavailable",
+            None,
+        ),
+        (
+            "detail failed, usage empty",
+            FAILED,
+            EMPTY,
+            false,
+            0.0,
+            "Usage unavailable",
+            None,
+        ),
+        (
+            "detail failed, usage good",
+            FAILED,
+            USAGE,
+            true,
+            37.0,
+            "37 / 100 Credits",
+            None,
+        ),
+        (
+            "no plan",
+            EMPTY,
+            EMPTY,
+            true,
+            0.0,
+            "No token-plan usage",
+            None,
+        ),
+    ] {
+        let mut server = mockito::Server::new_async().await;
+        mock_console(&mut server, "token-a", detail, usage).await;
+
+        let result = MiMoProvider::with_origin(&server.url())
+            .fetch_cookie_lane(&FetchContext::default(), TwoProfileSessions)
+            .await
+            .unwrap();
+
+        let primary = &result.usage.primary;
+        assert_eq!(primary.usage_known, known, "{name}");
+        assert_eq!(primary.used_percent, percent, "{name}");
+        assert_eq!(primary.reset_description.as_deref(), Some(text), "{name}");
+        assert_eq!(result.usage.login_method.as_deref(), plan, "{name}");
+        assert_eq!(result.display_details()[0].value(), "CN¥12.34", "{name}");
+    }
+}
+
+#[tokio::test]
+async fn token_plan_auth_failure_stays_an_auth_failure() {
+    let good_detail = (200, PLAN_DETAIL_BODY);
+    let good_usage = (200, PLAN_USAGE_BODY);
+    for (detail, usage) in [
+        (good_detail, (401, "")),
+        (good_detail, (403, "")),
+        (good_detail, (200, SIGNED_OUT_BODY)),
+        ((401, ""), good_usage),
+        ((200, SIGNED_OUT_BODY), good_usage),
+    ] {
+        let mut server = mockito::Server::new_async().await;
+        let provider = MiMoProvider::with_origin(&server.url());
+        mock_console(&mut server, "token-a", detail, usage).await;
+        mock_console(&mut server, "token-b", detail, usage).await;
+
+        let err = provider
+            .fetch_cookie_lane(&FetchContext::default(), TwoProfileSessions)
+            .await
+            .expect_err("both profiles are signed out");
+
+        assert!(
+            matches!(err, ProviderError::AuthRequired),
+            "{detail:?} {usage:?}: {err}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn token_plan_auth_failure_tries_the_next_profile() {
+    let mut server = mockito::Server::new_async().await;
+    mock_console(&mut server, "token-a", (401, ""), (401, "")).await;
+    mock_console(
+        &mut server,
+        "token-b",
+        (200, PLAN_DETAIL_BODY),
+        (200, PLAN_USAGE_BODY),
+    )
+    .await;
+
+    let result = MiMoProvider::with_origin(&server.url())
+        .fetch_cookie_lane(&FetchContext::default(), TwoProfileSessions)
+        .await
+        .unwrap();
+
+    assert_eq!(result.usage.primary.used_percent, 37.0);
+    assert_eq!(result.usage.login_method.as_deref(), Some("Pro"));
+}
+
+#[tokio::test]
+async fn invalid_json_balance_body_is_a_parse_error() {
+    let mut server = mockito::Server::new_async().await;
+    let balance = server
+        .mock("GET", "/api/v1/balance")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body("{bad-json")
+        .expect(1)
+        .create_async()
+        .await;
+
+    let err = MiMoProvider::with_origin(&server.url())
+        .fetch_usage(&context(SourceMode::Web, None))
+        .await
+        .expect_err("bad json must fail");
+
+    balance.assert_async().await;
+    match &err {
+        ProviderError::Parse(message) => {
+            assert_eq!(message, "Failed to parse MiMo response");
+        }
+        other => panic!("expected a parse error, got {other:?}"),
+    }
 }
 
 #[test]

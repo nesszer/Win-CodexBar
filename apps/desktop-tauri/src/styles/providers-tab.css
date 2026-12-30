@@ -1,73 +1,5 @@
 /* ── Providers tab – sidebar + detail layout ─────────────────────── */
 
-.provider-split {
-  display: flex;
-  gap: 16px;
-  height: calc(100vh - 140px);
-  min-height: 340px;
-  flex-shrink: 0;
-  overflow: clip;
-  min-width: 0;
-}
-
-.provider-sidebar {
-  width: clamp(164px, 32vw, 200px);
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  overflow-y: auto;
-  background: var(--surface-elevated);
-  border-radius: 8px;
-  padding: 6px;
-}
-
-.provider-sidebar-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background 0.12s;
-  user-select: none;
-  border: 1px solid transparent;
-}
-
-.provider-sidebar-item:hover {
-  background: var(--provider-row-bg-hover);
-}
-
-.provider-sidebar-item--selected {
-  background: var(--provider-row-bg-selected);
-  border-color: var(--provider-row-border-selected);
-}
-
-.provider-sidebar-icon {
-  font-size: 0.9rem;
-  flex-shrink: 0;
-  min-width: 18px;
-  text-align: center;
-}
-
-.provider-sidebar-name {
-  flex: 1;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.provider-sidebar-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--provider-status-ok);
-  flex-shrink: 0;
-}
-
 .provider-detail {
   flex: 1;
   min-width: 0;
@@ -94,11 +26,6 @@
   align-items: center;
   gap: 10px;
   margin-bottom: 12px;
-}
-
-.provider-detail-icon {
-  font-size: 1.2rem;
-  flex-shrink: 0;
 }
 
 .provider-detail-title {
@@ -188,17 +115,6 @@
 }
 
 @media (max-width: 560px) {
-  .provider-split {
-    gap: 10px;
-  }
-
-  .provider-sidebar {
-    width: 156px;
-  }
-
-  .provider-sidebar-item {
-    padding-inline: 6px;
-  }
 
   .provider-detail {
     padding: 10px;
@@ -328,10 +244,6 @@
 
 /* ── Provider detail pane (Phase 6b) ──────────────────────────────── */
 
-.provider-detail-header-block {
-  margin-bottom: 16px;
-}
-
 .provider-detail-title-group {
   display: flex;
   flex-direction: column;
@@ -425,17 +337,6 @@
   background: var(--provider-status-error);
 }
 
-.provider-detail-section--deferred {
-  opacity: 0.45;
-  font-size: 0.74rem;
-  color: var(--provider-row-text-secondary);
-  font-style: italic;
-  border: 1px dashed var(--provider-icon-ring);
-  border-radius: 6px;
-  padding: 6px 8px;
-  margin-bottom: 8px;
-}
-
 /* ── Phase 6c — cookie source & region pickers ────────────────────── */
 
 .provider-detail-segmented {
@@ -522,4 +423,3 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
-

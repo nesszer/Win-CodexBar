@@ -31,18 +31,11 @@
   --mac-track: rgba(255, 255, 255, 0.1);
   --mac-divider: rgba(255, 255, 255, 0.12);
   --mac-separator: rgba(255, 255, 255, 0.08);
-  --mac-marker: rgba(255, 255, 255, 0.6);
-  --mac-metric-card-bg: rgba(255, 255, 255, 0.05);
-  --pace-slow-bg: rgba(10, 132, 255, 0.2);
   --pace-slow-fg: #0a84ff;
-  --pace-steady-bg: rgba(48, 209, 88, 0.18);
   --pace-steady-fg: #30d158;
-  --pace-racing-bg: rgba(255, 159, 10, 0.2);
   --pace-racing-fg: #ff9f0a;
-  --pace-burning-bg: rgba(255, 69, 58, 0.2);
   --pace-burning-fg: #ff453a;
   --pace-track-expected-fg: rgba(10, 132, 255, 0.55);
-  --chart-cost-fg: #0a84ff;
 }
 
 .tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern {

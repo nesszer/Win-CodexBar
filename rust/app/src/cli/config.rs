@@ -10,6 +10,8 @@ use std::io::Write;
 use std::path::Path;
 
 use super::usage::OutputFormat;
+use crate::browser::choice::set_browser_id;
+use crate::browser::detection::BrowserType;
 use crate::core::{ProviderId, SourceMode, TokenAccountStore};
 use crate::providers::copilot::CopilotApi;
 use crate::providers::copilot::device_flow::CopilotDeviceFlow;
@@ -111,6 +113,16 @@ pub enum ConfigCommand {
         /// Cookie source: auto or manual
         #[arg(long)]
         source: String,
+        #[command(flatten)]
+        output: ConfigOutputArgs,
+    },
+    /// Set the browser for automatic cookie import
+    SetBrowser {
+        #[command(flatten)]
+        target: ConfigProviderArg,
+        /// Browser key, or auto
+        #[arg(long)]
+        browser: String,
         #[command(flatten)]
         output: ConfigOutputArgs,
     },
@@ -278,6 +290,11 @@ pub async fn run(args: ConfigArgs) -> anyhow::Result<()> {
             source,
             output,
         } => set_cookie_source(target.name(), &source, output),
+        ConfigCommand::SetBrowser {
+            target,
+            browser,
+            output,
+        } => set_browser(target.name(), &browser, output),
         ConfigCommand::ClearCredential {
             target,
             api_key,
@@ -689,13 +706,26 @@ fn config_login_command(id: ProviderId) -> Option<String> {
         .then(|| format!("codexbar config login --provider {}", id.cli_name()))
 }
 
+/// One `config providers` text row, built from the provider's static metadata.
+fn provider_text_line(
+    cli_name: &str,
+    enabled: bool,
+    default_enabled: bool,
+    display_name: &str,
+) -> String {
+    let state = if enabled { "enabled" } else { "disabled" };
+    let default_marker = if default_enabled { " default" } else { "" };
+    format!("{cli_name}: {state}{default_marker} ({display_name})")
+}
+
+#[cfg(test)]
 impl ConfigProviderStatus {
     fn text_line(&self) -> String {
-        let state = if self.enabled { "enabled" } else { "disabled" };
-        let default_marker = if self.default_enabled { " default" } else { "" };
-        format!(
-            "{}: {state}{default_marker} ({})",
-            self.provider, self.display_name
+        provider_text_line(
+            &self.provider,
+            self.enabled,
+            self.default_enabled,
+            &self.display_name,
         )
     }
 }
@@ -746,14 +776,25 @@ fn provider_statuses(settings: &Settings) -> Vec<ConfigProviderStatus> {
         .collect()
 }
 
-/// List provider enabled state.
+/// List provider enabled state. Text needs only static metadata, so it builds no provider; JSON also reports setup and sources, which come from the provider itself.
 async fn list_providers(output: ConfigOutputArgs) -> anyhow::Result<()> {
-    let statuses = provider_statuses(&Settings::load());
+    let settings = Settings::load();
     if output.is_json() {
-        return output.print_json(&statuses);
+        return output.print_json(&provider_statuses(&settings));
     }
-    for status in &statuses {
-        println!("{}", status.text_line());
+    for id in ProviderId::all()
+        .iter()
+        .filter(|id| settings.is_provider_listed(**id))
+    {
+        println!(
+            "{}",
+            provider_text_line(
+                id.cli_name(),
+                settings.is_provider_enabled(*id),
+                id.metadata().default_enabled,
+                id.display_name(),
+            )
+        );
     }
     Ok(())
 }
@@ -1134,6 +1175,64 @@ fn set_cookie_source(provider: &str, source: &str, output: ConfigOutputArgs) -> 
         id.display_name(),
         source
     );
+    Ok(())
+}
+
+/// `config set-browser` JSON result.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigSetBrowserResult {
+    provider: String,
+    browser: String,
+    config_path: Option<String>,
+}
+
+/// Validate `set-browser` arguments without reading settings, so argument
+/// errors surface before the config file is touched.
+fn config_browser_selection(
+    raw_provider: &str,
+    raw_browser: &str,
+) -> anyhow::Result<(ProviderId, &'static str)> {
+    let id = config_cookie_provider(raw_provider)?;
+    if !id.imports_browser_cookies() {
+        anyhow::bail!("{raw_provider} does not import browser cookies automatically.");
+    }
+    let browser = match raw_browser.trim() {
+        "auto" => "",
+        other => match BrowserType::from_key(other) {
+            Some(browser) => browser.key(),
+            None => {
+                let keys = BrowserType::all()
+                    .iter()
+                    .map(|browser| browser.key())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                anyhow::bail!("Unknown browser '{other}'. Use auto or one of: {keys}.");
+            }
+        },
+    };
+    Ok((id, browser))
+}
+
+/// Store a provider's browser choice for automatic cookie imports, clearing
+/// its cached cookie header when the choice changes.
+fn set_browser(provider: &str, browser: &str, output: ConfigOutputArgs) -> anyhow::Result<()> {
+    let (id, browser) = config_browser_selection(provider, browser)?;
+    let mut settings = Settings::load();
+    if settings.load_state.is_unreadable_file() {
+        anyhow::bail!("settings.json could not be read; nothing was changed.");
+    }
+    set_browser_id(&mut settings, id, browser);
+    settings.save()?;
+    let label = if browser.is_empty() { "auto" } else { browser };
+    if output.is_json() {
+        return output.print_json(&ConfigSetBrowserResult {
+            provider: id.cli_name().to_string(),
+            browser: label.to_string(),
+            config_path: Settings::settings_path().map(|path| path.display().to_string()),
+        });
+    }
+    println!("Config: {} browser set to {}", id.display_name(), label);
     Ok(())
 }
 

@@ -93,15 +93,6 @@ fn parses_new_subscription_summary_payload() {
 }
 
 #[test]
-fn detects_login_payloads() {
-    let err = AlibabaTokenPlanProvider::parse_usage_snapshot(
-        br#"{"code":"NeedLogin","message":"please login"}"#,
-    )
-    .unwrap_err();
-    assert!(matches!(err, ProviderError::AuthRequired));
-}
-
-#[test]
 fn extracts_sec_token_from_html_or_cookie() {
     assert_eq!(
         extract_sec_token(r#"<script>{"secToken":"abc123"}</script>"#).as_deref(),
@@ -254,4 +245,98 @@ fn profile_without_gateway_session_is_skipped_for_the_next_profile() {
     let (api, _) = resolve_session(&store, Region::Cn).expect("second profile");
     assert!(api.contains("login_aliyunid_ticket=synthetic-ticket"));
     assert!(!api.contains("wrong-gateway-ticket"));
+}
+
+#[test]
+fn requires_login_matches_string_markers_under_login_keys() {
+    let keys = [
+        "errorCode",
+        "Code",
+        "code",
+        "status",
+        "statusCode",
+        "errorMsg",
+        "Message",
+        "message",
+        "msg",
+        "statusMessage",
+        "status_msg",
+    ];
+    for key in keys {
+        let body = serde_json::json!({ key: "ConsoleNeedLogin" }).to_string();
+        let err = AlibabaTokenPlanProvider::parse_usage_snapshot(body.as_bytes()).unwrap_err();
+        assert!(
+            matches!(err, ProviderError::AuthRequired),
+            "key {key} should require login"
+        );
+    }
+
+    let markers = [
+        "login",
+        "log in",
+        "tokenerror",
+        "sessionexpired",
+        "request has expired",
+        "refresh page",
+        "请求已经过期",
+    ];
+    for marker in markers {
+        let body = serde_json::json!({ "message": marker }).to_string();
+        let err = AlibabaTokenPlanProvider::parse_usage_snapshot(body.as_bytes()).unwrap_err();
+        assert!(
+            matches!(err, ProviderError::AuthRequired),
+            "marker {marker} should require login"
+        );
+    }
+}
+
+#[test]
+fn requires_login_finds_nested_gateway_error_code() {
+    let err = AlibabaTokenPlanProvider::parse_usage_snapshot(
+        br#"{"statusCode":500,"data":{"success":false,"errorCode":"BailianGateway.Login.NotLogined"}}"#,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ProviderError::AuthRequired));
+}
+
+#[test]
+fn login_html_detection_requires_html_and_login_marker() {
+    let err =
+        AlibabaTokenPlanProvider::parse_usage_snapshot(b"<html>Bad gateway</html>").unwrap_err();
+    assert!(matches!(err, ProviderError::Parse(_)));
+
+    let err = AlibabaTokenPlanProvider::parse_usage_snapshot(
+        b"<!DOCTYPE html><html><title>Alibaba Cloud Sign In</title></html>",
+    )
+    .unwrap_err();
+    assert!(matches!(err, ProviderError::AuthRequired));
+}
+
+#[test]
+fn every_message_key_tells_a_sign_out_from_a_login_outage() {
+    for key in ["message", "errorMessage"] {
+        for status in [
+            serde_json::json!({ "statusCode": 500 }),
+            serde_json::json!({ "success": false }),
+        ] {
+            let parse = |text: &str| {
+                let mut body = status.clone();
+                body[key] = text.into();
+                AlibabaTokenPlanProvider::parse_usage_snapshot(body.to_string().as_bytes())
+                    .unwrap_err()
+            };
+            let outage = parse("login backend unavailable");
+            assert!(
+                matches!(outage, ProviderError::Other(_)),
+                "{key}: {outage:?}"
+            );
+            for text in ["login expired", "Please log in", "NeedLogin"] {
+                let error = parse(text);
+                assert!(
+                    matches!(error, ProviderError::AuthRequired),
+                    "{key} {text}: {error:?}"
+                );
+            }
+        }
+    }
 }

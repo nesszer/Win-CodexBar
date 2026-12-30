@@ -47,7 +47,7 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | `docs/` | Windows port docs and ADRs. Upstream macOS docs there are read-only reference. |
 | `.circleci/config.yml` | Primary hosted Windows PR and push gate |
 | `.github/workflows/frontend-check.yml` | Frontend slice on Blacksmith Linux, skipped when no frontend input changed |
-| `.github/workflows/unsigned-release-build.yml` | Manual GitHub-hosted Windows build of the six unsigned release files, kept as a workflow artifact; it can't publish |
+| `.github/workflows/unsigned-release-build.yml` | Manual GitHub-hosted Windows build of the six unsigned release files (three parallel builds, then one packaging job), kept as a workflow artifact; it can't publish |
 | `.github/workflows/virustotal.yml` | GitHub-hosted Ubuntu job, on release publish or manual dispatch for a tag; reads `VT_API_KEY` and appends VirusTotal report links to the release notes |
 
 ## Important files
@@ -117,13 +117,13 @@ pnpm run tauri:build
 ```
 
 - A raw `cargo build --release` of the Tauri crate can embed the **dev URL** instead of the built frontend. Build with `pnpm run tauri:build`, `tauri:build:debug` or `scripts/dev.ps1`.
-- Cargo builds `codexbar.exe` (CLI) and `codexbar-desktop-tauri.exe` (desktop). Release builds rename them: the installer ships `codexbar.exe` (desktop), `codexbar-cli.exe` (CLI) and `codexbar-desktop.exe` (compatibility alias). See [docs/BUILDING.md](docs/BUILDING.md#where-the-binaries-land).
+- Cargo builds `codexbar.exe` (CLI), `codexbar-desktop-tauri.exe` (Tauri desktop) and `codexbar-desktop-gpui.exe` (GPUI desktop). Release builds rename them: the installer ships `codexbar.exe` (GPUI), `codexbar-desktop.exe` (identical GPUI copy for old pins and Run values), `codexbar-legacy.exe` (Tauri, the previous version, kept for one release) and `codexbar-cli.exe` (CLI). Setup deletes the old `codexbar-gpui.exe` and `CodexBar GPUI preview` shortcut. See [docs/BUILDING.md](docs/BUILDING.md#where-the-binaries-land).
 - When Rust changed, run `cargo fmt --all` before handoff and clippy on both manifests with `-D warnings`. If you skip one, say why.
 
 ### Working from a Mac
 
 - Edit, commit and push on the Mac. The PowerShell scripts and Windows-only code need Windows.
-- Builds and tests: push the branch, open the PR as a draft, read its CircleCI result, and mark it ready once that is green. Don't use a remote Linux box (`box run`, `fco-heavy`) for this repo; clippy with `-D warnings` fails there on `cfg(windows)` code.
+- Builds and tests: push the branch, open the PR as a draft, read its CircleCI result, and mark it ready once that is green. On Linux, clippy with `-D warnings` fails on `cfg(windows)` code.
 - Desktop proof (tray, DPAPI, WebView2, CUA): use the Parallels VM through `scripts/vm.sh`. Start with `scripts/vm.sh doctor`, push, then `sync` and `build`. See [docs/WINDOWS_PROOF.md](docs/WINDOWS_PROOF.md#windows-vm-on-a-mac-parallels).
 - `pnpm proof:check` runs on the Mac.
 - Before each push, run `scripts/precheck.sh` (it picks checks from the diff; `--list` shows them).
@@ -136,7 +136,7 @@ pnpm run tauri:build
 - Errors: `thiserror` (`ProviderError`), and `anyhow` where it is already used. Keep user-facing messages friendly.
 - Logging: `tracing` only. Never log secrets, cookies, tokens or raw API keys.
 - Frontend tests sit next to the code as `*.test.ts` / `*.test.tsx`. `types/bridge.ts` must match the Rust command payloads, including the settings tab ids.
-- **User-visible text** needs a locale key, including labels built in Rust (window names, tray rows). Add the key to `locale_keys!` in `rust/src/locale.rs`, to all 10 `rust/src/locale/*.ftl` files with a real translation and the same placeholders, and to `apps/desktop-tauri/src/i18n/keyGroups/`. `pnpm run check-locale` compares only the Rust and TypeScript key lists; the Rust locale tests check the translations.
+- **User-visible text** needs a locale key, including labels built in Rust (window names, tray rows). Add the key to `locale_keys!` in `rust/src/locale.rs`, to all 11 `rust/src/locale/*.ftl` files with a real translation and the same placeholders, and to `apps/desktop-tauri/src/i18n/keyGroups/`. `pnpm run check-locale` compares only the Rust and TypeScript key lists; the Rust locale tests check the translations.
 - **Settings tab ids** are case-sensitive: `general`, `providers`, `notifications`, `menuBar`, `menu`, `usageSpend`, `advanced`, `hooks`, `about`. The backend whitelist in `surface_target.rs` must match the frontend `SettingsTabId` and `TAB_META`. Unknown ids fall back to General in the UI. The old ids `display`, `apiKeys` and `cookies` are not settings tabs.
 - Cookie import uses **explicit browser selection** in Settings. Don't assume Chrome.
 - Claude CLI output is user-configurable. Don't treat a customizable status line as the usage source of truth.

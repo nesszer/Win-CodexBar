@@ -46,9 +46,6 @@ describe("provider icon registry", () => {
     }
   });
 
-  it("does not expose the retired Crof provider", () => {
-    expect(PROVIDER_ICON_REGISTRY).not.toHaveProperty("crof");
-  });
 
   it("keeps Vercel on a mid neutral instead of Mac white", () => {
     // User decision 2026-10-10: Mac #FFFFFF is invisible on the light track.

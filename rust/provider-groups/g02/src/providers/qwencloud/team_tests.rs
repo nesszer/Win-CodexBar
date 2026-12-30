@@ -87,7 +87,7 @@ fn maps_the_reported_credit_pool() {
         DateTime::from_timestamp_millis(1_790_251_200_000)
     );
     assert_eq!(primary.window_minutes, None);
-    assert_eq!(primary.reset_description.as_deref(), Some("Team"));
+    assert_eq!(primary.reset_description, None);
     assert_eq!(result.usage.primary_label.as_deref(), Some("Team"));
     assert_eq!(result.usage.login_method.as_deref(), Some("Standard Team"));
     let section = Some("Team Token Plan".to_string());

@@ -37,8 +37,12 @@ const windowMocks = vi.hoisted(() => ({
   innerSize: vi.fn().mockResolvedValue({ width: 310, height: 420 }),
   onScaleChanged: vi.fn<(handler: () => void) => Promise<() => void>>(),
   getCurrentWindow: vi.fn(),
-  LogicalSize: vi.fn((width: number, height: number) => ({ width, height })),
-  PhysicalSize: vi.fn((width: number, height: number) => ({ width, height })),
+  LogicalSize: vi.fn(function (width: number, height: number) {
+    return { width, height };
+  }),
+  PhysicalSize: vi.fn(function (width: number, height: number) {
+    return { width, height };
+  }),
 }));
 
 vi.mock("../lib/tauri", () => tauriMocks);

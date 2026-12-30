@@ -496,7 +496,8 @@ impl HookRunner {
             );
             return;
         }
-        let base_env: HashMap<String, String> = std::env::vars().collect();
+        let base_env: HashMap<String, String> =
+            crate::process_environment::unicode_vars().collect();
         for rule in rules {
             if let Err(err) = Self::run(rule, event, &base_env) {
                 tracing::warn!(

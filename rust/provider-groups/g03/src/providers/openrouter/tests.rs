@@ -371,14 +371,6 @@ fn row_of<'a>(rows: &'a [DetailRow], title: &str) -> &'a DetailRow {
 }
 
 #[test]
-fn optional_request_deadline_is_four_seconds() {
-    assert_eq!(
-        OPENROUTER_REQUEST_TIMEOUT,
-        std::time::Duration::from_secs(4)
-    );
-}
-
-#[test]
 fn successful_sources_render_credits_key_and_activity_rows() {
     let rows = detail_rows(
         Ok(CreditsData {
@@ -608,5 +600,27 @@ async fn get_json_keeps_each_call_sites_auth_set_and_reason() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn environment_keys_lose_one_quote_pair() {
+    for (raw, expected) in [
+        ("sk-test", Some("sk-test")),
+        ("\"sk-test\"", Some("sk-test")),
+        ("'sk-test'", Some("sk-test")),
+        ("  'sk-test'  ", Some("sk-test")),
+        ("\"'sk-test'\"", Some("'sk-test'")),
+        ("\"", None),
+        ("'", None),
+        ("", None),
+    ] {
+        let key =
+            environment_api_key(|name| (name == "OPENROUTER_API_KEY").then(|| raw.to_string()));
+        assert_eq!(key.as_deref(), expected, "{raw:?}");
+        let key = environment_management_key(|name| {
+            (name == "OPENROUTER_MANAGEMENT_API_KEY").then(|| raw.to_string())
+        });
+        assert_eq!(key.as_deref(), expected, "management {raw:?}");
     }
 }

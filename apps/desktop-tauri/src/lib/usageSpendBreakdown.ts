@@ -1,4 +1,4 @@
-import type { SpendContract, SpendDailyPoint, SpendModelRow, UsageSpendRow } from "../types/bridge";
+import type { SpendContract, SpendModelRow, UsageSpendRow } from "../types/bridge";
 
 /** Upstream 0.64.0 (#3353) `spendProviderModelDisplayLimit`. */
 export const PROVIDER_MODEL_DISPLAY_LIMIT = 6;
@@ -43,35 +43,6 @@ export function compareSpendProviderGroups(a: SpendProviderGroup, b: SpendProvid
 }
 
 /**
- * Group the contract's model rows by the provider that produced them.
- *
- * The desktop shell builds model-level history for one provider contract
- * (`contract.providerId`), so that is the only group with models; providers
- * without model-level history stay in the provider table.
- */
-export function buildSpendProviderGroups(
-  contract: SpendContract,
-  providerName: string,
-): SpendProviderGroup[] {
-  if (contract.models.length === 0) return [];
-  // One model with unknown tokens makes the provider total unknown, not a partial sum.
-  const totalTokens = contract.models.reduce<number | null>(
-    (sum, model) => (sum == null || model.totalTokens == null ? null : sum + model.totalTokens),
-    0,
-  );
-  const group: SpendProviderGroup = {
-    providerId: contract.providerId,
-    displayName: providerName,
-    costUsd: contract.knownCostUsd,
-    totalTokens: totalTokens != null && Number.isSafeInteger(totalTokens) ? totalTokens : null,
-    costIsPartial: contract.priceCoverage.unpriced > 0,
-    hasPartialModelHistory: !contract.historyCoverageEstablished,
-    models: contract.models,
-  };
-  return [group].sort(compareSpendProviderGroups);
-}
-
-/**
  * Providers view: one group per visible summary row with its selected-window
  * cost and tokens. The detail contract's models nest under its provider; other
  * providers have no model-level history yet (cross-provider contracts are a
@@ -112,12 +83,6 @@ export function buildSpendProviderRowGroups(
  */
 export function showsSpendModelsLabel(group: SpendProviderGroup): boolean {
   return group.models.length > 1 || group.hasPartialModelHistory;
-}
-
-/** The daily point for `day`, or null when that day is not in the current range. */
-export function findSpendDay(daily: SpendDailyPoint[], day: string | null): SpendDailyPoint | null {
-  if (!day) return null;
-  return daily.find((point) => point.day === day) ?? null;
 }
 
 /** Medium local date for a `YYYY-MM-DD` dashboard day; the raw value when it does not parse. */

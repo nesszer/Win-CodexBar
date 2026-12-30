@@ -334,7 +334,7 @@ impl OpenCodeGoProvider {
             Ok(console::ConsoleUsage::NoSubscription) => {
                 zen_task.abort();
                 return Err(ProviderError::Parse(
-                    "No OpenCode Go subscription is available".to_string(),
+                    session_overlay::NO_SUBSCRIPTION.to_string(),
                 ));
             }
             Err(console_error) if cookies.can_recover_with_legacy(&console_error) => {
@@ -667,7 +667,12 @@ impl OpenCodeGoProvider {
         if let Some(api_key) = usage_api::resolve_api_key(ctx)
             && let Ok(api_result) = usage_api::fetch(&self.client, ctx, &api_key, "local+api").await
         {
-            let balance = Self::optional_session_balance(ctx, session, transport).await;
+            let balance = Self::optional_session_balance(
+                ctx,
+                session.for_api_quota(ctx.source_mode),
+                transport,
+            )
+            .await;
             return RemoteOverlay::Quota(Box::new(Self::with_session_balance(api_result, balance)));
         }
         if !overlay_session {
@@ -675,8 +680,22 @@ impl OpenCodeGoProvider {
                 Self::optional_session_balance(ctx, session, transport).await,
             );
         }
-        let cookie_header = session.resolve(session_overlay::discover_browser_session);
-        match Self::session_quota(ctx, cookie_header, transport).await {
+        let overlay = match session {
+            session_overlay::SessionCookie::Discover => {
+                let sessions =
+                    crate::providers::browser_cookie_sessions(ctx, session_overlay::COOKIE_DOMAINS);
+                Self::sessions_quota(ctx, sessions, transport).await
+            }
+            session => {
+                Self::session_quota(
+                    ctx,
+                    session.resolve(session_overlay::discover_browser_session),
+                    transport,
+                )
+                .await
+            }
+        };
+        match overlay {
             RemoteOverlay::Estimate(None) => self
                 .cli_login_quota(ctx)
                 .await

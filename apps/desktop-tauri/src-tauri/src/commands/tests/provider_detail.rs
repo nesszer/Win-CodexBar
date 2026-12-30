@@ -22,17 +22,6 @@ fn build_provider_detail_rejects_unknown_provider() {
 }
 
 #[test]
-fn provider_detail_roundtrips_through_serde() {
-    let (detail, _settings, _id) =
-        crate::commands::build_provider_detail("codex").expect("known provider");
-    let json = serde_json::to_string(&detail).expect("serialize");
-    // camelCase rename survives the round-trip.
-    assert!(json.contains("\"displayName\""));
-    assert!(json.contains("\"hasSnapshot\""));
-    assert!(json.contains("\"statusPageUrl\""));
-}
-
-#[test]
 fn provider_detail_carries_openai_daily_usage_only_when_present() {
     let (mut detail, _settings, _id) =
         crate::commands::build_provider_detail("openaiapi").expect("known provider");

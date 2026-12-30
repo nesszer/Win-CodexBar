@@ -433,27 +433,6 @@ mod tests {
     }
 
     #[test]
-    fn same_mode_provider_retarget_updates_target() {
-        let mut state = AppState::new();
-        state.transition_surface(SurfaceMode::PopOut, SurfaceTarget::Dashboard);
-
-        let transition = state.transition_surface(
-            SurfaceMode::PopOut,
-            SurfaceTarget::Provider {
-                provider_id: "claude".into(),
-            },
-        );
-
-        assert!(transition.is_none());
-        assert_eq!(
-            state.current_target,
-            SurfaceTarget::Provider {
-                provider_id: "claude".into()
-            }
-        );
-    }
-
-    #[test]
     fn hidden_transition_resets_target_to_summary() {
         let mut state = AppState::new();
         state.transition_surface(

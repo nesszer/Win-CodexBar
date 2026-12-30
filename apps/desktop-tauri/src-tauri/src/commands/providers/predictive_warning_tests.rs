@@ -20,6 +20,9 @@ fn limit_reset_snapshot() -> ProviderUsageSnapshot {
         quota_estimated: false,
         account_identity: None,
         last_good_owner: None,
+        reused: false,
+        weekly_reused: false,
+        quota_history_workspace: None,
     };
     let mut snapshot =
         ProviderUsageSnapshot::from_fetch_result(ProviderId::Codex, &metadata, &result, None, None);
@@ -128,16 +131,6 @@ fn forecast_account_key_matches_notification_identity() {
             );
         }
     }
-}
-
-#[test]
-fn provider_timeout_error_message_is_plain_timeout() {
-    // The elapsed-timeout path reuses the provider-error path, which
-    // redacts the message; the user must still see "Timeout".
-    assert_eq!(
-        codexbar::logging::safe_error_message(codexbar::core::ProviderError::Timeout),
-        "Timeout"
-    );
 }
 
 /// Codex OAuth now publishes the auth.json email. Ambient Codex moves from

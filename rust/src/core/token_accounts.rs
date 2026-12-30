@@ -3,7 +3,7 @@
 //! Store and manage multiple accounts/tokens per provider.
 //! Supports parallel fetching and account switching.
 
-use crate::core::{ProviderId, SourceMode};
+use crate::core::{ProviderId, SourceMode, TokenAccountRoute};
 use crate::process_environment::ProcessEnvironment;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,9 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 use uuid::Uuid;
+
+/// Identifies one saved token account, wherever it sits in the list.
+pub type TokenAccountId = Uuid;
 
 /// How to inject a token into a fetch request
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +53,8 @@ pub struct TokenAccountSupport {
     /// Minimum pause between two accounts' refreshes, for providers whose
     /// endpoint is rate limited per caller. `None` means no pause is needed.
     pub minimum_delay_between_account_refreshes: Option<std::time::Duration>,
+    /// Whether the `usage` command applies the selected saved account for this provider.
+    pub cli_projects_account: bool,
 }
 
 impl TokenAccountSupport {
@@ -62,6 +67,7 @@ impl TokenAccountSupport {
             requires_manual_cookie_source: true,
             cookie_name: None,
             minimum_delay_between_account_refreshes: None,
+            cli_projects_account: false,
         }
     }
 
@@ -81,6 +87,7 @@ impl TokenAccountSupport {
             requires_manual_cookie_source: false,
             cookie_name: None,
             minimum_delay_between_account_refreshes: None,
+            cli_projects_account: false,
         }
     }
 
@@ -152,10 +159,10 @@ impl TokenAccountSupport {
                 "Store multiple ZoomMate Cookie headers or credits/status cURL captures.",
                 "Cookie: ... or curl 'https://ai.zoom.us/.../credits/status' -H 'Authorization: Bearer ...'",
             )),
-            ProviderId::Mistral => Some(Self::cookie(
-                "Store multiple Mistral Cookie headers.",
-                "Cookie: ...",
-            )),
+            ProviderId::Mistral => Some(Self {
+                cli_projects_account: true,
+                ..Self::cookie("Store multiple Mistral Cookie headers.", "Cookie: ...")
+            }),
             ProviderId::Manus => Some(
                 Self::cookie(
                     "Store multiple Manus session_id values.",
@@ -313,6 +320,14 @@ impl TokenAccountSupport {
                 "Store multiple IBM Bob API keys.",
                 "Paste API key…",
             )),
+            ProviderId::WorkBuddy => Some(Self {
+                title: "Session cookies",
+                cli_projects_account: true,
+                ..Self::cookie(
+                    "All saved sessions use the same User-Agent.",
+                    "Cookie: \u{2026}",
+                )
+            }),
             // These providers don't support token accounts
             ProviderId::Codex
             | ProviderId::Pi
@@ -372,7 +387,6 @@ impl TokenAccountSupport {
             | ProviderId::LithosAI
             | ProviderId::Linkup
             | ProviderId::MuseAI
-            | ProviderId::WorkBuddy
             | ProviderId::SailResearch
             | ProviderId::Sofya
             | ProviderId::TinyApi
@@ -397,7 +411,8 @@ impl TokenAccountSupport {
             | ProviderId::OpenDesign
             | ProviderId::GoogleDeveloper
             | ProviderId::Meshy
-            | ProviderId::Higgsfield => None,
+            | ProviderId::Higgsfield
+            | ProviderId::Lumo => None,
         }
     }
 
@@ -648,11 +663,13 @@ impl ProviderAccountData {
     /// Remove an account by ID
     pub fn remove_account(&mut self, id: Uuid) -> Option<TokenAccount> {
         let pos = self.accounts.iter().position(|a| a.id == id)?;
+        let mut active = self.clamped_active_index();
         let removed = self.accounts.remove(pos);
-        // Adjust active index if needed
-        if self.active_index >= self.accounts.len() && !self.accounts.is_empty() {
-            self.active_index = self.accounts.len() - 1;
+        // Removing an earlier row shifts the active account down by one.
+        if pos < active {
+            active -= 1;
         }
+        self.set_active(active);
         Some(removed)
     }
 
@@ -742,7 +759,7 @@ pub enum TokenAccountEditError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct TokenAccountsFile {
     version: u32,
-    providers: HashMap<String, ProviderAccountData>,
+    providers: HashMap<String, serde_json::Value>,
 }
 
 /// Token account store for persisting accounts to disk
@@ -755,8 +772,18 @@ pub struct TokenAccountStore {
 pub enum TokenAccountError {
     #[error("IO error: {0}")]
     Io(#[from] io::Error),
-    #[error("JSON error: {0}")]
-    Json(#[from] serde_json::Error),
+    /// Only the position: the decoder's own text can quote a stored credential.
+    #[error("the token account file is not valid (line {line}, column {column})")]
+    Json { line: usize, column: usize },
+}
+
+impl From<serde_json::Error> for TokenAccountError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Json {
+            line: error.line(),
+            column: error.column(),
+        }
+    }
 }
 
 impl TokenAccountStore {
@@ -783,19 +810,26 @@ impl TokenAccountStore {
             .join("token-accounts.json")
     }
 
+    /// Every provider's entry as stored, including providers this build does not know.
+    fn read_entries(&self) -> Result<HashMap<String, serde_json::Value>, TokenAccountError> {
+        // Only a missing file means no accounts. `Path::exists` also reports
+        // false for a path that can't be read.
+        let data = match crate::secure_file::read_string(&self.file_path) {
+            Ok(data) => data,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let file: TokenAccountsFile = serde_json::from_str(&data)?;
+        Ok(file.providers)
+    }
+
     /// Load all accounts from disk
     pub fn load(&self) -> Result<HashMap<ProviderId, ProviderAccountData>, TokenAccountError> {
-        if !self.file_path.exists() {
-            return Ok(HashMap::new());
-        }
-
-        let data = crate::secure_file::read_string(&self.file_path)?;
-        let file: TokenAccountsFile = serde_json::from_str(&data)?;
-
         let mut result = HashMap::new();
-        for (key, value) in file.providers {
+        for (key, value) in self.read_entries()? {
+            // A provider from a newer version may store accounts in another shape.
             if let Some(provider) = ProviderId::from_cli_name(&key) {
-                result.insert(provider, value);
+                result.insert(provider, serde_json::from_value(value)?);
             }
         }
         Ok(result)
@@ -811,10 +845,12 @@ impl TokenAccountStore {
             fs::create_dir_all(parent)?;
         }
 
-        let providers: HashMap<String, ProviderAccountData> = accounts
-            .iter()
-            .map(|(k, v)| (k.cli_name().to_string(), v.clone()))
-            .collect();
+        // Keep the entries of providers this build does not know.
+        let mut providers = self.read_entries()?;
+        providers.retain(|key, _| ProviderId::from_cli_name(key).is_none());
+        for (provider, data) in accounts {
+            providers.insert(provider.cli_name().to_string(), serde_json::to_value(data)?);
+        }
 
         let file = TokenAccountsFile {
             version: 1,
@@ -893,15 +929,14 @@ impl TokenAccountOverride {
     /// Normalize source selection for account types whose credential requires
     /// a specific route. `None` leaves unrelated providers' source policy alone.
     pub fn effective_source_mode(&self, requested: SourceMode) -> Option<SourceMode> {
-        match (self.provider, self.kind, requested) {
-            (ProviderId::Kimi, _, _) => Some(SourceMode::Web),
-            (ProviderId::MiniMax, _, _) => Some(SourceMode::Web),
-            (ProviderId::Doubao, _, _) => Some(SourceMode::OAuth),
-            (ProviderId::OpenCodeGo, TokenAccountKind::Cookie, SourceMode::Auto) => {
+        match (self.provider.token_account_route(), self.kind, requested) {
+            (TokenAccountRoute::WebCookie, _, _) => Some(SourceMode::Web),
+            (TokenAccountRoute::OAuthApiKey, _, _) => Some(SourceMode::OAuth),
+            (TokenAccountRoute::LocalFirst, TokenAccountKind::Cookie, SourceMode::Auto) => {
                 Some(SourceMode::Web)
             }
-            (ProviderId::OpenCodeGo, _, _) => Some(requested),
-            _ => None,
+            (TokenAccountRoute::LocalFirst, _, _) => Some(requested),
+            (TokenAccountRoute::Unrouted, _, _) => None,
         }
     }
 }

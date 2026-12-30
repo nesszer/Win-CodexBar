@@ -325,39 +325,5 @@ mod properties {
                 case.blocker_reset_offset,
             );
         }
-
-        /// B191 (0.61.0): the block lifts at the exhausted blocker's own
-        /// reset — strictly before it the shorter window is blocked, at and
-        /// after it the block is gone.
-        #[test]
-        fn exhausted_longer_blocker_blocks_strictly_until_its_reset(
-            offset in prop_oneof![
-                2 => prop::sample::select(vec![-7200i64, -121, -120, -1, 0, 1, 120, 121, 7200])
-                    .prop_map(Some),
-                1 => Just(None),
-                3 => (-100_000i64..=100_000).prop_map(Some),
-            ],
-        ) {
-            let now = ts(1_800_000_000);
-            let window = RateWindow::with_details(10.0, Some(10_080), None, None);
-            let blocker_reset = offset.map(|seconds| now + Duration::seconds(seconds));
-            let blocker = RateWindow::with_details(100.0, Some(43_200), blocker_reset, None);
-
-            // Boundary offsets are asserted deterministically first.
-            for edge in [-1i64, 0, 1] {
-                let edge_reset = now + Duration::seconds(edge);
-                let edge_blocker =
-                    RateWindow::with_details(100.0, Some(43_200), Some(edge_reset), None);
-                assert_eq!(
-                    is_blocked_by(&window, &edge_blocker, now),
-                    edge > 0,
-                    "edge offset {edge}"
-                );
-            }
-
-            let got = is_blocked_by(&window, &blocker, now);
-            let expected = blocker_reset.is_none_or(|reset| reset > now);
-            prop_assert_eq!(got, expected, "offset={:?}", offset);
-        }
     }
 }

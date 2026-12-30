@@ -7,9 +7,12 @@ mod parser;
 pub(crate) mod priority;
 mod request_ledger;
 pub(crate) mod source_rows;
+mod zst_prefix;
 
 use self::codex_zst::{CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexZstReader, codex_zst_twin_path};
-pub(crate) use self::codex_zst::{codex_listing_rollout_path, codex_rollout_source};
+pub(crate) use self::codex_zst::{
+    CodexRolloutReader, codex_listing_rollout_path, codex_rollout_source, open_codex_rollout,
+};
 use helpers::{
     BoundedJsonlLine, CODEX_JSONL_MAX_LINE_BYTES, nonempty_json_string, parse_rfc3339_timestamp,
     read_bounded_jsonl_line, read_bounded_jsonl_line_until, session_meta_field,
@@ -29,6 +32,7 @@ pub(crate) struct CodexForkParseResume {
     /// Effective inherited baseline, after any paginated-continuation raise.
     pub inherited_totals: CodexTotals,
     pub remaining_inherited_totals: Option<CodexTotals>,
+    pub fork_timestamp: Option<String>,
     pub last_model: Option<String>,
     pub last_totals: CodexTotals,
     pub last_token_timestamp: Option<String>,
@@ -431,8 +435,11 @@ impl JsonlScanner {
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl")) =>
             {
-                let mut reader =
-                    CodexZstReader::open(&codex_zst_twin_path(file_path)).map_err(|_| error)?;
+                let twin = codex_zst_twin_path(file_path);
+                if let Some(metadata) = zst_prefix::read_session_metadata(&twin, lineage_path) {
+                    return Ok(metadata);
+                }
+                let mut reader = CodexZstReader::open(&twin).map_err(|_| error)?;
                 Self::read_codex_session_metadata_prefix(&mut reader, lineage_path)
             }
             Err(error) => Err(error),
@@ -688,6 +695,18 @@ impl JsonlScanner {
         )
     }
 
+    /// Whether the readable source behind `path` is an archive whose frame can be
+    /// opened. A file that is still being written or is damaged cannot.
+    pub(crate) fn codex_archive_opens(path: &Path) -> bool {
+        codex_zst::codex_rollout_source(path)
+            .is_some_and(|(source, _)| CodexZstReader::open(&source).is_ok())
+    }
+
+    /// How many decompressed bytes of an archive one decode may read.
+    pub(crate) fn codex_zst_decompressed_limit(limit: Option<u64>) -> u64 {
+        limit.unwrap_or(CODEX_ZST_MAX_DECOMPRESSED_BYTES)
+    }
+
     /// Parse an archived `X.jsonl.zst` rollout through its `.zst` twin. The
     /// decoded stream has no seekable size, so the pass runs to EOF — or the
     /// decompressed-byte cap and `max_bytes_to_read` — with no resume cursor:
@@ -705,7 +724,7 @@ impl JsonlScanner {
     ) -> std::io::Result<CodexParseResult> {
         let mut reader = CodexZstReader::open_with_limit(
             zst_path,
-            decompressed_limit.unwrap_or(CODEX_ZST_MAX_DECOMPRESSED_BYTES),
+            Self::codex_zst_decompressed_limit(decompressed_limit),
         )?;
         let mut result = Self::parse_codex_reader(
             &mut reader,
@@ -861,7 +880,10 @@ impl JsonlScanner {
         };
         let request_ledger = parser.finish_request_ledger();
         Ok(CodexParseResult {
+            scan_day_bounds: parser.scan_day_bounds,
+            last_row_day: parser.last_row_day,
             records: parser.records,
+            full_request_inputs: parser.full_request_inputs,
             retracted_records: parser.retracted,
             parsed_bytes,
             scan_target_size: match target_size {
@@ -1016,10 +1038,13 @@ pub(crate) fn classify_codex_rollout(
 fn scan_codex_token_rows(
     path: &Path,
     max_bytes: Option<i64>,
+    cancel: Option<&AtomicBool>,
     visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
 ) -> (Option<CodexTotals>, i64) {
     match File::open(path) {
-        Ok(file) => scan_codex_token_rows_with(&mut BufReader::new(file), max_bytes, true, visit),
+        Ok(file) => {
+            scan_codex_token_rows_with(&mut BufReader::new(file), max_bytes, true, cancel, visit)
+        }
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
                 && path
@@ -1028,7 +1053,9 @@ fn scan_codex_token_rows(
         {
             match CodexZstReader::open(&codex_zst_twin_path(path)) {
                 // A capped archive reports EOF at its cap, so its EOF is not final.
-                Ok(mut reader) => scan_codex_token_rows_with(&mut reader, max_bytes, false, visit),
+                Ok(mut reader) => {
+                    scan_codex_token_rows_with(&mut reader, max_bytes, false, cancel, visit)
+                }
                 Err(_) => (None, 0),
             }
         }
@@ -1040,10 +1067,14 @@ fn scan_codex_token_rows_with<R: BufRead>(
     reader: &mut R,
     max_bytes: Option<i64>,
     eof_is_final: bool,
+    cancel: Option<&AtomicBool>,
     mut visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
 ) -> (Option<CodexTotals>, i64) {
     let mut consumed_total = 0_i64;
     loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return (None, consumed_total);
+        }
         let remaining = match max_bytes {
             Some(limit) if consumed_total >= limit => return (None, consumed_total),
             Some(limit) => usize::try_from(limit - consumed_total).ok(),
@@ -1116,9 +1147,10 @@ pub(crate) fn codex_fork_inherited_totals(
     path: &Path,
     fork_timestamp: &str,
     max_bytes: Option<i64>,
+    cancel: Option<&AtomicBool>,
 ) -> (Option<CodexTotals>, i64) {
     let mut inherited = None;
-    scan_codex_token_rows(path, max_bytes, |obj, payload| {
+    scan_codex_token_rows(path, max_bytes, cancel, |obj, payload| {
         let info = payload.get("info");
         let total = info.and_then(|info| info.get("total_token_usage"));
         let direct = helpers::read_token_totals(payload);
@@ -1154,8 +1186,9 @@ pub(crate) fn codex_fork_inherited_totals(
 pub(crate) fn codex_paginated_implied_baseline(
     path: &Path,
     max_bytes: Option<i64>,
+    cancel: Option<&AtomicBool>,
 ) -> (Option<CodexTotals>, i64) {
-    scan_codex_token_rows(path, max_bytes, |_, payload| {
+    scan_codex_token_rows(path, max_bytes, cancel, |_, payload| {
         let info = payload.get("info");
         let (Some(total), Some(last)) = (
             info.and_then(|info| info.get("total_token_usage")),

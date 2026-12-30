@@ -1,6 +1,6 @@
 [package]
 name = "codexbar-base"
-version = "0.87.0"
+version = "0.88.3"
 edition = "2024"
 authors = ["CodexBar Contributors"]
 description = "Windows and WSL system tray app for monitoring AI provider usage limits"
@@ -28,7 +28,7 @@ tokio = { version = "1", features = ["full"] }
 # HTTP client. rustls trusts the bundled webpki roots plus the OS store
 # (Windows: CurrentUser\Root, which includes machine and Group Policy roots),
 # so TLS-inspecting corporate roots are accepted (#1081).
-reqwest = { version = "0.12", features = ["json", "cookies", "rustls-tls", "rustls-tls-native-roots", "stream", "http2", "system-proxy", "socks"], default-features = false }
+reqwest = { version = "0.12", features = ["json", "cookies", "rustls-tls", "rustls-tls-native-roots", "stream", "http2", "system-proxy", "socks", "gzip"], default-features = false }
 rustls-native-certs = "0.8"
 
 # Serialization

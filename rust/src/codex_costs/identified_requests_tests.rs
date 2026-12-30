@@ -275,6 +275,31 @@ fn files_last_written_before_the_window_are_skipped() {
 }
 
 #[test]
+fn archived_zst_only_rollout_is_counted_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("archived_sessions");
+    let dir = root.join("2023").join("11").join("14");
+    fs::create_dir_all(&dir).unwrap();
+    let ts = "2023-11-14T12:00:00.000Z";
+    let mut body = String::new();
+    body += &line(json!({"type": "session_meta", "payload": {"id": "s1"}}));
+    body += &line(json!({"type": "turn_context", "payload": {"model": "gpt-5"}}));
+    body += &usage_record("s1", "r1", ts, usage(100, 40, 10), usage(100, 40, 10));
+    let zst = ruzstd::encoding::compress_to_vec(
+        body.as_bytes(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    fs::write(dir.join("rollout-2023-11-14T12-00-00-s1.jsonl.zst"), zst).unwrap();
+
+    let ledger = load_ledger_from_roots(&[root], DAY_START, END).unwrap();
+    assert_eq!(ledger.records.len(), 1);
+    assert!(!ledger.partial);
+    let subtotal = CodexRequestLedger::merge(&[ledger]).unwrap();
+    assert_eq!(subtotal.request_count, 1);
+    assert_eq!(subtotal.total_tokens, 110);
+}
+
+#[test]
 fn copied_parent_legacy_counters_are_not_excluded_from_a_fork() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("sessions");

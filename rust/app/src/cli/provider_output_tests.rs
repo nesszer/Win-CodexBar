@@ -428,32 +428,6 @@ mod kiro {
     }
 }
 
-mod opendesign {
-    use crate::core::{FetchContext, ProviderId, SourceMode};
-
-    /// The CLI's populate step must not reach a browser for OpenDesign when the
-    /// cookie source is Off or Manual with no saved cookie (fail-closed policy).
-    #[test]
-    fn cli_off_or_empty_manual_source_never_reaches_a_browser_read() {
-        for source in ["off", "manual"] {
-            let mut settings = crate::settings::Settings::default();
-            settings.set_cookie_source(ProviderId::OpenDesign, source);
-            let mut ctx = FetchContext {
-                source_mode: SourceMode::Auto,
-                ..FetchContext::default()
-            };
-            crate::cli::fetch_context::populate_saved_cookie(
-                ProviderId::OpenDesign,
-                &settings,
-                crate::settings::ManualCookies::default,
-                &mut ctx,
-            );
-            assert!(ctx.manual_cookie_header.is_none(), "{source}");
-            assert!(ctx.manual_cookie_missing, "{source} must fail closed");
-        }
-    }
-}
-
 mod opencodego {
     use std::collections::HashMap;
 
@@ -787,5 +761,59 @@ mod higgsfield {
         );
         assert!(!text.contains("Credits: Credits"), "{text}");
         assert!(text.contains("Balance: 125.75"), "{text}");
+    }
+}
+
+mod lumo {
+    use mockito::{Matcher, Server};
+
+    use crate::core::{FetchContext, Provider, ProviderFetchResult, ProviderId, SourceMode};
+    use crate::providers::lumo::{BALANCE_PATH, LumoProvider};
+
+    const COOKIE: &str = "AUTH-fixture-user=fixture-token";
+    const CONTRACT: &str = r#"{"Code":1000,"Balance":"12.500","AutoTopUp":{"SpendingLimit":100}}"#;
+
+    async fn fetch() -> ProviderFetchResult {
+        let mut server = Server::new_async().await;
+        let mock = server
+            .mock("GET", BALANCE_PATH)
+            .match_header("cookie", COOKIE)
+            .match_header("authorization", Matcher::Missing)
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(CONTRACT)
+            .expect(1)
+            .create_async()
+            .await;
+        let result = LumoProvider::with_base_url(&server.url())
+            .fetch_usage(&FetchContext {
+                source_mode: SourceMode::Auto,
+                manual_cookie_header: Some(COOKIE.to_string()),
+                ..FetchContext::default()
+            })
+            .await;
+        mock.assert_async().await;
+        result.expect("fixture fetch succeeds")
+    }
+
+    #[tokio::test]
+    async fn brief_line_shows_the_balance_as_the_headline_value() {
+        let result = fetch().await;
+        let line = crate::cli::usage::render_brief_text(ProviderId::Lumo, &result);
+        assert!(line.contains("Balance 12.5 credits"), "{line}");
+        assert!(!line.contains("unavailable"), "{line}");
+    }
+
+    #[tokio::test]
+    async fn full_text_output_shows_the_balance() {
+        let result = fetch().await;
+        let text = crate::cli::usage::render_text_with_status(
+            ProviderId::Lumo,
+            &result,
+            None,
+            false,
+            None,
+        );
+        assert!(text.contains("Balance: 12.5 credits"), "{text}");
     }
 }

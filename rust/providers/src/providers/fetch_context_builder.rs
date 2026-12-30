@@ -4,7 +4,7 @@
 
 use crate::core::{
     FetchContext, ManualEmptyCookiePolicy, Provider, ProviderId, SourceMode, TokenAccount,
-    TokenAccountOverride,
+    TokenAccountOverride, TokenAccountRoute,
 };
 use crate::providers::instantiate_provider;
 use crate::settings::{ApiKeys, ManualCookies, Settings};
@@ -41,20 +41,20 @@ pub fn build_fetch_context(
     let api_key = active_token_api_key.clone().or(stored_api_key);
     let has_kimi_code_api_key =
         id == ProviderId::Kimi && api_key.as_deref().is_some_and(|key| !key.trim().is_empty());
-    let has_opencodego_api_key = id == ProviderId::OpenCodeGo
-        && api_key.as_deref().is_some_and(|key| !key.trim().is_empty());
 
     // Providers whose cookies only enrich an API result keep the configured
     // usage source. Off and the default manual-without-cookie state never read
     // a browser; only Automatic imports one (`browser_cookie_import`).
     let cookies_only_enrich_usage = provider.cookies_only_enrich_usage();
-    let browser_cookie_import =
-        cookies_only_enrich_usage && matches!(cookie_source, "auto" | "browser" | "web");
+    let automatic_cookie_source = matches!(cookie_source, "auto" | "browser" | "web");
+    let browser_cookie_import = cookies_only_enrich_usage && automatic_cookie_source;
     // #433: an explicitly selected, non-empty Claude manual cookie is
     // authoritative. Do not let an active OAuth token account silently
     // replace it; this keeps tray refresh behavior aligned with diagnose,
     // whose Claude Auto path tries the supplied Web cookie before OAuth.
+    // A selected cookie account is itself a manual choice, so it keeps its own cookie.
     let manual_cookie_wins = cookie_source == "manual"
+        && active_token_cookie.is_none()
         && provider.manual_cookie_precedes_token_account()
         && stored_cookie
             .as_deref()
@@ -164,13 +164,17 @@ pub fn build_fetch_context(
                 let cookie_missing = cookie_header.is_none();
                 (source_mode, cookie_header, cookie_missing)
             }
+            "off" if usage_source != SourceMode::Web && provider.cookies_off_keeps_key_lane() => {
+                (usage_source, None, true)
+            }
             "off" if provider_uses_oauth_without_cookies(id, usage_source) => {
                 (SourceMode::OAuth, None, false)
             }
             // OpenCode Go discovers browser sessions inside the provider; the
             // missing-cookie flag tells it that Off forbids that discovery.
+            // Auto can still use the API key or the CLI login.
             "off" if id == ProviderId::OpenCodeGo => {
-                let source_mode = if has_opencodego_api_key && usage_source == SourceMode::Auto {
+                let source_mode = if usage_source == SourceMode::Auto {
                     SourceMode::Auto
                 } else {
                     SourceMode::Cli
@@ -194,17 +198,14 @@ pub fn build_fetch_context(
                     cookie_header.as_deref(),
                     usage_source,
                 );
-                let source_mode = if (has_kimi_code_api_key || has_opencodego_api_key)
-                    && usage_source == SourceMode::Auto
-                {
+                let source_mode = if has_kimi_code_api_key && usage_source == SourceMode::Auto {
                     SourceMode::Auto
                 } else if let Some(mode) = grok_source_mode_for_manual_cookie(id, usage_source) {
                     // Grok Switch writes ~/.grok/auth.json. Leftover grok.com
                     // cookies must not force Web, or Weekly/notifications keep
                     // showing the previous browser account.
                     mode
-                } else if cookie_header.is_some()
-                    && provider.manual_cookie_keeps_usage_source()
+                } else if provider.manual_cookie_keeps_usage_source()
                     && provider.available_sources().contains(&usage_source)
                 {
                     usage_source
@@ -298,26 +299,37 @@ pub fn build_fetch_context(
         .map(str::to_owned);
     // Local-first Auto providers (OpenCode Go) flip to web-first when a
     // token account or manual cookie source scopes the session to web creds.
-    let auto_prefer_web = token_override.is_some() || cookie_source == "manual";
+    // Manual is also the default cookie source, so for a provider that keeps
+    // its usage source an empty one scopes nothing.
+    let has_cookie = cookie_header
+        .as_deref()
+        .is_some_and(|header| !header.trim().is_empty());
+    let auto_prefer_web = token_override.is_some()
+        || (cookie_source == "manual"
+            && (has_cookie || !provider.manual_cookie_keeps_usage_source()));
 
     // These upstream account types are explicit identity selections. Keep the
     // provider's saved region/source settings intact, but project the selected
     // credential into the route required by that account.
-    let (cookie_header, api_key) = match (id, token_account_kind, usage_source) {
-        (ProviderId::Kimi, Some(_), _) => (active_token_cookie.clone(), None),
-        (ProviderId::MiniMax, Some(_), _) => (active_token_cookie.clone(), None),
-        (ProviderId::Doubao, Some(_), _) => (None, active_token_api_key.clone()),
-        (ProviderId::OpenCodeGo, Some(crate::core::TokenAccountKind::ApiKey), SourceMode::Auto) => {
-            (None, active_token_api_key.clone())
-        }
-        (ProviderId::OpenCodeGo, Some(crate::core::TokenAccountKind::ApiKey), _) => {
-            (cookie_header, api_key)
-        }
-        (ProviderId::OpenCodeGo, Some(crate::core::TokenAccountKind::Cookie), SourceMode::Auto) => {
-            (active_token_cookie.clone(), api_key)
-        }
-        _ => (cookie_header, api_key),
-    };
+    let (cookie_header, api_key) =
+        match (id.token_account_route(), token_account_kind, usage_source) {
+            (TokenAccountRoute::WebCookie, Some(_), _) => (active_token_cookie.clone(), None),
+            (TokenAccountRoute::OAuthApiKey, Some(_), _) => (None, active_token_api_key.clone()),
+            (
+                TokenAccountRoute::LocalFirst,
+                Some(crate::core::TokenAccountKind::ApiKey),
+                SourceMode::Auto,
+            ) => (None, active_token_api_key.clone()),
+            (TokenAccountRoute::LocalFirst, Some(crate::core::TokenAccountKind::ApiKey), _) => {
+                (cookie_header, api_key)
+            }
+            (
+                TokenAccountRoute::LocalFirst,
+                Some(crate::core::TokenAccountKind::Cookie),
+                SourceMode::Auto,
+            ) => (active_token_cookie.clone(), api_key),
+            _ => (cookie_header, api_key),
+        };
     let source_mode = token_override
         .as_ref()
         .and_then(|account| account.effective_source_mode(usage_source))
@@ -332,6 +344,7 @@ pub fn build_fetch_context(
         source_mode,
         manual_cookie_header: cookie_header,
         manual_cookie_missing: fails_closed_without_cookie,
+        automatic_cookie_source,
         api_key,
         token_account_kind,
         token_account_isolated,
@@ -351,6 +364,42 @@ pub fn build_fetch_context(
     }
 }
 
+/// Whether an unreadable account store must stop a fetch: the provider could
+/// answer with a key that belongs to another account than the one selected
+/// there. An explicit Automatic cookie source leaves saved cookie accounts
+/// inactive, so no account can be selected then.
+pub fn unreadable_accounts_fail_closed(id: ProviderId, settings: &Settings) -> bool {
+    instantiate_provider(id).cookies_off_keeps_key_lane()
+        && !settings.cookie_source_is_explicitly_automatic(id)
+}
+
+/// Close every lane of a fetch whose selected account is unknown: neither a
+/// browser, a saved cookie nor a key may stand in for it.
+pub fn close_unknown_account_lanes(ctx: &mut FetchContext) {
+    ctx.key_lane_allowed = false;
+    ctx.api_key = None;
+    ctx.manual_cookie_header = None;
+    ctx.manual_cookie_missing = true;
+    ctx.automatic_cookie_source = false;
+    ctx.token_account_isolated = true;
+}
+
+/// Decide the key lane of a context built from the saved settings and the
+/// selected account: allowed when the account store was read or cannot select
+/// an account, otherwise every lane is closed.
+pub fn admit_key_lane(
+    id: ProviderId,
+    settings: &Settings,
+    accounts_readable: bool,
+    ctx: &mut FetchContext,
+) {
+    if accounts_readable || !unreadable_accounts_fail_closed(id, settings) {
+        ctx.key_lane_allowed = true;
+    } else {
+        close_unknown_account_lanes(ctx);
+    }
+}
+
 /// Whether a Manual cookie source without a usable cookie fails closed
 /// instead of reading browser cookies: the provider's policy says so, and its
 /// web lane is not an opt-in that `source_mode` leaves unselected. Every
@@ -365,6 +414,43 @@ pub fn manual_cookie_fails_closed(
         && cookie_header.is_none_or(|header| header.trim().is_empty())
         && provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::FailClosedWeb
         && !(provider.web_is_opt_in() && source_mode != SourceMode::Web)
+}
+
+/// Whether the per-provider browser picker applies to `id` under `settings`:
+/// a fetch would read a browser. An empty Manual source can (see
+/// `build_fetch_context`); one with a saved cookie, which
+/// `manual_cookie_saved` reports, never does.
+pub fn browser_choice_applies(
+    id: ProviderId,
+    settings: &Settings,
+    manual_cookie_saved: impl FnOnce() -> bool,
+) -> bool {
+    if !id.imports_browser_cookies() {
+        return false;
+    }
+    let usage = SourceMode::parse(settings.usage_source(id)).unwrap_or_default();
+    let provider = instantiate_provider(id);
+    if provider.web_is_opt_in() && usage != SourceMode::Web {
+        return false;
+    }
+    match settings.cookie_source(id) {
+        "auto" | "browser" | "web" => true,
+        "manual" => {
+            provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::Fallback
+                && !provider.cookie_source_scopes_session_only()
+                && !provider.cookies_only_enrich_usage()
+                && !provider_uses_oauth_without_cookies(id, usage)
+                && !manual_cookie_saved()
+        }
+        _ => false,
+    }
+}
+
+/// `browser_choice_applies`'s `manual_cookie_saved` for the saved cookies.
+pub fn manual_cookie_saved(id: ProviderId) -> bool {
+    ManualCookies::load()
+        .get(id.cli_name())
+        .is_some_and(|cookie| !cookie.trim().is_empty())
 }
 
 /// Whether a selected token account's saved session is inactive for `id` under
@@ -391,9 +477,11 @@ fn browser_cookie_header(id: ProviderId, settings: &Settings) -> Option<String> 
         return Some(header);
     }
     provider_cookie_domain(id, settings).and_then(|domain| {
-        crate::browser::cookies::get_cookie_header(domain)
-            .ok()
-            .filter(|h| !h.is_empty())
+        crate::browser::choice::sync_scoped(settings.browser_id(id).to_string(), || {
+            crate::browser::cookies::get_cookie_header(domain)
+                .ok()
+                .filter(|h| !h.is_empty())
+        })
     })
 }
 
@@ -424,21 +512,8 @@ fn grok_source_mode_for_manual_cookie(
 }
 
 pub fn provider_cookie_domain(id: ProviderId, settings: &Settings) -> Option<&'static str> {
-    if id == ProviderId::MiniMax {
-        return Some(
-            crate::provider_config::minimax_region::cookie_domain_for_region(Some(
-                settings.api_region(id),
-            )),
-        );
-    }
-    if id == ProviderId::Alibaba {
-        return Some(
-            crate::provider_config::alibaba_region::cookie_domain_for_region(Some(
-                settings.api_region(id),
-            )),
-        );
-    }
-    id.cookie_domain()
+    id.region_cookie_domain(Some(settings.api_region(id)))
+        .or_else(|| id.cookie_domain())
 }
 
 /// Test-only stand-in for the browser cookie store, so tests can make the
@@ -467,5 +542,230 @@ pub(crate) mod test_browser_cookie {
         fn drop(&mut self) {
             HEADER.with(|slot| *slot.borrow_mut() = None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picker_applies(id: ProviderId, settings: &Settings) -> bool {
+        browser_choice_applies(id, settings, || false)
+    }
+
+    #[test]
+    fn empty_manual_source_offers_the_browser_it_falls_back_to() {
+        let _browser = test_browser_cookie::set("session=browser");
+        for id in [ProviderId::Perplexity, ProviderId::Alibaba] {
+            // Never chosen and explicitly saved Manual fetch the same way.
+            let mut saved = Settings::default();
+            saved.set_cookie_source(id, "manual");
+            for settings in [Settings::default(), saved] {
+                let ctx = build_fetch_context(
+                    id,
+                    &settings,
+                    &ManualCookies::default(),
+                    &ApiKeys::default(),
+                    None,
+                );
+                assert!(!ctx.manual_cookie_missing, "{id:?}");
+                assert_eq!(ctx.source_mode, SourceMode::Web, "{id:?}");
+                assert!(browser_choice_applies(id, &settings, || false), "{id:?}");
+                assert!(!browser_choice_applies(id, &settings, || true), "{id:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn browser_choice_applies_for_automatic_and_opt_in_web_providers() {
+        let settings = Settings::default();
+        assert!(picker_applies(ProviderId::Perplexity, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Perplexity, "auto");
+        assert!(picker_applies(ProviderId::Perplexity, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Gemini, "web");
+        settings.set_cookie_source(ProviderId::Gemini, "auto");
+        assert!(picker_applies(ProviderId::Gemini, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Zed, "web");
+        settings.set_cookie_source(ProviderId::Zed, "auto");
+        assert!(picker_applies(ProviderId::Zed, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Manus, "auto");
+        assert!(picker_applies(ProviderId::Manus, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Venice, "web");
+        assert!(picker_applies(ProviderId::Venice, &settings));
+    }
+
+    #[test]
+    fn browser_choice_applies_rejects_manual_off_and_non_importing_providers() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Perplexity, "off");
+        assert!(!picker_applies(ProviderId::Perplexity, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Gemini, "web");
+        assert!(!picker_applies(ProviderId::Gemini, &settings));
+
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Gemini, "auto");
+        settings.set_cookie_source(ProviderId::Gemini, "auto");
+        assert!(!picker_applies(ProviderId::Gemini, &settings));
+
+        let settings = Settings::default();
+        assert!(!picker_applies(ProviderId::Manus, &settings));
+        assert!(!picker_applies(ProviderId::Venice, &settings));
+        assert!(!picker_applies(ProviderId::Claude, &settings));
+
+        for id in [
+            ProviderId::Codex,
+            ProviderId::Antigravity,
+            ProviderId::Kiro,
+            ProviderId::Augment,
+            ProviderId::KimiK2,
+            ProviderId::Lumo,
+        ] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(id, "auto");
+            assert!(!picker_applies(id, &settings), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn the_context_says_whether_the_cookie_source_is_automatic() {
+        let id = ProviderId::T3Chat;
+        let curl = "curl 'https://t3.chat/api' -H 'accept: x'";
+        let mut cookies = ManualCookies::default();
+        cookies.set(id.cli_name(), curl);
+        for (cookie_source, automatic, header) in [
+            ("manual", false, Some(curl)),
+            ("off", false, None),
+            ("something-else", false, Some(curl)),
+            ("auto", true, Some(curl)),
+            ("browser", true, Some(curl)),
+            ("web", true, Some(curl)),
+        ] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(id, cookie_source);
+            let mut ctx = build_fetch_context(id, &settings, &cookies, &ApiKeys::default(), None);
+            assert_eq!(ctx.automatic_cookie_source, automatic, "{cookie_source}");
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                header,
+                "{cookie_source}"
+            );
+
+            close_unknown_account_lanes(&mut ctx);
+            assert!(!ctx.automatic_cookie_source, "{cookie_source}");
+        }
+    }
+
+    #[test]
+    fn mistral_cookies_off_in_auto_uses_the_key_lane_without_a_browser() {
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Mistral, "auto");
+        settings.set_cookie_source(ProviderId::Mistral, "off");
+        let ctx = build_fetch_context(
+            ProviderId::Mistral,
+            &settings,
+            &ManualCookies::default(),
+            &ApiKeys::default(),
+            None,
+        );
+        assert_eq!(ctx.source_mode, SourceMode::Auto);
+        assert!(ctx.manual_cookie_missing);
+        assert!(ctx.manual_cookie_header.is_none());
+    }
+
+    #[test]
+    fn the_key_lane_opens_only_after_the_accounts_are_known() {
+        let id = ProviderId::Mistral;
+        let build = |settings: &Settings| {
+            build_fetch_context(
+                id,
+                settings,
+                &ManualCookies::default(),
+                &ApiKeys::default(),
+                None,
+            )
+        };
+        let mut settings = Settings::default();
+        let mut ctx = build(&settings);
+        assert!(!ctx.key_lane_allowed);
+        admit_key_lane(id, &settings, true, &mut ctx);
+        assert!(ctx.key_lane_allowed);
+
+        admit_key_lane(id, &settings, false, &mut ctx);
+        assert!(!ctx.key_lane_allowed);
+        assert!(ctx.manual_cookie_missing && ctx.token_account_isolated);
+
+        // Automatic ignores saved cookie accounts, so the store does not matter.
+        settings.set_cookie_source(id, "auto");
+        let mut ctx = build(&settings);
+        admit_key_lane(id, &settings, false, &mut ctx);
+        assert!(ctx.key_lane_allowed && !ctx.manual_cookie_missing);
+    }
+
+    #[test]
+    fn mistral_selected_cookie_account_is_used_under_auto_and_manual() {
+        let account = TokenAccount::new("Work", "ory_session_synthetic=abc");
+        for cookie_source in ["auto", "manual"] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(ProviderId::Mistral, cookie_source);
+            let ctx = build_fetch_context(
+                ProviderId::Mistral,
+                &settings,
+                &ManualCookies::default(),
+                &ApiKeys::default(),
+                Some(&account),
+            );
+            assert_eq!(ctx.source_mode, SourceMode::Auto, "{cookie_source}");
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                Some("ory_session_synthetic=abc"),
+                "{cookie_source}"
+            );
+            assert!(ctx.token_account_kind.is_some());
+        }
+    }
+
+    #[test]
+    fn mistral_empty_manual_in_auto_keeps_browser_sessions() {
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Mistral, "auto");
+        settings.set_cookie_source(ProviderId::Mistral, "manual");
+        let ctx = build_fetch_context(
+            ProviderId::Mistral,
+            &settings,
+            &ManualCookies::default(),
+            &ApiKeys::default(),
+            None,
+        );
+        assert_eq!(ctx.source_mode, SourceMode::Auto);
+        assert!(!ctx.manual_cookie_missing);
+        assert!(ctx.manual_cookie_header.is_none());
+    }
+
+    #[test]
+    fn mistral_api_source_stays_on_oauth_lane() {
+        let mut settings = Settings::default();
+        settings.set_usage_source(ProviderId::Mistral, "oauth");
+        let mut cookies = ManualCookies::default();
+        cookies.set(ProviderId::Mistral.cli_name(), "ory_session_synthetic=abc");
+        let ctx = build_fetch_context(
+            ProviderId::Mistral,
+            &settings,
+            &cookies,
+            &ApiKeys::default(),
+            None,
+        );
+        assert_eq!(ctx.source_mode, SourceMode::OAuth);
     }
 }

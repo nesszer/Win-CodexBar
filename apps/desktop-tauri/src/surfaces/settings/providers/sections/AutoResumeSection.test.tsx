@@ -53,18 +53,4 @@ describe("AutoResumeSection", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("does not render when the active credential lane cannot be correlated", () => {
-    const { container } = render(
-      <AutoResumeSection
-        providerId="codex"
-        enabled={false}
-        available={false}
-        disabled={false}
-        t={(key) => key}
-        onChanged={vi.fn()}
-      />,
-    );
-
-    expect(container).toBeEmptyDOMElement();
-  });
 });

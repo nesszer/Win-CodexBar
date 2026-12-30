@@ -129,18 +129,23 @@ pub fn install(cx: &mut App) {
     let store = crate::store(cx);
     let s = store.read(cx);
     let plan = crate::tray_plan::resolve(&settings, &s.providers);
-    let mut builder = TrayIconBuilder::new()
-        .with_tooltip(crate::tray_plan::tooltip(&settings, &s.providers))
-        .with_menu_on_left_click(false);
+    let tip = crate::tray_plan::tooltip(&settings, &s.providers);
+    // Windows 11 puts the text an icon has when it appears on the taskbar before
+    // every later tooltip in its accessible name. Adding a pinned icon without
+    // text avoids that; an icon pinned while the app runs still gets it.
+    let mut builder = TrayIconBuilder::new().with_menu_on_left_click(false);
     if let Some(menu) = build_menu(&settings, &plan.status_rows) {
-        proof_dump(&menu, &crate::tray_plan::tooltip(&settings, &s.providers));
+        proof_dump(&menu, &tip);
         builder = builder.with_menu(Box::new(menu));
     }
     if let Some(icon) = icon_of(&plan) {
         builder = builder.with_icon(icon);
     }
     let icon = match builder.build() {
-        Ok(icon) => Some(icon),
+        Ok(icon) => {
+            let _ = icon.set_tooltip(Some(tip));
+            Some(icon)
+        }
         Err(e) => {
             eprintln!("tray: {e}");
             None
@@ -210,7 +215,7 @@ pub fn install(cx: &mut App) {
 
 /// tray_bridge MenuAction::ToggleProvider: flip, save, drop a disabled
 /// provider's card, refresh.
-fn toggle_provider(id: &str, cx: &mut App) {
+pub(crate) fn toggle_provider(id: &str, cx: &mut App) {
     let mut enable = false;
     let saved = Settings::update(|settings| {
         enable = !settings.enabled_providers.remove(id);
@@ -223,7 +228,11 @@ fn toggle_provider(id: &str, cx: &mut App) {
         sync(cx);
         return;
     }
-    if !enable {
+    if enable {
+        if let Some(id) = codexbar::core::ProviderId::from_cli_name(id) {
+            crate::provider_enabled_during_round(cx, id);
+        }
+    } else {
         let store = crate::store(cx);
         store.update(cx, |s, cx| {
             s.providers.retain(|p| p.id != id);

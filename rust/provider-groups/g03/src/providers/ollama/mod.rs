@@ -350,25 +350,6 @@ fn parse_balance_until(value: &serde_json::Value) -> Option<DateTime<Utc>> {
         .map(|date| date.with_timezone(&Utc))
 }
 
-/// Pure decision helper for the Ollama session reuse path (unit-tested).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OllamaSessionAction {
-    UseCached,
-    ReimportBrowser,
-}
-
-fn ollama_session_action(
-    has_cached_validated: bool,
-    auth_failed: bool,
-    force_reimport: bool,
-) -> OllamaSessionAction {
-    if force_reimport || auth_failed || !has_cached_validated {
-        OllamaSessionAction::ReimportBrowser
-    } else {
-        OllamaSessionAction::UseCached
-    }
-}
-
 impl OllamaProvider {
     /// Parse the settings page into the usage snapshot plus the wallet cost
     /// (the same balance-only cost the API path reports).
@@ -459,8 +440,8 @@ impl OllamaProvider {
                 continue;
             };
             let tail = &html[label_match.end()..];
-            let end = usage_block_end(tail, label).unwrap_or_else(|| tail.len().min(4000));
-            let window = &tail[..end.min(tail.len())];
+            let end = usage_block_end(tail, label).unwrap_or(tail.len()).min(4000);
+            let window = &tail[..tail.floor_char_boundary(end)];
 
             // Try "XX% used" pattern
             let used_re = Regex::new(r"(\d+(?:\.\d+)?)\s*%\s*used").ok()?;
@@ -616,7 +597,6 @@ fn usage_block_end(tail: &str, current_label: &str) -> Option<usize> {
         .filter_map(|label| usage_label_regex(label)?.find(tail))
         .map(|label_match| label_match.start())
         .min()
-        .map(|idx| idx.min(4000))
 }
 
 /// Convert included dollar credits to quota utilization, not a spend estimate.
@@ -1155,14 +1135,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_balance_rejects_included_without_known_fields() {
-        let error = run_api_balance(200, r#"{"included":{}}"#)
-            .await
-            .expect_err("included without known fields must fail");
-        assert!(matches!(error, ProviderError::Parse(_)));
-    }
-
-    #[tokio::test]
     async fn api_balance_allowance_only_account_has_no_cost_or_reset() {
         let result = run_api_balance(
             200,
@@ -1420,23 +1392,24 @@ mod tests {
     }
 
     #[test]
-    fn session_action_reuses_cached_until_auth_fails() {
-        assert_eq!(
-            ollama_session_action(true, false, false),
-            OllamaSessionAction::UseCached
-        );
-        assert_eq!(
-            ollama_session_action(true, true, false),
-            OllamaSessionAction::ReimportBrowser
-        );
-        assert_eq!(
-            ollama_session_action(false, false, false),
-            OllamaSessionAction::ReimportBrowser
-        );
-        assert_eq!(
-            ollama_session_action(true, false, true),
-            OllamaSessionAction::ReimportBrowser
-        );
+    fn usage_block_cut_never_splits_a_character() {
+        let provider = OllamaProvider::new();
+        for padding in 3900..3904 {
+            for next_block in ["", "<span>Weekly usage</span>"] {
+                let html = format!(
+                    "<span>Session usage</span><span>37% used</span>{}{}{next_block}",
+                    "a".repeat(padding),
+                    "é".repeat(200)
+                );
+                let block = provider
+                    .parse_usage_block(&["Session usage"], &html, Some(300))
+                    .unwrap();
+                assert_eq!(
+                    block.used_percent, 37.0,
+                    "padding {padding}, next block {next_block:?}"
+                );
+            }
+        }
     }
 
     /// Synthetic current settings-page wallet (upstream #4370 `OllamaCreditWalletTests.wallet`);

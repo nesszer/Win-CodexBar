@@ -29,6 +29,22 @@ impl Settings {
         existing: &str,
         current_exe: &std::path::Path,
     ) -> bool {
+        // After a rollback, the CLI keeps the previous version's autostart,
+        // also when the CLI is a separate download in another folder.
+        if current_exe
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("codexbar-cli.exe"))
+            && let Some(target) = existing
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+                .map(std::path::Path::new)
+            && target
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("codexbar-legacy.exe"))
+            && target.exists()
+        {
+            return false;
+        }
         existing != Self::start_at_login_command(current_exe)
     }
 

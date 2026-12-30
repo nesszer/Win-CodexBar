@@ -49,7 +49,7 @@ if ($signature.Status -eq "Valid") {
     Write-Step "installer signature: $($signature.Status)"
 }
 
-foreach ($name in @("codexbar", "codexbar-desktop", "codexbar-desktop-tauri", "codexbar-gpui")) {
+foreach ($name in @("codexbar", "codexbar-desktop", "codexbar-desktop-tauri", "codexbar-legacy", "codexbar-gpui")) {
     Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 
@@ -75,12 +75,16 @@ if ($install.ExitCode -notin @(0, 3010)) {
 $desktopExe = Join-Path $InstallDir "codexbar.exe"
 $cliExe = Join-Path $InstallDir "codexbar-cli.exe"
 $legacyDesktopExe = Join-Path $InstallDir "codexbar-desktop.exe"
+$tauriExe = Join-Path $InstallDir "codexbar-legacy.exe"
 $gpuiExe = Join-Path $InstallDir "codexbar-gpui.exe"
 $icon = Join-Path $InstallDir "icon.ico"
 Assert-Path -Path $desktopExe -Label "installed desktop executable"
 Assert-Path -Path $cliExe -Label "installed CLI executable"
 Assert-Path -Path $legacyDesktopExe -Label "installed desktop compatibility executable"
-Assert-Path -Path $gpuiExe -Label "installed GPUI executable"
+Assert-Path -Path $tauriExe -Label "installed legacy Tauri executable"
+if (Test-Path -LiteralPath $gpuiExe) {
+    throw "codexbar-gpui.exe must not be installed: $gpuiExe"
+}
 Assert-Path -Path $icon -Label "icon"
 
 $desktopHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $desktopExe).Hash.ToLowerInvariant()
@@ -89,8 +93,8 @@ $cliHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $cliExe).Hash.ToLowerInv
 Write-Step "installed codexbar-cli.exe sha256: $cliHash"
 $legacyDesktopHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $legacyDesktopExe).Hash.ToLowerInvariant()
 Write-Step "installed codexbar-desktop.exe sha256: $legacyDesktopHash"
-$gpuiHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $gpuiExe).Hash.ToLowerInvariant()
-Write-Step "installed codexbar-gpui.exe sha256: $gpuiHash"
+$tauriHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $tauriExe).Hash.ToLowerInvariant()
+Write-Step "installed codexbar-legacy.exe sha256: $tauriHash"
 
 $verifyExecutablesScript = Join-Path (Split-Path -Parent $PSScriptRoot) "scripts\verify-windows-executables.ps1"
 if (-not (Test-Path -LiteralPath $verifyExecutablesScript)) {
@@ -100,7 +104,7 @@ if (-not (Test-Path -LiteralPath $verifyExecutablesScript)) {
     -DesktopExe $desktopExe `
     -CliExe $cliExe `
     -LegacyDesktopExe $legacyDesktopExe `
-    -GpuiExe $gpuiExe `
+    -TauriExe $tauriExe `
     -CheckCliStdout
 
 if ($ExpectedVersion) {
@@ -155,12 +159,12 @@ if (-not $shortcut) {
 }
 Write-Step "Start Menu shortcut: $shortcut"
 
-$gpuiShortcut = Join-Path $startMenu "CodexBar GPUI preview.lnk"
-Assert-Path -Path $gpuiShortcut -Label "GPUI Start Menu shortcut"
-Write-Step "GPUI Start Menu shortcut: $gpuiShortcut"
+$previousShortcut = Join-Path $startMenu "CodexBar (previous version).lnk"
+Assert-Path -Path $previousShortcut -Label "CodexBar (previous version) Start Menu shortcut"
+Write-Step "CodexBar (previous version) Start Menu shortcut: $previousShortcut"
 
 if (-not $LeaveInstalled) {
-    foreach ($name in @("codexbar", "codexbar-desktop", "codexbar-desktop-tauri", "codexbar-gpui")) {
+    foreach ($name in @("codexbar", "codexbar-desktop", "codexbar-desktop-tauri", "codexbar-legacy", "codexbar-gpui")) {
         Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force
     }
     $uninstallLog = Join-Path $logDir "uninstall.log"
@@ -181,7 +185,7 @@ if (-not $LeaveInstalled) {
     if ($uninstall.ExitCode -notin @(0, 3010)) {
         throw "Uninstaller exited with $($uninstall.ExitCode). Log: $uninstallLog"
     }
-    foreach ($leftover in @($desktopExe, $cliExe, $legacyDesktopExe, $gpuiExe, $gpuiShortcut)) {
+    foreach ($leftover in @($desktopExe, $cliExe, $legacyDesktopExe, $tauriExe, $previousShortcut)) {
         if (Test-Path -LiteralPath $leftover) {
             throw "File still exists after uninstall: $leftover"
         }

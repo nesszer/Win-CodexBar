@@ -134,14 +134,10 @@ pub(super) fn write_api_key(
     validate_single_line_secret(api_key, "API key", MAX_API_KEY_LEN)?;
     let label = sanitize_optional_label(label)?;
 
-    let mut keys = ApiKeys::load();
-    let changed = store_api_key(
-        &mut keys,
-        &canonical_provider,
-        api_key.trim(),
-        label.as_deref(),
-    );
-    keys.save().map_err(|e| e.to_string())?;
+    let changed = ApiKeys::update(|keys| {
+        store_api_key(keys, &canonical_provider, api_key.trim(), label.as_deref())
+    })
+    .map_err(|e| e.to_string())?;
     Ok((canonical_provider, changed))
 }
 
@@ -162,9 +158,8 @@ pub fn remove_api_key(
 /// and whether a stored key value was removed.
 pub(super) fn remove_stored_api_key(provider_id: &str) -> Result<(String, bool), String> {
     let canonical_provider = canonical_provider_arg(provider_id)?;
-    let mut keys = ApiKeys::load();
-    let changed = remove_stored_key(&mut keys, &canonical_provider);
-    keys.save().map_err(|e| e.to_string())?;
+    let changed = ApiKeys::update(|keys| remove_stored_key(keys, &canonical_provider))
+        .map_err(|e| e.to_string())?;
     Ok((canonical_provider, changed))
 }
 
@@ -228,9 +223,10 @@ pub(super) fn write_manual_cookie(
     }
     validate_single_line_secret(cookie_header, "Cookie header", MAX_COOKIE_HEADER_LEN)?;
 
-    let mut cookies = ManualCookies::load();
-    let changed = store_manual_cookie(&mut cookies, id.cli_name(), cookie_header.trim());
-    cookies.save().map_err(|e| e.to_string())?;
+    let changed = ManualCookies::update(|cookies| {
+        store_manual_cookie(cookies, id.cli_name(), cookie_header.trim())
+    })
+    .map_err(|e| e.to_string())?;
     Ok((id, changed))
 }
 
@@ -250,9 +246,9 @@ pub fn remove_manual_cookie(
 /// and whether a stored cookie value was removed.
 pub(super) fn remove_stored_manual_cookie(provider_id: &str) -> Result<(String, bool), String> {
     let canonical_provider = canonical_provider_arg(provider_id)?;
-    let mut cookies = ManualCookies::load();
-    let changed = remove_stored_cookie(&mut cookies, &canonical_provider);
-    cookies.save().map_err(|e| e.to_string())?;
+    let changed =
+        ManualCookies::update(|cookies| remove_stored_cookie(cookies, &canonical_provider))
+            .map_err(|e| e.to_string())?;
     Ok((canonical_provider, changed))
 }
 

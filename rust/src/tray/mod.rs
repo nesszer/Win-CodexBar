@@ -12,6 +12,6 @@ pub use render::{
     render_bar_icon_rgba_tinted, render_bar_icon_rgba_with_pace,
     render_estimated_percent_icon_rgba_tinted, render_percent_icon_rgba,
     render_percent_icon_rgba_tinted, render_percent_icon_rgba_with_pace,
-    render_stacked_bar_icon_rgba, render_stacked_bar_icon_rgba_tinted,
-    render_stacked_bars_icon_rgba_tinted, render_stacked_bars_icon_rgba_with_pace,
+    render_stacked_bar_icon_rgba_tinted, render_stacked_bars_icon_rgba_tinted,
+    render_stacked_bars_icon_rgba_with_pace,
 };

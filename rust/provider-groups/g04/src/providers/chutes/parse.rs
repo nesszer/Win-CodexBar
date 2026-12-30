@@ -658,7 +658,7 @@ pub(super) fn parse(value: &Value) -> ParsedQuotas {
         .collect();
     ParsedQuotas {
         plan: sources.context(PLAN_KEYS, text),
-        renewal: sources.context(RESET_KEYS, date),
+        renewal: date(lookup(sources.subscription, RESET_KEYS)),
         rolling,
         monthly,
         fallback,

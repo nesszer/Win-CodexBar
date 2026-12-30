@@ -26,8 +26,13 @@ pub(crate) fn test_file_usage(
         codex_lineage: CodexSessionLineage::Root,
         codex_fork_timestamp: None,
         codex_unresolved_fork_parent: false,
+        codex_fork_rejected_baseline: None,
         codex_request_ledger: None,
         codex_archived: None,
         codex_request_split: Default::default(),
+        codex_unresolved_decode: None,
+        codex_parsed_since_key: None,
+        codex_parsed_until_key: None,
+        codex_last_row_day: None,
     }
 }

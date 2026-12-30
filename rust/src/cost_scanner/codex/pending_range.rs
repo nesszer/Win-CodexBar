@@ -44,6 +44,7 @@ impl CodexPendingScanDisposition {
         cancelled: bool,
         has_pruned_paths: bool,
         made_progress: bool,
+        starved_runnable: bool,
     ) -> Self {
         if !cache.codex_scan_incomplete {
             Self::Complete
@@ -53,7 +54,9 @@ impl CodexPendingScanDisposition {
             Self::SourceUnavailable
         } else if codex_only_unresolved_forks_pending(cache) {
             Self::UnresolvedForks
-        } else if has_pruned_paths || (!made_progress && !cache.codex_pending_paths.is_empty()) {
+        } else if has_pruned_paths
+            || (!made_progress && !starved_runnable && !cache.codex_pending_paths.is_empty())
+        {
             Self::NoProgress
         } else {
             Self::Pending
@@ -100,26 +103,22 @@ impl CodexPendingScanContext {
         let is_incompatible = cache.codex_scan_incomplete
             && codex_pending_scan_context_is_known(cache)
             && !is_compatible;
-        let scan_since_key = if is_compatible {
-            std::cmp::min(
-                cache
-                    .codex_pending_scan_since_key
-                    .as_deref()
-                    .unwrap_or(range.scan_since_key.as_str()),
-                range.scan_since_key.as_str(),
-            )
-            .to_string()
-        } else {
-            range.scan_since_key.clone()
-        };
-
-        Self {
-            scan_range: CostUsageDayRange {
+        // Resume an unfinished wider scan as that wider scan. Its files are parsed
+        // and stamped for every day the scan claims to cover.
+        let scan_range = cache
+            .codex_pending_scan_since_key
+            .as_deref()
+            .filter(|since| is_compatible && *since < range.scan_since_key.as_str())
+            .and_then(|since| CostUsageDayRange::from_scan_keys(since, &range.scan_until_key))
+            .unwrap_or_else(|| CostUsageDayRange {
                 since_key: range.since_key.clone(),
                 until_key: range.until_key.clone(),
-                scan_since_key,
+                scan_since_key: range.scan_since_key.clone(),
                 scan_until_key: range.scan_until_key.clone(),
-            },
+            });
+
+        Self {
+            scan_range,
             is_incompatible,
             root_paths,
             timezone,

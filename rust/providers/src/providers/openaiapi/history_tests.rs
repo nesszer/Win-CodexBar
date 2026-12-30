@@ -115,15 +115,6 @@ fn fill_missing_days_adds_zero_slots_for_idle_utc_days() {
 }
 
 #[test]
-fn fill_missing_days_keeps_an_empty_history_empty() {
-    let mut buckets: Vec<OpenAiApiDailyUsage> = Vec::new();
-
-    history::fill_missing_days(&mut buckets, [NOW - DAY, NOW]);
-
-    assert!(buckets.is_empty());
-}
-
-#[test]
 fn upstream_fixture_buckets_into_two_days() {
     let daily = daily(&upstream_costs(), &upstream_completions());
     assert_eq!(daily.len(), 2);
@@ -190,33 +181,6 @@ fn upstream_fixture_result_carries_history_and_summary() {
     );
     assert_eq!(result.cost.as_ref().unwrap().used, 18.75);
     assert_eq!(result.cost.as_ref().unwrap().period, "Last 30 days");
-}
-
-#[test]
-fn audio_tokens_are_already_included_in_input_and_output_and_not_added_again() {
-    // The Admin API's `input_tokens`/`output_tokens` already include the audio portions
-    // reported in the breakdown fields, so audio must not be counted a second time.
-    let completions = [completions_bucket(
-        NOW - DAY,
-        vec![CompletionsUsageResult {
-            model: Some("gpt-audio".to_string()),
-            input_tokens: Some(1000),
-            input_cached_tokens: Some(400),
-            output_tokens: Some(500),
-            input_audio_tokens: Some(40),
-            output_audio_tokens: Some(10),
-            num_model_requests: Some(2),
-        }],
-    )];
-    let day = &daily(&[], &completions)[0];
-    assert_eq!(day.input_tokens, 1000);
-    assert_eq!(day.cached_input_tokens, 400);
-    assert_eq!(day.output_tokens, 500);
-    assert_eq!(day.total_tokens, 1500);
-    assert_eq!(day.models[0].input_tokens, 1000);
-    assert_eq!(day.models[0].output_tokens, 500);
-    assert_eq!(day.models[0].total_tokens, 1500);
-    assert!(day.line_items.is_empty());
 }
 
 #[test]

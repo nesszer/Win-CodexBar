@@ -19,13 +19,25 @@ fn api_key_busy(cli: &str) -> bool {
     API_KEY_BUSY.with(|b| b.borrow().contains(cli))
 }
 
+fn store_api_key(keys: &mut ApiKeys, provider: &str, key: &str, label: Option<&str>) -> bool {
+    let before = keys.get(provider).map(str::to_owned);
+    keys.set(provider, key, label);
+    before.as_deref() != keys.get(provider)
+}
+
+fn remove_stored_api_key(keys: &mut ApiKeys, provider: &str) -> bool {
+    let before = keys.get(provider).map(str::to_owned);
+    keys.remove(provider);
+    before.as_deref() != keys.get(provider)
+}
+
 /// Runs one ApiKeys write off the UI thread, then saves. A write for the same provider while one
 /// is in flight is ignored. On success `on_ok` runs on the view; on failure the message goes to
 /// the form's inline error line (key `apikey:{cli}`).
 fn api_key_write(
     cx: &mut Context<SettingsView>,
     id: ProviderId,
-    write: impl FnOnce(&mut ApiKeys) + Send + 'static,
+    write: impl FnOnce(&mut ApiKeys) -> bool + Send + 'static,
     on_ok: impl FnOnce(&mut SettingsView, &mut Context<SettingsView>) + 'static,
 ) {
     let cli = id.cli_name();
@@ -34,19 +46,20 @@ fn api_key_write(
     }
     cx.notify();
     let fk = format!("apikey:{cli}");
-    let task = cx.background_executor().spawn(async move {
-        let mut keys = ApiKeys::load();
-        write(&mut keys);
-        keys.save().map_err(|e| e.to_string())
-    });
+    let task = cx
+        .background_executor()
+        .spawn(async move { ApiKeys::update(write).map_err(|e| e.to_string()) });
     cx.spawn(async move |this, cx| {
         let result = task.await;
         API_KEY_BUSY.with(|b| b.borrow_mut().remove(cli));
+        if matches!(result, Ok(true)) {
+            // On the app, so the change counts when Settings has closed.
+            cx.update(|cx| crate::credentials_changed(cx, id));
+        }
         this.update(cx, move |view, cx| {
             match result {
-                Ok(()) => {
+                Ok(_) => {
                     view.prov_error_set(&fk, None);
-                    crate::credentials_changed(cx, id);
                     on_ok(view, cx);
                 }
                 Err(e) => view.prov_error_set(&fk, Some(e)),
@@ -150,9 +163,7 @@ impl SettingsView {
                         api_key_write(
                             cx,
                             id,
-                            move |keys| {
-                                keys.remove(cli);
-                            },
+                            move |keys| remove_stored_api_key(keys, cli),
                             |_, _| {},
                         );
                     }))
@@ -202,7 +213,12 @@ impl SettingsView {
                         cx,
                         id,
                         move |keys| {
-                            keys.set(cli, &key, (!label.is_empty()).then_some(label.as_str()));
+                            store_api_key(
+                                keys,
+                                cli,
+                                &key,
+                                (!label.is_empty()).then_some(label.as_str()),
+                            )
                         },
                         move |view, cx| {
                             view.prov_field_clear(&kb, cx);
@@ -273,5 +289,32 @@ impl SettingsView {
         }
 
         Self::group(Some(self.t(K::ApiKeyTitle)), rows, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{remove_stored_api_key, store_api_key};
+    use codexbar::settings::ApiKeys;
+
+    #[test]
+    fn storing_the_same_key_reports_unchanged() {
+        let mut keys = ApiKeys::default();
+        assert!(store_api_key(
+            &mut keys,
+            "openrouter",
+            "sk-test",
+            Some("Work")
+        ));
+        // A label-only change keeps the stored key value.
+        assert!(!store_api_key(
+            &mut keys,
+            "openrouter",
+            "sk-test",
+            Some("Other")
+        ));
+        assert!(store_api_key(&mut keys, "openrouter", "sk-other", None));
+        assert!(remove_stored_api_key(&mut keys, "openrouter"));
+        assert!(!remove_stored_api_key(&mut keys, "openrouter"));
     }
 }

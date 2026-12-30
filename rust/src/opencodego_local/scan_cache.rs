@@ -3,8 +3,8 @@
 //! A scan is keyed by the database file and its SQLite `-wal` sidecar (size
 //! and modification time), so WAL commits, checkpoints, and sidecar removal
 //! all invalidate it. Only one parsed-row payload of at most
-//! [`MAX_CACHED_PAYLOAD_BYTES`] stays resident; larger histories are still
-//! read, just not retained between scans.
+//! [`MAX_CACHED_PAYLOAD_BYTES`] per cache stays resident; larger histories
+//! are still read, just not retained between scans.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -12,8 +12,10 @@ use std::time::SystemTime;
 
 use super::UsageRow;
 
-/// Row storage plus model text, excluding allocator overhead.
-const MAX_CACHED_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+/// Row storage plus model text, excluding allocator overhead. Each cache
+/// (OpenCode Go and Codex history) holds at most this much, so both together
+/// stay within 128 MiB. About 440k rows with 16-byte model names.
+const MAX_CACHED_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FileStamp {
@@ -104,16 +106,19 @@ impl ScanCache {
             return Ok(Arc::clone(rows));
         }
         *entry = None;
-        let rows = Arc::new(scan()?);
+        let mut rows = scan()?;
         // A commit landing mid-scan changes the fingerprint; caching those rows
         // under the pre-scan key would serve stale data until the next write.
         if let Some(fingerprint) = fingerprint
             && DatabaseFingerprint::current(db_path).as_ref() == Some(&fingerprint)
             && fits_cache_budget(&rows)
         {
+            rows.shrink_to_fit();
+            let rows = Arc::new(rows);
             *entry = Some((fingerprint, Arc::clone(&rows)));
+            return Ok(rows);
         }
-        Ok(rows)
+        Ok(Arc::new(rows))
     }
 }
 
@@ -289,5 +294,74 @@ mod tests {
         let too_many_rows = MAX_CACHED_PAYLOAD_BYTES / row_size + 1;
         assert!(!fits_cache_budget(&vec![row(1, ""); too_many_rows]));
         assert!(fits_cache_budget(&vec![row(1, ""); too_many_rows - 1]));
+    }
+
+    const OLD_CACHED_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+
+    fn payload_bytes(rows: &[UsageRow]) -> usize {
+        rows.iter()
+            .map(|row| std::mem::size_of::<UsageRow>() + row.model.len())
+            .sum()
+    }
+
+    fn make_rows(count: i64) -> Vec<UsageRow> {
+        (0..count).map(|i| row(i + 1, "example-model-01")).collect()
+    }
+
+    #[test]
+    fn payloads_above_the_old_budget_are_kept() {
+        let dir = temp_dir("kept");
+        let db = dir.join("opencode.db");
+        append(&db, b"db");
+        let cache = ScanCache::new();
+        let scans = Cell::new(0);
+        let rows = make_rows(40_000);
+        assert!(payload_bytes(&rows) > OLD_CACHED_PAYLOAD_BYTES);
+
+        let first = cache.read(&db, counting_scan(&scans, rows)).unwrap();
+        let second = cache.read(&db, counting_scan(&scans, vec![])).unwrap();
+
+        assert_eq!(scans.get(), 1);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(second.len(), 40_000);
+    }
+
+    #[test]
+    fn payloads_above_the_new_limit_are_not_kept() {
+        let dir = temp_dir("over-limit");
+        let db = dir.join("opencode.db");
+        append(&db, b"db");
+        let cache = ScanCache::new();
+        let scans = Cell::new(0);
+        let too_many_rows = MAX_CACHED_PAYLOAD_BYTES / std::mem::size_of::<UsageRow>() + 1;
+
+        cache
+            .read(&db, counting_scan(&scans, vec![row(1, ""); too_many_rows]))
+            .unwrap();
+        cache.read(&db, counting_scan(&scans, vec![])).unwrap();
+
+        assert_eq!(scans.get(), 2);
+    }
+
+    #[test]
+    fn changed_database_above_the_old_budget_is_reread() {
+        let dir = temp_dir("kept-changed");
+        let db = dir.join("opencode.db");
+        append(&db, b"db");
+        let cache = ScanCache::new();
+        let scans = Cell::new(0);
+
+        cache
+            .read(&db, counting_scan(&scans, make_rows(40_000)))
+            .unwrap();
+        append(&db, b"grown");
+        let reread = cache
+            .read(&db, counting_scan(&scans, make_rows(40_001)))
+            .unwrap();
+        assert_eq!(scans.get(), 2, "a changed database must rescan");
+        assert_eq!(reread.len(), 40_001);
+
+        cache.read(&db, counting_scan(&scans, vec![])).unwrap();
+        assert_eq!(scans.get(), 2, "the reread payload is retained");
     }
 }

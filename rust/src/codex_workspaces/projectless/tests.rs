@@ -22,6 +22,9 @@ fn write_state(home: &Path, state: &serde_json::Value) {
 fn write_db(home: &Path, sql: &str) {
     fs::create_dir_all(home).unwrap();
     let conn = Connection::open(home.join("state_5.sqlite")).unwrap();
+    // Throwaway fixture: skip disk flushes so the row writes stay cheap.
+    conn.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;")
+        .unwrap();
     conn.execute_batch(sql).unwrap();
 }
 

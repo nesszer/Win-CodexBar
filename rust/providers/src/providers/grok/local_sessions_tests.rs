@@ -55,6 +55,17 @@ fn summarizes_signal_token_totals_by_local_day() {
     assert_eq!(summary.daily[0].models, vec!["grok-4", "grok-4-fast"]);
 }
 
+#[test]
+fn an_unreadable_root_is_partial_and_a_missing_one_is_not() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = summarize_root(&root.path().join("absent"), 30, Local::now()).history();
+    assert_eq!(missing.coverage, LocalHistoryCoverage::Unavailable);
+    // A NUL in the path fails the metadata read with something other than "not found".
+    let unreadable = summarize_root(Path::new("bad\0home"), 30, Local::now()).history();
+    assert_eq!(unreadable.coverage, LocalHistoryCoverage::Partial);
+    assert!(unreadable.published_tokens().is_none());
+}
+
 fn write_signals_at(root: &Path, name: &str, tokens: u64, modified: DateTime<Local>) {
     let session = root.join("sessions").join("project").join(name);
     fs::create_dir_all(&session).unwrap();

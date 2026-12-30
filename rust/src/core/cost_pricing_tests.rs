@@ -385,16 +385,23 @@ fn codex_routed_model_with_unknown_prefix_stays_unpriced() {
 }
 
 #[test]
-fn codex_routed_model_strips_prefix_for_lookup() {
-    // A known route prefix produces a clean model id for models.dev lookup.
-    // A nonexistent sub-model returns None (cleanly unpriced) rather than
-    // falling back to the OpenAI catalog.
-    assert!(
-        CostUsagePricing::codex_cost_usd("deepseek/nonexistent-model-xyz", 1_000, 0, 500).is_none()
-    );
-    assert!(
-        CostUsagePricing::codex_cost_usd("kimi/nonexistent-model-xyz", 1_000, 0, 500).is_none()
-    );
+fn codex_routed_model_missing_from_its_catalog_stays_unpriced() {
+    // A known route whose own catalog lacks the model stays unpriced, even when OpenAI lists the same id.
+    let snapshot = crate::core::ModelsDevPricingSnapshot::from_catalog_json_for_tests(r#"{"openai":{"models":{"gpt-fixture-only":{"id":"gpt-fixture-only","cost":{"input":2,"output":8}}}},"deepseek":{"models":{"other":{"id":"other","cost":{"input":1,"output":1}}}}}"#).expect("catalog");
+    let cost = |model: &str| {
+        CostUsagePricing::codex_cost_usd_with_cache_write_and_pricing_snapshot(
+            model,
+            1_000,
+            0,
+            0,
+            500,
+            Some(&snapshot),
+        )
+    };
+    let native = cost("gpt-fixture-only").expect("OpenAI lists the model");
+    assert!((native - 0.006).abs() < 1e-12, "{native}");
+    assert!(cost("deepseek/gpt-fixture-only").is_none());
+    assert!(cost("kimi/gpt-fixture-only").is_none());
 }
 
 // ── Upstream 0.53: Claude first-party models.dev routing ───────────────
@@ -1088,4 +1095,130 @@ fn ultrafast_without_a_published_multiplier_is_unpriced() {
         CostUsagePricing::codex_day_aggregate_cost_usd("gpt-5.4-ultrafast", 1_000, 0, 100, None),
         None
     );
+}
+
+const CODEX_SUFFIX_CASES: &[&str] = &[
+    "gpt-5.5",
+    "gpt-5.5-2026-12-25",
+    "gpt-5.5-2026-12-2",
+    "gpt-5.5-2026-12-255",
+    "gpt-5.5-2026-12-25-2026-12-25",
+    "gpt-5.5-2026-12-25-2026-12-2",
+    "",
+    "-",
+    "-2026-12-25",
+    "é-2026-12-25",
+    "gpt-é-2026-12-25",
+    "日本-2026-12-25",
+    "gpt-5.5-2026-12-25é",
+    "gpt-5.5-2026-12-25日",
+    "gpt-5.5-２０２６-12-25",
+    "gpt-5.5-2026-12-2５",
+    "gpt-5.5-2026-12-25\n",
+    "gpt-5.5-2026-12-25 ",
+    "gpt-5.5-2026-12-25\u{0301}",
+    "gpt-5.5-2026-12-25-",
+    "gpt-2026-12-25-5.5",
+    "gpt-5.5-20261225",
+    "gpt-5.5-2026-12-2x",
+    "gpt-5.5_2026-12-25",
+    "gpt-5.5-2026--25",
+    "gpt-5.5-0000-00-00",
+    "gpt-5.5-2026-12-25-codex",
+];
+
+#[test]
+fn codex_date_suffix_matches_old_regex() {
+    let old = regex_lite::Regex::new(r"-\d{4}-\d{2}-\d{2}$").unwrap();
+    for &name in CODEX_SUFFIX_CASES {
+        let expected = old.find(name).map(|mat| &name[..mat.start()]);
+        assert_eq!(
+            CostUsagePricing::strip_codex_date_suffix(name),
+            expected,
+            "{name:?}"
+        );
+    }
+}
+
+/// The pre-change normalize_codex_model, kept to pin the new helpers to it.
+fn old_normalize_codex_model(raw: &str) -> String {
+    let mut trimmed = raw.trim().to_string();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("unknown")
+        || trimmed.eq_ignore_ascii_case("unpriced")
+    {
+        return CostUsagePricing::CODEX_UNATTRIBUTED_MODEL.to_string();
+    }
+    if let Some((prefix, rest)) = trimmed.split_once('/')
+        && prefix.eq_ignore_ascii_case("openai")
+    {
+        trimmed = rest.to_string();
+    }
+    match trimmed.as_str() {
+        "gpt-daybreak-blue-latest" => return "gpt-5.6-sol".to_string(),
+        "gpt-daybreak-red-latest" => return "gpt-5.6-cyber".to_string(),
+        _ => {}
+    }
+    if trimmed.eq_ignore_ascii_case("gpt-reserve") {
+        return "gpt-5.6-luna".to_string();
+    }
+    if let Some(idx) = trimmed.find("-codex") {
+        let base = &trimmed[..idx];
+        if CODEX_PRICING.contains_key(base) || base == "gpt-5.6" {
+            trimmed = base.to_string();
+        }
+    }
+    let date_pattern = regex_lite::Regex::new(r"-\d{4}-\d{2}-\d{2}$").unwrap();
+    if let Some(mat) = date_pattern.find(&trimmed) {
+        let base = &trimmed[..mat.start()];
+        if CODEX_PRICING.contains_key(base) || base == "gpt-5.6" {
+            trimmed = base.to_string();
+        }
+    }
+    if trimmed == "gpt-5.6" {
+        return "gpt-5.6-sol".to_string();
+    }
+    trimmed
+}
+
+#[test]
+fn normalize_codex_model_matches_old_regex_path() {
+    let extra = [
+        "openai/gpt-5.5-2026-12-25",
+        "OpenAI/gpt-5.6-2026-12-25",
+        "gpt-5.6-2026-12-25",
+        "gpt-5.6-codex-2026-12-25",
+        "gpt-5.5-codex-2026-12-25",
+        "GPT-5.5-2026-12-25",
+        "gpt-daybreak-blue-latest",
+        "gpt-reserve",
+    ];
+    for name in CODEX_SUFFIX_CASES.iter().copied().chain(extra) {
+        assert_eq!(
+            CostUsagePricing::normalize_codex_model(name),
+            old_normalize_codex_model(name),
+            "{name:?}"
+        );
+    }
+}
+
+#[test]
+fn a_codex_model_with_its_own_rates_is_not_priced_as_its_base_model() {
+    for name in [
+        "gpt-5.1-codex-mini",
+        "gpt-5.1-codex-mini-2025-11-13",
+        "openai/gpt-5.1-codex-mini",
+    ] {
+        assert_eq!(
+            CostUsagePricing::normalize_codex_model(name),
+            "gpt-5.1-codex-mini"
+        );
+        // 1000 * 2.5e-7 + 500 * 2e-6
+        let cost = CostUsagePricing::codex_cost_usd(name, 1000, 0, 500).unwrap();
+        assert!((cost - 0.00125).abs() < 1e-9, "{name}: {cost}");
+    }
+    // Same rates as the base model: still grouped under it.
+    for name in ["gpt-5.1-codex", "gpt-5.1-codex-max"] {
+        assert_eq!(CostUsagePricing::normalize_codex_model(name), "gpt-5.1");
+    }
 }

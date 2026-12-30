@@ -121,6 +121,50 @@ fn doubao_parses_coding_plan_credentials() {
     assert_eq!(creds.secret_access_key, "sk-json");
 }
 
+fn credentials_from(vars: &[(&str, &str)]) -> Option<DoubaoCodingPlanCredentials> {
+    DoubaoCodingPlanCredentials::from_env_with(|name| {
+        vars.iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.to_string())
+    })
+}
+
+#[test]
+fn doubao_environment_credentials_lose_their_wrapping_quotes() {
+    let credentials = credentials_from(&[
+        ("VOLCENGINE_ACCESS_KEY_ID", "\"ak\""),
+        ("VOLCENGINE_SECRET_ACCESS_KEY", "'sk'"),
+        ("VOLCENGINE_REGION", " \"cn-shanghai\" "),
+    ])
+    .unwrap();
+    assert_eq!(credentials.access_key_id, "ak");
+    assert_eq!(credentials.secret_access_key, "sk");
+    assert_eq!(credentials.region, "cn-shanghai");
+}
+
+#[test]
+fn doubao_environment_credentials_skip_blank_aliases_and_default_the_region() {
+    for blank in ["", "  ", "\"\""] {
+        let credentials = credentials_from(&[
+            ("VOLCENGINE_ACCESS_KEY_ID", blank),
+            ("DOUBAO_ACCESS_KEY_ID", "ak"),
+            ("VOLCENGINE_SECRET_ACCESS_KEY", blank),
+            ("DOUBAO_SECRET_ACCESS_KEY", "sk"),
+        ])
+        .unwrap();
+        assert_eq!(credentials.access_key_id, "ak", "{blank:?}");
+        assert_eq!(credentials.secret_access_key, "sk", "{blank:?}");
+        assert_eq!(credentials.region, "cn-beijing", "{blank:?}");
+    }
+}
+
+#[test]
+fn doubao_environment_credentials_need_a_secret() {
+    let id = ("VOLCENGINE_ACCESS_KEY_ID", "ak");
+    assert!(credentials_from(&[id]).is_none());
+    assert!(credentials_from(&[id, ("VOLCENGINE_SECRET_ACCESS_KEY", "\"\"")]).is_none());
+}
+
 #[test]
 fn a_saved_ark_key_wins_over_signed_credentials_from_the_environment() {
     let pick = |saved: Option<&str>| {
@@ -275,6 +319,14 @@ fn doubao_reset_header_keeps_epoch_and_rejects_zero_or_negative() {
     );
     assert_eq!(parse_reset_time("0", now), None);
     assert_eq!(parse_reset_time("-30", now), None);
+    assert_eq!(parse_reset_time("-30s", now), None);
+    assert_eq!(parse_reset_time(" -1m30s", now), None);
+    assert_eq!(parse_reset_time("1m-90s", now), None);
+    assert_eq!(
+        parse_reset_time("1m30s", now),
+        Some(now + TimeDelta::seconds(90))
+    );
+    assert_eq!(parse_reset_time("1m 30s", now), None);
     assert_eq!(parse_reset_time("", now), None);
 }
 
@@ -308,5 +360,46 @@ fn env_auth_modes_doubao_needs_key_or_access_pair() {
 fn doubao_saved_access_key_id_is_not_usable() {
     let provider = DoubaoProvider::new();
     assert!(!provider.saved_key_is_usable("AKLT-fixture"));
+    assert!(provider.saved_key_is_usable("fixture"));
+    assert!(!provider.saved_key_is_usable("   "));
+}
+
+#[test]
+fn doubao_coding_plan_status_error_only_treats_401_as_sign_in() {
+    assert!(matches!(
+        coding_plan_status_error(reqwest::StatusCode::UNAUTHORIZED, "denied"),
+        Some(ProviderError::AuthRequired)
+    ));
+    match coding_plan_status_error(reqwest::StatusCode::FORBIDDEN, "denied") {
+        Some(ProviderError::Other(message)) => {
+            assert!(message.contains("403"));
+            assert!(message.contains("denied"));
+        }
+        other => panic!("expected Other for 403, got {other:?}"),
+    }
+    assert!(coding_plan_status_error(reqwest::StatusCode::OK, "").is_none());
+}
+
+#[tokio::test]
+async fn doubao_incomplete_saved_key_pair_is_refused_in_auto_mode() {
+    let provider = DoubaoProvider::new();
+    for key in ["AKLT-fixture", "AKLT-fixture|", "|sk", "{\"ak\":\"x\"}"] {
+        let ctx = FetchContext {
+            source_mode: SourceMode::Auto,
+            api_key: Some(key.to_string()),
+            ..FetchContext::default()
+        };
+        let error = provider.fetch_usage(&ctx).await.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ProviderError::Other(ref message)
+                    if message
+                        == "Save both Volcengine keys in Doubao settings, or clear both and set the pair in the environment."
+            ),
+            "unexpected error for {key:?}: {error:?}"
+        );
+        assert!(!provider.saved_key_is_usable(key), "{key:?}");
+    }
     assert!(provider.saved_key_is_usable("fixture"));
 }

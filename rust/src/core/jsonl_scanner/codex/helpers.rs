@@ -64,7 +64,7 @@ pub(super) struct CodexFastInfo<'a> {
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub(super) struct CodexFastTotals {
     #[serde(default)]
-    pub(super) input_tokens: i64,
+    pub(super) input_tokens: Option<i64>,
     #[serde(default)]
     pub(super) cached_input_tokens: Option<i64>,
     #[serde(default)]
@@ -87,6 +87,7 @@ pub(super) enum CodexFastEvent<'a> {
     TokenCount {
         timestamp: &'a str,
         payload: CodexFastPayload<'a>,
+        root_model: Option<&'a str>,
     },
     /// A `task_started` event opens a turn; later token rows belong to it.
     TaskStarted { turn_id: Option<&'a str> },
@@ -330,6 +331,7 @@ pub(super) fn parse_codex_fast_event(line: &str) -> Option<CodexFastEvent<'_>> {
                 Some("token_count") => Some(CodexFastEvent::TokenCount {
                     timestamp: parsed.timestamp?,
                     payload,
+                    root_model: parsed.model,
                 }),
                 Some("task_started") => Some(CodexFastEvent::TaskStarted {
                     turn_id: payload.turn_id.or(payload.id).and_then(model_evidence),
@@ -624,7 +626,7 @@ pub(super) fn read_token_totals(value: &Value) -> CodexTotals {
 }
 
 pub(super) fn codex_totals_from_fast(value: CodexFastTotals) -> CodexTotals {
-    let input = value.input_tokens.max(0);
+    let input = value.input_tokens.unwrap_or(0).max(0);
     let cached = value
         .cached_input_tokens
         .unwrap_or(0)

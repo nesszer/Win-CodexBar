@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::panic::{self, AssertUnwindSafe};
 
-use super::ProcessEnvironment;
+use super::{ProcessEnvironment, unicode_entries};
 use crate::core::{ProviderId, TokenAccount, TokenAccountKind, TokenAccountOverride};
 use crate::tty::runner::TtyCommandOptions;
 
@@ -21,6 +21,33 @@ fn synthetic_environment() -> HashMap<String, String> {
         (SENTINEL_KEY.to_string(), SENTINEL.to_string()),
         (ORDINARY_KEY.to_string(), SENTINEL.to_string()),
     ])
+}
+
+/// A string that `OsString::into_string` rejects.
+fn non_unicode() -> OsString {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        OsString::from_wide(&[0x0061, 0xD800])
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(vec![b'a', 0xFF])
+    }
+}
+
+#[test]
+fn unicode_entries_skip_variables_that_are_not_unicode() {
+    let entries = [
+        (OsString::from("KEPT"), OsString::from("value")),
+        (OsString::from("BAD_VALUE"), non_unicode()),
+        (non_unicode(), OsString::from("bad name")),
+    ];
+    assert_eq!(
+        unicode_entries(entries.into_iter()).collect::<Vec<_>>(),
+        [("KEPT".to_string(), "value".to_string())]
+    );
 }
 
 fn single_entry() -> HashMap<String, String> {

@@ -28,10 +28,10 @@ Win-CodexBar, bir düzine pano açmadan yapay zekâ kodlama araçlarının kulla
 - WebView2 ve VC++ çalışma zamanı önyüklemesi ile SHA-256 sağlama toplamı dosyaları içeren **yükleyici ve taşınabilir derlemeler**.
 
 > [!WARNING]
-> **Windows Defender veya SmartScreen, Win-CodexBar için uyarı verebilir ya da onu engelleyebilir.** Sürümler henüz kod imzalı değil: SignPath Foundation projeyi onayladı ve Release sertifikası verildiğinde imzalama açılacak. Bazı antivirüs motorları da tarayıcı çerez içe aktarma özelliğini (çerezleri kötü amaçlı yazılımlar gibi Windows DPAPI ile okur) `Trojan:Win32/Wacatac.B!ml` gibi makine öğrenimi tespitleriyle işaretleyebilir. Bunlar hatalı pozitiftir. Çalıştırmadan önce indirme klasöründe indirdiğiniz dosya için `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) çalıştırın (örneğin `Get-FileHash .\CodexBar-0.87.0-Setup.exe`) ve hash değerini ilgili `.sha256` dosyasındakiyle karşılaştırın; farklıysa dosyayı silin. Yalnızca aynıysa "Windows bilgisayarınızı korudu" ekranında **Ek bilgi**'ye, ardından **Yine de çalıştır**'a tıklayın. Yeni sürümler yayımlandıktan sonra VirusTotal'da taranır; tarama bitince bağlantılar sürüm notlarının sonuna eklenir. Güncellemeler ve bildirimler: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
+> **Windows Defender veya SmartScreen, Win-CodexBar için uyarı verebilir ya da onu engelleyebilir.** Sürümler henüz kod imzalı değil: SignPath Foundation projeyi onayladı ve Release sertifikası verildiğinde imzalama açılacak. Bazı antivirüs motorları da tarayıcı çerez içe aktarma özelliğini (çerezleri kötü amaçlı yazılımlar gibi Windows DPAPI ile okur) `Trojan:Win32/Wacatac.B!ml` gibi makine öğrenimi tespitleriyle işaretleyebilir. Bunlar hatalı pozitiftir. Çalıştırmadan önce indirme klasöründe indirdiğiniz dosya için `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) çalıştırın (örneğin `Get-FileHash .\CodexBar-0.88.3-Setup.exe`) ve hash değerini ilgili `.sha256` dosyasındakiyle karşılaştırın; farklıysa dosyayı silin. Yalnızca aynıysa "Windows bilgisayarınızı korudu" ekranında **Ek bilgi**'ye, ardından **Yine de çalıştır**'a tıklayın. Yeni sürümler yayımlandıktan sonra VirusTotal'da taranır; tarama bitince bağlantılar sürüm notlarının sonuna eklenir. Güncellemeler ve bildirimler: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
 
 > [!IMPORTANT]
-> Resmi indirme kaynakları yalnızca [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) ve `winget install Finesssee.Win-CodexBar`'dir. CodexBar'ı başka sitelerden kurmayın ve birinin "çözüm" diye paylaştığı komutları yapıştırmayın.
+> Resmi indirme kaynakları yalnızca [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) ve `winget install Finesssee.Win-CodexBar`'dir. CodexBar'ı başka sitelerden kurmayın ve birinin "çözüm" diye paylaştığı komutları yapıştırmayın. Resmi web sitesi [wcb.nesszerra.xyz](https://wcb.nesszerra.xyz) adresidir; indirme barındırmaz, yalnızca bu iki kaynağa yönlendirir.
 
 ## Kurulum
 
@@ -105,7 +105,7 @@ Tüm geçmişi [CHANGELOG.md](CHANGELOG.md) dosyasında görebilirsiniz.
 | Infini | API Anahtarı | Oturum, Haftalık, Kota |
 | Perplexity | Çerezler | Krediler, Plan |
 | Abacus AI | Çerezler | Krediler |
-| Mistral | Çerezler | Faturalandırma, Kullanım |
+| Mistral | API / Çerezler | Faturalandırma, Kullanım |
 | OpenCode Go | Çerezler | Kullanım, Zen Bakiyesi |
 | Kilo | API Anahtarı / CLI | Kullanım |
 | Codebuff | API Anahtarı / Yerel Yapılandırma | Krediler, Haftalık |
@@ -165,14 +165,14 @@ codexbar-cli usage -p all
 codexbar-cli cost -p codex
 ```
 
-Yükleyici derlemeleri tepsi uygulaması olarak `codexbar.exe` ve konsol CLI aracı olarak `codexbar-cli.exe` içerir. Başlat Menüsü kısayolları masaüstü uygulamasını, terminal komutları `codexbar-cli.exe` dosyasını başlatır. `codexbar-desktop.exe`, eski kısayollar ve otomatik başlatma girdileri için uyumluluk takma adı olarak kurulmaya devam eder.
+Yükleyici derlemeleri konsol CLI aracını `codexbar-cli.exe` olarak içerir. `codexbar.exe` tepsi uygulamasıdır ve `codexbar-desktop.exe` eski kısayollar ve otomatik başlatma girdileri için tutulan özdeş bir kopyadır. `codexbar-legacy.exe`, bir sürüm boyunca tutulan önceki tepsi uygulaması sürümüdür. Çalıştırmak için CodexBar'dan çıkın ve ardından Başlat Menüsü'nden "CodexBar (previous version)" öğesini başlatın. CodexBar'ın Başlat Menüsü kısayolu tepsi uygulamasını başlatır.
 
 ## Sürüm Derlemeleri
 
 Yerel Windows sürüm derlemeleri için önbellekli sürüm oluşturucuyu kullanın:
 
 ```powershell
-.\scripts\windows-release-build.ps1 -Ref v0.33.2 -SmokeInstall
+.\scripts\windows-release-build.ps1 -Ref v0.88.3 -SmokeInstall
 ```
 
 Betik gerçek Tauri sürüm ikilisini ve konsol CLI aracını derler, imzalı yükleyici bağımlılıklarını doğrular, Inno Setup ile paketler, yükleyici/taşınabilir varlıkları ve SHA-256 yan dosyalarını oluşturur ve sessiz kurulum/kaldırma duman testi çalıştırabilir.

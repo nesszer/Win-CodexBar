@@ -241,7 +241,14 @@ pub(super) fn slug(raw: &str) -> String {
 }
 
 fn rate_window_from_quota(quota: &QuotaInfo) -> RateWindow {
-    let remaining = quota.remaining_fraction.unwrap_or(1.0);
+    let Some(remaining) = quota.remaining_fraction else {
+        let mut window = RateWindow::informational("Unavailable");
+        window.resets_at = quota
+            .reset_time
+            .as_deref()
+            .and_then(super::quota_summary::parse_reset_time);
+        return window;
+    };
     let used_percent = (1.0 - remaining) * 100.0;
     RateWindow::with_details(
         used_percent,
@@ -489,5 +496,43 @@ mod tests {
                 .reset_description,
             Some("2026-09-17T18:40:27Z".to_string())
         );
+    }
+
+    #[test]
+    fn only_a_reported_remaining_fraction_is_known_usage() {
+        let reset = "2026-09-17T18:40:27Z";
+        let reset_at = reset.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        for (quota, known_percent, resets_at) in [
+            (json!({}), None, None),
+            (json!({ "resetTime": reset }), None, Some(reset_at)),
+            (json!({ "resetTime": "1970-01-01T00:00:00Z" }), None, None),
+            (json!({ "remainingFraction": 1.0 }), Some(0.0), None),
+            (json!({ "remainingFraction": 0.25 }), Some(75.0), None),
+        ] {
+            let response: UserStatusResponse = serde_json::from_value(json!({
+                "userStatus": {
+                    "cascadeModelConfigData": {
+                        "clientModelConfigs": [
+                            { "label": "Claude Sonnet 4", "quotaInfo": quota.clone() },
+                            { "label": "Gemini 3 Pro", "quotaInfo": quota.clone() },
+                            { "label": "Gemini 3 Flash", "quotaInfo": quota.clone() }
+                        ]
+                    }
+                }
+            }))
+            .unwrap();
+            let snapshot = parse_user_status(response).unwrap();
+
+            for window in [
+                &snapshot.primary,
+                snapshot.secondary.as_ref().unwrap(),
+                snapshot.model_specific.as_ref().unwrap(),
+            ] {
+                assert_eq!(window.usage_known, known_percent.is_some(), "{quota}");
+                assert_eq!(window.is_informational, known_percent.is_none(), "{quota}");
+                assert_eq!(window.used_percent, known_percent.unwrap_or(0.0), "{quota}");
+                assert_eq!(window.resets_at, resets_at, "{quota}");
+            }
+        }
     }
 }

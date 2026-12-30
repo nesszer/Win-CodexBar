@@ -255,12 +255,6 @@
   text-align: left;
 }
 
-/* Warning + critical override pair on one row. */
-.settings-inline-fields {
-  display: flex;
-  gap: 8px;
-}
-
 .settings-link-row {
   display: flex;
   align-items: center;

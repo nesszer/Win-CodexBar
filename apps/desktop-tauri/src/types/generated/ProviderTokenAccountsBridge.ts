@@ -5,4 +5,9 @@ import type { TokenAccountSupportBridge } from "./TokenAccountSupportBridge";
 /**
  * Bridge-friendly provider token accounts snapshot.
  */
-export type ProviderTokenAccountsBridge = { providerId: string, support: TokenAccountSupportBridge, accounts: Array<TokenAccountBridge>, activeIndex: number, };
+export type ProviderTokenAccountsBridge = { providerId: string, support: TokenAccountSupportBridge, accounts: Array<TokenAccountBridge>, activeIndex: number, 
+/**
+ * Set when the account was saved but its cookie source stayed Automatic,
+ * so the account is not in use yet.
+ */
+activationError?: string, };

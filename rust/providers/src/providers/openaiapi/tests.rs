@@ -239,6 +239,12 @@ fn openai_admin_usage_sums_costs_and_ranks_line_items() {
     assert_eq!(result.cost.as_ref().unwrap().period, "Last 30 days");
     assert_eq!(extra_window(&result, "line-item-0"), "$16.50");
     assert_eq!(extra_window(&result, "line-item-1"), "$2.25");
+    assert_eq!(result.usage.primary.resets_at, None);
+    assert!(result.usage.primary.description_is_detail);
+    assert_eq!(
+        result.usage.primary.reset_description.as_deref(),
+        Some("$18.75 over last 30 days")
+    );
 }
 
 #[test]
@@ -405,6 +411,25 @@ fn openai_credential_kind_follows_the_key_source() {
     .unwrap();
     assert_eq!(credential.key, "sk-admin-configured");
     assert!(credential.is_admin);
+}
+
+#[test]
+fn openai_env_credential_unwraps_quotes_and_keeps_the_key_kind() {
+    let names = [("ADMIN", true), ("PLAIN", false)];
+    for (admin, expected_key, expected_admin) in [
+        (Some("\"sk-admin\""), "sk-admin", true),
+        (Some("sk-admin"), "sk-admin", true),
+        (Some("\"\""), "sk-plain", false),
+        (None, "sk-plain", false),
+    ] {
+        let credential = env_credential(&names, |name| match name {
+            "ADMIN" => admin.map(str::to_string),
+            _ => Some("'sk-plain'".to_string()),
+        })
+        .unwrap();
+        assert_eq!(credential.key, expected_key, "{admin:?}");
+        assert_eq!(credential.is_admin, expected_admin, "{admin:?}");
+    }
 }
 
 #[tokio::test]

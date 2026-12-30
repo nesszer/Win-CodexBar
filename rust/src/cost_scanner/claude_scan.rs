@@ -5,20 +5,37 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 
+use super::claude_breakdowns::ClaudeBreakdowns;
 use super::claude_incomplete::ClaudeIncompleteTracker;
 use super::claude_pricing::ClaudeScanPricingResolver;
 use super::claude_transcript_cache::{ClaudeTranscriptRow, cached_transcript};
 use super::claude_usage::{ClaudeUsageDedupKey, session_key_from_path, should_count_claude_record};
-use super::{ClaudeFileScanResult, ClaudeUsageRecord, CostSummary, is_cancelled, today};
+use super::window::ScanWindow;
+use super::{
+    ClaudeFileScanResult, ClaudeRecordWalk, ClaudeUsageRecord, CostSummary, is_cancelled, today,
+};
 use crate::claude_quota_history::{
     ClaudeHistoryAttribution, ClaudeQuotaDedupKey, ClaudeQuotaHistoryRecord,
 };
 use crate::cost_reporting_period::cost_bucket_zone;
 
+/// One reporting window while one transcript is read. Every window has its own
+/// `seen` set: a row outside a shorter window must not hide its copy inside it.
+pub(super) struct ClaudeFileWindow<'a> {
+    /// Handed to `on_record`, so the caller knows which window counted the row.
+    pub(super) index: usize,
+    pub(super) cutoff: &'a DateTime<Utc>,
+    pub(super) seen: &'a mut HashSet<ClaudeUsageDedupKey>,
+    pub(super) incomplete: &'a mut ClaudeIncompleteTracker,
+    /// What the transcript added to this window.
+    pub(super) result: ClaudeFileScanResult,
+}
+
+#[cfg(test)]
 pub(super) fn scan_claude_file_with_pricing<F>(
     path: &Path,
     cutoff: &DateTime<Utc>,
@@ -31,13 +48,41 @@ pub(super) fn scan_claude_file_with_pricing<F>(
 where
     F: FnMut(&ClaudeUsageRecord),
 {
-    let mut result = ClaudeFileScanResult::default();
+    let mut windows = [ClaudeFileWindow {
+        index: 0,
+        cutoff,
+        seen,
+        incomplete,
+        result: ClaudeFileScanResult::default(),
+    }];
+    scan_claude_file_windows(path, &mut windows, cancel, pricing, |_, record| {
+        on_record(record);
+        true
+    });
+    windows[0].result
+}
+
+/// Read one transcript once and hand each usage row to every window that counts
+/// it. A row `on_record` cannot aggregate (it returns `false`) leaves that
+/// window incomplete.
+pub(super) fn scan_claude_file_windows(
+    path: &Path,
+    windows: &mut [ClaudeFileWindow<'_>],
+    cancel: Option<&AtomicBool>,
+    pricing: &mut ClaudeScanPricingResolver,
+    mut on_record: impl FnMut(usize, &ClaudeUsageRecord) -> bool,
+) {
     let transcript = cached_transcript(path);
     let mut transcript = transcript.lock().unwrap_or_else(PoisonError::into_inner);
-    if transcript.refresh(path, Instant::now(), cancel).is_err() {
-        result.read_failures = 1;
+    let read_failures = u32::from(transcript.refresh(path, SystemTime::now(), cancel).is_err());
+    for window in windows.iter_mut() {
+        window.result.read_failures = read_failures;
+        window.result.malformed_lines = transcript.malformed_lines();
     }
-    result.malformed_lines = transcript.malformed_lines();
+    // Neighbouring rows mostly share their session and folder, so the owned
+    // strings move from one record to the next.
+    let mut origin = None;
+    let (mut session_id, mut cwd) = (None, None);
     for row in transcript.rows() {
         if is_cancelled(cancel) {
             break;
@@ -48,25 +93,134 @@ where
                 model,
                 timestamp,
             } => {
-                result.incomplete_requests = result.incomplete_requests.saturating_add(1);
-                incomplete.record(dedup_key.clone(), model, *timestamp, cutoff);
+                for window in windows.iter_mut() {
+                    window.result.incomplete_requests =
+                        window.result.incomplete_requests.saturating_add(1);
+                    window
+                        .incomplete
+                        .record(dedup_key.clone(), model, *timestamp, window.cutoff);
+                }
             }
             ClaudeTranscriptRow::Usage(row) => {
                 let mut record = row.to_record(pricing);
-                if should_count_claude_record(&record, cutoff, seen) {
-                    record.session_id = row
-                        .session_id
-                        .as_deref()
-                        .map(str::to_string)
-                        .or_else(|| session_key_from_path(path));
-                    record.cwd = row.cwd.as_deref().map(str::to_string);
-                    result.counted += 1;
-                    on_record(&record);
+                let mut attributed = false;
+                let same_origin = origin == Some((&row.session_id, &row.cwd));
+                for window in windows.iter_mut() {
+                    if !should_count_claude_record(&record, window.cutoff, window.seen) {
+                        continue;
+                    }
+                    if !attributed {
+                        if !same_origin {
+                            session_id = row
+                                .session_id
+                                .as_deref()
+                                .map(str::to_string)
+                                .or_else(|| session_key_from_path(path));
+                            cwd = row.cwd.as_deref().map(str::to_string);
+                            origin = Some((&row.session_id, &row.cwd));
+                        }
+                        record.session_id = session_id.take();
+                        record.cwd = cwd.take();
+                        attributed = true;
+                    }
+                    window.result.counted += 1;
+                    if !on_record(window.index, &record) {
+                        window.result.aggregation_failures =
+                            window.result.aggregation_failures.saturating_add(1);
+                    }
+                }
+                if attributed {
+                    session_id = record.session_id;
+                    cwd = record.cwd;
                 }
             }
         }
     }
-    result
+}
+
+/// Builds the summary of one Claude window from the rows of a walk.
+pub(super) struct ClaudeSummaryBuilder {
+    cutoff: DateTime<Utc>,
+    summary: CostSummary,
+    breakdowns: ClaudeBreakdowns,
+}
+
+impl ClaudeSummaryBuilder {
+    pub(super) fn new(window: &ScanWindow) -> Self {
+        Self {
+            cutoff: window.cutoff,
+            summary: CostSummary {
+                period_start: Some(window.start),
+                period_end: Some(window.end),
+                ..CostSummary::default()
+            },
+            breakdowns: ClaudeBreakdowns::default(),
+        }
+    }
+
+    pub(super) fn add(&mut self, record: &ClaudeUsageRecord) -> bool {
+        self.breakdowns.add_record(record);
+        add_claude_record_to_summary(&mut self.summary, record)
+    }
+
+    /// Finish with the result of the walk that supplied the rows.
+    pub(super) fn finish(
+        self,
+        walk: ClaudeRecordWalk,
+        include_pi_sessions: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> CostSummary {
+        let Self {
+            cutoff,
+            mut summary,
+            mut breakdowns,
+        } = self;
+        summary.sessions_count = walk.files_with_usage;
+        walk.incomplete
+            .resolve(&walk.completed_keys)
+            .apply_to(&mut summary);
+
+        // OMP / pi-compatible anthropic rows, deduped across shared files.
+        // A mapped account directory owns only its own transcripts.
+        if include_pi_sessions && !walk.account_mapped {
+            let mut seen_pi = HashSet::new();
+            let mut pi_breakdowns = crate::pi_session_cost::PiBreakdowns::default();
+            crate::pi_session_cost::scan_pi_compatible_into_with_breakdowns(
+                &mut summary,
+                crate::pi_session_cost::PiMappedProvider::Claude,
+                cutoff,
+                cancel,
+                &mut seen_pi,
+                &mut pi_breakdowns,
+            );
+            // Pi/OMP usage has no native Claude session: session grouping
+            // omits it (the text report warns) and project grouping folds it
+            // into the unnamed project, one row like upstream.
+            let (pi_sessions, _) = pi_breakdowns.into_rows();
+            if !pi_sessions.is_empty() {
+                summary.claude_pi_merged = true;
+                for session in &pi_sessions {
+                    breakdowns.add_unattributed_pi(&session.totals);
+                }
+            }
+        }
+        let (claude_sessions, claude_projects) = breakdowns.into_rows();
+        summary.claude_sessions = claude_sessions;
+        summary.claude_projects = claude_projects;
+
+        // Claude has no persisted provider cost-report cache in the Windows
+        // port. The in-memory transcript cache keeps unpriced rows, so every
+        // scan reprices older rows with the current pricing semantics. A malformed
+        // line or preliminary proxy estimate keeps coverage unknown rather
+        // than turning a partial zero into a known zero.
+        finalize_claude_summary(
+            &mut summary,
+            walk.roots_present,
+            walk.scan,
+            is_cancelled(cancel),
+        );
+        summary
+    }
 }
 
 pub(super) fn finalize_claude_summary(
@@ -185,20 +339,30 @@ pub(super) fn add_claude_record_to_daily_costs(
     let Some(timestamp) = record.timestamp else {
         return true;
     };
-    let date_str = today::day_key(cost_bucket_zone().date(timestamp));
-    if let Some(cost) = daily_costs.get_mut(&date_str) {
-        if unknown_cost_dates.contains(&date_str) {
+    let day = today::day_key(cost_bucket_zone().date(timestamp));
+    add_claude_cost_to_day(daily_costs, unknown_cost_dates, &day, record)
+}
+
+/// Add the cost of a record that falls on `day`.
+pub(super) fn add_claude_cost_to_day(
+    daily_costs: &mut HashMap<String, Option<f64>>,
+    unknown_cost_dates: &mut HashSet<String>,
+    day: &str,
+    record: &ClaudeUsageRecord,
+) -> bool {
+    if let Some(cost) = daily_costs.get_mut(day) {
+        if unknown_cost_dates.contains(day) {
             return false;
         }
         let Some(record_cost) = record.cost else {
             *cost = None;
-            unknown_cost_dates.insert(date_str);
+            unknown_cost_dates.insert(day.to_string());
             return false;
         };
         let sum = cost.unwrap_or(0.0) + record_cost;
         if !sum.is_finite() {
             *cost = None;
-            unknown_cost_dates.insert(date_str);
+            unknown_cost_dates.insert(day.to_string());
             return false;
         }
         *cost = Some(sum);

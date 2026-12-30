@@ -617,7 +617,11 @@ pub fn get_claude_swap_overview_accounts(
     // A load error reads as "no saved token account is active".
     let token_account_active = codexbar::core::TokenAccountStore::new()
         .load_provider(codexbar::core::ProviderId::Claude)
-        .is_ok_and(|data| data.active_account().is_some());
+        .is_ok_and(|data| {
+            settings
+                .selected_token_account(codexbar::core::ProviderId::Claude, Some(&data))
+                .is_some()
+        });
     let state = app.state::<Mutex<AppState>>();
     let state = state.lock().map_err(|e| e.to_string())?;
     Ok(overview_accounts(

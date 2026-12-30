@@ -7,6 +7,7 @@ name: Frontend check
 # Blacksmith minutes are limited and shared with linear-cli, so:
 # - the scope job (free GitHub-hosted runner) skips the paid job when no
 #   frontend input changed (.github/scripts/frontend-check-scope.mjs);
+# - a push whose frontend inputs already passed on the same PR skips the paid job;
 # - merge-queue runs skip the paid job: strict branch protection already ran
 #   it on the PR merged with the current main;
 # - fork PRs run on the free ubuntu-latest runner, never on Blacksmith;
@@ -35,19 +36,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      run: ${{ steps.scope.outputs.run }}
+      run: ${{ steps.scope.outputs.run == 'true' && steps.passed.outputs.cache-hit != 'true' }}
+      key: ${{ steps.scope.outputs.key }}
     steps:
+      # Depth 2 brings both parents of the pull request's merge commit.
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 2
       - name: Toolchain contract
         run: |
           node scripts/check-toolchain-contract.mjs
           node --test scripts/check-toolchain-contract.test.mjs
+      # These tests read only the files named here, so other changes skip them. If
+      # the diff can't be read, they run.
+      - name: Frontend input key tests
+        run: |
+          if git diff --quiet 'HEAD^1' HEAD -- .github/scripts .github/workflows/frontend-check.yml; then
+            echo "The frontend check's own files did not change, skipping their tests."
+          else
+            node --test .github/scripts/frontend-check-inputs.test.mjs
+          fi
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ "$EVENT" = "merge_group" ]; then
@@ -55,10 +66,31 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" != "pull_request" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$HEAD" ] && [ "$(git rev-parse --verify --quiet 'HEAD^2')" = "$HEAD" ]; then
+            # HEAD is main merged with the PR, so its first parent is main: the diff is
+            # what the PR changes, even when the branch is behind main.
+            node .github/scripts/frontend-check-scope.mjs 'HEAD^1' HEAD >> "$GITHUB_OUTPUT"
           else
-            git fetch --no-tags --depth=1 origin "$BASE" "$HEAD" || true
-            node .github/scripts/frontend-check-scope.mjs "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
+            echo "The checkout is not this PR's merge commit, running the check."
+            echo "run=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # A push that leaves every frontend input as it was when both shards last
+      # passed on this PR skips them. Fork PRs and re-runs always run them, and a
+      # failed lookup does too.
+      - name: Look for an earlier pass of the same inputs
+        id: passed
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && steps.scope.outputs.run == 'true' && steps.scope.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/restore@v4
+        with:
+          path: .frontend-check-passed
+          key: frontend-check-passed-v1-${{ steps.scope.outputs.key }}
+          lookup-only: true
+      - name: Report the earlier pass
+        if: steps.passed.outputs.cache-hit == 'true'
+        run: echo "These exact frontend inputs already passed on this PR, skipping the shards. Re-run all jobs to run them anyway."
 
   frontend:
     name: Frontend shard ${{ matrix.shard }}/2
@@ -75,12 +107,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # notices:check runs cargo metadata for the Windows target; it needs no
-      # build, only the registry sources.
+      # Only shard 1 needs Rust and Bun: notices:check runs cargo metadata for the
+      # Windows target (no build, only the registry sources) and lint runs on Bun.
+      # Shard 2 runs only the install and its half of Vitest. The runner image's
+      # Cargo is enough, so Rust is downloaded only when it can't read the manifests.
+      - name: Check the image's Cargo
+        id: cargo
+        if: matrix.shard == 1
+        run: |
+          if cargo metadata --no-deps --locked --format-version 1 > /dev/null; then
+            cargo --version
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install Rust
+        if: matrix.shard == 1 && steps.cargo.outputs.ready != 'true'
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo registry
+        if: matrix.shard == 1
         uses: actions/cache@v4
         with:
           path: |
@@ -103,6 +148,7 @@ jobs:
           cache-dependency-path: apps/desktop-tauri/pnpm-lock.yaml
 
       - name: Setup Bun
+        if: matrix.shard == 1
         uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -122,7 +168,7 @@ jobs:
     needs: [scope, frontend]
     if: ${{ !cancelled() && vars.CI_BUDGET_MODE != 'off' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 4
     steps:
       - env:
           SCOPE: ${{ needs.scope.result }}
@@ -131,3 +177,17 @@ jobs:
           echo "scope=$SCOPE shards=$SHARDS"
           case "$SCOPE" in success|skipped) ;; *) exit 1 ;; esac
           case "$SHARDS" in success|skipped) ;; *) exit 1 ;; esac
+      # Read by the scope job on the next push. A failed save only means that
+      # push runs the shards again.
+      - name: Write the pass marker
+        id: marker
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.frontend.result == 'success' && needs.scope.outputs.key != ''
+        run: echo passed > .frontend-check-passed
+      - name: Save the pass marker
+        if: steps.marker.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/save@v4
+        with:
+          path: .frontend-check-passed
+          key: frontend-check-passed-v1-${{ needs.scope.outputs.key }}

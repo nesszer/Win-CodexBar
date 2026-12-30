@@ -26,6 +26,14 @@ fn without_seeded_providers(
         .collect()
 }
 
+fn selected_account<'a>(
+    settings: &Settings,
+    token_accounts: &'a HashMap<ProviderId, ProviderAccountData>,
+    provider: ProviderId,
+) -> Option<&'a codexbar::core::TokenAccount> {
+    settings.selected_token_account(provider, token_accounts.get(&provider))
+}
+
 fn notify_usage_thresholds(
     state: &tauri::State<'_, Mutex<AppState>>,
     settings: &Settings,
@@ -47,10 +55,8 @@ fn notify_usage_thresholds(
                     credential_epochs.get(&provider).copied().unwrap_or(0),
                 )
             {
-                let token_account_id = token_accounts
-                    .get(&provider)
-                    .and_then(ProviderAccountData::active_account)
-                    .map(|account| account.id);
+                let token_account_id =
+                    selected_account(settings, token_accounts, provider).map(|account| account.id);
                 let warning_identity = WarningIdentity::new(
                     provider,
                     &snapshot.source_label,
@@ -114,9 +120,7 @@ fn notify_usage_thresholds(
                         weekly.used_percent,
                     );
                 }
-                let token_account_label = token_accounts
-                    .get(&provider)
-                    .and_then(ProviderAccountData::active_account)
+                let token_account_label = selected_account(settings, token_accounts, provider)
                     .map(|account| account.label.as_str());
                 guard.notification_manager.observe_limit_reset(
                     limit_reset_sample(
@@ -287,10 +291,8 @@ fn notify_predictive_pace(
         return;
     }
 
-    let token_account_id = token_accounts
-        .get(&provider)
-        .and_then(ProviderAccountData::active_account)
-        .map(|account| account.id);
+    let token_account_id =
+        selected_account(settings, token_accounts, provider).map(|account| account.id);
     let warning_identity = WarningIdentity::new(
         provider,
         &snapshot.source_label,
@@ -359,50 +361,29 @@ mod tests {
         .remove(0)
     }
 
-    /// A Grok `UsageSnapshot` shaped like `result_from_billing`: the billing
-    /// window is the primary lane and `secondary` stays empty.
-    fn grok_snapshot(window_minutes: u32) -> ProviderUsageSnapshot {
-        let metadata = instantiate_provider(ProviderId::Grok).metadata().clone();
-        let primary = codexbar::core::RateWindow::with_details(
-            42.0,
-            Some(window_minutes),
-            Some(chrono::Utc::now() + chrono::Duration::days(3)),
-            None,
-        );
-        let result =
-            ProviderFetchResult::new(codexbar::core::UsageSnapshot::new(primary), "grok-cli");
-        ProviderUsageSnapshot::from_fetch_result(ProviderId::Grok, &metadata, &result, None, None)
-    }
-
-    fn grok_limit_reset_sample(snapshot: &ProviderUsageSnapshot) -> LimitResetSample<'static> {
-        let identity = WarningIdentity::new(
-            ProviderId::Grok,
-            &snapshot.source_label,
-            snapshot.account_email.as_deref(),
-            snapshot.account_organization.as_deref(),
-            None,
-        );
-        limit_reset_sample(
-            ProviderId::Grok,
-            snapshot,
-            &identity,
-            None,
-            "",
-            &Settings::default(),
-        )
-    }
-
-    // The billing shape this feeds is pinned by Grok's `weekly_billing_cycle_shape_for_reset_detection` test.
     #[test]
-    fn weekly_window_length_not_slot_drives_reset_detection() {
-        let sample = grok_limit_reset_sample(&grok_snapshot(10_080));
-        assert!(sample.session.is_none());
-        let weekly = sample.weekly.expect("weekly primary observed");
-        assert_eq!(weekly.used_percent, 42.0);
-
-        let sample = grok_limit_reset_sample(&grok_snapshot(300));
-        assert!(sample.session.is_some());
-        assert!(sample.weekly.is_none());
+    fn automatic_leaves_a_saved_cookie_account_out_of_warnings() {
+        let mut data = ProviderAccountData::new();
+        data.add_account(codexbar::core::TokenAccount::new(
+            "Work",
+            "sessionKey=fixture",
+        ));
+        let accounts = HashMap::from([(ProviderId::Claude, data)]);
+        let mut settings = Settings::default();
+        assert_eq!(
+            selected_account(&settings, &accounts, ProviderId::Claude).map(|a| a.label.as_str()),
+            Some("Work")
+        );
+        settings.set_cookie_source(ProviderId::Claude, "auto");
+        assert!(
+            selected_account(&settings, &accounts, ProviderId::Claude).is_none(),
+            "an explicit Automatic source leaves the saved cookie account inactive"
+        );
+        settings.set_cookie_source(ProviderId::Claude, "manual");
+        assert_eq!(
+            selected_account(&settings, &accounts, ProviderId::Claude).map(|a| a.label.as_str()),
+            Some("Work")
+        );
     }
 
     #[test]

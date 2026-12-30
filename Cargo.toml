@@ -17,7 +17,6 @@ members = [
     "apps/desktop-gpui",
 ]
 default-members = ["apps/desktop-tauri/src-tauri"]
-exclude = ["vendor/tray-icon"]
 resolver = "3"
 
 # Cargo reads profiles only from the workspace root; one set in a member's
@@ -37,6 +36,16 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# View tests redraw whole windows many times; unoptimised gpui and taffy code took most of their time.
+# Suite on a Windows machine: 87-96 s before; 30.8 s at opt-level 1, 26.0 s at opt-level 2 (kept).
+# serde_json at 2 gave 24.4 s, only 6% more, so it is not set. First run after the change took 93-117 s wall, compile included.
+# Dev and test builds only; release profiles are unchanged.
+[profile.dev.package.gpui]
+opt-level = 2
+
+[profile.dev.package.taffy]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = true
@@ -53,6 +62,17 @@ strip = "none"
 inherits = "release"
 opt-level = "z"
 
+# The log scan's hot crates run at opt-level 3: a cold Codex scan is 1.6x faster
+# for about 4 MiB of exe. Dropping any one of the three costs 14% or more.
+[profile.release-gpui.package.codexbar-base]
+opt-level = 3
+
+[profile.release-gpui.package.memchr]
+opt-level = 3
+
+[profile.release-gpui.package.ruzstd]
+opt-level = 3
+
 [workspace.lints.clippy]
 allow_attributes_without_reason = "deny"
 let_underscore_must_use = "deny"
@@ -60,10 +80,7 @@ undocumented_unsafe_blocks = "deny"
 cast_possible_truncation = "deny"
 cast_possible_wrap = "deny"
 
-# tray-icon 0.21.3 leaves NOTIFYICONDATAW.cbSize zeroed, so Explorer reads the
-# legacy layout and cuts tray tooltips at 64 UTF-16 units. See vendor/tray-icon/PATCHED.md.
 [patch.crates-io]
-tray-icon = { path = "vendor/tray-icon" }
 # GPUI's Windows backend with demand-driven frames (no redraw at every vblank
 # while idle). See apps/desktop-gpui/vendor/gpui_platform_windows/PATCHED.md.
 gpui_platform_windows = { path = "apps/desktop-gpui/vendor/gpui_platform_windows" }

@@ -8,16 +8,43 @@ mod pat;
 pub mod reset_observations;
 mod weekly_reset;
 
-use async_trait::async_trait;
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::time::Duration;
 
+use async_trait::async_trait;
+
+use crate::agent_sessions::AgentSessionProvider;
 use crate::core::{
-    FetchContext, Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
-    ResetCreditsObservation, SourceMode, UpcomingResetWeekly,
+    AccountList, AutoResumeRules, FetchContext, Provider, ProviderDisplayDetail, ProviderError,
+    ProviderFetchResult, ProviderId, ResetCreditsObservation, ResumeSource, SourceMode,
+    UpcomingResetWeekly,
 };
 
+use crate::host::{CommandOptions, CommandRunner};
+
 pub use api::CodexApi;
+
+/// Account lists the Overview expands Codex over.
+pub const ACCOUNT_LISTS: &[AccountList] = &[AccountList::CodexManaged];
+
+/// Auto-resume rules for the Codex CLI session: PAT and OAuth snapshots
+/// reopen the Codex CLI with `codex resume <id>`.
+pub static AUTO_RESUME_RULES: AutoResumeRules = AutoResumeRules {
+    quota_source: auto_resume_quota_source,
+    session_provider: AgentSessionProvider::Codex,
+    locate_cli: crate::codex_cli::locate_codex_binary,
+    resume_arg: "resume",
+    current_identity: None,
+    resumes_from_transcript: false,
+};
+
+fn auto_resume_quota_source(source_label: &str, _has_cli_quota: bool) -> Option<ResumeSource> {
+    match source_label.trim().to_ascii_lowercase().as_str() {
+        "pat" => Some(ResumeSource::CodexPat),
+        "oauth" => Some(ResumeSource::CodexOAuth),
+        _ => None,
+    }
+}
 
 /// Codex provider for fetching AI usage limits
 pub struct CodexProvider {
@@ -29,6 +56,11 @@ impl CodexProvider {
         Self {
             api: CodexApi::new(),
         }
+    }
+
+    #[cfg(test)]
+    fn with_api(api: CodexApi) -> Self {
+        Self { api }
     }
 }
 
@@ -78,7 +110,9 @@ fn fetch_result(
         result = result.with_cost(cost);
     }
     if let Some(account_identity) = account_identity {
-        result = result.with_account_identity(account_identity);
+        result = result
+            .with_account_identity(account_identity.clone())
+            .with_quota_history_workspace(account_identity);
     }
     // Reset credits are already shown through the informational
     // `reset-credits` window; the observation only feeds monitoring exports,
@@ -184,6 +218,10 @@ impl Default for CodexProvider {
 
 #[async_trait]
 impl Provider for CodexProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn automatic_metric_prioritizes_exhausted_window(&self) -> bool {
         false
     }
@@ -217,7 +255,16 @@ impl Provider for CodexProvider {
         }
 
         if ctx.source_mode == SourceMode::Auto && self.api.has_pat_credentials() {
-            let version = detect_codex_version();
+            let version = match tokio::task::spawn_blocking(detect_codex_version).await {
+                Ok(version) => version,
+                Err(error) => {
+                    tracing::warn!(
+                        panicked = error.is_panic(),
+                        "Codex version probe task did not finish"
+                    );
+                    None
+                }
+            };
             match self.api.fetch_usage_pat(version.as_deref()).await {
                 Ok((usage, cost, account_identity)) => {
                     return Ok(fetch_result(usage, cost, "pat", account_identity, None));
@@ -230,13 +277,17 @@ impl Provider for CodexProvider {
         }
 
         match self.api.fetch_usage_with_reset_credits().await {
-            Ok((usage, cost, account_identity, reset_credits)) => Ok(fetch_result(
-                usage,
-                cost,
-                "oauth",
-                account_identity,
-                reset_credits.as_ref(),
-            )),
+            Ok(fetched) => {
+                let mut result = fetch_result(
+                    fetched.usage,
+                    fetched.cost,
+                    "oauth",
+                    fetched.account_id,
+                    fetched.reset_credits.as_ref(),
+                );
+                result.weekly_reused = fetched.weekly_reused;
+                Ok(result)
+            }
             Err(error) => {
                 tracing::warn!("Codex API fetch failed: {error}");
                 Err(error)
@@ -257,25 +308,79 @@ impl Provider for CodexProvider {
     }
 }
 
+/// Longest wait for `codex --version` before it is killed.
+const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Detect the version of the codex CLI
 fn detect_codex_version() -> Option<String> {
     let codex_path = crate::codex_cli::locate_codex_binary()?;
+    codex_version_at(&codex_path, VERSION_PROBE_TIMEOUT)
+}
 
-    #[cfg(windows)]
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-    let mut cmd = std::process::Command::new(codex_path);
-    cmd.args(["--version"]);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let output = cmd.output().ok()?;
-
-    if output.status.success() {
-        let version_str = String::from_utf8_lossy(&output.stdout);
-        super::extract_semver(&version_str)
+fn codex_version_at(codex_path: &Path, timeout: Duration) -> Option<String> {
+    let options = CommandOptions {
+        timeout,
+        extra_args: vec!["--version".to_string()],
+        ..CommandOptions::default()
+    };
+    // npm installs `codex` as a `.cmd` shim, so the timeout must end Node too.
+    let result = CommandRunner::new()
+        .with_contained_tree()
+        .run(codex_path.to_str()?, None, &options)
+        .ok()?;
+    if result.exit_code == Some(0) {
+        super::extract_semver(&result.text)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod version_probe_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn fake_codex(dir: &Path, unix: &str, windows: &str) -> std::path::PathBuf {
+        let (name, text) = if cfg!(windows) {
+            ("codex.cmd", format!("@echo off\r\n{windows}\r\n"))
+        } else {
+            ("codex", format!("#!/bin/sh\n{unix}\n"))
+        };
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    #[test]
+    fn reads_the_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let codex = fake_codex(dir.path(), "echo codex-cli 1.2.3", "echo codex-cli 1.2.3");
+        assert_eq!(
+            codex_version_at(&codex, VERSION_PROBE_TIMEOUT).as_deref(),
+            Some("1.2.3")
+        );
+    }
+
+    #[test]
+    fn a_hung_probe_stops_at_its_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let codex = fake_codex(
+            dir.path(),
+            "exec sleep 60",
+            "ping -n 60 127.0.0.1 >nul 2>&1",
+        );
+        let started = Instant::now();
+        assert_eq!(codex_version_at(&codex, Duration::from_millis(200)), None);
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "probe took {:?}",
+            started.elapsed()
+        );
     }
 }
 
@@ -554,5 +659,203 @@ mod credits_detail_tests {
         assert_eq!(with.display_details().len(), 1);
         let without = fetch_result(usage, None, "oauth", None, None);
         assert!(without.display_details().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod quota_history_metadata_tests {
+    use super::*;
+    use crate::core::{FetchContext, SourceMode, UsageSnapshot};
+    use chrono::{Duration, Utc};
+
+    /// The weekly-reset state file is shared per process; serialize these
+    /// multi-fetch scenarios so one scenario cannot overwrite another's save.
+    fn state_lock() -> &'static tokio::sync::Mutex<()> {
+        static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        &LOCK
+    }
+
+    #[test]
+    fn fetch_result_carries_the_account_id_as_quota_history_workspace() {
+        let usage = UsageSnapshot::new(crate::core::RateWindow::new(10.0));
+        for source in ["oauth", "pat"] {
+            let result = fetch_result(
+                usage.clone(),
+                None,
+                source,
+                Some("acct_workspace".to_string()),
+                None,
+            );
+            assert_eq!(
+                result.quota_history_workspace(),
+                Some("acct_workspace"),
+                "{source}"
+            );
+            assert_eq!(result.account_identity.as_deref(), Some("acct_workspace"));
+        }
+        for account_identity in [None, Some(String::new()), Some("   ".to_string())] {
+            let result = fetch_result(usage.clone(), None, "oauth", account_identity, None);
+            assert!(result.quota_history_workspace().is_none());
+        }
+    }
+
+    fn write_home(base_url: &str, account_id: &str, token: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("temp codex home");
+        let auth = format!(
+            r#"{{"tokens":{{"access_token":"{token}","refresh_token":"refresh-{account_id}","account_id":"{account_id}"}},"last_refresh":"{}"}}"#,
+            Utc::now().to_rfc3339()
+        );
+        std::fs::write(dir.path().join("auth.json"), auth).expect("auth.json");
+        std::fs::write(
+            dir.path().join("config.toml"),
+            format!("chatgpt_base_url = \"{base_url}\""),
+        )
+        .expect("config.toml");
+        dir
+    }
+
+    fn usage_body(session: f64, weekly: f64, weekly_reset: i64) -> String {
+        format!(
+            r#"{{"plan_type":"plus","rate_limit":{{"primary_window":{{"used_percent":{session},"limit_window_seconds":18000}},"secondary_window":{{"used_percent":{weekly},"limit_window_seconds":604800,"reset_at":{weekly_reset}}}}}}}"#
+        )
+    }
+
+    async fn mock_usage(
+        server: &mut mockito::ServerGuard,
+        status: usize,
+        body: String,
+    ) -> mockito::Mock {
+        server
+            .mock("GET", "/wham/usage")
+            .expect(1)
+            .with_status(status)
+            .with_header("content-type", "application/json")
+            .with_body(body)
+            .create_async()
+            .await
+    }
+
+    async fn mock_no_credits(server: &mut mockito::ServerGuard) {
+        server
+            .mock("GET", "/wham/rate-limit-reset-credits")
+            .expect(1)
+            .with_status(503)
+            .with_body("no credits")
+            .create_async()
+            .await;
+    }
+
+    async fn fetch(home: &Path) -> crate::core::ProviderFetchResult {
+        let api = CodexApi::new().with_codex_home(home);
+        let provider = CodexProvider::with_api(api);
+        let ctx = FetchContext {
+            source_mode: SourceMode::OAuth,
+            ..FetchContext::default()
+        };
+        provider.fetch_usage(&ctx).await.expect("codex fetch")
+    }
+
+    #[tokio::test]
+    async fn weekly_reused_is_false_on_initial_publish() {
+        let _state_guard = state_lock().lock().await;
+        let mut server = mockito::Server::new_async().await;
+        let boundary = (Utc::now() + Duration::days(10)).timestamp();
+        mock_no_credits(&mut server).await;
+        mock_usage(&mut server, 200, usage_body(20.0, 40.0, boundary)).await;
+        let home = write_home(&server.url(), "acct_publish_1", "tok-publish-1");
+
+        let result = fetch(home.path()).await;
+        assert!(!result.weekly_reused);
+        assert_eq!(result.usage.primary.used_percent, 20.0);
+        assert_eq!(
+            result.usage.secondary.as_ref().map(|w| w.used_percent),
+            Some(40.0)
+        );
+        assert_eq!(result.quota_history_workspace(), Some("acct_publish_1"));
+    }
+
+    #[tokio::test]
+    async fn initial_preserve_keeps_the_session_fresh_and_marks_the_weekly_reused() {
+        let _state_guard = state_lock().lock().await;
+        let mut server = mockito::Server::new_async().await;
+        let published_boundary = (Utc::now() + Duration::days(10)).timestamp();
+        let backward_boundary = (Utc::now() + Duration::days(8)).timestamp();
+        mock_no_credits(&mut server).await;
+        mock_usage(&mut server, 200, usage_body(20.0, 40.0, published_boundary)).await;
+        let home = write_home(&server.url(), "acct_preserve_1", "tok-preserve-1");
+        let first = fetch(home.path()).await;
+        assert!(!first.weekly_reused);
+
+        mock_usage(&mut server, 200, usage_body(30.0, 35.0, backward_boundary)).await;
+        let second = fetch(home.path()).await;
+        assert!(second.weekly_reused);
+        assert_eq!(second.usage.primary.used_percent, 30.0);
+        assert_eq!(
+            second.usage.secondary.as_ref().map(|w| w.used_percent),
+            Some(40.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn confirmation_failure_early_return_marks_the_retained_weekly_reused() {
+        let _state_guard = state_lock().lock().await;
+        let mut server = mockito::Server::new_async().await;
+        let boundary = (Utc::now() + Duration::days(10)).timestamp();
+        mock_no_credits(&mut server).await;
+        mock_usage(&mut server, 200, usage_body(20.0, 40.0, boundary)).await;
+        let home = write_home(&server.url(), "acct_confirm_err_1", "tok-confirm-err-1");
+        let first = fetch(home.path()).await;
+        assert!(!first.weekly_reused);
+
+        mock_usage(&mut server, 200, usage_body(25.0, 0.5, boundary)).await;
+        mock_usage(&mut server, 500, "confirmation unavailable".to_string()).await;
+        let second = fetch(home.path()).await;
+        assert!(second.weekly_reused);
+        assert_eq!(second.usage.primary.used_percent, 25.0);
+        assert_eq!(
+            second.usage.secondary.as_ref().map(|w| w.used_percent),
+            Some(40.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn confirmation_preserve_marks_the_retained_weekly_reused() {
+        let _state_guard = state_lock().lock().await;
+        let mut server = mockito::Server::new_async().await;
+        let boundary = (Utc::now() + Duration::days(10)).timestamp();
+        mock_no_credits(&mut server).await;
+        mock_usage(&mut server, 200, usage_body(20.0, 40.0, boundary)).await;
+        let home = write_home(&server.url(), "acct_confirm_preserve_1", "tok-cp-1");
+        let first = fetch(home.path()).await;
+        assert!(!first.weekly_reused);
+
+        mock_usage(&mut server, 200, usage_body(25.0, 0.5, boundary)).await;
+        mock_usage(&mut server, 200, usage_body(26.0, 0.5, boundary)).await;
+        let second = fetch(home.path()).await;
+        assert!(second.weekly_reused);
+        assert_eq!(second.usage.primary.used_percent, 25.0);
+        assert_eq!(
+            second.usage.secondary.as_ref().map(|w| w.used_percent),
+            Some(40.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn preserve_without_published_weekly_keeps_the_fresh_weekly() {
+        let _state_guard = state_lock().lock().await;
+        let mut server = mockito::Server::new_async().await;
+        let boundary = (Utc::now() + Duration::days(10)).timestamp();
+        mock_no_credits(&mut server).await;
+        mock_usage(&mut server, 200, usage_body(25.0, 0.5, boundary)).await;
+        mock_usage(&mut server, 500, "confirmation unavailable".to_string()).await;
+        let home = write_home(&server.url(), "acct_fresh_weekly_1", "tok-fresh-1");
+
+        let result = fetch(home.path()).await;
+        assert!(!result.weekly_reused);
+        assert_eq!(result.usage.primary.used_percent, 25.0);
+        assert_eq!(
+            result.usage.secondary.as_ref().map(|w| w.used_percent),
+            Some(0.5)
+        );
     }
 }

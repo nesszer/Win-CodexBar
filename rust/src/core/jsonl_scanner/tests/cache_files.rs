@@ -447,24 +447,11 @@ fn save_cache_refusal_removes_preexisting_destination_artifact() {
         "refusal must remove preexisting destination artifact"
     );
 
-    // No temp file should remain in the cache root (only unique tmp name was used).
-    let mut tmp_entries = Vec::new();
-    for entry in std::fs::read_dir(&cache_root).unwrap() {
-        let name = entry.unwrap().file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') && name.ends_with(".tmp") {
-            tmp_entries.push(name.into_owned());
-        }
-    }
-    // Best-effort temp cleanup writes an empty file at the unique name; the
-    // invariant is that NO tmp file contains a complete artifact. The set
-    // should at most contain a single zero-byte remnant from the cleanup
-    // (or be empty); we persist via copy() rather than rename so no live
-    // tmp holds data after the save path completes.
-    for t in &tmp_entries {
-        let meta = std::fs::metadata(cache_root.join(t)).unwrap();
-        assert_eq!(meta.len(), 0, "tmp remnant must be empty: {t}");
-    }
+    // Neither the save nor the refusal may leave a temp file.
+    assert_eq!(
+        temp_names(cache_path.parent().unwrap()),
+        Vec::<String>::new()
+    );
 
     // Loading after removal yields a fresh default cache (no rebuild loop).
     let loaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
@@ -472,6 +459,71 @@ fn save_cache_refusal_removes_preexisting_destination_artifact() {
         loaded.files.is_empty(),
         "no rebuild loop from removed artifact"
     );
+}
+
+/// Names of the temp files in `dir`, sorted.
+fn temp_names(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn save_cache_removes_only_its_own_old_empty_temp_files() {
+    let root = tempfile::tempdir().unwrap();
+    let cache_path = JsonlScanner::cache_path(ProviderId::Codex, Some(root.path()));
+    let dir = cache_path.parent().unwrap();
+    std::fs::create_dir_all(dir).unwrap();
+    let put = |name: &str, age_secs: u64| {
+        let file = std::fs::File::create(dir.join(name)).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age_secs))
+            .unwrap();
+    };
+    let day = 24 * 60 * 60;
+    put(".codex.10184-1798326279909875200.tmp", day);
+    put(".codex.10776-1798326325141238300.tmp", day);
+    // Another save may have just created this one.
+    put(".codex.10960-1798326262897326400.tmp", 60);
+    // A slow save may still need this one.
+    let staged = dir.join(".codex.10961-1798326262897326400.tmp");
+    std::fs::write(&staged, "{}").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&staged)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(day))
+        .unwrap();
+    // Not written by a Codex cache save.
+    put(".claude.10960-1798326262897326400.tmp", day);
+    put(".codex.notes-1.tmp", day);
+    put("codex.1-2.tmp", day);
+
+    let kept = [
+        ".claude.10960-1798326262897326400.tmp",
+        ".codex.10960-1798326262897326400.tmp",
+        ".codex.10961-1798326262897326400.tmp",
+        ".codex.notes-1.tmp",
+        "codex.1-2.tmp",
+    ];
+    let mut cache = CostUsageCache::default();
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(root.path()));
+    assert!(cache_path.exists());
+    assert_eq!(temp_names(dir), kept);
+
+    // A save that finds nothing new to write clears them too.
+    put(".codex.10184-1798326279909875200.tmp", day);
+    let written = std::fs::metadata(&cache_path).unwrap().modified().unwrap();
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(root.path()));
+    assert_eq!(
+        std::fs::metadata(&cache_path).unwrap().modified().unwrap(),
+        written,
+        "the second save must skip the write"
+    );
+    assert_eq!(temp_names(dir), kept);
 }
 
 #[test]
@@ -529,6 +581,122 @@ fn save_cache_one_over_limit_is_refused_and_removes_destination() {
         !cache_path.exists(),
         "one-over-limit encoded artifact must be refused"
     );
+}
+
+#[test]
+fn save_cache_over_load_cap_keeps_only_archived_codex_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let cache_root = root.path().to_path_buf();
+
+    let mut cache = CostUsageCache::default();
+    let mut live_days = HashMap::new();
+    for day in 1..=20 {
+        let mut models = HashMap::new();
+        for model in 0..10 {
+            models.insert(format!("gpt-5.6-live-{model}"), vec![1000 + day, 10, 5]);
+        }
+        live_days.insert(format!("2026-01-{day:02}"), models);
+    }
+    let live_key = root
+        .path()
+        .join("live-rollout.jsonl")
+        .to_string_lossy()
+        .into_owned();
+    cache
+        .files
+        .insert(live_key.clone(), test_file_usage(100, live_days));
+
+    let archived_key = root
+        .path()
+        .join("archived-rollout.jsonl")
+        .to_string_lossy()
+        .into_owned();
+    let mut archived = test_file_usage(
+        10,
+        HashMap::from([(
+            "2026-02-01".to_string(),
+            HashMap::from([("gpt-5.6-sol".to_string(), vec![7, 0, 1])]),
+        )]),
+    );
+    archived.codex_archived = Some(true);
+    cache.files.insert(archived_key.clone(), archived);
+
+    for entry in cache.files.values() {
+        for (day, models) in &entry.days {
+            let day_entry = cache.days.entry(day.clone()).or_default();
+            for (model, packed) in models {
+                let dest = day_entry
+                    .entry(model.clone())
+                    .or_insert_with(|| vec![0, 0, 0]);
+                for (i, value) in packed.iter().enumerate() {
+                    dest[i] += value;
+                }
+            }
+        }
+    }
+    cache.scan_since_key = Some("2026-01-01".to_string());
+    cache.scan_until_key = Some("2026-02-28".to_string());
+    cache.codex_pending_paths = vec![live_key.clone()];
+    cache.codex_scan_pause_reason = Some(CodexScanPauseReason::NoProgress);
+    cache.last_scan_unix_ms = 12_345;
+    cache.previous_report = Some(pricing_fingerprint_report(42.0));
+    codex_cache_stamp_schema_version(&mut cache);
+    let full_len = serde_json::to_string(&cache).unwrap().len();
+
+    let mut expected_reduced = cache.clone();
+    crate::core::keep_archived_only(&mut expected_reduced.files, &mut expected_reduced.days);
+    expected_reduced.codex_pending_paths.clear();
+    expected_reduced.codex_scan_pause_reason = None;
+    expected_reduced.last_scan_unix_ms = 0;
+    expected_reduced.previous_report = None;
+    expected_reduced.codex_scan_incomplete = true;
+    let reduced_len = serde_json::to_string(&expected_reduced).unwrap().len();
+    assert!(reduced_len < full_len);
+    let limit = full_len - 1;
+    assert!(reduced_len <= limit);
+
+    let original_live_days = cache.files[&live_key].days.clone();
+    let original_days = cache.days.clone();
+    let original_last_scan = cache.last_scan_unix_ms;
+    let original_pending = cache.codex_pending_paths.clone();
+
+    JsonlScanner::save_cache_with_limit(ProviderId::Codex, &mut cache, Some(&cache_root), limit);
+
+    let cache_path = JsonlScanner::cache_path(ProviderId::Codex, Some(&cache_root));
+    assert!(
+        cache_path.exists(),
+        "archived history must still persist under the load cap"
+    );
+    let loaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    assert_eq!(loaded.files.len(), 1);
+    assert!(loaded.files.contains_key(&archived_key));
+    assert!(!loaded.files.contains_key(&live_key));
+    assert_eq!(loaded.days["2026-02-01"]["gpt-5.6-sol"], vec![7, 0, 1]);
+    assert_eq!(loaded.days.len(), 1);
+    assert!(loaded.previous_report.is_none());
+    assert_eq!(loaded.last_scan_unix_ms, 0);
+    assert_eq!(loaded.scan_since_key.as_deref(), Some("2026-01-01"));
+    assert_eq!(loaded.scan_until_key.as_deref(), Some("2026-02-28"));
+    assert!(loaded.codex_pending_paths.is_empty());
+    assert!(loaded.codex_scan_pause_reason.is_none());
+    assert!(loaded.codex_scan_incomplete);
+
+    // Saving the same full cache again keeps the reduced file's scan time.
+    JsonlScanner::save_cache_with_limit(ProviderId::Codex, &mut cache, Some(&cache_root), limit);
+    let reloaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    assert_eq!(reloaded.last_scan_unix_ms, 0);
+
+    // The caller's in-memory cache is untouched apart from the loaded stamps.
+    assert_eq!(cache.files.len(), 2);
+    assert!(cache.files.contains_key(&live_key));
+    assert_eq!(cache.files[&live_key].days, original_live_days);
+    assert_eq!(cache.days, original_days);
+    assert_eq!(cache.last_scan_unix_ms, original_last_scan);
+    assert_eq!(cache.codex_pending_paths, original_pending);
+    assert!(cache.scan_since_key.is_some());
+    assert!(cache.previous_report.is_some());
+    assert!(cache.loaded_stamp.is_some());
+    assert!(cache.loaded_payload_stamp.is_some());
 }
 
 fn pricing_fingerprint_report(total_cost_usd: f64) -> CachedCostReport {
@@ -732,4 +900,40 @@ fn codex_schema_9_cache_is_rescanned_after_the_ultrafast_bump() {
     assert!(rebuilt.previous_report.is_none());
     assert!(rebuilt.codex_priority_turns_cursor.is_none());
     assert_eq!(rebuilt.last_scan_unix_ms, 0);
+}
+
+#[test]
+fn a_reduced_save_drops_the_priority_totals_of_the_removed_files() {
+    let root = tempfile::tempdir().unwrap();
+    let day = "2026-02-01";
+    let days = |input: i64| {
+        HashMap::from([(
+            day.to_string(),
+            HashMap::from([("gpt-5.4".to_string(), vec![input, 0, 0])]),
+        )])
+    };
+    let path = |name: &str| root.path().join(name).to_string_lossy().into_owned();
+    let mut cache = CostUsageCache::default();
+    let mut archived = test_file_usage(10, days(7));
+    archived.codex_archived = Some(true);
+    cache.files.insert(path("archived.jsonl"), archived);
+    let mut live = test_file_usage(100, days(1_000));
+    live.last_model = Some("x".repeat(5_000));
+    cache.files.insert(path("live.jsonl"), live);
+    // The live file's turn ran as Priority, so its tokens sit under another name.
+    cache.days = HashMap::from([(
+        day.to_string(),
+        HashMap::from([
+            ("gpt-5.4".to_string(), vec![7, 0, 0]),
+            ("gpt-5.4-priority".to_string(), vec![1_000, 0, 0]),
+        ]),
+    )]);
+    codex_cache_stamp_schema_version(&mut cache);
+    let limit = serde_json::to_string(&cache).unwrap().len() - 1;
+
+    JsonlScanner::save_cache_with_limit(ProviderId::Codex, &mut cache, Some(root.path()), limit);
+
+    let loaded = JsonlScanner::load_cache(ProviderId::Codex, Some(root.path()));
+    assert_eq!(loaded.files.len(), 1);
+    assert_eq!(loaded.days, days(7));
 }

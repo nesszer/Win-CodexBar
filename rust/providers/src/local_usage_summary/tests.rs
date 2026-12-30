@@ -2,14 +2,17 @@ use super::{
     CostFetchFailure, ProviderLocalUsageSummary, cost_fetch_failure_allows_early_retry,
     estimate_note_for, grok_local_usage_summary, grok_token_history_slots,
     local_usage_summary_from_cost_summary, local_usage_summary_period_identity,
-    localized_estimate_note, muse_local_usage_summary,
+    localized_estimate_note, muse_local_usage_summary, unknown_model_pricing_provider,
 };
 use crate::providers::grok::local_sessions::{DailyBucket, Summary as GrokSummary};
 use crate::providers::muse::local_usage::{DailyUsage, Report};
+use codexbar_base::core::ProviderId;
 use codexbar_base::cost_reporting_period::{CostReportingPeriod, CostTimeZone};
 use codexbar_base::cost_scanner::{CostSummary, TodayUsage};
+use codexbar_base::locale::{self, LocaleKey};
 use codexbar_base::settings::Language;
 use codexbar_base::spend_contract::{CostCoverageCounts, LocalCostEstimate, LocalHistoryCoverage};
+use std::sync::atomic::AtomicBool;
 
 fn estimate(subtotal: Option<f64>, unpriced: u32) -> LocalCostEstimate {
     LocalCostEstimate {
@@ -51,6 +54,52 @@ fn grok_summary(
 }
 
 #[test]
+fn local_cost_scan_is_only_available_for_providers_with_a_cost_extension() {
+    let period = CostReportingPeriod::Rolling(30);
+    for &id in ProviderId::all() {
+        let scanned =
+            super::scan_local_cost(id.cli_name(), period, Some(&AtomicBool::new(true))).is_some();
+        assert_eq!(
+            scanned,
+            matches!(
+                id,
+                ProviderId::Codex | ProviderId::Claude | ProviderId::Pi | ProviderId::OpenCodeGo
+            ),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn local_estimate_note_key_is_claude_specific_only_for_claude() {
+    for &id in ProviderId::all() {
+        let note = localized_estimate_note(id.cli_name(), Language::English);
+        let key = if id == ProviderId::Claude {
+            LocaleKey::PanelEstimatedFromLocalLogsClaude
+        } else {
+            LocaleKey::PanelEstimatedFromLocalLogs
+        };
+        assert_eq!(note, locale::get_text(Language::English, key), "{id}");
+    }
+}
+
+#[test]
+fn only_codex_and_claude_refresh_unknown_model_pricing() {
+    for &id in ProviderId::all() {
+        let expected = match id {
+            ProviderId::Codex => Some("openai"),
+            ProviderId::Claude => Some("anthropic"),
+            _ => None,
+        };
+        assert_eq!(
+            unknown_model_pricing_provider(id.cli_name()),
+            expected,
+            "{id}"
+        );
+    }
+}
+
+#[test]
 fn fast_cost_failures_allow_the_next_pass_to_retry() {
     assert!(cost_fetch_failure_allows_early_retry(
         CostFetchFailure::Failed
@@ -77,6 +126,7 @@ fn local_usage_summary_serializes_token_cost_timestamp() {
         tokens_are_lower_bound: false,
         today_unpriced_request_count: None,
         period_unpriced_request_count: None,
+        tokens_only_until_priced: false,
     };
 
     let json = serde_json::to_value(summary).expect("serialize summary");
@@ -106,6 +156,7 @@ fn local_usage_cache_identity_uses_the_summary_period_and_timestamp() {
         tokens_are_lower_bound: false,
         today_unpriced_request_count: None,
         period_unpriced_request_count: None,
+        tokens_only_until_priced: false,
     };
 
     assert_eq!(
@@ -136,6 +187,7 @@ fn muse_local_usage_summary_exposes_complete_tokens_without_cost() {
         top_model: Some("muse-spark-1.3".to_string()),
         coverage: LocalHistoryCoverage::Complete,
         cost_estimate: Default::default(),
+        trustworthy: true,
     };
     let period = CostReportingPeriod::Rolling(30);
     let summary = muse_local_usage_summary(
@@ -194,6 +246,7 @@ fn muse_local_usage_summary_keeps_known_cost_subtotals_and_marks_unpriced_reques
         top_model: Some("muse-wonder-1.0".to_string()),
         coverage: LocalHistoryCoverage::Complete,
         cost_estimate: estimate(Some(1.25), 1),
+        trustworthy: true,
     };
     let period_report = Report {
         coverage: LocalHistoryCoverage::Partial,
@@ -245,6 +298,7 @@ fn muse_local_usage_summary_marks_costs_as_floors_when_a_complete_scan_has_unpri
         top_model: Some("muse-wonder-1.0".to_string()),
         coverage: LocalHistoryCoverage::Complete,
         cost_estimate: estimate(Some(1.25), 1),
+        trustworthy: true,
     };
     let summary = muse_local_usage_summary(
         &report,
@@ -268,6 +322,7 @@ fn muse_local_usage_summary_keeps_the_tokens_only_note_when_nothing_is_priced() 
         top_model: None,
         coverage: LocalHistoryCoverage::Complete,
         cost_estimate: estimate(None, 2),
+        trustworthy: true,
     };
     let summary = muse_local_usage_summary(
         &report,
@@ -282,6 +337,29 @@ fn muse_local_usage_summary_keeps_the_tokens_only_note_when_nothing_is_priced() 
     assert_eq!(
         summary.estimate_note,
         "Local token history; dollar costs unavailable · Partial estimate · Unpriced 2"
+    );
+}
+
+#[test]
+fn muse_local_usage_summary_hides_a_contradictory_scan() {
+    let report = Report {
+        daily: Vec::new(),
+        total_tokens: Some(12),
+        today_tokens: Some(12),
+        session_count: 1,
+        top_model: None,
+        coverage: LocalHistoryCoverage::Partial,
+        cost_estimate: estimate(Some(1.0), 0),
+        trustworthy: false,
+    };
+    assert!(
+        muse_local_usage_summary(
+            &report,
+            &report,
+            CostReportingPeriod::Rolling(30),
+            Language::English,
+        )
+        .is_none()
     );
 }
 
@@ -371,6 +449,23 @@ fn grok_local_usage_summary_marks_a_partial_selected_period_as_a_lower_bound() {
 }
 
 #[test]
+fn grok_local_usage_summary_without_turns_in_the_period_is_not_a_lower_bound() {
+    let thirty_day = grok_summary(LocalHistoryCoverage::Complete, 500, Some(1.25), 0);
+    let empty = grok_summary(LocalHistoryCoverage::Unavailable, 0, None, 0);
+    let summary = grok_local_usage_summary(
+        &thirty_day,
+        &empty,
+        &empty,
+        CostReportingPeriod::Rolling(7),
+        Language::English,
+    )
+    .expect("30-day history is visible");
+    assert_eq!(summary.thirty_day_cost, Some(1.25));
+    assert_eq!(summary.period_tokens, None);
+    assert!(!summary.tokens_are_lower_bound);
+}
+
+#[test]
 fn grok_token_history_slots_fill_complete_days_and_keep_partial_days() {
     let day = chrono::Local::now().date_naive().to_string();
     let complete = GrokSummary {
@@ -395,6 +490,53 @@ fn grok_token_history_slots_fill_complete_days_and_keep_partial_days() {
         ..complete
     };
     assert_eq!(grok_token_history_slots(&partial, 7), vec![(day, 42)]);
+}
+
+#[test]
+fn muse_and_grok_summaries_are_tokens_only_until_priced() {
+    let report = Report {
+        daily: Vec::new(),
+        total_tokens: Some(12),
+        today_tokens: Some(12),
+        session_count: 1,
+        top_model: None,
+        coverage: LocalHistoryCoverage::Complete,
+        cost_estimate: estimate(None, 0),
+        trustworthy: true,
+    };
+    let muse = muse_local_usage_summary(
+        &report,
+        &report,
+        CostReportingPeriod::Rolling(30),
+        Language::English,
+    )
+    .expect("muse tokens are visible");
+    assert!(muse.tokens_only_until_priced);
+
+    let grok_day = grok_summary(LocalHistoryCoverage::Complete, 12, None, 0);
+    let grok = grok_local_usage_summary(
+        &grok_day,
+        &grok_day,
+        &grok_day,
+        CostReportingPeriod::Rolling(30),
+        Language::English,
+    )
+    .expect("grok tokens are visible");
+    assert!(grok.tokens_only_until_priced);
+
+    let cost = CostSummary {
+        total_cost_usd: 1.0,
+        ..CostSummary::default()
+    };
+    let other = local_usage_summary_from_cost_summary(
+        "codex",
+        &cost,
+        CostReportingPeriod::Rolling(30),
+        None,
+        None,
+    )
+    .expect("cost summary is visible");
+    assert!(!other.tokens_only_until_priced);
 }
 
 #[test]
@@ -524,6 +666,7 @@ fn a_scan_that_finishes_after_track_costs_went_off_is_not_cached() {
         tokens_are_lower_bound: false,
         today_unpriced_request_count: None,
         period_unpriced_request_count: None,
+        tokens_only_until_priced: false,
     };
 
     store_scanned_local_usage_summary("track-off-race", Some(summary()), false);
@@ -591,4 +734,32 @@ fn codex_incomplete_history_marks_token_totals_as_lower_bound() {
     )
     .expect("usage is visible");
     assert!(!complete_codex.tokens_are_lower_bound);
+}
+
+#[test]
+fn tokens_are_a_floor_only_for_codex_without_history_coverage() {
+    for &id in ProviderId::all() {
+        for covered in [false, true] {
+            let summary = CostSummary {
+                total_cost_usd: 1.0,
+                input_tokens: 100,
+                history_coverage_established: covered,
+                ..CostSummary::default()
+            };
+            let result = local_usage_summary_from_cost_summary(
+                id.cli_name(),
+                &summary,
+                CostReportingPeriod::Rolling(30),
+                None,
+                None,
+            )
+            .expect("usage is visible");
+            assert_eq!(
+                result.tokens_are_lower_bound,
+                id == ProviderId::Codex && !covered,
+                "{id}"
+            );
+            assert!(!result.tokens_only_until_priced, "{id}");
+        }
+    }
 }

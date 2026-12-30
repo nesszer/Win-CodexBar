@@ -29,12 +29,18 @@ mod claude_account;
 #[cfg(test)]
 #[path = "tests/claude_today.rs"]
 mod claude_today;
+#[cfg(test)]
+#[path = "tests/claude_transcript_persistence.rs"]
+mod claude_transcript_persistence;
 
 #[cfg(test)]
 #[path = "tests/claude_cowork.rs"]
 mod claude_cowork;
 #[path = "tests/claude_hourly.rs"]
 mod claude_hourly;
+#[cfg(test)]
+#[path = "tests/claude_parallel.rs"]
+mod claude_parallel;
 #[cfg(test)]
 #[path = "tests/claude_walk.rs"]
 mod claude_walk;
@@ -71,6 +77,10 @@ mod codex_symlink;
 #[cfg(test)]
 #[path = "tests/codex_archived_rollouts.rs"]
 mod codex_archived_rollouts;
+#[path = "tests/codex_session_copies.rs"]
+mod codex_session_copies;
+#[path = "tests/codex_session_copies_limits.rs"]
+mod codex_session_copies_limits;
 
 #[path = "tests/claude_rates.rs"]
 mod claude_rates;
@@ -104,11 +114,26 @@ mod codex_fork;
 #[path = "tests/codex_cache.rs"]
 mod codex_cache;
 
+#[path = "tests/codex_source_row_reuse.rs"]
+mod codex_source_row_reuse;
+
 #[path = "tests/codex_bounded.rs"]
 mod codex_bounded;
 
+#[path = "tests/window_coverage.rs"]
+mod window_coverage;
+
 #[path = "tests/codex_pending.rs"]
 mod codex_pending;
+
+#[path = "tests/codex_limit_orders.rs"]
+mod codex_limit_orders;
+
+#[path = "tests/spend_windows_codex.rs"]
+mod spend_windows_codex;
+
+#[path = "tests/spend_windows_claude.rs"]
+mod spend_windows_claude;
 
 #[path = "tests/totals.rs"]
 mod totals;

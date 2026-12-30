@@ -13,14 +13,14 @@ type DayModels = HashMap<String, HashMap<String, Vec<i64>>>;
 pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplits {
     let mut split_acc: HashMap<String, HashMap<String, Option<CodexRequestSplit>>> = HashMap::new();
     let cursor = cache.codex_priority_turns_cursor.as_ref();
-    for (path, usage) in &cache.files {
-        // Forks never split. A last-only row's input is net of the inherited parent
-        // baseline, so its size is not the real context. Their buckets stay
-        // unverified and keep the whole-aggregate rule, which is never below main.
+    for (path, usage) in cache.counted_files() {
         let forked =
             usage.codex_forked_from_id.is_some() || usage.codex_lineage.uses_parent_baseline();
+        // A fork's own rows are kept apart from the source-row cache because their
+        // input is net of the inherited parent baseline; the parse-time split uses
+        // the full request input before that subtraction to choose the tier.
         let rows = if forked {
-            None
+            cache.codex_fork_rows.get(path).map(Vec::as_slice)
         } else {
             cache
                 .codex_source_rows
@@ -37,19 +37,27 @@ pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplit
         // file cannot verify poisons its day/model total, which then keeps the
         // whole-aggregate rule.
         let split_overlay = overlaid.as_ref().and(overlay.as_ref());
-        // A file without stored rows (still being written) falls back to the
-        // split it saved at parse time. Forks never have one.
-        let file_splits = match rows {
-            Some(rows) => request_splits_by_bucket(rows, split_overlay),
-            None if !forked => persisted_request_splits(&usage.codex_request_split),
-            None => CodexRequestSplits::new(),
+        let row_splits = match rows {
+            // A fork's rows are net of the inherited input, so they can't tell the tier.
+            Some(rows) if !forked => request_splits_by_bucket(rows, split_overlay),
+            _ => CodexRequestSplits::new(),
         };
+        // Stored rows lag behind a file that is still being written, so a bucket
+        // they don't match uses the split saved at parse time. The priority overlay
+        // changes the buckets that split was built for, so it can't be used then.
+        let parsed_splits = overlaid.is_none().then_some(&usage.codex_request_split);
         for (day, models) in file_days {
             for (model, packed) in models {
-                let verified = file_splits
+                let verified = row_splits
                     .get(day)
                     .and_then(|models| models.get(model))
-                    .filter(|split| split.matches_packed(packed));
+                    .filter(|split| split.matches_packed(packed))
+                    .or_else(|| {
+                        parsed_splits?
+                            .get(day)?
+                            .get(model)
+                            .filter(|split| split.matches_packed(packed))
+                    });
                 let slot = split_acc
                     .entry(day.clone())
                     .or_default()
@@ -78,27 +86,60 @@ pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplit
         .collect()
 }
 
-fn persisted_request_splits(split: &crate::core::CodexFileRequestSplits) -> CodexRequestSplits {
-    split
-        .iter()
-        .map(|(day, models)| {
-            let models = models
-                .iter()
-                .map(|(model, split)| (model.clone(), *split))
-                .collect();
-            (day.clone(), models)
-        })
-        .collect()
-}
-
 /// Derives the splits of a cache loaded from disk. Only `codex_request_splits`
 /// is written; `days` is left exactly as loaded.
 pub fn hydrate_request_splits(cache: &mut CostUsageCache) {
     cache.codex_request_splits = derive_request_splits(cache);
 }
 
+/// The part of an oversized cache that must still be saved: archived rollouts
+/// have no plain file left to read again, so dropping them would lose their cost
+/// for good. `None` when nothing is archived. The result is marked incomplete,
+/// so the next scan reads the live sessions again. It keeps the range the
+/// archives were read for, so a wider window decodes them again.
+pub(crate) fn archived_only_cache(cache: &CostUsageCache) -> Option<CostUsageCache> {
+    let mut reduced = cache.clone();
+    let _removed = crate::core::keep_archived_only(&mut reduced.files, &mut reduced.days);
+    if reduced.files.is_empty() {
+        return None;
+    }
+    let files = &reduced.files;
+    reduced
+        .codex_source_rows
+        .retain(|key, _| files.contains_key(key));
+    reduced
+        .codex_fork_rows
+        .retain(|key, _| files.contains_key(key));
+    reduced
+        .codex_withheld_forks
+        .retain(|key| files.contains_key(key));
+    if reduced.codex_withheld_forks.is_empty() {
+        reduced.codex_withheld_lineage.clear();
+    }
+    // The next scan compares the logs again.
+    reduced.codex_session_copies.clear();
+    reduced.codex_different_logs.clear();
+    // Subtracting plain file days cannot undo a Priority overlay, so the day
+    // totals are added up again.
+    rebuild_cache_days(&mut reduced);
+    reduced.codex_scan_incomplete = true;
+    let pending_range = (
+        reduced.codex_pending_scan_since_key.take(),
+        reduced.codex_pending_scan_until_key.take(),
+    );
+    if reduced.scan_since_key.is_none() || reduced.scan_until_key.is_none() {
+        (reduced.scan_since_key, reduced.scan_until_key) = pending_range;
+    }
+    reduced.codex_pending_scan_root_paths.clear();
+    reduced.codex_pending_scan_timezone = None;
+    reduced.codex_pending_paths.clear();
+    reduced.codex_scan_pause_reason = None;
+    reduced.last_scan_unix_ms = 0;
+    reduced.previous_report = None;
+    Some(reduced)
+}
+
 pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
-    cache.days.clear();
     let files = &cache.files;
     cache.codex_fork_rows.retain(|path, _| {
         files.get(path).is_some_and(|usage| {
@@ -108,7 +149,8 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
     });
     cache.codex_request_splits = derive_request_splits(cache);
     let cursor = cache.codex_priority_turns_cursor.as_ref();
-    for (path, usage) in &cache.files {
+    let mut days = DayModels::new();
+    for (path, usage) in cache.counted_files() {
         let rows = cache
             .codex_source_rows
             .get(path)
@@ -121,7 +163,7 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
             .and_then(|(overlay, rows)| priority_days(rows, &usage.days, overlay));
         let file_days = overlaid.as_ref().unwrap_or(&usage.days);
         for (day, models) in file_days {
-            let day_entry = cache.days.entry(day.clone()).or_default();
+            let day_entry = days.entry(day.clone()).or_default();
             for (model, packed) in models {
                 let dest = day_entry
                     .entry(model.clone())
@@ -173,6 +215,7 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
             }
         }
     }
+    cache.days = days;
 }
 
 /// Request-level long-context split of one file's rows, keyed day -> model with

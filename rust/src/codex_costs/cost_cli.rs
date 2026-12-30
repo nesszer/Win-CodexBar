@@ -3,6 +3,7 @@
 //! summaries.
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 use futures::future::LocalBoxFuture;
 
@@ -15,9 +16,10 @@ use crate::codex_workspaces::{
 };
 use crate::core::{
     CostCliExtension, CostCliInvocation, CostCliMode, CostGroupedReportContext, CostGrouping,
-    ProviderId, format_count,
+    CostScanOptions, ProviderId, format_count,
 };
-use crate::cost_scanner::CostSummary;
+use crate::cost_scanner::{CostScanner, CostSummary};
+use crate::settings::Settings;
 
 /// Shown by the default and project reports when the local cost scan has not
 /// fully covered the window.
@@ -114,6 +116,27 @@ impl CostCliExtension for CodexCostCli {
     fn coverage_notice(&self, summary: &CostSummary) -> Option<&'static str> {
         // A16 (upstream 0.48.0): coverage status for Codex.
         (!summary.history_coverage_established).then_some(PARTIAL_HISTORY_NOTICE)
+    }
+
+    fn local_cost_scan(
+        &self,
+        scanner: CostScanner,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<CostSummary> {
+        let options = CostScanOptions {
+            include_opencode_history: Settings::load()
+                .opencode_local_history_enabled(ProviderId::Codex),
+            ..CostScanOptions::default()
+        };
+        Some(scanner.with_options(options).scan_codex_with_cancel(cancel))
+    }
+
+    fn tokens_are_floor_without_history_coverage(&self) -> bool {
+        true
+    }
+
+    fn unknown_model_pricing_provider(&self) -> Option<&'static str> {
+        Some("openai")
     }
 }
 

@@ -52,6 +52,46 @@ where
     deserializer.deserialize_map(NonemptyObjectVisitor)
 }
 
+/// How old an empty temp file must be before a save removes it, so one that another save has
+/// just created and not filled yet stays.
+const EMPTIED_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Whether `name` is a temp name of [`JsonlScanner::save_cache_at`]:
+/// `.<provider>.<process id>-<nanoseconds>.tmp`.
+fn is_cache_temp_name(name: &str, provider_name: &str) -> bool {
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    name.strip_prefix('.')
+        .and_then(|rest| rest.strip_prefix(provider_name))
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(process, nanos)| is_number(process) && is_number(nanos))
+}
+
+/// Removes the empty temp files that earlier versions left after each save. A file with data
+/// may still belong to a slow save, so it stays. Best effort: a file that cannot be read or
+/// removed is tried again on the next save.
+fn remove_emptied_temp_files(dir: &Path, provider_name: &str) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !is_cache_temp_name(&entry.file_name().to_string_lossy(), provider_name) {
+            continue;
+        }
+        let is_emptied = entry
+            .metadata()
+            .ok()
+            .filter(|metadata| metadata.is_file() && metadata.len() == 0)
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= EMPTIED_TEMP_AGE);
+        if is_emptied {
+            let _removed_tmp = fs::remove_file(entry.path());
+        }
+    }
+}
+
 impl JsonlScanner {
     /// Load cache from disk.
     ///
@@ -221,10 +261,19 @@ impl JsonlScanner {
             // pruning. If budget trimming creates a catch-up cycle, this is the
             // established spend/tokens users should keep seeing until replacement
             // history finishes, not a zero-cost reconstruction of the trimmed cache.
-            let established_report = cache
-                .previous_report
-                .clone()
-                .unwrap_or_else(|| Self::cached_cost_report_from_days(cache));
+            let window = cache
+                .scan_since_key
+                .as_deref()
+                .zip(cache.scan_until_key.as_deref())
+                .and_then(|(since, until)| CostUsageDayRange::from_scan_keys(since, until));
+            // Without a scan range nothing is pruned, so no report is saved.
+            let established_report =
+                window
+                    .filter(|_| cache.previous_report.is_none())
+                    .map(|range| {
+                        let report = Self::cached_cost_report_for_range(cache, &range);
+                        (range.since_key, report)
+                    });
             let pruned = crate::core::prune_out_of_window_for_budget(
                 &mut cache.files,
                 &mut cache.days,
@@ -232,14 +281,16 @@ impl JsonlScanner {
                 cache.scan_until_key.as_deref(),
                 false,
             );
+            let file_budget = crate::core::CostUsageCacheBudget::MAX_FILE_BYTES
+                .saturating_sub(crate::core::estimated_withheld_bytes(cache));
             let estimate = crate::core::estimated_cache_bytes(&cache.files, &cache.days);
-            let trimmed = if estimate > crate::core::CostUsageCacheBudget::MAX_FILE_BYTES {
+            let trimmed = if estimate > file_budget {
                 crate::core::trim_in_window_for_budget(
                     &mut cache.files,
                     &mut cache.days,
                     cache.scan_since_key.as_deref(),
                     cache.scan_until_key.as_deref(),
-                    crate::core::CostUsageCacheBudget::MAX_FILE_BYTES,
+                    file_budget,
                 )
             } else {
                 Vec::new()
@@ -248,16 +299,20 @@ impl JsonlScanner {
             // artifact no longer covers the full window — set previous_report so the
             // next refresh can signal catch-up is pending (and spend surfaces can show
             // the last-validated snapshot during the rescan).
-            if (!pruned.is_empty() || !trimmed.is_empty()) && cache.previous_report.is_none() {
-                // The retained report covers every cached day, not one window.
+            if (!pruned.is_empty() || !trimmed.is_empty())
+                && let Some((since_key, report)) = established_report
+            {
                 cache.codex_previous_report_window_days = None;
-                cache.previous_report = Some(established_report);
+                cache.codex_previous_report_since_key = Some(since_key);
+                cache.previous_report = Some(report);
             }
         }
 
         let Ok(json) = serde_json::to_string(cache) else {
             return;
         };
+        let mut json = json;
+        let mut is_reduced = false;
 
         // F19 (upstream 0.48.0): after bounded encode, if the artifact still
         // exceeds MAX_LOAD_BYTES, refuse persistence. Also remove any existing
@@ -274,11 +329,45 @@ impl JsonlScanner {
                 max_load_bytes,
             )
         {
-            // Best-effort removal; ignore errors (file may not exist).
-            let _cleared = fs::remove_file(cache_path);
-            return;
+            // The scanner that owns the bounded cache may know a smaller part of
+            // it that must survive. The caller's cache is never changed: the
+            // summary is built from it after the save.
+            let encode_within_limit = |reduced: &CostUsageCache| {
+                serde_json::to_string(reduced).ok().filter(|json| {
+                    !crate::core::CostUsageCacheBudget::should_refuse_persistence(
+                        json.len(),
+                        max_load_bytes,
+                    )
+                })
+            };
+            // The logs behind a withheld fork can be read again, so what they say
+            // goes before any scan progress. The fork stays withheld until then.
+            let withheld_lineage = std::mem::take(&mut cache.codex_withheld_lineage);
+            let json_without_lineage = (!withheld_lineage.is_empty())
+                .then(|| encode_within_limit(cache))
+                .flatten();
+            cache.codex_withheld_lineage = withheld_lineage;
+            let reduced_json = json_without_lineage.or_else(|| {
+                crate::cost_scanner::reduced_codex_cache(cache).and_then(|mut reduced| {
+                    encode_within_limit(&reduced).or_else(|| {
+                        reduced.codex_withheld_lineage.clear();
+                        encode_within_limit(&reduced)
+                    })
+                })
+            });
+            if let Some(reduced_json) = reduced_json {
+                json = reduced_json;
+                is_reduced = true;
+            } else {
+                // Best-effort removal; ignore errors (file may not exist).
+                let _cleared = fs::remove_file(cache_path);
+                return;
+            }
         }
-        if save_skip::skip_unchanged_save(cache_path, cache, &json) {
+        remove_emptied_temp_files(parent, provider.cli_name());
+        // Skipping would remember the full scan's time for the reduced file, and
+        // the next scan would then trust it as recent.
+        if !is_reduced && save_skip::skip_unchanged_save(cache_path, cache, &json) {
             return;
         }
 
@@ -293,6 +382,7 @@ impl JsonlScanner {
         );
         let tmp_path = parent.join(tmp_name);
         if fs::write(&tmp_path, json.as_bytes()).is_err() {
+            let _removed_tmp = fs::remove_file(&tmp_path);
             return;
         }
         // Recheck after encoding/pruning: another scan may have replaced the
@@ -315,7 +405,7 @@ impl JsonlScanner {
             cache.loaded_payload_stamp = CacheStamp::from_cache_payload(json.as_bytes());
         }
         // Best-effort temp cleanup (ignore errors — unique name avoids clashes).
-        let _truncated_tmp = fs::File::create(&tmp_path).and_then(|f| f.set_len(0));
+        let _removed_tmp = fs::remove_file(&tmp_path);
     }
 
     /// Default on-disk cache root: `%LOCALAPPDATA%\CodexBar` (via `dirs::cache_dir`).

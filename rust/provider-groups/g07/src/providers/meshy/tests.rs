@@ -52,27 +52,6 @@ fn detail(result: &ProviderFetchResult, title: &str) -> Option<String> {
         })
 }
 
-#[test]
-fn metadata_matches_the_upstream_descriptor() {
-    let provider = MeshyProvider::new();
-    assert_eq!(provider.id(), ProviderId::Meshy);
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "Meshy");
-    assert_eq!(metadata.session_label, "Credits");
-    assert_eq!(metadata.weekly_label, "Credits");
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://www.meshy.ai/developers/keys")
-    );
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::OAuth]
-    );
-    assert_eq!(ProviderId::Meshy.cookie_domain(), None);
-    assert_eq!(ProviderId::from_cli_name("meshy"), Some(ProviderId::Meshy));
-}
-
 #[tokio::test]
 async fn contract_response_yields_a_single_balance_row_without_a_meter() {
     let result = fetch(CONTRACT).await;

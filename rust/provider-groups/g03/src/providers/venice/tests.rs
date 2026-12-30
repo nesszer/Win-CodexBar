@@ -615,14 +615,6 @@ fn session_body_that_is_not_an_object_is_malformed() {
     }
 }
 
-#[test]
-fn session_body_with_a_token_returns_it() {
-    assert_eq!(
-        session_token_from_body(br#"{"token":"a.b.c","extra":1}"#),
-        Ok("a.b.c".to_string())
-    );
-}
-
 fn session_body_for(claims: &serde_json::Map<String, Value>) -> Vec<u8> {
     use base64::Engine as _;
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -833,20 +825,6 @@ fn inference_key_fallback_without_any_balance_has_no_currency() {
     );
 }
 
-#[test]
-fn rate_limits_rejection_requires_authentication() {
-    use reqwest::StatusCode;
-    for fallback in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
-        assert!(
-            matches!(
-                balance_from_rate_limits(fallback, b"{}"),
-                Err(ProviderError::AuthRequired)
-            ),
-            "a key rejected by both endpoints must ask to sign in again"
-        );
-    }
-}
-
 #[tokio::test]
 async fn fetch_api_reads_the_key_balance_only_after_a_billing_rejection() {
     let mut server = mockito::Server::new_async().await;
@@ -882,32 +860,34 @@ async fn fetch_api_reads_the_key_balance_only_after_a_billing_rejection() {
 
 #[tokio::test]
 async fn fetch_api_rejected_fallback_requires_authentication() {
-    let mut server = mockito::Server::new_async().await;
-    let billing = server
-        .mock("GET", "/billing/balance")
-        .with_status(401)
-        .expect(1)
-        .create_async()
-        .await;
-    let rate_limits = server
-        .mock("GET", "/rate_limits")
-        .with_status(403)
-        .expect(1)
-        .create_async()
-        .await;
-    let provider = VeniceProvider::with_urls(
-        &format!("{}/billing/balance", server.url()),
-        &format!("{}/rate_limits", server.url()),
-    );
+    for rejected in [401, 403] {
+        let mut server = mockito::Server::new_async().await;
+        let billing = server
+            .mock("GET", "/billing/balance")
+            .with_status(401)
+            .expect(1)
+            .create_async()
+            .await;
+        let rate_limits = server
+            .mock("GET", "/rate_limits")
+            .with_status(rejected)
+            .expect(1)
+            .create_async()
+            .await;
+        let provider = VeniceProvider::with_urls(
+            &format!("{}/billing/balance", server.url()),
+            &format!("{}/rate_limits", server.url()),
+        );
 
-    let result = provider.fetch_api("venice-test").await;
+        let result = provider.fetch_api("venice-test").await;
 
-    billing.assert_async().await;
-    rate_limits.assert_async().await;
-    assert!(
-        matches!(result, Err(ProviderError::AuthRequired)),
-        "a key rejected by both endpoints must ask to sign in again"
-    );
+        billing.assert_async().await;
+        rate_limits.assert_async().await;
+        assert!(
+            matches!(result, Err(ProviderError::AuthRequired)),
+            "a key rejected by both endpoints must ask to sign in again (rate limits said {rejected})"
+        );
+    }
 }
 
 /// The fallback rejects the key but its body ends early. The rejection is

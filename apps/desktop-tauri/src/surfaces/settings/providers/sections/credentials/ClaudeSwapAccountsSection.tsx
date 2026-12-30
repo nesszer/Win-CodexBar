@@ -152,6 +152,7 @@ function languageLocale(language: Language): string {
     russian: "ru-RU",
     turkish: "tr-TR",
     ukrainian: "uk-UA",
+    czech: "cs-CZ",
   }[language];
 }
 

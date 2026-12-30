@@ -32,20 +32,30 @@ fn codex_source_row_plan(
     cache: &CostUsageCache,
     path: &Path,
     scan_range: &CostUsageDayRange,
+    narrow_source_rows: Option<(i64, Vec<CodexSourceUsageRow>)>,
 ) -> Option<CodexSourceRowPlan> {
-    let usage_safe = cache
-        .files
-        .get(&path.to_string_lossy().to_string())
-        .is_some_and(|usage| {
-            usage.codex_forked_from_id.is_none()
-                && !usage.codex_lineage.uses_parent_baseline()
-                && !usage.codex_unresolved_fork_parent
-        });
-    if !usage_safe {
+    let usage = cache.files.get(&path.to_string_lossy().to_string())?;
+    if usage.codex_forked_from_id.is_some()
+        || usage.codex_lineage.uses_parent_baseline()
+        || usage.codex_unresolved_fork_parent
+    {
         return None;
     }
     let (source_path, metadata) = codex_rollout_source(path)?;
-    let source_rows = read_source_rows(path, scan_range).ok()?;
+    let source_rows = match narrow_source_rows {
+        // The entry's modified time and identity were read before the narrow parse.
+        // A file that grew or was rewritten since then is read again.
+        Some((covered_bytes, rows))
+            if covered_bytes == file_len_i64(&metadata)
+                && usage.mtime_unix_ms == system_time_to_unix_ms(metadata.modified().ok())
+                && usage.codex_file_identity.is_some()
+                && usage.codex_file_identity
+                    == JsonlScanner::codex_file_identity(&source_path, &metadata) =>
+        {
+            rows
+        }
+        _ => read_source_rows(path, scan_range).ok()?,
+    };
     let recoverable_cache = cache
         .codex_source_rows
         .get(&path.to_string_lossy().to_string())
@@ -103,10 +113,134 @@ fn apply_codex_source_row_plan(
         // would silently price an appended row that has no validated
         // historical evidence.
         usage.days = days_from_codex_source_rows(&source_cache.rows);
+        usage.codex_parsed_since_key = Some(scan_range.since_key.clone());
+        usage.codex_parsed_until_key = Some(scan_range.until_key.clone());
     }
     cache
         .codex_source_rows
         .insert(key.to_string(), source_cache);
+}
+
+/// For each candidate, whether it is a cached unresolved fork or descends from one
+/// in the same queue. Running it cannot help until that fork resolves. A cached
+/// unresolved fork whose live parent can now supply its baseline is not waiting,
+/// unless its unchanged file was already rejected against that same baseline.
+fn codex_candidates_behind_unresolved_forks(
+    work_queue: &[CodexPreparedCandidate],
+    cache: &CostUsageCache,
+    planner: &CodexLineagePlanner,
+) -> Vec<bool> {
+    let cached: Vec<Option<&CostUsageFileUsage>> = work_queue
+        .iter()
+        .map(|candidate| cache.files.get(candidate.path.to_string_lossy().as_ref()))
+        .collect();
+    let mut waiting: Vec<bool> = work_queue
+        .iter()
+        .zip(&cached)
+        .map(|(candidate, usage)| {
+            usage.is_some_and(|usage| {
+                usage.codex_unresolved_fork_parent
+                    && codex_live_parent_baseline(candidate, cache, planner).is_none_or(
+                        |baseline| {
+                            usage.codex_fork_rejected_baseline.as_ref() == Some(&baseline)
+                                && codex_source_is_unchanged(&candidate.path, usage)
+                        },
+                    )
+            })
+        })
+        .collect();
+    if !waiting.contains(&true) {
+        return waiting;
+    }
+    let ids: Vec<(Option<&str>, Option<&str>)> = work_queue
+        .iter()
+        .zip(&cached)
+        .map(|(candidate, usage)| {
+            let metadata = &candidate.session_metadata;
+            let session = metadata
+                .session_id
+                .as_deref()
+                .or_else(|| usage.and_then(|usage| usage.codex_session_id.as_deref()));
+            let parent = metadata
+                .forked_from_id
+                .as_deref()
+                .or_else(|| usage.and_then(|usage| usage.codex_forked_from_id.as_deref()));
+            (session, parent)
+        })
+        .collect();
+    let mut waiting_sessions: HashSet<&str> = ids
+        .iter()
+        .zip(&waiting)
+        .filter_map(|((session, _), waits)| waits.then_some(*session).flatten())
+        .collect();
+    // Parents usually come first, so one round settles most queues.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for ((session, parent), waits) in ids.iter().zip(&mut waiting) {
+            if !*waits && parent.is_some_and(|parent| waiting_sessions.contains(parent)) {
+                *waits = true;
+                changed = true;
+                waiting_sessions.extend(session);
+            }
+        }
+    }
+    waiting
+}
+
+/// Whether a rollout's readable source is still the file its cache entry was
+/// read from. A source or identity that cannot be read counts as changed.
+fn codex_source_is_unchanged(path: &Path, usage: &CostUsageFileUsage) -> bool {
+    codex_rollout_source(path).is_some_and(|(source, metadata)| {
+        usage.size == file_len_i64(&metadata)
+            && usage.mtime_unix_ms == system_time_to_unix_ms(metadata.modified().ok())
+            && codex_file_identity_matches(
+                usage.codex_file_identity.as_deref(),
+                JsonlScanner::codex_file_identity(&source, &metadata).as_deref(),
+            )
+    })
+}
+
+/// The baseline this pass can give a fork from its live, fully read parent.
+fn codex_live_parent_baseline(
+    candidate: &CodexPreparedCandidate,
+    cache: &CostUsageCache,
+    planner: &CodexLineagePlanner,
+) -> Option<crate::core::CodexTotals> {
+    let metadata = &candidate.session_metadata;
+    match planner.decision_for_scan(
+        cache,
+        metadata.lineage.uses_parent_baseline() || metadata.forked_from_id.is_some(),
+        candidate.lineage_gate,
+        metadata.forked_from_id.as_deref(),
+        metadata.fork_timestamp.as_deref(),
+        candidate.parent_owner_expected,
+    ) {
+        CodexLineageDecision::ParentReady(baseline) => Some(baseline),
+        _ => None,
+    }
+}
+
+/// Process cached unresolved forks, and the candidates that descend from them,
+/// after everything else, so a fork that cannot resolve never uses the budget
+/// ahead of work that can finish. Stable: both groups keep their lineage order.
+fn defer_codex_unresolved_fork_candidates(
+    work_queue: &mut Vec<CodexPreparedCandidate>,
+    cache: &CostUsageCache,
+    planner: &CodexLineagePlanner,
+) {
+    let waiting = codex_candidates_behind_unresolved_forks(work_queue, cache, planner);
+    let mut deferred = Vec::new();
+    let mut runnable = Vec::with_capacity(work_queue.len());
+    for (candidate, waits) in work_queue.drain(..).zip(waiting) {
+        if waits {
+            deferred.push(candidate);
+        } else {
+            runnable.push(candidate);
+        }
+    }
+    runnable.extend(deferred);
+    *work_queue = runnable;
 }
 
 /// Artifact one Codex home reads and writes: its own when it has a scope, else the
@@ -125,12 +259,12 @@ fn codex_artifact_path(
 /// plain day totals from `days`, which cannot undo a Priority overlay and
 /// would leave stale `-priority` totals beside negative base totals. When
 /// pruning dropped a file, rebuild the aggregate from the retained files and
-/// persist that instead.
+/// persist that instead. Returns true when the budget dropped a file.
 pub(super) fn save_codex_cache(
     cache: &mut CostUsageCache,
     cache_root: Option<&Path>,
     home: Option<&crate::core::CodexHomeScope>,
-) {
+) -> bool {
     let files_before = cache.files.len();
     JsonlScanner::save_cache_at(
         ProviderId::Codex,
@@ -138,7 +272,8 @@ pub(super) fn save_codex_cache(
         &codex_artifact_path(cache_root, home),
         crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
     );
-    if cache.files.len() != files_before {
+    let trimmed = cache.files.len() != files_before;
+    if trimmed {
         rebuild_cache_days(cache);
         JsonlScanner::save_cache_at(
             ProviderId::Codex,
@@ -147,6 +282,7 @@ pub(super) fn save_codex_cache(
             crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
         );
     }
+    trimmed
 }
 
 /// True when an incomplete pass has measured more than the retained report
@@ -226,6 +362,110 @@ fn resolve_codex_priority_evidence(
     resolution.validation_pending
 }
 
+/// First day of an all-available window: the first existing partition or dated
+/// flat rollout. With neither it is just today, so an empty tree costs no
+/// directory probes. Other periods need no such day.
+fn earliest_codex_day(
+    scanner: &CostScanner,
+    sessions_dirs: &[PathBuf],
+    cache: &CostUsageCache,
+    today: NaiveDate,
+) -> Option<NaiveDate> {
+    (scanner.period == CostReportingPeriod::AllAvailable).then(|| {
+        [
+            first_codex_partition_date(sessions_dirs),
+            earliest_flat_codex_day(sessions_dirs),
+            earliest_archived_codex_day(cache),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(today)
+    })
+}
+
+/// Summary of the days from `start` to `end` in a cache that needs no more
+/// reading. `coverage_established` says whether the cache proves those days.
+fn summary_from_codex_cache(
+    scanner: &CostScanner,
+    cache: &CostUsageCache,
+    (start, end): (NaiveDate, NaiveDate),
+    coverage_established: bool,
+    cancel: Option<&AtomicBool>,
+) -> CostSummary {
+    let range = CostUsageDayRange::new(start, end);
+    let mut summary = CostSummary {
+        period_start: Some(start),
+        period_end: Some(end),
+        ..CostSummary::default()
+    };
+    let (cost, _) = add_codex_days_map_to_summary_split(
+        &mut summary,
+        &cache.days,
+        &cache.codex_request_splits,
+        &range,
+    );
+    summary.total_cost_usd += cost;
+    // Session count is a display field; the cache holds far fewer files than u32::MAX.
+    #[allow(clippy::cast_possible_truncation, reason = "cache file counts fit u32")]
+    let sessions_count = codex_cache_sessions_in_range(cache, &range) as u32;
+    summary.sessions_count = sessions_count;
+
+    // Pi-compatible sessions are outside the Codex JSONL cache.
+    // Skip when tests inject sessions roots — avoid scanning the real home tree.
+    append_pi_compatible_costs(scanner, &mut summary, cancel);
+    let opencode_complete = append_opencode_history(scanner, &mut summary, start, end);
+    summary.history_coverage_established =
+        coverage_established && !is_cancelled(cancel) && opencode_complete;
+    // Upstream 0.50.1 #2932: a cache hit with coverage established but zero
+    // sessions in-range is a known-zero.
+    summary.known_zero = summary.history_coverage_established && summary.sessions_count == 0;
+    summary
+}
+
+impl CostScanner {
+    /// This scanner's summary, read from the cache a wider scan just returned.
+    /// `None` when that cache does not prove every day of this period; then only
+    /// a scan of the period itself can answer.
+    pub(in crate::cost_scanner) fn codex_summary_from_wider_scan(
+        &self,
+        now: DateTime<Utc>,
+        cache: &CostUsageCache,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<CostSummary> {
+        let sessions_dirs = self.get_codex_sessions_dirs();
+        let earliest =
+            earliest_codex_day(self, &sessions_dirs, cache, cost_bucket_zone().date(now));
+        let window = self.calendar_window(now, earliest);
+        let range = CostUsageDayRange::new(window.start, window.end);
+        let covered = if cache.codex_scan_incomplete {
+            cache.codex_scan_pause_reason.is_none()
+                && codex_current_window_report(cache, &range, Some(&sessions_dirs)).is_some()
+        } else {
+            cache.previous_report.is_none() && JsonlScanner::cache_covers_range(cache, &range)
+        };
+        (covered && !self.main_cache_knows_archives_before(window.start, &sessions_dirs)).then(
+            || summary_from_codex_cache(self, cache, (window.start, window.end), true, cancel),
+        )
+    }
+
+    /// Whether this scanner's own cache holds an archived log from before
+    /// `start`. When its folder cannot be listed, nothing else gives its day, and
+    /// an all-available window would start too late and still look complete.
+    fn main_cache_knows_archives_before(
+        &self,
+        start: NaiveDate,
+        sessions_dirs: &[PathBuf],
+    ) -> bool {
+        self.period == CostReportingPeriod::AllAvailable && {
+            let home = self.codex_home_scope(sessions_dirs);
+            let path = codex_artifact_path(self.cache_root.as_deref(), home.as_ref());
+            earliest_archived_codex_day(&JsonlScanner::load_cache_at(ProviderId::Codex, &path))
+                .is_some_and(|day| day < start)
+        }
+    }
+}
+
 pub(super) fn scan_codex_detailed_with_cache(
     scanner: &CostScanner,
     cancel: Option<&AtomicBool>,
@@ -241,28 +481,12 @@ pub(super) fn scan_codex_detailed_with_cache(
         ProviderId::Codex,
         &codex_artifact_path(cache_root, home.as_ref()),
     );
-    // All-available history opens at the first existing partition or dated
-    // flat rollout; with neither it is just today, so an empty tree costs no
-    // directory probes.
-    let earliest = (scanner.period == CostReportingPeriod::AllAvailable).then(|| {
-        [
-            first_codex_partition_date(&sessions_dirs),
-            earliest_flat_codex_day(&sessions_dirs),
-            earliest_archived_codex_day(&cache),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
-        .unwrap_or(today)
-    });
+    let earliest = earliest_codex_day(scanner, &sessions_dirs, &cache, today);
     let window = scanner.calendar_window(now, earliest);
     let (start_date, today) = (window.start, window.end);
     let range = CostUsageDayRange::new(start_date, today);
     let window_days = (today - start_date).num_days();
     let now_ms = unix_now_ms();
-
-    summary.period_start = Some(start_date);
-    summary.period_end = Some(today);
 
     // Derive the request-level long-context splits before the debounce gate,
     // which can return before the scan's own rebuild.
@@ -310,32 +534,15 @@ pub(super) fn scan_codex_detailed_with_cache(
     {
         stats.used_cache_debounce = true;
         // A16 (upstream 0.48.0): cache hit within debounce = coverage established
-        // when the cache has data and no catch-up is pending. Final publication
-        // also waits for the cancellable Pi/OMP scan below.
-        let cached_history_coverage_established = !cache.codex_scan_incomplete
-            && cache.previous_report.is_none()
-            && JsonlScanner::cache_covers_range(&cache, &range);
-        let (cost, _) = add_codex_days_map_to_summary_split(
-            &mut summary,
-            &cache.days,
-            &cache.codex_request_splits,
-            &range,
+        // when the cache has data and no catch-up is pending.
+        let coverage_established = cache.previous_report.is_none();
+        let summary = summary_from_codex_cache(
+            scanner,
+            &cache,
+            (start_date, today),
+            coverage_established,
+            cancel,
         );
-        summary.total_cost_usd += cost;
-        // Session count is a display field; the cache holds far fewer files than u32::MAX.
-        #[allow(clippy::cast_possible_truncation, reason = "cache file counts fit u32")]
-        let sessions_count = codex_cache_sessions_in_range(&cache, &range) as u32;
-        summary.sessions_count = sessions_count;
-
-        // Pi-compatible sessions are outside the Codex JSONL cache.
-        // Skip when tests inject sessions roots — avoid scanning the real home tree.
-        append_pi_compatible_costs(scanner, &mut summary, cancel);
-        let opencode_complete = append_opencode_history(scanner, &mut summary, start_date, today);
-        summary.history_coverage_established =
-            cached_history_coverage_established && !is_cancelled(cancel) && opencode_complete;
-        // Upstream 0.50.1 #2932: debounce cache hit with coverage
-        // established but zero sessions in-range is a known-zero.
-        summary.known_zero = summary.history_coverage_established && summary.sessions_count == 0;
         return (summary, stats, cache);
     }
 
@@ -357,6 +564,11 @@ pub(super) fn scan_codex_detailed_with_cache(
     relocate_moved_codex_rollouts(&mut cache, &sessions_dirs, &flat_listing, scan_range);
 
     let cached_lineage = CodexLineagePlanner::new(&cache);
+    let refresh_byte_limit = if scanner.options.codex_max_scan_bytes_per_refresh <= 0 {
+        i64::MAX
+    } else {
+        scanner.options.codex_max_scan_bytes_per_refresh
+    };
     let mut alias_copies = Vec::new();
     let (mut candidates, discovery_complete) = scanner.collect_codex_candidates(
         &sessions_dirs,
@@ -385,11 +597,6 @@ pub(super) fn scan_codex_detailed_with_cache(
     } else {
         scanner.options.codex_candidate_limit
     };
-    let refresh_byte_limit = if scanner.options.codex_max_scan_bytes_per_refresh <= 0 {
-        i64::MAX
-    } else {
-        scanner.options.codex_max_scan_bytes_per_refresh
-    };
     let per_file_limit = if scanner.options.codex_max_session_file_bytes <= 0 {
         i64::MAX
     } else {
@@ -402,6 +609,19 @@ pub(super) fn scan_codex_detailed_with_cache(
     let mut pending_next = cache.codex_pending_paths.clone();
     let pending_paths_before_pass = cache.codex_pending_paths.clone();
     let mut invalidated_unsafe_lineage = false;
+    let scan_window = CodexScanWindow::new(&sessions_dirs, scan_range);
+    let copy_scope = CodexCopyScope {
+        planner: &cached_lineage,
+        window: &scan_window,
+        range: scan_range,
+    };
+    skip_known_codex_session_copies(
+        &mut cache,
+        &mut candidates,
+        &mut pending_next,
+        &copy_scope,
+        scanner.options.is_app_driven() && discovery_complete && !is_cancelled(cancel),
+    );
     prioritize_codex_pending_candidates(&mut candidates, &pending_paths_before_pass);
     defer_codex_locally_inferred_candidates(&mut candidates, &cache);
     // Live candidates (modified within the last 48 h) are scheduled ahead of
@@ -472,7 +692,28 @@ pub(super) fn scan_codex_detailed_with_cache(
         });
     }
     let mut unprocessed = Vec::new();
+    if cancelled_during_preparation.is_empty() {
+        let copies = drop_codex_session_copies(
+            &mut cache,
+            &mut work_queue,
+            &mut pending_next,
+            &copy_scope,
+            refresh_byte_limit,
+            cancel,
+            &mut stats,
+        );
+        if copies.report_is_wrong {
+            invalidated_unsafe_lineage = true;
+            cache.previous_report = None;
+        }
+        made_progress |= copies.made_progress;
+        bytes_read_this_refresh = bytes_read_this_refresh.saturating_add(copies.settled_bytes);
+        unprocessed.extend(copies.uncompared.into_iter().map(PathBuf::from));
+    }
     let cancelled_before_plan = !cancelled_during_preparation.is_empty() || is_cancelled(cancel);
+    if discovery_complete && !cancelled_before_plan && scanner.options.is_app_driven() {
+        drop_vanished_codex_session_copies(&mut cache, &sessions_dirs, scan_range);
+    }
     let lineage_planner = if cancelled_before_plan {
         unprocessed.extend(work_queue.drain(..).map(|candidate| candidate.path));
         unprocessed.extend(cancelled_during_preparation);
@@ -484,8 +725,8 @@ pub(super) fn scan_codex_detailed_with_cache(
             &sessions_dirs,
             scan_range,
         );
-        invalidated_unsafe_lineage = !unsafe_cached_paths.is_empty();
-        if invalidated_unsafe_lineage {
+        if !unsafe_cached_paths.is_empty() {
+            invalidated_unsafe_lineage = true;
             cache.previous_report = None;
         }
         invalidate_codex_unsafe_lineage(&mut cache, &unsafe_cached_paths);
@@ -497,11 +738,15 @@ pub(super) fn scan_codex_detailed_with_cache(
         planner
     };
 
+    defer_codex_unresolved_fork_candidates(&mut work_queue, &cache, &lineage_planner);
+
     // Live files may use at most three quarters of the refresh byte budget, so
     // history keeps the rest. A live file over that cap waits for a later pass.
     let live_cap = refresh_byte_limit - refresh_byte_limit / 4;
     let mut live_bytes_read = 0_i64;
     let mut incomplete_processed = Vec::new();
+    let mut replay_bytes_this_pass = 0_i64;
+    let mut budget_skipped = Vec::new();
     for (index, candidate) in work_queue.iter().enumerate() {
         let refresh_remaining = refresh_byte_limit.saturating_sub(bytes_read_this_refresh);
         let is_live = has_history && live_paths.contains(&candidate.path);
@@ -514,8 +759,12 @@ pub(super) fn scan_codex_detailed_with_cache(
         };
         if is_cancelled(cancel) || allowance <= 0 {
             if is_live && refresh_remaining > 0 && !is_cancelled(cancel) {
+                budget_skipped.push(index);
                 unprocessed.push(candidate.path.clone());
                 continue;
+            }
+            if !is_cancelled(cancel) {
+                budget_skipped.extend(index..work_queue.len());
             }
             unprocessed.extend(
                 work_queue[index..]
@@ -537,6 +786,7 @@ pub(super) fn scan_codex_detailed_with_cache(
             &lineage_planner,
         );
         bytes_read_this_refresh = bytes_read_this_refresh.saturating_add(outcome.bytes_read.max(0));
+        replay_bytes_this_pass = replay_bytes_this_pass.saturating_add(outcome.replay_bytes.max(0));
         if is_live {
             live_bytes_read = live_bytes_read.saturating_add(outcome.bytes_read.max(0));
         }
@@ -557,10 +807,17 @@ pub(super) fn scan_codex_detailed_with_cache(
         if !outcome.is_complete || has_unconsumed_tail {
             incomplete_processed.push(key);
             stats.files_deferred = stats.files_deferred.saturating_add(1);
-        } else if let Some(plan) = codex_source_row_plan(&cache, &candidate.path, scan_range) {
+        } else if let Some(plan) =
+            codex_source_row_plan(&cache, &candidate.path, scan_range, outcome.source_rows)
+        {
             apply_codex_source_row_plan(&mut cache, &key, plan, scan_range);
         }
     }
+    let starved_runnable = replay_bytes_this_pass > 0 && {
+        let waiting =
+            codex_candidates_behind_unresolved_forks(&work_queue, &cache, &lineage_planner);
+        budget_skipped.iter().any(|index| !waiting[*index])
+    };
     unprocessed.extend(deferred_paths);
     stats.files_deferred = stats.files_deferred.saturating_add(
         u32::try_from(unprocessed.len().min(u32::MAX as usize)).unwrap_or(u32::MAX),
@@ -572,7 +829,6 @@ pub(super) fn scan_codex_detailed_with_cache(
         }
     }
     pending_next.extend(incomplete_processed);
-
     refresh_codex_archived_markers(
         &mut cache,
         &pending_next,
@@ -609,8 +865,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         {
             return true;
         }
-        codex_cache_path_present(path)
-            && is_codex_path_in_scan_window(Path::new(path), &sessions_dirs, scan_range)
+        codex_cache_path_present(path) && scan_window.contains(Path::new(path))
     });
     if discovery_complete
         && !is_cancelled(cancel)
@@ -633,12 +888,30 @@ pub(super) fn scan_codex_detailed_with_cache(
         is_cancelled(cancel),
         !pruned_paths_pending.is_empty(),
         made_progress,
+        starved_runnable,
     );
+    // A resumed wider scan needs the evidence of all its days, not only of the
+    // reported ones.
+    let evidence_start =
+        CostUsageDayRange::parse_day_key(&scan_range.since_key).unwrap_or(start_date);
     let priority_validation_pending =
-        resolve_codex_priority_evidence(scanner, &mut cache, start_date, cancel);
+        resolve_codex_priority_evidence(scanner, &mut cache, evidence_start, cancel);
     if !is_cancelled(cancel) && !priority_validation_pending {
         cache.codex_priority_metadata_key = priority_metadata_key;
     }
+    let history_read = !cache.codex_scan_incomplete || pending_disposition.keeps_live_rows();
+    let (withheld_forks, withheld_lineage) = codex_forks_to_withhold(&cache, history_read);
+    if withheld_forks
+        .symmetric_difference(&cache.codex_withheld_forks)
+        .any(|path| cache.files.contains_key(path))
+    {
+        // The saved report counts a fork that is left out from here on, or
+        // leaves out one that is counted again.
+        invalidated_unsafe_lineage = true;
+        cache.previous_report = None;
+    }
+    cache.codex_withheld_forks = withheld_forks;
+    cache.codex_withheld_lineage = withheld_lineage;
     rebuild_cache_days(&mut cache);
     cache.last_scan_unix_ms = now_ms;
     if cache.codex_scan_incomplete {
@@ -657,6 +930,9 @@ pub(super) fn scan_codex_detailed_with_cache(
             cache.codex_previous_report_window_days = established_report_before_scan
                 .is_some()
                 .then_some(window_days);
+            cache.codex_previous_report_since_key = established_report_before_scan
+                .is_some()
+                .then(|| CostUsageDayRange::day_key(start_date));
             cache.previous_report = established_report_before_scan;
         }
         if !is_cancelled(cancel) {
@@ -678,7 +954,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         cache.previous_report = None;
         cache.codex_scan_pause_reason = None;
     }
-    save_codex_cache(&mut cache, cache_root, home.as_ref());
+    stats.codex_cache_trimmed |= save_codex_cache(&mut cache, cache_root, home.as_ref());
 
     // Build the current native summary from the complete decoded cache view,
     // including prior cached files that were not reread in this bounded pass.
@@ -714,10 +990,9 @@ pub(super) fn scan_codex_detailed_with_cache(
     let may_advance = discovery_complete
         && !is_cancelled(cancel)
         && (scanner.options.is_app_driven() || pruned_paths_pending.is_empty());
-    let current_window_report = (cache.codex_scan_incomplete && !is_cancelled(cancel))
-        .then(|| codex_current_window_report(&cache, &range))
-        .flatten();
-    let published_current_window = current_window_report.is_some();
+    let published_current_window = cache.codex_scan_incomplete
+        && !is_cancelled(cancel)
+        && codex_current_window_report(&cache, &range, Some(&sessions_dirs)).is_some();
     // Upstream #5732: a bounded pass whose measured subtotal has passed the
     // retained report saves the subtotal as the new retained report. It is a
     // lower bound (`partial`), saved only for the window it was built for, and
@@ -733,6 +1008,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         && cache.codex_previous_report_window_days == Some(window_days)
     {
         drop(summary_cache);
+        cache.codex_previous_report_since_key = Some(CostUsageDayRange::day_key(start_date));
         cache.previous_report = Some(crate::core::CachedCostReport {
             total_cost_usd: rebuilt.total_cost_usd,
             input_tokens: i64::try_from(rebuilt.input_tokens).unwrap_or(i64::MAX),
@@ -745,18 +1021,14 @@ pub(super) fn scan_codex_detailed_with_cache(
             updated_at: Some(chrono::Utc::now().to_rfc3339()),
             partial: true,
         });
-        save_codex_cache(&mut cache, cache_root, home.as_ref());
+        stats.codex_cache_trimmed |= save_codex_cache(&mut cache, cache_root, home.as_ref());
     }
-    summary = if let Some(report) = current_window_report {
-        let mut summary = summary_from_cached_report(&report, start_date, today);
-        summary.history_coverage_established = true;
-        summary
-    } else if let Some(report) = cache
-        .previous_report
-        .as_ref()
+    summary = if published_current_window {
+        rebuilt
+    } else if let Some(retained) = retained_summary_for_window(&cache, start_date, today)
         .filter(|_| preserving_previous_report && !advances_retained_report)
     {
-        summary_from_cached_report(report, start_date, today)
+        retained
     } else {
         rebuilt
     };
@@ -838,6 +1110,41 @@ fn summary_view(cache: &CostUsageCache, cancelled: bool) -> Cow<'_, CostUsageCac
 }
 
 #[cfg(test)]
+mod save_codex_cache_tests {
+    use super::*;
+    use crate::core::CostUsageCacheBudget;
+    use crate::core::test_fixtures::test_file_usage;
+
+    #[test]
+    fn a_save_reports_files_dropped_by_the_budget() {
+        for (files, trimmed) in [
+            (1, false),
+            (CostUsageCacheBudget::MAX_FILE_ENTRIES + 1, true),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut cache = CostUsageCache {
+                scan_since_key: Some("2026-06-01".to_string()),
+                scan_until_key: Some("2026-06-30".to_string()),
+                files: (0..files)
+                    .map(|id| {
+                        (
+                            format!("/logs/{id}.jsonl"),
+                            test_file_usage(1, HashMap::new()),
+                        )
+                    })
+                    .collect(),
+                ..CostUsageCache::default()
+            };
+            assert_eq!(
+                save_codex_cache(&mut cache, Some(root.path()), None),
+                trimmed,
+                "{files} files"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod summary_view_tests {
     use super::*;
 
@@ -846,5 +1153,303 @@ mod summary_view_tests {
         let cache = CostUsageCache::default();
         assert!(matches!(summary_view(&cache, false), Cow::Borrowed(_)));
         assert!(matches!(summary_view(&cache, true), Cow::Owned(_)));
+    }
+}
+
+#[cfg(test)]
+mod narrow_source_row_tests {
+    use super::*;
+    use crate::core::{CostUsageDayRange, read_source_rows};
+    use chrono::{Duration, TimeZone, Utc};
+
+    /// One token_count line whose event falls at local noon on `day`.
+    fn event_line(day: NaiveDate, input_tokens: i64) -> String {
+        let at = Local
+            .from_local_datetime(&day.and_hms_opt(12, 0, 0).unwrap())
+            .unwrap()
+            .with_timezone(&Utc)
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ");
+        format!(
+            r#"{{"timestamp":"{at}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-5","total_token_usage":{{"input_tokens":{input_tokens},"cached_input_tokens":0,"output_tokens":5}}}}}}}}
+"#
+        )
+    }
+
+    fn fork_meta_line(parent_id: &str) -> String {
+        let at = Utc::now().to_rfc3339();
+        format!(
+            "{{\"type\":\"session_meta\",\"timestamp\":\"{at}\",\"payload\":{{\"session_id\":\"child-session\",\"forked_from_id\":\"{parent_id}\"}}}}\n"
+        )
+    }
+
+    /// Parses `before`, replaces the file with `after`, then plans its source rows.
+    /// `mtime_shift` moves the new modified time relative to the parsed one.
+    /// Returns the planned rows and a fresh read.
+    fn plan_after_rewrite(
+        before: &str,
+        after: &str,
+        mtime_shift: std::time::Duration,
+    ) -> (Vec<CodexSourceUsageRow>, Vec<CodexSourceUsageRow>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        std::fs::write(&path, before).unwrap();
+        let parsed_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let today = Local::now().date_naive();
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(
+            &CostScanner::new(30),
+            &path,
+            &range,
+            &mut cache,
+            None,
+            &mut stats,
+        );
+        assert!(
+            outcome.source_rows.is_some(),
+            "the narrow parse must offer rows"
+        );
+
+        std::fs::write(&path, after).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(parsed_mtime + mtime_shift)
+            .unwrap();
+        let plan = codex_source_row_plan(&cache, &path, &range, outcome.source_rows)
+            .expect("plan for a complete root file");
+        (plan.source_rows, read_source_rows(&path, &range).unwrap())
+    }
+
+    fn parse_outcome(
+        scanner: &CostScanner,
+        path: &Path,
+        range: &CostUsageDayRange,
+        cache: &mut CostUsageCache,
+        max_bytes_to_read: Option<i64>,
+        stats: &mut CostScanStats,
+    ) -> CodexFileScanOutcome {
+        let mut summary = CostSummary::default();
+        let planner = CodexLineagePlanner::new(cache);
+        scanner.parse_codex_file_bounded(
+            path,
+            range,
+            &mut summary,
+            cache,
+            None,
+            stats,
+            max_bytes_to_read,
+            None,
+            &planner,
+        )
+    }
+
+    #[test]
+    fn source_rows_reread_when_the_file_grew_after_the_narrow_parse() {
+        let today = Local::now().date_naive();
+        let before = event_line(today, 10);
+        let after = format!("{before}{}", event_line(today, 25));
+        // The modified time is put back, so only the length shows the change.
+        let (planned, fresh) = plan_after_rewrite(&before, &after, std::time::Duration::ZERO);
+        assert_eq!(fresh.len(), 2);
+        assert_eq!(planned, fresh);
+    }
+
+    #[test]
+    fn source_rows_reread_when_the_file_was_rewritten_at_the_same_length() {
+        let today = Local::now().date_naive();
+        let (planned, fresh) = plan_after_rewrite(
+            &event_line(today, 10),
+            &event_line(today, 90),
+            std::time::Duration::from_secs(5),
+        );
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(planned, fresh);
+    }
+
+    #[test]
+    fn margin_event_outside_the_narrow_range_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        std::fs::write(
+            &path,
+            format!(
+                "{}{}",
+                event_line(today - Duration::days(7), 10),
+                event_line(today, 25)
+            ),
+        )
+        .unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(6), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &path, &range, &mut cache, None, &mut stats);
+        assert!(outcome.is_complete);
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn resumed_file_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        let first = event_line(today, 10);
+        std::fs::write(&path, format!("{first}{}", event_line(today, 25))).unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let partial = parse_outcome(
+            &scanner,
+            &path,
+            &range,
+            &mut cache,
+            Some(i64::try_from(first.len()).unwrap()),
+            &mut stats,
+        );
+        assert!(!partial.is_complete);
+
+        let mut resume_stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &path, &range, &mut cache, None, &mut resume_stats);
+        assert_eq!(resume_stats.files_resumed, 1);
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn archived_zst_rollout_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        let body = format!("{}{}", event_line(today, 10), event_line(today, 25));
+        let zst = ruzstd::encoding::compress_to_vec(
+            body.as_bytes(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        std::fs::write(dir.path().join("rollout.jsonl.zst"), zst).unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &plain, &range, &mut cache, None, &mut stats);
+        assert!(outcome.is_complete);
+        assert!(outcome.bytes_read > 0, "the archive must decode");
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn resolved_fork_falls_back_to_a_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("parent.jsonl");
+        let child = dir.path().join("child.jsonl");
+        let today = Local::now().date_naive();
+        let yesterday = today - Duration::days(1);
+        std::fs::write(
+            &parent,
+            format!(
+                "{}{}",
+                r#"{"type":"session_meta","payload":{"session_id":"parent-session"}}
+"#,
+                event_line(yesterday, 10)
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &child,
+            format!(
+                "{}{}",
+                fork_meta_line("parent-session"),
+                event_line(today + Duration::days(1), 25)
+            ),
+        )
+        .unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today + Duration::days(1));
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        // The first look at the child, before its parent is known, records the fork.
+        let waiting = parse_outcome(&scanner, &child, &range, &mut cache, None, &mut stats);
+        assert!(!waiting.is_complete);
+        let parsed = parse_outcome(&scanner, &parent, &range, &mut cache, None, &mut stats);
+        assert!(parsed.source_rows.is_some());
+
+        let outcome = parse_outcome(&scanner, &child, &range, &mut cache, None, &mut stats);
+        assert!(outcome.is_complete, "the parent must resolve");
+        assert!(outcome.source_rows.is_none());
+    }
+
+    #[test]
+    fn auto_review_rows_reread_when_the_creator_flag_is_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let meta = |creator: &str| {
+            format!(
+                r#"{{"type":"session_meta","payload":{{"session_id":"s1","creator_account_id":"{creator}"}}}}
+"#
+            )
+        };
+        let review = event_line(today, 10).replace("gpt-5", "codex-auto-review");
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let scan_with_flag_from = |prepared: &str| {
+            std::fs::write(&path, prepared).unwrap();
+            let candidate = CodexPreparedCandidate {
+                path: path.clone(),
+                session_metadata: JsonlScanner::read_codex_session_metadata(&path).unwrap(),
+                lineage_gate: CodexLineageGate::Eligible,
+                parent_owner_expected: false,
+            };
+            // The file is replaced after its metadata was read, before the parse.
+            std::fs::write(&path, format!("{}{review}", meta(""))).unwrap();
+            let mut cache = CostUsageCache::default();
+            let planner = CodexLineagePlanner::new(&cache);
+            scanner.parse_codex_file_bounded(
+                &path,
+                &range,
+                &mut CostSummary::default(),
+                &mut cache,
+                None,
+                &mut CostScanStats::default(),
+                None,
+                Some(&candidate),
+                &planner,
+            )
+        };
+
+        let stale = scan_with_flag_from(&meta("account-1"));
+        assert!(stale.is_complete);
+        assert!(stale.source_rows.is_none());
+
+        let current = scan_with_flag_from(&meta(""));
+        let (_, rows) = current.source_rows.expect("a current flag offers rows");
+        assert_eq!(rows, read_source_rows(&path, &range).unwrap());
+        assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn unresolved_fork_offers_no_source_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let today = Local::now().date_naive();
+        let body = format!(
+            "{}{}{}",
+            fork_meta_line("parent-session"),
+            event_line(today, 10),
+            event_line(today, 25)
+        );
+        std::fs::write(&path, body).unwrap();
+        let scanner = CostScanner::new(30);
+        let range = CostUsageDayRange::new(today - Duration::days(2), today);
+        let mut cache = CostUsageCache::default();
+        let mut stats = CostScanStats::default();
+        let outcome = parse_outcome(&scanner, &path, &range, &mut cache, None, &mut stats);
+        let key = path.to_string_lossy().to_string();
+        assert!(cache.files[&key].codex_forked_from_id.is_some());
+        assert!(!outcome.is_complete);
+        assert!(outcome.source_rows.is_none());
     }
 }

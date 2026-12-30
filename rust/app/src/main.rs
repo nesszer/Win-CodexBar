@@ -29,6 +29,7 @@ fn launch_arg_summary() -> String {
 }
 
 fn main() {
+    codexbar::cost_scanner::enable_claude_transcript_store();
     let log_path = launch_log_path();
     append_launch_log(
         &log_path,

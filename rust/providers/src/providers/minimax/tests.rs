@@ -435,6 +435,30 @@ fn a_selected_cookie_account_drops_the_saved_key_and_uses_web() {
 }
 
 #[test]
+fn automatic_restores_minimax_api_key() {
+    let mut settings = crate::settings::Settings::default();
+    settings.set_cookie_source(ProviderId::MiniMax, "auto");
+    let mut api_keys = crate::settings::ApiKeys::default();
+    api_keys.set("minimax", "sk-cp-saved", None);
+    let mut data = crate::core::ProviderAccountData::new();
+    data.add_account(crate::core::TokenAccount::new(
+        "work",
+        "HERTZ-SESSION=work-cookie",
+    ));
+    let selected = settings.selected_token_account(ProviderId::MiniMax, Some(&data));
+    assert!(selected.is_none());
+    let ctx = crate::providers::build_fetch_context(
+        ProviderId::MiniMax,
+        &settings,
+        &crate::settings::ManualCookies::default(),
+        &api_keys,
+        selected,
+    );
+    assert_eq!(ctx.api_key.as_deref(), Some("sk-cp-saved"));
+    assert!(ctx.token_account_kind.is_none());
+}
+
+#[test]
 fn a_saved_key_beats_the_environment_key_on_the_legacy_path() {
     assert_eq!(
         legacy_api_key(Some(" sk-saved "), Some("sk-env".into())).as_deref(),
@@ -489,6 +513,51 @@ fn env_cookie_unquotes_one_matching_pair() {
         .as_deref(),
         Some("HERTZ-SESSION=synthetic")
     );
+}
+
+#[test]
+fn env_cookie_counts_a_lone_quote_as_empty() {
+    for raw in ["\"", "'", " \" ", " ' "] {
+        assert_eq!(
+            env_cookie(env_of(&[
+                ("MINIMAX_COOKIE", raw),
+                ("MINIMAX_COOKIE_HEADER", "HERTZ-SESSION=second"),
+            ]))
+            .as_deref(),
+            Some("HERTZ-SESSION=second"),
+            "{raw:?}"
+        );
+        assert_eq!(env_cookie(env_of(&[("MINIMAX_COOKIE", raw)])), None);
+    }
+}
+
+#[test]
+fn environment_key_loses_one_quote_pair() {
+    for (raw, expected) in [
+        ("sk-test", Some("sk-test")),
+        ("\"sk-test\"", Some("sk-test")),
+        ("'sk-test'", Some("sk-test")),
+        ("  'sk-test'  ", Some("sk-test")),
+        ("\"'sk-test'\"", Some("'sk-test'")),
+        ("\"", None),
+        ("'", None),
+        ("", None),
+    ] {
+        let pairs = [("MINIMAX_API_KEY", raw)];
+        let key = remains_api::env_minimax_key(env_of(&pairs));
+        assert_eq!(key.as_deref(), expected, "{raw:?}");
+        let env = pairs
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into();
+        let modes = MiniMaxProvider::new().env_auth_modes(
+            &env,
+            EnvAuthConfig {
+                api_region: None,
+                cookie_source: "auto",
+            },
+        );
+        assert_eq!(modes.contains(&"api_key"), expected.is_some(), "{raw:?}");
+    }
 }
 
 #[test]

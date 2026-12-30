@@ -289,7 +289,6 @@ export default function MenuCard({
   const dashboard =
     !compactOverview && presence.localUsage
       ? inlineDashboardModel({
-          providerId: provider.providerId,
           summary: presence.localUsage,
           costHistory: chartData?.costHistory ?? [],
           tokensHistory: chartData?.tokensHistory ?? [],

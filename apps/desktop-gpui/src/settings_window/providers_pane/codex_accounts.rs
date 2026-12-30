@@ -28,7 +28,6 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use super::*;
-use crate::KeyboardFocus;
 use crate::accounts::{self, Account, Window};
 use crate::live::{load_codex_accounts, snapshot_belongs};
 use codexbar::codex_accounts::{
@@ -115,11 +114,22 @@ fn find_account<'a>(listed: &'a [CodexAccount], id: &str) -> Result<&'a CodexAcc
         .ok_or_else(|| "Codex account not found.".to_string())
 }
 
+/// Runs a step that replaces the login Codex fetches with. It can fail after the
+/// new `auth.json` is in place, so usage is invalidated whether or not it succeeds.
+fn replace_login<T>(
+    invalidate: &mut bool,
+    step: impl FnOnce() -> Result<T, CodexAccountManagerError>,
+) -> Result<T, String> {
+    *invalidate = true;
+    step().map_err(user_message)
+}
+
 /// Runs one action. Blocking; called only from the background executor.
 /// `auth` receives the needs-sign-in flag for the account, when the action sets one.
 fn run_codex_action(
     act: CodexAct,
     auth: &mut Option<(String, bool)>,
+    invalidate: &mut bool,
 ) -> Result<Option<SwitchNote>, String> {
     let runtime = CodexAccountRuntime::new();
     let _lock = if matches!(act, CodexAct::Fetch(_)) {
@@ -141,9 +151,9 @@ fn run_codex_action(
             let persisted = AccountStore::new()
                 .load_accounts()
                 .map_err(|error| error.to_string())?;
-            let result = manager
-                .switch_active_account(&target, &persisted)
-                .map_err(user_message)?;
+            let result = replace_login(invalidate, || {
+                manager.switch_active_account(&target, &persisted)
+            })?;
             runtime.remember_restart(&result).map_err(user_message)?;
             if let Some(materialized) = &result.materialized_account {
                 // The Tauri shell logs a failed save here and carries on.
@@ -162,9 +172,26 @@ fn run_codex_action(
             let saved = AccountStore::new()
                 .load_accounts()
                 .map_err(|error| error.to_string())?;
-            manager
+            // Codex fetches from CODEX_HOME when set; removing that home changes the account.
+            let fetched_auth =
+                codexbar::codex_accounts::file_locations::resolve_fetched_codex_auth_path(
+                    std::env::var("CODEX_HOME").ok().as_deref(),
+                    codexbar::codex_accounts::file_locations::ambient_codex_home(),
+                );
+            let fetched_auth_existed = fetched_auth.is_file();
+            let removal = manager
                 .remove_managed_files_if_owned(&target, &saved)
-                .map_err(user_message)?;
+                .map_err(user_message);
+            let (fetched_auth_removed, removal) =
+                codexbar::codex_accounts::file_locations::codex_account_remove_outcome(
+                    fetched_auth_existed,
+                    fetched_auth.is_file(),
+                    removal,
+                );
+            if fetched_auth_removed {
+                *invalidate = true;
+            }
+            removal?;
             runtime
                 .invalidate_restart_for_removed_account(&target)
                 .map_err(user_message)?;
@@ -240,9 +267,7 @@ fn run_codex_action(
         CodexAct::Reauth(id) => {
             let listed = load_codex_accounts()?;
             let target = find_account(&listed, &id)?.clone();
-            manager
-                .reauthenticate(&target, None)
-                .map_err(user_message)?;
+            replace_login(invalidate, || manager.reauthenticate(&target, None))?;
             *auth = Some((target.id.to_string(), false));
             refresh_persisted(RegistryOperation::AddOrReauth)?;
             Ok(None)
@@ -293,17 +318,26 @@ fn codex_action(act: CodexAct, cx: &mut Context<SettingsView>) {
             u.switch = None;
         }
     });
+    let signed_in = matches!(act, CodexAct::Switch(_) | CodexAct::Reauth(_));
     let bg = cx.background_executor().clone();
     cx.notify();
     cx.spawn(async move |this, cx| {
-        let (outcome, auth) = bg
+        let (outcome, auth, invalidate) = bg
             .spawn(async move {
                 let mut auth = None;
-                let outcome = run_codex_action(act, &mut auth);
-                (outcome, auth)
+                let mut invalidate = false;
+                let outcome = run_codex_action(act, &mut auth, &mut invalidate);
+                (outcome, auth, invalidate)
             })
             .await;
-        this.update(cx, |_, cx| {
+        // On the app, so the change counts and the section stops being busy when
+        // Settings has closed.
+        cx.update(|cx| {
+            if invalidate && signed_in {
+                crate::account_changed(cx, ProviderId::Codex);
+            } else if invalidate {
+                crate::credentials_changed(cx, ProviderId::Codex);
+            }
             codex_state(|u| {
                 u.busy = false;
                 if let Some((id, needs)) = auth {
@@ -326,14 +360,13 @@ fn codex_action(act: CodexAct, cx: &mut Context<SettingsView>) {
                 }
                 Err(message) => codex_state(|u| u.error = Some(message)),
             }
-            cx.notify();
-        })
-        .ok();
+        });
+        this.update(cx, |_, cx| cx.notify()).ok();
     })
     .detach();
 }
 
-/// Same look as `tok_button`. A busy button is dimmed and inert.
+/// A busy button is dimmed and inert.
 fn codex_button(
     key: (&'static str, usize),
     label: SharedString,
@@ -342,41 +375,11 @@ fn codex_button(
     busy: bool,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let base = div()
-        .id(key)
-        .focus_ring(crate::theme::current().accent)
-        .flex_none()
-        .h(px(27.0))
-        .px(px(12.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .border_1()
-        .text_size(px(12.48))
-        .font_weight(FontWeight(600.0))
-        .whitespace_nowrap()
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .child(label);
-    let base = if primary {
-        base.text_color(rgb(crate::theme::current().accent))
-            .bg(gpui::rgba(0x0a84ff26))
-            .border_color(gpui::rgba(0x0a84ff4d))
-    } else {
-        base.text_color(rgb(crate::theme::current().text))
-            .bg(white(0.06))
-            .border_color(white(0.10))
-    };
+    let base = super::token_accounts::account_button(key, label, primary, !busy);
     if busy {
-        return base.opacity(0.45).into_any_element();
+        return base.into_any_element();
     }
-    let el = if primary {
-        base.hover(|s| s.bg(gpui::rgba(0x0a84ff40)))
-    } else {
-        base.hover(|s| s.bg(white(0.10)))
-    };
-    el.on_press(cx.listener(move |_this, _ev, _window, cx| codex_action(act.clone(), cx)))
+    base.on_press(cx.listener(move |_this, _ev, _window, cx| codex_action(act.clone(), cx)))
         .into_any_element()
 }
 
@@ -406,7 +409,7 @@ fn persist_materialized(account: &CodexAccount) -> Result<(), String> {
 }
 
 /// Usage text for one window, e.g. "7d 25% used" or "2h 75% left".
-fn format_window(
+pub(super) fn format_window(
     used: f64,
     minutes: Option<f64>,
     show_as_used: bool,
@@ -655,5 +658,18 @@ mod tests {
         assert!(!set.contains("b"));
         apply_needs_auth(&mut set, "a", false);
         assert!(set.is_empty());
+    }
+
+    #[test]
+    fn a_login_step_that_fails_still_invalidates_usage() {
+        let mut invalidate = false;
+        let result: Result<(), String> = super::replace_login(&mut invalidate, || {
+            // What a switch returns when it fails after `auth.json` was replaced.
+            Err(super::CodexAccountManagerError::Message(
+                "late failure".into(),
+            ))
+        });
+        assert_eq!(result.unwrap_err(), "late failure");
+        assert!(invalidate);
     }
 }

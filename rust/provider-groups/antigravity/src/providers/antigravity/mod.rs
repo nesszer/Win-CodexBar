@@ -943,6 +943,10 @@ impl AntigravityProvider {
 
 #[async_trait]
 impl Provider for AntigravityProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn automatic_metric_prioritizes_exhausted_window(&self) -> bool {
         false
     }

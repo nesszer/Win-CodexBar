@@ -123,6 +123,34 @@ export interface CurrencyTotals {
   sources: number;
 }
 
+/**
+ * A row's spend in the History window for the Overview total. Without a
+ * complete cost, the priced part of a local estimate (always USD) counts as a
+ * lower bound; so does a row whose scan stopped short, even with no cost to
+ * show.
+ */
+export function overviewPeriodSpend(row: UsageSpendRow): {
+  amount: number | null;
+  currency: string;
+  isLowerBound: boolean;
+} {
+  if (row.periodCost != null && Number.isFinite(row.periodCost)) {
+    return {
+      amount: row.periodCost,
+      currency: row.currency || "USD",
+      isLowerBound: row.periodTokensLowerBound === true || row.periodCostIsPartial === true,
+    };
+  }
+  const subtotal = row.periodEstimate?.knownSubtotalUsd;
+  return subtotal != null && Number.isFinite(subtotal)
+    ? { amount: subtotal, currency: "USD", isLowerBound: true }
+    : {
+        amount: null,
+        currency: row.currency || "USD",
+        isLowerBound: row.periodCostIsPartial === true,
+      };
+}
+
 /** Stat-strip totals over the selected window, one entry per currency (USD first). */
 export function spendTotalsByCurrency(rows: readonly UsageSpendRow[]): CurrencyTotals[] {
   const byCurrency = new Map<string, CurrencyTotals>();
@@ -133,12 +161,16 @@ export function spendTotalsByCurrency(rows: readonly UsageSpendRow[]): CurrencyT
     const completeCost =
       row.periodCost != null && Number.isFinite(row.periodCost) ? row.periodCost : null;
     const knownSubtotal = row.periodEstimate?.knownSubtotalUsd;
-    const cost =
-      completeCost ?? (knownSubtotal != null && Number.isFinite(knownSubtotal) ? knownSubtotal : null);
+    const knownSubtotalUsd =
+      knownSubtotal != null && Number.isFinite(knownSubtotal) ? knownSubtotal : null;
+    // A priced subtotal stands in for a missing period cost, so it is a floor
+    // even when the row did not set periodCostIsPartial.
+    const usedKnownSubtotal = completeCost == null && knownSubtotalUsd != null;
+    const cost = completeCost ?? knownSubtotalUsd;
     if (cost != null) {
       totals.cost = (totals.cost ?? 0) + cost;
     }
-    if (row.periodCostIsPartial === true) totals.costIsLowerBound = true;
+    if (usedKnownSubtotal || row.periodCostIsPartial === true) totals.costIsLowerBound = true;
     if (completeCost != null && row.periodTokensLowerBound === true) totals.costIsLowerBound = true;
     if (row.periodTokens != null && Number.isFinite(row.periodTokens) && row.periodTokens >= 0) {
       totals.tokens = (totals.tokens ?? 0) + row.periodTokens;

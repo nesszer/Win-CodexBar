@@ -49,6 +49,7 @@ const FALLBACK_LANGUAGE_OPTIONS: LanguageOption[] = [
   { value: "russian", display: "Русский" },
   { value: "turkish", display: "Türkçe" },
   { value: "ukrainian", display: "Українська" },
+  { value: "czech", display: "Čeština" },
 ];
 
 // Mac order (Manual, minutes, Adaptive last) plus the Windows "1 hour",
@@ -160,7 +161,6 @@ export default function GeneralTab({
   saving,
 }: TabProps & { mode?: "general" | "notifications" }) {
   const { t } = useLocale();
-  const ctl = { settings, set, saving };
   const [playingSound, setPlayingSound] = useState<NotificationSoundEvent | null>(null);
   const [soundError, setSoundError] = useState<string | null>(null);
   const [shortcutError, setShortcutError] = useState<string | null>(null);

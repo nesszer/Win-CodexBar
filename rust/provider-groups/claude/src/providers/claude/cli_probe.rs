@@ -16,6 +16,12 @@ const CLAUDE_PROBE_LOCK_WAIT: Duration = Duration::from_secs(30);
 /// probe output is shared across processes for this long.
 pub(super) const CLAUDE_PROBE_CACHE_TTL: Duration = Duration::from_secs(45);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ProbeOutput {
+    pub(super) text: String,
+    pub(super) reused: bool,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct ClaudeProbeCache {
     pub(super) captured_at_unix: u64,
@@ -158,7 +164,7 @@ impl Drop for ClaudeProbeLock {
     }
 }
 
-fn claude_usage_probe_dir() -> Result<std::path::PathBuf, ProviderError> {
+pub(super) fn claude_usage_probe_dir() -> Result<std::path::PathBuf, ProviderError> {
     let base = dirs::data_local_dir()
         .or_else(dirs::home_dir)
         .ok_or_else(|| {
@@ -355,7 +361,7 @@ async fn run_claude_usage_pty_probe(
     claude_path: std::path::PathBuf,
     working_directory: std::path::PathBuf,
     timeout: Duration,
-) -> Result<String, ProviderError> {
+) -> Result<ProbeOutput, ProviderError> {
     run_claude_pty_probe(
         claude_path,
         working_directory,
@@ -380,7 +386,7 @@ async fn run_claude_usage_pty_probe(
 async fn run_claude_trust_preflight(
     claude_path: std::path::PathBuf,
     working_directory: std::path::PathBuf,
-) -> Result<String, ProviderError> {
+) -> Result<ProbeOutput, ProviderError> {
     run_claude_pty_probe(
         claude_path,
         working_directory,
@@ -413,21 +419,45 @@ pub(super) fn resolve_claude_cli_path() -> Result<std::path::PathBuf, ProviderEr
 pub(super) async fn fetch_claude_cli_usage_text(
     claude_path: std::path::PathBuf,
     timeout: Duration,
-) -> Result<String, ProviderError> {
+) -> Result<ProbeOutput, ProviderError> {
     let probe_dir = claude_usage_probe_dir()?;
-    if let Some(login) = claude_login_fingerprint()
-        && let Some(cached) = load_cached_probe_output(&probe_dir, &login)
+    let login = claude_login_fingerprint();
+    fetch_claude_cli_usage_text_with(
+        &probe_dir,
+        login.as_deref(),
+        || run_claude_usage_pty_probe(claude_path.clone(), probe_dir.clone(), timeout),
+        || run_claude_trust_preflight(claude_path.clone(), probe_dir.clone()),
+    )
+    .await
+}
+
+pub(super) async fn fetch_claude_cli_usage_text_with<FU, FutU, FT, FutT>(
+    probe_dir: &std::path::Path,
+    login: Option<&str>,
+    mut run_usage: FU,
+    run_trust: FT,
+) -> Result<ProbeOutput, ProviderError>
+where
+    FU: FnMut() -> FutU,
+    FutU: std::future::Future<Output = Result<ProbeOutput, ProviderError>>,
+    FT: FnOnce() -> FutT,
+    FutT: std::future::Future<Output = Result<ProbeOutput, ProviderError>>,
+{
+    if let Some(login) = login
+        && let Some(cached) = load_cached_probe_output(probe_dir, login)
     {
-        return Ok(cached);
+        return Ok(ProbeOutput {
+            text: cached,
+            reused: true,
+        });
     }
-    let combined =
-        run_claude_usage_pty_probe(claude_path.clone(), probe_dir.clone(), timeout).await?;
-    if !is_workspace_trust_prompt(&cli_screen::render(&combined, true).to_lowercase()) {
+    let combined = run_usage().await?;
+    if !is_workspace_trust_prompt(&cli_screen::render(&combined.text, true).to_lowercase()) {
         return Ok(combined);
     }
 
-    run_claude_trust_preflight(claude_path.clone(), probe_dir.clone()).await?;
-    run_claude_usage_pty_probe(claude_path, probe_dir, timeout).await
+    run_trust().await?;
+    run_usage().await
 }
 
 /// Windows launch failures the CLI prints instead of a usage screen, as
@@ -507,7 +537,7 @@ async fn run_claude_pty_probe(
     claude_path: std::path::PathBuf,
     working_directory: std::path::PathBuf,
     probe: ClaudePtyProbeOptions,
-) -> Result<String, ProviderError> {
+) -> Result<ProbeOutput, ProviderError> {
     tokio::task::spawn_blocking(move || {
         // Keep ownership in the worker: cancelling the async refresh does not
         // stop spawn_blocking or its CLI process from rotating credentials.
@@ -525,7 +555,8 @@ async fn run_claude_pty_probe(
                 .with_script_char_delay(probe.script_char_delay_secs)
                 .with_script_line_delay(probe.script_line_delay_secs)
                 .with_working_directory(working_directory.clone())
-                .with_extra_args(claude_probe_launch_args(&session_id));
+                .with_extra_args(claude_probe_launch_args(&session_id))
+                .with_graceful_exit("/exit", super::CLAUDE_CLI_EXIT_WAIT);
             // Match the replay screen: rows scrolled off a shorter PTY are
             // missing from the replayed panel (see `cli_screen::ROWS`).
             options.rows = u16::try_from(cli_screen::ROWS).expect("Claude PTY rows fit in u16");
@@ -554,6 +585,9 @@ async fn run_claude_pty_probe(
                 );
             }
             options.env = env.into();
+            // The string map drops a non-Unicode PATH. This override is the
+            // enriched value itself, so the probe still searches that directory.
+            options.path = Some(TtyCommandRunner::enriched_path());
 
             TtyCommandRunner::new()
                 .run(&claude_path.to_string_lossy(), probe.script, options)
@@ -577,13 +611,16 @@ pub(super) fn run_locked_probe(
     probe_dir: &std::path::Path,
     login: Option<&dyn Fn() -> Option<String>>,
     probe: impl FnOnce() -> Result<String, ProviderError>,
-) -> Result<String, ProviderError> {
+) -> Result<ProbeOutput, ProviderError> {
     let _probe_lock = ClaudeProbeLock::acquire(probe_dir)?;
     let before = login.and_then(|login| login());
     if let Some(before) = &before
         && let Some(cached) = load_cached_probe_output(probe_dir, before)
     {
-        return Ok(cached);
+        return Ok(ProbeOutput {
+            text: cached,
+            reused: true,
+        });
     }
     let output = probe()?;
     if let (Some(before), Some(login)) = (&before, login)
@@ -592,5 +629,8 @@ pub(super) fn run_locked_probe(
     {
         store_cached_probe_output(probe_dir, before, &output);
     }
-    Ok(output)
+    Ok(ProbeOutput {
+        text: output,
+        reused: false,
+    })
 }

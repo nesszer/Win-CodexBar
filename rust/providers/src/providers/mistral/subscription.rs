@@ -9,6 +9,9 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
+pub(super) const NO_ALLOWANCES_ERROR: &str =
+    "Mistral's billing API did not return usable allowances.";
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SubscriptionBudgets {
     pub(super) api: Option<SubscriptionBudget>,
@@ -170,6 +173,21 @@ fn parse_budget(value: &Value) -> Option<SubscriptionBudget> {
     })
 }
 
+/// Parses the JSON body of the billing budget API. A missing or invalid half is
+/// dropped; both halves missing is an error.
+pub(super) fn parse_api_response(body: &[u8]) -> Result<SubscriptionBudgets, String> {
+    let value: Value = serde_json::from_slice(body)
+        .map_err(|_| "Mistral's billing API returned invalid JSON.".to_string())?;
+    let budgets = SubscriptionBudgets {
+        api: value.get("api_budget").and_then(parse_budget),
+        vibe: value.get("vibe_budget").and_then(parse_budget),
+    };
+    if budgets.api.is_none() && budgets.vibe.is_none() {
+        return Err(NO_ALLOWANCES_ERROR.to_string());
+    }
+    Ok(budgets)
+}
+
 fn number(value: &Value) -> Option<f64> {
     value
         .as_f64()
@@ -229,6 +247,18 @@ mod tests {
             "<script>self.__next_f.push([1, {}])</script>",
             serde_json::to_string(&row).unwrap()
         )
+    }
+
+    #[test]
+    fn parses_api_response_and_drops_a_bad_half() {
+        let body = br#"{"api_budget":{"initial_budget":100,"usage_percentage":25,"currency":"usd","reset_at":"2026-01-01T00:00:00Z"},"vibe_budget":{"initial_budget":"x"}}"#;
+        let budgets = parse_api_response(body).unwrap();
+        assert_eq!(budgets.api.as_ref().map(|b| b.limit), Some(100.0));
+        assert!(budgets.vibe.is_none());
+        assert_eq!(
+            parse_api_response(b"{}"),
+            Err(NO_ALLOWANCES_ERROR.to_string())
+        );
     }
 
     #[test]

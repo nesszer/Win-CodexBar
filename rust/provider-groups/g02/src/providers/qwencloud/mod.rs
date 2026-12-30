@@ -12,6 +12,10 @@ mod team;
 #[cfg(test)]
 mod team_tests;
 
+use crate::providers::alibabatokenplan::{
+    display_plan_name, is_likely_login_html, plan_code_from_bytes, quota_detail,
+    quota_detail_percent, used_percent,
+};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use regex_lite::Regex;
@@ -57,6 +61,14 @@ const LOGIN_TICKET_NAMES: &[&str] = &[
     "login_aliyunid_ticket",
     "login_qwencloud_ticket",
     "qwen_sso_ticket",
+];
+
+const LOGIN_HOSTS: &[&str] = &[
+    "signin.aliyun.com",
+    "account.aliyun.com",
+    "passport.alibabacloud.com",
+    "login.qwencloud.com",
+    "account.alibabacloud.com",
 ];
 
 const FIVE_HOUR_MINUTES: u32 = 5 * 60;
@@ -309,15 +321,16 @@ impl QwenCloudProvider {
 
         let response = request.send().await?;
         let status = response.status();
-        let body = response.bytes().await?;
-        if !status.is_success() {
-            if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308 | 401 | 403) {
-                return Err(ProviderError::AuthRequired);
-            }
-            return Err(ProviderError::Other(format!(
-                "Qwen Cloud API error: HTTP {status}"
-            )));
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let url = response.url().clone();
+        if let Some(error) = http_status_error(status, location.as_deref(), &url) {
+            return Err(error);
         }
+        let body = response.bytes().await?;
         Ok(body.to_vec())
     }
 
@@ -373,6 +386,7 @@ impl QwenCloudProvider {
                 snapshot.five_hour_resets_at,
                 quota_detail_percent(percent, snapshot.five_hour_total_quota),
             )
+            .with_description_as_detail()
         });
         let legacy = used_percent(
             snapshot.used_quota,
@@ -390,6 +404,7 @@ impl QwenCloudProvider {
                     snapshot.remaining_quota,
                 ),
             )
+            .with_description_as_detail()
         });
         let weekly = snapshot.weekly_used_percent.map(|percent| {
             RateWindow::with_details(
@@ -398,6 +413,7 @@ impl QwenCloudProvider {
                 snapshot.weekly_resets_at,
                 quota_detail_percent(percent, snapshot.weekly_total_quota),
             )
+            .with_description_as_detail()
         });
 
         let monthly = snapshot.monthly_used_percent.map(|percent| {
@@ -407,6 +423,7 @@ impl QwenCloudProvider {
                 snapshot.monthly_resets_at,
                 quota_detail_percent(percent, snapshot.monthly_total_quota),
             )
+            .with_description_as_detail()
         });
 
         // Prefer the 5-hour window, then the legacy 30-day envelope. Individual
@@ -660,34 +677,6 @@ fn parse_legacy_token_plan(expanded: &Value) -> Result<QwenCloudSnapshot, Provid
     })
 }
 
-fn plan_code_from_bytes(data: &[u8]) -> Option<String> {
-    let value: Value = serde_json::from_slice(data).ok()?;
-    let expanded = expand_json_strings(value);
-    let plan = find_object_containing_any_of(
-        &expanded,
-        &["specCode", "spec_code", "planName", "plan_name"],
-    )?;
-    for key in ["specCode", "spec_code", "planName", "plan_name"] {
-        if let Some(raw) = plan.get(key).and_then(Value::as_str) {
-            let normalized = raw.trim().to_lowercase();
-            if !normalized.is_empty() {
-                return Some(normalized);
-            }
-        }
-    }
-    None
-}
-
-fn display_plan_name(plan_code: &str) -> String {
-    match plan_code {
-        "lite" => "Lite".into(),
-        "standard" => "Standard".into(),
-        "pro" => "Pro".into(),
-        "max" => "Max".into(),
-        other => other.to_string(),
-    }
-}
-
 fn quota_totals_from_bytes(data: &[u8], plan_code: &str) -> Option<QuotaTotals> {
     let value: Value = serde_json::from_slice(data).ok()?;
     let expanded = expand_json_strings(value);
@@ -704,7 +693,28 @@ fn quota_totals_from_bytes(data: &[u8], plan_code: &str) -> Option<QuotaTotals> 
         .then_some(totals)
 }
 
+fn http_status_error(
+    status: reqwest::StatusCode,
+    location: Option<&str>,
+    url: &reqwest::Url,
+) -> Option<ProviderError> {
+    if crate::providers::is_login_redirect_target(status.as_u16(), location, url, LOGIN_HOSTS)
+        || matches!(status.as_u16(), 401 | 403)
+    {
+        return Some(ProviderError::AuthRequired);
+    }
+    if !status.is_success() {
+        return Some(ProviderError::Other(format!(
+            "Qwen Cloud API error: HTTP {status}"
+        )));
+    }
+    None
+}
+
 fn throw_if_error_payload(value: &Value) -> Result<(), ProviderError> {
+    if crate::providers::alibabatokenplan::requires_login(value) {
+        return Err(ProviderError::AuthRequired);
+    }
     if let Some(status) = find_first_i64(value, &["statusCode", "status_code", "code"])
         && status != 0
         && status != 200
@@ -724,12 +734,7 @@ fn throw_if_error_payload(value: &Value) -> Result<(), ProviderError> {
     {
         let message = find_first_string(value, &["message", "msg", "Message", "errorMessage"])
             .unwrap_or_else(|| "request failed".to_string());
-        let lower = message.to_lowercase();
-        if lower.contains("needlogin")
-            || lower.contains("login")
-            || lower.contains("log in")
-            || lower.contains("unauthorized")
-        {
+        if message.to_lowercase().contains("unauthorized") {
             return Err(ProviderError::AuthRequired);
         }
         return Err(ProviderError::Other(format!(
@@ -743,13 +748,6 @@ fn throw_if_error_payload(value: &Value) -> Result<(), ProviderError> {
     let message = find_first_string(value, &["message", "msg", "statusMessage"])
         .unwrap_or_default()
         .to_lowercase();
-    if code.contains("needlogin")
-        || code.contains("login")
-        || message.contains("log in")
-        || message.contains("login")
-    {
-        return Err(ProviderError::AuthRequired);
-    }
     if code.contains("forbidden") || code == "403" || message.contains("forbidden") {
         return Err(ProviderError::AuthRequired);
     }
@@ -807,83 +805,6 @@ fn looks_like_login_page(html: &str) -> bool {
         || (lowered.contains("login")
             && lowered.contains("password")
             && lowered.contains("sign in"))
-}
-
-fn is_likely_login_html(data: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(data).to_lowercase();
-    text.contains("<html")
-        && (text.contains("login") || text.contains("sign in") || text.contains("signin"))
-}
-
-fn used_percent(used: Option<f64>, total: Option<f64>, remaining: Option<f64>) -> Option<f64> {
-    let total = total.filter(|total| *total > 0.0)?;
-    let used = used.or_else(|| remaining.map(|remaining| total - remaining))?;
-    Some((used.clamp(0.0, total) / total * 100.0).clamp(0.0, 100.0))
-}
-
-fn quota_detail(used: Option<f64>, total: Option<f64>, remaining: Option<f64>) -> Option<String> {
-    if let (Some(used), Some(total)) = (used, total.filter(|total| *total > 0.0)) {
-        return Some(format!(
-            "{} / {} credits used",
-            format_quota(used),
-            format_quota(total)
-        ));
-    }
-    if let (Some(remaining), Some(total)) = (remaining, total.filter(|total| *total > 0.0)) {
-        return Some(format!(
-            "{} / {} credits left",
-            format_quota(remaining),
-            format_quota(total)
-        ));
-    }
-    remaining.map(|remaining| format!("{} credits left", format_quota(remaining)))
-}
-
-fn quota_detail_percent(used_percent: f64, total: Option<f64>) -> Option<String> {
-    let total = total.filter(|total| *total > 0.0)?;
-    let used = total * used_percent / 100.0;
-    Some(format!(
-        "{} / {} credits used",
-        format_quota(used),
-        format_quota(total)
-    ))
-}
-
-fn format_quota(value: f64) -> String {
-    if (value.round() - value).abs() < f64::EPSILON {
-        // Whole-number quotas are far below i64::MAX; rounding is intentional.
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "whole-number quota fits i64"
-        )]
-        let rounded = value.round() as i64;
-        format_count(rounded)
-    } else {
-        let formatted = format!("{value:.2}");
-        let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
-        format_count_decimal(trimmed)
-    }
-}
-
-fn format_count(value: i64) -> String {
-    let raw = value.to_string();
-    let mut output = String::with_capacity(raw.len() + raw.len() / 3);
-    for (idx, ch) in raw.chars().rev().enumerate() {
-        if idx > 0 && idx % 3 == 0 {
-            output.push(',');
-        }
-        output.push(ch);
-    }
-    output.chars().rev().collect()
-}
-
-fn format_count_decimal(raw: &str) -> String {
-    let (whole, fraction) = raw.split_once('.').unwrap_or((raw, ""));
-    if fraction.is_empty() {
-        format_count(whole.parse().unwrap_or(0))
-    } else {
-        format!("{}.{}", format_count(whole.parse().unwrap_or(0)), fraction)
-    }
 }
 
 #[cfg(test)]

@@ -42,7 +42,7 @@ const CHILD_ENV_ALLOWLIST: &[&str] = &[
 pub(super) async fn fetch_cli_usage(
     region: AlibabaTokenPlanRegion,
 ) -> Result<TokenPlanSnapshot, ProviderError> {
-    let environment = sanitized_child_environment(std::env::vars());
+    let environment = sanitized_child_environment(crate::process_environment::unicode_vars());
     let runner = environment.into_iter().fold(
         CommandRunner::new().without_inherited_env(),
         |runner, (key, value)| runner.with_env(key, value),
@@ -62,11 +62,7 @@ pub(super) async fn fetch_cli_usage(
         return Err(ProviderError::Timeout);
     }
     if result.exit_code != Some(0) {
-        return Err(ProviderError::Other(cli_failure_message(
-            region,
-            result.exit_code,
-            &result.stderr,
-        )));
+        return Err(cli_failure_error(region, result.exit_code, &result.stderr));
     }
     if result.text.len() > MAX_OUTPUT_BYTES {
         return Err(ProviderError::Parse(
@@ -91,6 +87,19 @@ fn cli_failure_message(
         .then(|| personal_login_message(region, stderr))
         .flatten();
     personal_login.unwrap_or_else(|| CLI_FAILURE_MESSAGE.to_string())
+}
+
+fn cli_failure_error(
+    region: AlibabaTokenPlanRegion,
+    exit_code: Option<i32>,
+    stderr: &str,
+) -> ProviderError {
+    let message = cli_failure_message(region, exit_code, stderr);
+    if message == CLI_FAILURE_MESSAGE {
+        ProviderError::Other(message)
+    } else {
+        ProviderError::SignInRequired(message)
+    }
 }
 
 fn personal_login_message(region: AlibabaTokenPlanRegion, stderr: &str) -> Option<String> {
@@ -332,6 +341,28 @@ mod tests {
         assert_eq!(
             cli_failure_message(CnPersonal, None, &personal_failure(OAUTH_HINT)),
             CLI_FAILURE_MESSAGE
+        );
+    }
+
+    #[test]
+    fn personal_login_expiry_is_a_sign_in_required_error() {
+        use AlibabaTokenPlanRegion::*;
+        const OAUTH_HINT: &str =
+            "Run 'bl auth login --oauth' to sign in or refresh your console session.";
+        let expected = "Sign in to Bailian with 'bl auth login --oauth' and try again.";
+
+        let error = cli_failure_error(CnPersonal, Some(3), &personal_failure(OAUTH_HINT));
+        assert!(
+            matches!(&error, ProviderError::SignInRequired(message) if message == expected),
+            "{error:?}"
+        );
+        assert_eq!(error.to_string(), expected);
+        assert!(!error.to_string().starts_with("OAuth error"));
+
+        let error = cli_failure_error(CnPersonal, Some(1), &personal_failure(OAUTH_HINT));
+        assert!(
+            matches!(&error, ProviderError::Other(message) if message == CLI_FAILURE_MESSAGE),
+            "{error:?}"
         );
     }
 

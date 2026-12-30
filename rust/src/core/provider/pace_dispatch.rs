@@ -134,7 +134,8 @@ pub fn pace_capability(id: ProviderId) -> ProviderPaceCapability {
         | ProviderId::OpenDesign
         | ProviderId::GoogleDeveloper
         | ProviderId::Meshy
-        | ProviderId::Higgsfield => ProviderPaceCapability::UNSUPPORTED,
+        | ProviderId::Higgsfield
+        | ProviderId::Lumo => ProviderPaceCapability::UNSUPPORTED,
     }
 }
 
@@ -265,7 +266,8 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::OpenDesign
         | ProviderId::GoogleDeveloper
         | ProviderId::Meshy
-        | ProviderId::Higgsfield => ProviderLimitResetPolicy::DEFAULT,
+        | ProviderId::Higgsfield
+        | ProviderId::Lumo => ProviderLimitResetPolicy::DEFAULT,
     }
 }
 

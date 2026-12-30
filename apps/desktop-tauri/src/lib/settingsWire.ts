@@ -77,6 +77,7 @@ export const isLanguage = allowList<Language>({
   russian: true,
   turkish: true,
   ukrainian: true,
+  czech: true,
 });
 export const isThemePreference = allowList<ThemePreference>({ auto: true, light: true, dark: true });
 export const isTrayPanelStyle = allowList<TrayPanelStyle>({ classic: true, modern: true });

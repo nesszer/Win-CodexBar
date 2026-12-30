@@ -9,6 +9,7 @@ use super::{
 use crate::core::CostUsagePricing;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::collections::HashMap;
 
 pub(super) struct CodexParserState {
     pub(super) current_model: Option<String>,
@@ -21,6 +22,9 @@ pub(super) struct CodexParserState {
     /// Latched once any cumulative component drops below the watermark.
     saw_interleaved_totals: bool,
     pub(super) records: Vec<(CodexUsageRecord, i64)>,
+    /// Full request input of each counted row that carried `last_token_usage`,
+    /// keyed by the source end offset of its line.
+    pub(super) full_request_inputs: HashMap<i64, i64>,
     /// Records an earlier pass counted that this pass retracted, with the
     /// source end offsets of their rows.
     pub(super) retracted: Vec<(CodexUsageRecord, i64)>,
@@ -33,15 +37,22 @@ pub(super) struct CodexParserState {
     pub(super) token_timestamps_monotonic: Option<bool>,
     pub(super) token_timestamp_comparisons: u64,
     pub(super) fork_baseline: Option<CodexTotals>,
+    fork_timestamp: Option<String>,
     pub(super) remaining_inherited_totals: Option<CodexTotals>,
     paginated_continuation: bool,
     paginated_baseline_checked: bool,
+    replay_skipped: bool,
+    replay_above_baseline: bool,
     pub(super) fork_baseline_ambiguous: bool,
     fork_baseline_inference: Option<ForkBaselineInference>,
     /// Parent baseline a parent-baseline fork parse started from.
     fork_parse_baseline: Option<CodexTotals>,
     /// Owned typed-request accounting; `None` keeps fork parses legacy-only.
     pub(super) request_ledger: Option<CodexRequestLedgerState>,
+    /// Lowest and highest scan-window day keys tested against the narrow range.
+    pub(super) scan_day_bounds: Option<(String, String)>,
+    /// Latest day of any token row, typed or legacy, whatever the range.
+    pub(super) last_row_day: Option<String>,
 }
 
 pub(crate) enum CodexParseMode {
@@ -66,6 +77,7 @@ pub(crate) enum CodexParseMode {
         baseline: CodexTotals,
         paginated_continuation: bool,
         remaining_inherited_totals: Option<CodexTotals>,
+        fork_timestamp: Option<String>,
     },
     /// Continue an unfinished `ParentBaseline` parse at its saved cursor.
     /// Upstream 0.67.0 resumes a resolved fork the same way instead of
@@ -236,6 +248,35 @@ fn totals_delta(last: &CodexTotals, total: &CodexTotals) -> CodexTotals {
 }
 
 impl CodexParserState {
+    /// Track the day keys the narrow range would filter but the scan window keeps,
+    /// so the caller can tell whether the narrow and wide parses can differ.
+    fn note_scan_day(&mut self, range: &CostUsageDayRange, day_key: &str) {
+        if day_key < range.scan_since_key.as_str() || day_key > range.scan_until_key.as_str() {
+            return;
+        }
+        if let Some((low, high)) = self.scan_day_bounds.as_mut() {
+            if day_key < low.as_str() {
+                *low = day_key.to_string();
+            }
+            if day_key > high.as_str() {
+                *high = day_key.to_string();
+            }
+        } else {
+            self.scan_day_bounds = Some((day_key.to_string(), day_key.to_string()));
+        }
+    }
+
+    /// Note the day of a token row before any range or ownership filter.
+    fn note_row_day(&mut self, day_key: &str) {
+        if self
+            .last_row_day
+            .as_deref()
+            .is_none_or(|last| day_key > last)
+        {
+            self.last_row_day = Some(day_key.to_string());
+        }
+    }
+
     pub(super) fn from_mode(mut mode: CodexParseMode) -> Self {
         let fork_parse_baseline = match &mode {
             CodexParseMode::ParentBaseline { baseline, .. } => Some(baseline.clone()),
@@ -253,6 +294,7 @@ impl CodexParserState {
             fork_baseline,
             paginated_continuation,
             remaining_inherited_totals,
+            fork_timestamp,
             fork_baseline_inference,
         ) = match mode {
             CodexParseMode::Standard {
@@ -270,11 +312,13 @@ impl CodexParserState {
                 false,
                 None,
                 None,
+                None,
             ),
             CodexParseMode::ParentBaseline {
                 baseline,
                 paginated_continuation,
                 remaining_inherited_totals,
+                fork_timestamp,
             } => {
                 let remaining_inherited_totals =
                     remaining_inherited_totals.or_else(|| Some(baseline.clone()));
@@ -286,6 +330,7 @@ impl CodexParserState {
                     Some(baseline),
                     paginated_continuation,
                     remaining_inherited_totals,
+                    fork_timestamp,
                     None,
                 )
             }
@@ -297,6 +342,7 @@ impl CodexParserState {
                 None,
                 None,
                 false,
+                None,
                 None,
                 Some(ForkBaselineInference::new(start_ordinal)),
             ),
@@ -318,6 +364,7 @@ impl CodexParserState {
             totals_watermark,
             saw_interleaved_totals,
             records: Vec::new(),
+            full_request_inputs: HashMap::new(),
             retracted: Vec::new(),
             previous_token_timestamp,
             first_token_timestamp: None,
@@ -327,13 +374,18 @@ impl CodexParserState {
             token_timestamps_monotonic: Some(token_timestamps_monotonic.unwrap_or(true)),
             token_timestamp_comparisons: 0,
             fork_baseline,
+            fork_timestamp,
             remaining_inherited_totals,
             paginated_continuation,
             paginated_baseline_checked: false,
+            replay_skipped: false,
+            replay_above_baseline: false,
             fork_baseline_ambiguous: false,
             fork_baseline_inference,
             fork_parse_baseline,
             request_ledger,
+            scan_day_bounds: None,
+            last_row_day: None,
         }
     }
 
@@ -345,6 +397,7 @@ impl CodexParserState {
             paginated_continuation,
             inherited_totals,
             remaining_inherited_totals,
+            fork_timestamp,
             last_model,
             last_totals,
             last_token_timestamp,
@@ -364,10 +417,13 @@ impl CodexParserState {
         parser.saw_interleaved_totals = state.saw_interleaved_totals;
         parser.first_token_timestamp = first_token_timestamp;
         parser.fork_baseline = Some(inherited_totals);
+        parser.fork_timestamp = fork_timestamp;
         // Kept verbatim: `None` means the inherited counters are used up.
         parser.remaining_inherited_totals = remaining_inherited_totals;
         parser.paginated_continuation = paginated_continuation;
         parser.paginated_baseline_checked = state.paginated_baseline_checked;
+        parser.replay_skipped = state.replay_skipped.unwrap_or(false);
+        parser.replay_above_baseline = state.replay_above_baseline.unwrap_or(false);
         parser.fork_parse_baseline = Some(state.parse_baseline);
         parser
     }
@@ -379,6 +435,8 @@ impl CodexParserState {
             totals_watermark: self.totals_watermark.clone(),
             saw_interleaved_totals: self.saw_interleaved_totals,
             paginated_baseline_checked: self.paginated_baseline_checked,
+            replay_skipped: Some(self.replay_skipped),
+            replay_above_baseline: Some(self.replay_above_baseline),
         })
     }
 
@@ -490,9 +548,12 @@ impl CodexParserState {
                 // including usage records outside the requested day window.
                 self.observe_token_timestamp(timestamp, parsed_timestamp.as_ref());
             }
-            let day_key = parsed_timestamp
-                .as_ref()
-                .map(ParsedCodexTimestamp::day_key)
+            let raw_day_key = parsed_timestamp.as_ref().map(ParsedCodexTimestamp::day_key);
+            if let Some(raw_day_key) = &raw_day_key {
+                self.note_row_day(raw_day_key);
+                self.note_scan_day(range, raw_day_key);
+            }
+            let day_key = raw_day_key
                 .filter(|day_key| {
                     CostUsageDayRange::is_in_range(day_key, &range.since_key, &range.until_key)
                 })
@@ -567,13 +628,16 @@ impl CodexParserState {
             // range filter so a cached prefix remains safe to extend.
             self.observe_token_timestamp(timestamp, parsed_timestamp.as_ref());
         }
-        let Some(day_key) = parsed_timestamp
-            .as_ref()
-            .map(ParsedCodexTimestamp::day_key)
-            .filter(|day_key| {
-                CostUsageDayRange::is_in_range(day_key, &range.since_key, &range.until_key)
-            })
-        else {
+        let raw_day_key = parsed_timestamp.as_ref().map(ParsedCodexTimestamp::day_key);
+        if let Some(raw_day_key) = &raw_day_key {
+            if is_token_count {
+                self.note_row_day(raw_day_key);
+            }
+            self.note_scan_day(range, raw_day_key);
+        }
+        let Some(day_key) = raw_day_key.filter(|day_key| {
+            CostUsageDayRange::is_in_range(day_key, &range.since_key, &range.until_key)
+        }) else {
             return;
         };
         if obj.get("type").and_then(|v| v.as_str()) == Some("turn_context") {
@@ -615,18 +679,25 @@ impl CodexParserState {
                     ledger.observe_turn(turn_id, false);
                 }
             }
-            CodexFastEvent::TokenCount { timestamp, payload } => {
+            CodexFastEvent::TokenCount {
+                timestamp,
+                payload,
+                root_model,
+            } => {
                 let parsed_timestamp = parse_codex_timestamp(timestamp);
                 self.observe_token_timestamp(timestamp, parsed_timestamp.as_ref());
                 let Some(parsed_timestamp) = parsed_timestamp else {
                     return;
                 };
                 let day_key = parsed_timestamp.day_key();
+                self.note_row_day(&day_key);
+                self.note_scan_day(range, &day_key);
                 if !CostUsageDayRange::is_in_range(&day_key, &range.since_key, &range.until_key) {
                     return;
                 }
                 self.record_fast_token_count(
                     payload,
+                    root_model,
                     timestamp,
                     day_key,
                     parsed_timestamp
@@ -721,6 +792,11 @@ impl CodexParserState {
             turn_id,
             source_end_offset,
         );
+        if counted {
+            let last = info.and_then(|info| info.get("last_token_usage"));
+            let full_input = last.and_then(|last| last.get("input_tokens")?.as_i64());
+            self.note_full_request_input(full_input, source_end_offset);
+        }
         self.note_legacy_row(counted, observation, source_end_offset);
     }
 
@@ -731,6 +807,7 @@ impl CodexParserState {
     fn record_fast_token_count(
         &mut self,
         payload: CodexFastPayload<'_>,
+        root_model: Option<&str>,
         timestamp_text: &str,
         day_key: String,
         timestamp: Option<DateTime<Utc>>,
@@ -768,6 +845,7 @@ impl CodexParserState {
             .as_ref()
             .and_then(|info| info.model.or(info.model_name))
             .or(payload.model)
+            .or(root_model)
             .and_then(model_evidence);
         // Prefer current turn_context model over a conflicting event model,
         // matching upstream precedence. Fall back to unattributed (not gpt-5).
@@ -796,7 +874,20 @@ impl CodexParserState {
             turn_id,
             source_end_offset,
         );
+        if counted {
+            let last = info.and_then(|info| info.last_token_usage);
+            let full_input = last.and_then(|last| last.input_tokens);
+            self.note_full_request_input(full_input, source_end_offset);
+        }
         self.note_legacy_row(counted, observation, source_end_offset);
+    }
+
+    /// Records the full input a counted row states for its request. A row without a
+    /// usable count is left out, so its request keeps whole-total pricing.
+    fn note_full_request_input(&mut self, full_input: Option<i64>, source_end_offset: i64) {
+        if let Some(input) = full_input.filter(|input| *input >= 0) {
+            self.full_request_inputs.insert(source_end_offset, input);
+        }
     }
 
     #[allow(
@@ -816,6 +907,7 @@ impl CodexParserState {
         turn_id: Option<String>,
         source_end_offset: i64,
     ) -> bool {
+        self.note_scan_day(range, &day_key);
         if !CostUsageDayRange::is_in_range(&day_key, &range.since_key, &range.until_key) {
             return false;
         }
@@ -888,6 +980,13 @@ impl CodexParserState {
         range: &CostUsageDayRange,
         source_end_offset: i64,
     ) {
+        if let Some(timestamp) = obj
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(parse_codex_timestamp)
+        {
+            self.note_row_day(&timestamp.day_key());
+        }
         let current_turn = self.current_turn_id.clone();
         let Some(ledger) = self.request_ledger.as_mut() else {
             return;
@@ -904,6 +1003,7 @@ impl CodexParserState {
             return;
         };
         let day_key = timestamp.day_key();
+        self.note_scan_day(range, &day_key);
         if !CostUsageDayRange::is_in_range(&day_key, &range.since_key, &range.until_key) {
             return;
         }
@@ -1120,6 +1220,29 @@ impl CodexParserState {
         &mut self,
         totals: CodexTotals,
     ) -> (i64, i64, i64, Option<i64>) {
+        if !self.paginated_continuation
+            && let Some(baseline) = self.fork_baseline.as_ref()
+            && let Some(fork_timestamp) = self.fork_timestamp.as_deref()
+            && let Some(previous_timestamp) = self.previous_token_timestamp.as_deref()
+            && crate::core::JsonlScanner::codex_timestamp_cmp(previous_timestamp, fork_timestamp)
+                .is_some_and(std::cmp::Ordering::is_le)
+        {
+            let above = totals.input > baseline.input
+                || totals.cached > baseline.cached
+                || totals.output > baseline.output;
+            let below = totals.input < baseline.input
+                || totals.cached < baseline.cached
+                || totals.output < baseline.output;
+            if above {
+                self.replay_above_baseline = true;
+                if self.replay_skipped {
+                    self.fork_baseline_ambiguous = true;
+                }
+            } else if below && !self.replay_above_baseline {
+                self.replay_skipped = true;
+                return (0, 0, 0, None);
+            }
+        }
         self.latch_if_below_watermark(&totals);
 
         let delta = if self.saw_interleaved_totals {
@@ -1149,6 +1272,11 @@ impl CodexParserState {
 
     fn last_usage_delta(&mut self, raw: CodexTotals) -> (i64, i64, i64, Option<i64>) {
         let adjusted = if let Some(mut remaining) = self.remaining_inherited_totals.take() {
+            // A skipped replay row used up part of these counters, but not how
+            // much of them this row still replays.
+            if self.replay_skipped {
+                self.fork_baseline_ambiguous = true;
+            }
             let adjusted = CodexTotals {
                 input: raw.input.saturating_sub(remaining.input).max(0),
                 cached: raw.cached.saturating_sub(remaining.cached).max(0),
@@ -1396,6 +1524,7 @@ mod properties {
             baseline: baseline.clone(),
             paginated_continuation: false,
             remaining_inherited_totals: None,
+            fork_timestamp: None,
         }
     }
 
@@ -1469,6 +1598,7 @@ mod properties {
                     .clone()
                     .expect("fork baseline"),
                 remaining_inherited_totals: first.remaining_inherited_totals.clone(),
+                fork_timestamp: None,
                 last_model: first.last_model.clone(),
                 last_totals: first.last_totals.clone().expect("last totals"),
                 last_token_timestamp: first.last_token_timestamp.clone(),

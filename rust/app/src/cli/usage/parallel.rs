@@ -1,5 +1,5 @@
-//! Bounded, order-preserving provider fetches for `codexbar usage` (upstream
-//! 0.76.0 #4501 `collectUsageOutputs`).
+//! Bounded, order-preserving provider fetches for `codexbar usage` and
+//! `codexbar diagnose` (upstream 0.76.0 #4501 `collectUsageOutputs`).
 //!
 //! Up to [`MAX_CONCURRENT_PROVIDER_FETCHES`] providers run at once. Results
 //! come back in selection order whatever order the fetches finish in, and a
@@ -15,10 +15,10 @@ use tracing::instrument::WithSubscriber;
 
 use crate::logging::{self, DiagnosticBuffer};
 
-/// Most provider fetches in flight for one `usage` command.
-pub(super) const MAX_CONCURRENT_PROVIDER_FETCHES: usize = 3;
+/// Most provider fetches in flight for one `usage` or `diagnose` command. Each fetch mostly waits on a different host, so the limit bounds open sockets and child processes, not CPU.
+pub(super) const MAX_CONCURRENT_PROVIDER_FETCHES: usize = 16;
 
-/// Run `fetch` for every item with at most three in flight, and return the
+/// Run `fetch` for every item with at most [`MAX_CONCURRENT_PROVIDER_FETCHES`] in flight, and return the
 /// fetch values in item order.
 ///
 /// Diagnostics: events emitted on a fetch's own future are captured and
@@ -52,7 +52,9 @@ pub(super) const MAX_CONCURRENT_PROVIDER_FETCHES: usize = 3;
 ///   such as the burndown history (`core/quota_burndown.rs:188-189`) and the
 ///   cookie cache (`browser/cookie_cache.rs`). A command fetches each provider
 ///   once, so no two concurrent fetches share a store file.
-pub(super) async fn fetch_in_selection_order<I, T, F, Fut>(items: &[I], fetch: F) -> Vec<T>
+/// - `diagnose` loads settings, keys and cookies once before the fan-out,
+///   selects each provider once and saves nothing itself.
+pub(crate) async fn fetch_in_selection_order<I, T, F, Fut>(items: &[I], fetch: F) -> Vec<T>
 where
     I: Copy,
     F: Fn(I) -> Fut,
@@ -96,21 +98,24 @@ where
     F: Fn(I) -> Fut,
     Fut: Future<Output = T>,
 {
-    futures::stream::iter(items.iter().copied())
-        .map(|item| {
-            let buffer = DiagnosticBuffer::default();
-            let fut = fetch(item);
-            async move {
-                let value = fut
-                    .with_subscriber(logging::capture_dispatch(&buffer))
-                    .await;
-                (value, buffer.contents())
-            }
-        })
-        // `buffered` keeps item order and bounds the in-flight futures.
-        .buffered(MAX_CONCURRENT_PROVIDER_FETCHES)
-        .collect()
-        .await
+    let mut rows: Vec<(usize, (T, String))> =
+        futures::stream::iter(items.iter().copied().enumerate())
+            .map(|(index, item)| {
+                let buffer = DiagnosticBuffer::default();
+                let fut = fetch(item);
+                async move {
+                    let value = fut
+                        .with_subscriber(logging::capture_dispatch(&buffer))
+                        .await;
+                    (index, (value, buffer.contents()))
+                }
+            })
+            // Unordered, so a slow provider holds only its own slot; the sort restores item order.
+            .buffer_unordered(MAX_CONCURRENT_PROVIDER_FETCHES)
+            .collect()
+            .await;
+    rows.sort_unstable_by_key(|(index, _)| *index);
+    rows.into_iter().map(|(_, row)| row).collect()
 }
 
 #[cfg(test)]
@@ -125,8 +130,7 @@ mod tests {
     };
 
     /// Items 0..5. Fetches are gated so the test controls completion order:
-    /// the first three start together, then 2, 1, 0 finish, and 3 and 4 start
-    /// only after slots free up.
+    /// 2, 1, 0 finish first, then 3 and 4, so later items finish before earlier ones.
     #[tokio::test]
     async fn results_and_diagnostics_keep_selection_order_when_later_fetches_finish_first() {
         const COUNT: usize = 5;
@@ -195,8 +199,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn at_most_three_fetches_are_in_flight() {
-        const COUNT: usize = 7;
+    async fn fetches_in_flight_stay_within_the_limit() {
+        const COUNT: usize = MAX_CONCURRENT_PROVIDER_FETCHES + 4;
         let mut senders = Vec::new();
         let mut receivers = Vec::new();
         for _ in 0..COUNT {
@@ -237,7 +241,7 @@ mod tests {
 
         let driver = async {
             wait_for(|| started.get() >= MAX_CONCURRENT_PROVIDER_FETCHES).await;
-            // Give the stream every chance to start a fourth fetch; it must not.
+            // Give the stream every chance to start one more fetch; it must not.
             for _ in 0..50 {
                 tokio::task::yield_now().await;
             }
@@ -254,6 +258,60 @@ mod tests {
         let (captured, ()) = tokio::join!(capture_in_selection_order(&items, fetch), driver);
 
         assert_eq!(max_in_flight.get(), MAX_CONCURRENT_PROVIDER_FETCHES);
+        let order: Vec<usize> = captured.iter().map(|(value, _)| *value).collect();
+        assert_eq!(order, items);
+    }
+
+    /// Item 0 stays gated while the other items run and finish. Each release
+    /// frees a slot, so the stream keeps starting fetches behind item 0. With
+    /// `buffered`, item 0 holds the head of the window, `started` stops at the
+    /// limit, and the wait below never ends.
+    #[tokio::test]
+    async fn a_slow_first_fetch_does_not_hold_back_the_rest() {
+        const COUNT: usize = MAX_CONCURRENT_PROVIDER_FETCHES + 4;
+        let mut senders = Vec::new();
+        let mut receivers = Vec::new();
+        for _ in 0..COUNT {
+            let (tx, rx) = oneshot::channel::<()>();
+            senders.push(Some(tx));
+            receivers.push(RefCell::new(Some(rx)));
+        }
+        let receivers = Rc::new(receivers);
+        let started = Rc::new(Cell::new(0usize));
+
+        let items: Vec<usize> = (0..COUNT).collect();
+        let fetch = {
+            let receivers = Rc::clone(&receivers);
+            let started = Rc::clone(&started);
+            move |index: usize| {
+                let receivers = Rc::clone(&receivers);
+                let started = Rc::clone(&started);
+                async move {
+                    started.set(started.get() + 1);
+                    let rx = receivers[index]
+                        .borrow_mut()
+                        .take()
+                        .expect("gate taken once");
+                    let _released = rx.await;
+                    index
+                }
+            }
+        };
+
+        let driver = async {
+            // Items 1.. finish in order while item 0 is still gated. Each one
+            // frees a slot, so the next fetch starts behind item 0.
+            for index in 1..COUNT {
+                release(&mut senders, index);
+                let next_expected = (index + MAX_CONCURRENT_PROVIDER_FETCHES).min(COUNT);
+                wait_for(|| started.get() >= next_expected).await;
+            }
+            assert_eq!(started.get(), COUNT);
+            release(&mut senders, 0);
+        };
+
+        let (captured, ()) = tokio::join!(capture_in_selection_order(&items, fetch), driver);
+
         let order: Vec<usize> = captured.iter().map(|(value, _)| *value).collect();
         assert_eq!(order, items);
     }

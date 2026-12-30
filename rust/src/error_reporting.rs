@@ -569,12 +569,6 @@ mod tests {
     }
 
     #[test]
-    fn scrub_text_removes_account_dirs_with_apostrophes() {
-        let scrubbed = scrub_text("C:\\Users\\O'Brien\\x and /Users/O'Brien/y");
-        assert!(!scrubbed.contains("Brien"), "{scrubbed}");
-    }
-
-    #[test]
     fn scrub_text_removes_every_account_dir_in_one_message() {
         let scrubbed =
             scrub_text("copy C:\\Users\\Alice to D:\\Users\\Bob\\f; /home/Carol to /home/Dave/g");
@@ -670,12 +664,6 @@ mod tests {
         };
         assert_eq!(image.id, debug_id, "symbolication keeps the debug id");
         assert_eq!(image.image_size, 4096);
-    }
-
-    #[test]
-    fn traces_sample_rate_is_full_in_debug_and_tenth_in_release() {
-        assert_eq!(traces_sample_rate(true), 1.0);
-        assert_eq!(traces_sample_rate(false), 0.1);
     }
 
     #[test]

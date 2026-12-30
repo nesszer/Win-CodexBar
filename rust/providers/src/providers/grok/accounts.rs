@@ -331,6 +331,19 @@ impl AccountManager {
 
     /// Refresh only the requested identity, preserving the currently selected account.
     pub fn reauthenticate(&self, id: &str, login: SavedLogin) -> io::Result<()> {
+        let mut wrote = false;
+        self.reauthenticate_with_wrote(id, login, &mut wrote)
+    }
+
+    /// Like `reauthenticate`, and sets `wrote` right before the first write so a
+    /// later failure still reports that credentials may have changed.
+    pub fn reauthenticate_with_wrote(
+        &self,
+        id: &str,
+        login: SavedLogin,
+        wrote: &mut bool,
+    ) -> io::Result<()> {
+        *wrote = false;
         login.validate()?;
         if login.id()? != id {
             return Err(io::Error::other(
@@ -342,6 +355,7 @@ impl AccountManager {
         }
         let active = read_login(&self.ambient_auth)?
             .is_some_and(|current| current.id().ok().as_deref() == Some(id));
+        *wrote = true;
         self.import(login.clone())?;
         orca::update_login(id, &login)?;
         if active {
@@ -581,6 +595,73 @@ mod tests {
         assert_eq!(manager.list().unwrap().len(), 1);
         assert_eq!(manager.auth_text_for("user-a").unwrap(), saved);
         assert_eq!(std::fs::read(&manager.ambient_auth).unwrap(), ambient);
+    }
+
+    struct RestorePermissions {
+        path: PathBuf,
+        permissions: std::fs::Permissions,
+    }
+
+    impl Drop for RestorePermissions {
+        fn drop(&mut self) {
+            if let Err(err) = std::fs::set_permissions(&self.path, self.permissions.clone()) {
+                eprintln!("could not restore permissions: {err}");
+            }
+        }
+    }
+
+    fn deny_ambient_staging(manager: &AccountManager) -> RestorePermissions {
+        #[cfg(unix)]
+        let path = manager.ambient_auth.parent().unwrap().to_path_buf();
+        #[cfg(windows)]
+        let path = manager.ambient_auth.clone();
+        let permissions = std::fs::metadata(&path).unwrap().permissions();
+        let mut denied = permissions.clone();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            denied.set_mode(0o555);
+        }
+        #[cfg(windows)]
+        denied.set_readonly(true);
+        std::fs::set_permissions(&path, denied).unwrap();
+        RestorePermissions { path, permissions }
+    }
+
+    #[test]
+    fn reauthentication_reports_writes_and_not_rejected_identities() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        let original = login("user-a", "a@example.com", "original");
+        activate(&manager, &original);
+        manager.save_current().unwrap();
+
+        let mut wrote = true;
+        assert!(
+            manager
+                .reauthenticate_with_wrote(
+                    "user-a",
+                    login("user-b", "b@example.com", "wrong"),
+                    &mut wrote,
+                )
+                .is_err()
+        );
+        assert!(!wrote);
+
+        let mut wrote = false;
+        {
+            let _restore = deny_ambient_staging(&manager);
+            assert!(
+                manager
+                    .reauthenticate_with_wrote(
+                        "user-a",
+                        login("user-a", "a@example.com", "renewed"),
+                        &mut wrote,
+                    )
+                    .is_err()
+            );
+        }
+        assert!(wrote);
     }
 
     #[test]

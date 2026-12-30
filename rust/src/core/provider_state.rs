@@ -74,6 +74,7 @@ impl ProviderError {
             ProviderError::OAuth(_) => ProviderStateKind::NeedsAuthentication,
             ProviderError::OAuthTransient(_) => ProviderStateKind::Unknown,
             ProviderError::AuthRequired
+            | ProviderError::SignInRequired(_)
             | ProviderError::NoCookies
             | ProviderError::BrowserSignInRequired { .. } => ProviderStateKind::NeedsAuthentication,
             ProviderError::Network(_)
@@ -96,6 +97,10 @@ mod tests {
         use ProviderStateKind as K;
 
         assert_eq!(E::AuthRequired.state_kind(), K::NeedsAuthentication);
+        assert_eq!(
+            E::SignInRequired("Claude Code is signed out.".into()).state_kind(),
+            K::NeedsAuthentication
+        );
         assert_eq!(E::NoCookies.state_kind(), K::NeedsAuthentication);
         assert_eq!(
             E::BrowserSignInRequired {

@@ -88,6 +88,39 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_updates_keep_every_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("api_keys.json");
+        let cookie_path = dir.path().join("manual_cookies.json");
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let (key_path, cookie_path, start) = (&key_path, &cookie_path, &start);
+                scope.spawn(move || {
+                    let id = format!("provider-{i}");
+                    start.wait();
+                    ApiKeys::update_at_path(key_path, |keys| keys.set(&id, "sk-test", None))
+                        .unwrap();
+                    ManualCookies::update_at_path(cookie_path, |cookies| cookies.set(&id, "a=b"))
+                        .unwrap();
+                });
+            }
+        });
+        assert_eq!(ApiKeys::load_from_path(&key_path).keys.len(), 8);
+        assert_eq!(ManualCookies::load_from_path(&cookie_path).cookies.len(), 8);
+    }
+
+    #[test]
+    fn an_update_never_overwrites_an_unreadable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("api_keys.json");
+        std::fs::write(&path, b"[1, 2").unwrap();
+        let result = ApiKeys::update_at_path(&path, |keys| keys.set("openrouter", "sk", None));
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"[1, 2");
+    }
+
+    #[test]
     fn missing_store_loads_empty_and_saves() {
         let dir = tempfile::tempdir().unwrap();
         let cookie_path = dir.path().join("manual_cookies.json");

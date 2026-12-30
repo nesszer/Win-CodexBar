@@ -25,6 +25,7 @@ fn cli_accepts_flat_and_embedded_monthly_usage() {
             Utc.timestamp_millis_opt(1_791_043_200_000).single()
         );
         assert_eq!(usage.primary.reset_description, None);
+        assert!(usage.primary.description_is_detail);
         assert_eq!(usage.primary_label.as_deref(), Some("Monthly"));
         assert!(usage.secondary.is_none());
         assert!(usage.extra_rate_windows.is_empty());
@@ -53,6 +54,7 @@ fn monthly_usage_retains_rolling_windows_as_extra_row() {
     assert_eq!(extra.title, "Monthly");
     assert!((extra.window.used_percent - 30.0).abs() < 1e-9);
     assert_eq!(extra.window.window_minutes, Some(43_200));
+    assert!(extra.window.description_is_detail);
 }
 
 #[test]
@@ -70,6 +72,7 @@ fn web_monthly_quota_preserves_totals_and_plan_identity() {
         usage.primary.reset_description.as_deref(),
         Some("11,250 / 45,000 credits used")
     );
+    assert!(usage.primary.description_is_detail);
     assert_eq!(usage.login_method.as_deref(), Some("Standard"));
 }
 
@@ -81,7 +84,17 @@ fn monthly_without_quota_config_has_no_reset_description() {
         Some(br#"{"standard":{"weekly":9000}}"#),
     )
     .unwrap();
-    assert_eq!(usage(snapshot).primary.reset_description, None);
+    let usage = usage(snapshot);
+    assert_eq!(usage.primary.reset_description, None);
+    assert!(usage.primary.description_is_detail);
+}
+
+#[test]
+fn monthly_without_reset_date_is_still_detail() {
+    let usage = usage(parse_cli_usage(r#"{"per1MonthPercentage":0.25}"#).unwrap());
+    assert_eq!(usage.primary.resets_at, None);
+    assert!(usage.primary.description_is_detail);
+    assert_eq!(usage.primary_label.as_deref(), Some("Monthly"));
 }
 
 #[test]

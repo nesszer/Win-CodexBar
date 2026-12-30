@@ -23,7 +23,7 @@ Rules:
 - Keep parsing, auth and display choices inside the provider module. Shared code has no `if provider == X` branches. When shared code needs a provider-specific answer, add a typed field or a trait method with a default, as `menu_bar_pace_lane` and `reset_regenerates` below do.
 - Keep identity, plan and email per provider. Never show one provider's account data on another provider's card or page.
 
-`ProviderId` has 122 variants. A fresh install enables only Claude and Codex. Kimi K2 and CrossModel are deprecated and stay hidden unless they are already enabled.
+`ProviderId` has 123 variants. A fresh install enables only Claude and Codex. Kimi K2 and CrossModel are deprecated and stay hidden unless they are already enabled.
 
 ## Fetch sources
 
@@ -113,12 +113,16 @@ organization.
 
 Providers that read a web dashboard use cookies from a browser profile, or a cookie header you paste. Choose the browser for each provider in **Settings > Providers > (provider)**, then import. A pasted header is the fallback, and the only option under WSL. [COOKIES.md](./COOKIES.md#supported-browsers) lists the supported browsers.
 
+An explicitly selected Automatic cookie source leaves saved cookie accounts inactive in the app and CLI. Omitting the source in configuration preserves the selected account. Selecting an account in Settings or requesting it explicitly in the CLI still uses that account. API keys and OAuth tokens are independent of the cookie source. A mapped Claude config folder only sets where cost history is read, so it does not keep a cookie account active. Saved Grok cookie accounts stay active under Automatic, as upstream.
+
 
 ### Venice web session
 
 Venice normally uses an API key (USD / DIEM balance). The optional web mode
 reads the signed-in `venice.ai` Clerk session instead and reports the
-bundled-credit quota from the session token.
+bundled-credit quota from the session token. It is used only when the usage
+source is **Browser session** (`web`); in **Auto**, a saved Cookie header doesn't
+replace the API key.
 
 - Web (automatic) mode needs a signed-in `venice.ai` tab in a supported
   browser, because the session token comes from the `__session` cookie.
@@ -290,6 +294,35 @@ console billing page with a Cookie header. It is disabled by default.
   request. Response bodies are never echoed in errors. The Web source keeps
   its cookie parsing and best-effort pay-as-you-go tab.
 
+### Mistral
+
+Mistral reads billing allowances from `GET https://api.mistral.ai/v1/billing/budget`
+with an API key in the `x-api-key` header. The Web source reads the
+admin.mistral.ai billing session with a Cookie header.
+
+- In Settings → Providers → Mistral, enter the **API key** from
+  `https://console.mistral.ai/api-keys`, or set `MISTRAL_API_KEY`. The key
+  needs `see_org_inference_usage`. The key is stored with the other API keys.
+- The **usage source** picks the credential: **Auto** uses the Web session
+  first (it includes spend), then the API key if the Web lane fails or cookies
+  are Off. A selected cookie account never falls back to the key. **API** uses
+  the key only, never reads cookies, and shows allowances without cost or
+  spend; it reports an error while a cookie account is selected. **Browser
+  cookies** uses only the Web session.
+- A rejected key (401/403) and a network failure report a fixed message; other
+  failed key requests report their HTTP status. When both credentials fail in
+  Auto, the Web error is shown unless the key was rejected. API-key errors never
+  echo the key or a response body.
+- The CLI and `serve` (`/usage` and the dashboard) follow the selected
+  account, Cookies Off and the saved usage source. `--source web` or
+  `--source oauth` (the API key) replaces that source for one command;
+  `--source auto`, the default, follows it. `serve` has no such option.
+- If the saved accounts can't be read, Mistral reports an error and does not
+  use the key. With the cookie source set to Automatic, saved accounts are
+  ignored and the fetch goes on, unless the command asks for one:
+  `codexbar usage --provider mistral --account Work` still reads them and can
+  report the error.
+
 ### Meshy
 
 Meshy is disabled by default. In Settings → Providers → Meshy, enter your
@@ -312,6 +345,19 @@ refresh sends one
 with the `hf-workspace-id` header and shows `credits` under **Credits**, with
 `subscription_plan_type` as the plan. An expired or missing session asks you
 to sign in and select a workspace again.
+
+### Proton Lumo
+
+Proton Lumo is disabled by default. It shows the remaining Lumo API credit balance under **API balance**; there is no limit, percentage or reset date. Aliases: `proton-lumo`, `lumo-code`.
+
+CodexBar uses the first of these:
+
+1. **Manual cookie.** The single `AUTH-<UID>=<value>` cookie from `lumo.proton.me`: paste it or import it from a browser in Settings → Providers → Proton Lumo, save it with `codexbar config set-cookie -p lumo --stdin`, or set `LUMO_COOKIE`. A saved cookie wins over the variable. `codexbar serve` doesn't read saved cookies, so set the variable or use the file login there. Import from Browser saves only the `AUTH` cookie and runs only when you click it. It finds nothing if a browser profile holds two Lumo sessions, so paste one then. A malformed value, or one with other cookies beside it, stops the refresh and never falls back to the file login.
+2. **Lumo Code file login.** `account.json` and `credentials.json` in `LUMO_HOME` (an absolute path) or `~/.lumo` (`%USERPROFILE%\.lumo` on Windows). CodexBar reads only the session UID and access token, never writes these files, and never uses the refresh token, API key or master key.
+
+Each refresh sends `GET https://lumo.proton.me/api/payments/v5/products/lumo-credit`. Redirects are not followed and the response is limited to 64 KiB. For a 429 asking for up to ten seconds CodexBar retries once. If the session expired, run `lumo keys` or `lumo login`, or replace the cookie. Proton code 5003 or HTTP 505 means the client version was retired: update CodexBar. Not verified against a live Proton account.
+
+Windows difference: upstream accepts only the Linux and macOS Lumo Code client ids; CodexBar on Windows also accepts `windows-lumo-cli`.
 
 ### TinyApi
 
@@ -1544,9 +1590,9 @@ OpenCode reads usage from `opencode.ai` cookies. Which API it uses depends on th
 
 OpenCode Go's local SQLite reader reads only records attributed to `opencode-go`: legacy assistant messages and v2 `session_message` assistant and compaction requests. A v2 request is skipped only when a legacy copy with the same id has a usable timestamp and a non-negative finite cost, so migrated requests count once and an invalid legacy copy never hides a valid v2 request. V2-only databases (no `message` table, no `auth.json`) still read. OpenAI API-platform usage is a separate provider.
 
-OpenCode Go reads server quota with the active OpenCode CLI login when no API key is configured (upstream #4771), so a signed-in CLI no longer falls back to the local estimate.
+OpenCode Go reads server quota with the active OpenCode CLI login when no API key is configured (upstream #4771), so a signed-in CLI no longer falls back to the local estimate. Manual is the default cookie source, so with no saved cookie it doesn't select an account and Auto keeps the unscoped order below. A saved cookie, a token account or a workspace ID does select one.
 
-- Unscoped Auto keeps this order over local history: a configured API key, then a usable browser session, then the CLI login. A successful CLI read reports `local+cli`. Without local history, Auto tries the API key, then the browser session, then the CLI login, which reports `cli`. An estimate that already carries a browser account's Zen balance never borrows the CLI login.
+- Unscoped Auto keeps this order over local history: a configured API key, then a usable browser session, then the CLI login. A successful CLI read reports `local+cli`. Without local history, Auto tries the API key, then the browser session, then the CLI login, which reports `cli`. An estimate that already carries a browser account's Zen balance never borrows the CLI login. A signed-out browser session moves on to the next browser. In Auto, an API-key quota carries a Zen balance only from a saved or selected cookie, never from a browser session found automatically.
 - API mode (the `oauth` source) uses the configured key, else the CLI login, without importing cookies. A rejected configured key never falls back to the CLI login.
 - Selected accounts, manual cookies, workspace overrides and Web mode never use the CLI login. Cookie source Off disables browser discovery, not the CLI login.
 - OpenCode v2 keeps the login in the `credential` table of `opencode.db`. An active `opencode-go` row wins over the general `opencode` row, which counts only as an unexpired OAuth login. Two active rows for the same integration are ambiguous and fail. Once the credential table exists, a stale legacy `auth.json` is ignored, including after logout. Older installs use the `opencode-go` entry of type `api` in `auth.json`.

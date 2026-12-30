@@ -8,6 +8,8 @@ use tokio::sync::watch;
 
 const GITHUB_REPO: &str = "nesszer/Win-CodexBar";
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The full release list is about 0.5 MB.
+const MAX_RELEASE_BYTES: usize = 16 * 1024 * 1024;
 
 /// State of the update download process
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -108,6 +110,7 @@ fn release_url(channel: UpdateChannel) -> String {
 
 fn update_client() -> Option<reqwest::Client> {
     crate::core::apply_app_proxy(reqwest::Client::builder())
+        .gzip(true)
         .user_agent("CodexBar")
         .build()
         .ok()
@@ -122,12 +125,19 @@ async fn parse_release_response(
         return None;
     }
 
+    let body = match crate::core::read_bounded_response(response, MAX_RELEASE_BYTES).await {
+        Ok(body) => body,
+        Err(error) => {
+            tracing::debug!("GitHub release list could not be read: {error:?}");
+            return None;
+        }
+    };
     match channel {
         UpdateChannel::Beta => {
-            let releases: Vec<GitHubRelease> = response.json().await.ok()?;
+            let releases: Vec<GitHubRelease> = serde_json::from_slice(&body).ok()?;
             releases.into_iter().find(|r| !r.draft)
         }
-        UpdateChannel::Stable => response.json().await.ok(),
+        UpdateChannel::Stable => serde_json::from_slice(&body).ok(),
     }
 }
 
@@ -438,11 +448,13 @@ pub fn apply_update(installer_path: &PathBuf) -> Result<(), String> {
 #[cfg(target_os = "windows")]
 fn windows_update_relaunch_path(current_exe: &Path) -> PathBuf {
     let file_name = current_exe.file_name().and_then(|name| name.to_str());
-    if file_name.is_some_and(|name| name.eq_ignore_ascii_case("codexbar-desktop.exe"))
-        && let Some(primary_desktop_exe) = current_exe
-            .parent()
-            .map(|dir| dir.join("codexbar.exe"))
-            .filter(|path| path.exists())
+    if file_name.is_some_and(|name| {
+        name.eq_ignore_ascii_case("codexbar-desktop.exe")
+            || name.eq_ignore_ascii_case("codexbar-legacy.exe")
+    }) && let Some(primary_desktop_exe) = current_exe
+        .parent()
+        .map(|dir| dir.join("codexbar.exe"))
+        .filter(|path| path.exists())
     {
         return primary_desktop_exe;
     }
@@ -786,6 +798,18 @@ mod tests {
             windows_update_relaunch_path(&legacy_desktop_path),
             desktop_path
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_update_relaunch_path_prefers_primary_desktop_exe_from_legacy_rollback() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let desktop_path = temp.path().join("codexbar.exe");
+        let legacy_path = temp.path().join("codexbar-legacy.exe");
+        std::fs::write(&desktop_path, b"desktop").expect("write desktop");
+        std::fs::write(&legacy_path, b"legacy").expect("write legacy");
+
+        assert_eq!(windows_update_relaunch_path(&legacy_path), desktop_path);
     }
 
     #[cfg(target_os = "windows")]

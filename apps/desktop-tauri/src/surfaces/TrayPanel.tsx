@@ -18,6 +18,7 @@ import ProviderGrid from "../components/ProviderGrid";
 import PanelResizeHandle from "../components/PanelResizeHandle";
 import AgentSessions from "../components/AgentSessions";
 import { accentSelectionStyle } from "../lib/menuSelection";
+import { overviewPeriodSpend } from "../lib/usageSpendDashboard";
 import { filterUsageSpendSummaryForOverview } from "../lib/usageSpendSharing";
 import { expandOverviewAccountRows, type OverviewEntry } from "../lib/overviewAccountRows";
 import { useCodexAccountsState } from "../hooks/useCodexAccountsState";
@@ -245,6 +246,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
             entries={cardEntries}
             showAsUsed={settings.showAsUsed}
             resetTimeRelative={settings.resetTimeRelative}
+            resetTimeShowBoth={settings.resetTimeShowBoth}
             hidePersonalInfo={settings.hidePersonalInfo}
             providerMetrics={settings.providerMetrics}
             onSelect={handleGridClick}
@@ -405,15 +407,11 @@ function OverviewSpendSummary({
 
   const rows = overviewSummary.rows;
   const target = preferredCode.trim().toUpperCase() || "AUTO";
-  const aggregate = sumDisplayCurrencyAmounts(
-    rows.map((row) => ({ amount: row.periodCost, currency: row.currency || "USD" })),
-    target,
-    rates,
-  );
+  const spend = rows.map(overviewPeriodSpend);
+  const aggregate = sumDisplayCurrencyAmounts(spend, target, rates);
   if (aggregate.total == null && aggregate.considered === 0) return null;
   const partial = aggregate.included < aggregate.considered;
-  // A row whose period tokens are a lower bound (partial scan) floors the total too.
-  const floor = rows.some((row) => row.periodCost != null && row.periodTokensLowerBound === true);
+  const floor = spend.some((row) => row.isLowerBound);
 
   const { heading, detail } = splitSpendTitle(
     t("OverviewSpendPeriodTitle"),

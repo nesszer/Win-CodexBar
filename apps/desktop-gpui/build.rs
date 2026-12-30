@@ -56,10 +56,10 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "CodexBar"
-      VALUE "FileDescription", "CodexBar Desktop (GPUI preview)"
+      VALUE "FileDescription", "CodexBar Desktop"
       VALUE "FileVersion", "{version}"
-      VALUE "InternalName", "codexbar-gpui"
-      VALUE "OriginalFilename", "codexbar-gpui.exe"
+      VALUE "InternalName", "codexbar"
+      VALUE "OriginalFilename", "codexbar.exe"
       VALUE "ProductName", "CodexBar Desktop"
       VALUE "ProductVersion", "{version}"
     END

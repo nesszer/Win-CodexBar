@@ -6,7 +6,7 @@
     reason = "provider traits and helpers are shared across modules; not all are consumed in every build"
 )]
 
-use futures::{Stream, StreamExt};
+pub use crate::core::{BoundedBodyError, read_bounded_response};
 
 pub mod format;
 pub mod http_util;
@@ -32,46 +32,6 @@ pub fn is_private_network_host(host: &str) -> bool {
             ip.is_loopback() || ip.is_unique_local() || (ip.segments()[0] & 0xffc0) == 0xfe80
         }
     }
-}
-
-#[derive(Debug, PartialEq)]
-pub enum BoundedBodyError<E> {
-    TooLarge,
-    Read(E),
-}
-
-pub async fn read_bounded_response(
-    response: reqwest::Response,
-    max_bytes: usize,
-) -> Result<Vec<u8>, BoundedBodyError<reqwest::Error>> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > max_bytes as u64)
-    {
-        return Err(BoundedBodyError::TooLarge);
-    }
-    read_bounded_stream(response.bytes_stream(), max_bytes).await
-}
-
-async fn read_bounded_stream<S, B, E>(
-    stream: S,
-    max_bytes: usize,
-) -> Result<Vec<u8>, BoundedBodyError<E>>
-where
-    S: Stream<Item = Result<B, E>>,
-    B: AsRef<[u8]>,
-{
-    let mut stream = Box::pin(stream);
-    let mut body = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(BoundedBodyError::Read)?;
-        let chunk = chunk.as_ref();
-        if chunk.len() > max_bytes.saturating_sub(body.len()) {
-            return Err(BoundedBodyError::TooLarge);
-        }
-        body.extend_from_slice(chunk);
-    }
-    Ok(body)
 }
 
 pub fn browser_cookie_header(domains: &[&str]) -> Result<String, crate::core::ProviderError> {
@@ -247,18 +207,6 @@ pub fn browser_cookies_for_domain(
     crate::browser::cookies::get_cookies_for_domain(domain).map_err(map_browser_cookie_error)
 }
 
-/// Cookies for `domain` from one browser only, so a provider can avoid
-/// touching unrelated browsers (and their credential prompts).
-pub fn browser_cookies_from_browser(
-    browser_type: crate::browser::detection::BrowserType,
-    domain: &str,
-) -> Result<Vec<crate::browser::cookies::Cookie>, crate::core::ProviderError> {
-    let browser = crate::browser::detection::BrowserDetector::detect(browser_type)
-        .ok_or(crate::core::ProviderError::NoCookies)?;
-    crate::browser::cookies::CookieExtractor::extract_for_domain(&browser, domain)
-        .map_err(map_browser_cookie_error)
-}
-
 pub fn map_browser_cookie_error(
     error: crate::browser::cookies::CookieError,
 ) -> crate::core::ProviderError {
@@ -269,6 +217,43 @@ pub fn map_browser_cookie_error(
         }
         _ => crate::core::ProviderError::Other(format!("Failed to read browser cookies: {error}")),
     }
+}
+
+/// Text that always means the Alibaba console session is gone.
+const SIGNED_OUT_MARKERS: &[&str] = &[
+    "log in",
+    "needlogin",
+    "need login",
+    "please login",
+    "login required",
+    "login expired",
+    "notlogin",
+    "not login",
+    "tokenerror",
+    "sessionexpired",
+    "request has expired",
+    "refresh page",
+    "请求已经过期",
+];
+
+/// Words that turn a bare "login" into a report about the login service itself.
+const LOGIN_OUTAGE_MARKERS: &[&str] = &[
+    "unavailable",
+    "backend",
+    "timeout",
+    "timed out",
+    "server error",
+    "service error",
+    "internal error",
+];
+
+/// True when an Alibaba console error text (code or message) says the user is
+/// signed out. A bare "login" counts too, unless the text describes an outage
+/// of the login service ("login backend unavailable").
+pub fn is_signed_out_message(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let has = |markers: &[&str]| markers.iter().any(|marker| lower.contains(marker));
+    has(SIGNED_OUT_MARKERS) || (lower.contains("login") && !has(LOGIN_OUTAGE_MARKERS))
 }
 
 /// True when `status` is a redirect whose `Location` lands on one of
@@ -361,6 +346,46 @@ where
     Err(map_browser_cookie_error(scan.exhaustion_error()))
 }
 
+/// Trims a setting and strips one matched quote pair. Empty text gives None.
+pub fn clean_setting(raw: &str) -> Option<String> {
+    let mut value = raw.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if (value.starts_with('"') && value.ends_with('"'))
+        || (value.starts_with('\'') && value.ends_with('\''))
+    {
+        value = value.get(1..value.len() - 1).unwrap_or_default().trim();
+    }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// Trims an API key and strips one quote pair and a Bearer prefix. Empty text gives None.
+pub fn clean_api_key(raw: &str) -> Option<String> {
+    let mut value = raw.trim().to_string();
+    if (value.starts_with('"') && value.ends_with('"'))
+        || (value.starts_with('\'') && value.ends_with('\''))
+    {
+        // A lone quote character unwraps to nothing, like upstream.
+        value = value
+            .get(1..value.len() - 1)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+    }
+    if let Some(stripped) = value
+        .strip_prefix("Bearer ")
+        .or_else(|| value.strip_prefix("bearer "))
+    {
+        value = stripped.trim().to_string();
+    }
+    (!value.is_empty()).then_some(value)
+}
+
 pub fn resolve_api_key(
     explicit: Option<&str>,
     credential_target: &str,
@@ -377,17 +402,20 @@ pub fn resolve_api_key(
     {
         return Ok(key);
     }
-    for env in env_names {
-        if let Ok(key) = std::env::var(env)
-            && !key.trim().is_empty()
-        {
-            return Ok(key);
-        }
+    if let Some(key) = env_api_key(env_names, |name| std::env::var(name).ok()) {
+        return Ok(key);
     }
     Err(crate::core::ProviderError::NotInstalled(format!(
         "API key not found. Set {} in Preferences or environment.",
         env_names.join(" / ")
     )))
+}
+
+/// The first of `env_names` that holds a value, trimmed and without one pair of wrapping quotes.
+pub fn env_api_key(env_names: &[&str], lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    env_names
+        .iter()
+        .find_map(|name| clean_setting(&lookup(name)?))
 }
 
 pub use crate::provider_config::endpoint_policy::{
@@ -444,14 +472,85 @@ pub fn extract_renewal(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundedBodyError, browser_cookie_sessions_from, cookie_is_unexpired, first_browser_session,
-        is_login_redirect_target, normalize_cookie_header, normalize_cookie_pairs,
-        read_bounded_stream, strip_cookie_prefix,
+        browser_cookie_sessions_from, clean_api_key, clean_setting, cookie_is_unexpired,
+        env_api_key, first_browser_session, is_login_redirect_target, is_signed_out_message,
+        normalize_cookie_header, normalize_cookie_pairs, strip_cookie_prefix,
     };
     use crate::browser::detection::BrowserType;
     use crate::browser::session_scan::test_support::FakeCookieStore;
     use crate::core::{FetchContext, ProviderError};
-    use futures::stream;
+
+    #[test]
+    fn clean_api_key_treats_a_lone_quote_as_empty() {
+        for raw in ["\"", "'", " \" ", "\"\"", "''"] {
+            assert_eq!(clean_api_key(raw), None, "{raw:?}");
+        }
+        assert_eq!(clean_api_key("\"Bearer key\"").as_deref(), Some("key"));
+    }
+
+    #[test]
+    fn a_setting_that_is_a_lone_quote_is_empty() {
+        for raw in ["\"", "'", " \" ", " ' "] {
+            assert_eq!(clean_setting(raw), None, "{raw:?}");
+            let key = env_api_key(&["FIRST", "SECOND"], |name| {
+                Some(if name == "FIRST" { raw } else { "sk-second" }.to_string())
+            });
+            assert_eq!(key.as_deref(), Some("sk-second"), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn env_api_key_strips_outer_spaces_and_one_quote_pair() {
+        for (raw, expected) in [
+            ("\"sk-test\"", "sk-test"),
+            ("'sk-test'", "sk-test"),
+            ("  sk-test  ", "sk-test"),
+            ("sk-test", "sk-test"),
+            ("sk-\"te'st", "sk-\"te'st"),
+        ] {
+            let key = env_api_key(&["FIRST"], |_| Some(raw.to_string()));
+            assert_eq!(key.as_deref(), Some(expected), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn env_api_key_skips_unset_and_empty_variables() {
+        for first in [None, Some(""), Some("  "), Some("\"\""), Some("''")] {
+            let lookup = |name: &str| match name {
+                "FIRST" => first.map(str::to_string),
+                _ => Some("sk-second".to_string()),
+            };
+            let key = env_api_key(&["FIRST", "SECOND"], lookup);
+            assert_eq!(key.as_deref(), Some("sk-second"), "{first:?}");
+            let key = env_api_key(&["FIRST", "SECOND"], |_| first.map(str::to_string));
+            assert_eq!(key, None, "{first:?}");
+        }
+    }
+
+    #[test]
+    fn signed_out_messages_exclude_login_service_outages() {
+        for text in [
+            "ConsoleNeedLogin",
+            "BailianGateway.Login.NotLogined",
+            "PostonlyOrTokenError",
+            "login",
+            "login expired",
+            "Please log in",
+            "Please login: backend session is gone",
+            "Your request has expired. Please refresh page.",
+        ] {
+            assert!(is_signed_out_message(text), "{text}");
+        }
+        for text in [
+            "login backend unavailable",
+            "Login service timeout",
+            "Login.ServiceUnavailable",
+            "internal error",
+            "",
+        ] {
+            assert!(!is_signed_out_message(text), "{text}");
+        }
+    }
 
     #[test]
     fn browser_sessions_never_read_a_browser_when_import_is_disabled() {
@@ -485,40 +584,6 @@ mod tests {
             sessions.exhaustion_error(),
             ProviderError::NoCookies
         ));
-    }
-
-    #[tokio::test]
-    async fn bounded_stream_rejects_oversized_body_without_content_length() {
-        const MAX_BYTES: usize = 8;
-        let body = stream::iter([Ok::<_, ()>(vec![0_u8; MAX_BYTES - 1]), Ok(vec![1_u8; 2])]);
-
-        assert_eq!(
-            read_bounded_stream(body, MAX_BYTES).await,
-            Err(BoundedBodyError::TooLarge)
-        );
-    }
-
-    #[tokio::test]
-    async fn bounded_stream_accepts_body_at_limit() {
-        let body = stream::iter([Ok::<_, ()>(vec![1_u8; 4]), Ok(vec![2_u8; 4])]);
-
-        assert_eq!(
-            read_bounded_stream(body, 8).await,
-            Ok(vec![1, 1, 1, 1, 2, 2, 2, 2])
-        );
-    }
-
-    #[tokio::test]
-    async fn bounded_stream_reports_read_failure() {
-        let body = stream::iter([
-            Ok::<_, &'static str>(vec![1_u8]),
-            Err("network read failed"),
-        ]);
-
-        assert_eq!(
-            read_bounded_stream(body, 8).await,
-            Err(BoundedBodyError::Read("network read failed"))
-        );
     }
 
     #[test]

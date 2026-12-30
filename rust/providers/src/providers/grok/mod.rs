@@ -12,6 +12,7 @@ mod local_pricing;
 pub mod local_sessions;
 mod product_usage;
 mod usage_command;
+pub mod usage_views;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -861,6 +862,10 @@ impl Default for GrokProvider {
 
 #[async_trait]
 impl Provider for GrokProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::Grok
     }

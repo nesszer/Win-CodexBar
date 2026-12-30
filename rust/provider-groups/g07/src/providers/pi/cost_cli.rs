@@ -8,10 +8,11 @@
 
 use chrono::Local;
 use serde_json::{Value, json};
+use std::sync::atomic::AtomicBool;
 
 use crate::codex_workspaces::short_session_id;
 use crate::core::{CostCliExtension, CostGroupedReportContext, CostGrouping, format_count};
-use crate::cost_scanner::CostSummary;
+use crate::cost_scanner::{CostScanner, CostSummary};
 use crate::{PiProjectBreakdown, PiSessionBreakdown, PiUsageTotals};
 
 pub static PI_COST_CLI: PiCostCli = PiCostCli;
@@ -33,6 +34,14 @@ impl CostCliExtension for PiCostCli {
             CostGrouping::Project => render_project_lines(context),
             CostGrouping::Session => render_session_lines(context),
         })
+    }
+
+    fn local_cost_scan(
+        &self,
+        scanner: CostScanner,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<CostSummary> {
+        Some(scanner.scan_pi_with_cancel(cancel))
     }
 
     fn json_fields(

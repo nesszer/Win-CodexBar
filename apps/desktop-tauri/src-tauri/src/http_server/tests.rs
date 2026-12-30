@@ -76,11 +76,11 @@ async fn status_line(port: u32, path: &str, bearer: Option<&str>) -> Option<Stri
 
 async fn wait_closed(port: u32) -> bool {
     for _ in 0..100 {
-        if tokio::net::TcpStream::connect(("127.0.0.1", u16::try_from(port).unwrap()))
-            .await
-            .is_err()
-        {
-            return true;
+        // A listening port on this machine accepts at once; Windows retries a closed one for about 2 s.
+        let connect = tokio::net::TcpStream::connect(("127.0.0.1", u16::try_from(port).unwrap()));
+        match tokio::time::timeout(Duration::from_millis(500), connect).await {
+            Ok(Ok(_)) => {}
+            _ => return true,
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

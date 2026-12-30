@@ -269,6 +269,13 @@ impl Session {
     }
 }
 
+fn root_is_missing(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
 struct Scan<'a> {
     pricing: &'a CustomPricing,
     pricing_fingerprint: String,
@@ -287,11 +294,14 @@ impl Scan<'_> {
                 break;
             }
             let root = home.join(relative);
-            if !root.exists() {
-                continue;
-            }
-            if !root.is_dir() {
-                continue;
+            match fs::metadata(&root) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => continue,
+                Err(error) => {
+                    // Only a missing root is empty; any other failure hides usage.
+                    self.partial |= !root_is_missing(&error);
+                    continue;
+                }
             }
             self.walk(
                 &root,

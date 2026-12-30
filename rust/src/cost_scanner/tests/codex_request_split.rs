@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::core::{CodexSourcePricingEvidence, CodexSourceRowCache, CodexSourceUsageRow};
+use serde_json::json;
 
 /// Writes one real-shaped rollout with two gpt-6-astra requests of 200,000
 /// input tokens each on today's local day.
@@ -411,5 +412,410 @@ fn fork_files_keep_the_aggregate_rule() {
     assert!(
         (cost - aggregate).abs() < 1e-9,
         "expected {aggregate}, got {cost}"
+    );
+}
+
+fn astra_stamp(at: DateTime<Utc>) -> String {
+    at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+fn astra_meta(session_id: &str, parent_id: Option<&str>, at: DateTime<Utc>) -> String {
+    let mut payload = json!({"session_id": session_id});
+    if let Some(parent_id) = parent_id {
+        payload["forked_from_id"] = json!(parent_id);
+    }
+    json!({
+        "timestamp": astra_stamp(at),
+        "type": "session_meta",
+        "payload": payload,
+    })
+    .to_string()
+}
+
+fn astra_token_row(at: DateTime<Utc>, total_input: i64, last_input: Option<i64>) -> String {
+    let mut info = json!({
+        "model": "gpt-6-astra",
+        "total_token_usage": {
+            "input_tokens": total_input,
+            "cached_input_tokens": 0,
+            "output_tokens": 0,
+        },
+    });
+    if let Some(last_input) = last_input {
+        info["last_token_usage"] = json!({
+            "input_tokens": last_input,
+            "cached_input_tokens": 0,
+            "output_tokens": 0,
+        });
+    }
+    json!({
+        "timestamp": astra_stamp(at),
+        "type": "event_msg",
+        "payload": {"type": "token_count", "info": info},
+    })
+    .to_string()
+}
+
+fn write_astra_lines(
+    sessions: &Path,
+    base: DateTime<Utc>,
+    name: &str,
+    lines: &[String],
+) -> PathBuf {
+    let day = base.with_timezone(&Local).date_naive();
+    let dir = partition_dir(sessions, day);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    let mut body = lines.join("\n");
+    body.push('\n');
+    std::fs::write(&path, body).unwrap();
+    path
+}
+
+#[test]
+fn fork_child_with_last_usage_prices_per_request() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    let _parent = write_astra_lines(
+        &sessions,
+        base,
+        "parent-astra-a.jsonl",
+        &[
+            astra_meta("parent-a", None, base),
+            astra_token_row(base + Duration::seconds(1), 100_000, Some(100_000)),
+        ],
+    );
+    let scanner = app_scanner(7, &cache_root, &sessions);
+    let (parent_summary, _, _) = scanner.scan_codex_detailed_with_cache(None);
+    assert!((parent_summary.total_cost_usd - 1.0).abs() < 1e-9);
+
+    let child = write_astra_lines(
+        &sessions,
+        base,
+        "child-astra-a.jsonl",
+        &[
+            astra_meta("child-a", Some("parent-a"), base + Duration::seconds(2)),
+            astra_token_row(base + Duration::seconds(3), 300_000, Some(200_000)),
+            astra_token_row(base + Duration::seconds(4), 500_000, Some(200_000)),
+        ],
+    );
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    let day = base.with_timezone(&Local).date_naive();
+    let day_key = day.format("%Y-%m-%d").to_string();
+    let child_usage = cached_file(&cache, &child);
+    assert!(!child_usage.codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(child_usage), 400_000);
+    let child_split = child_usage
+        .codex_request_split
+        .get(&day_key)
+        .and_then(|models| models.get("gpt-6-astra"))
+        .expect("the child saved its parse-time request split");
+    assert_eq!(child_split.short, [400_000, 0, 0]);
+    assert_eq!(child_split.long, [0, 0, 0]);
+
+    let expected = CostUsagePricing::codex_split_cost_usd(
+        "gpt-6-astra",
+        [500_000, 0, 0],
+        [0, 0, 0],
+        Some(day),
+    )
+    .expect("gpt-6-astra is priced");
+    assert!(
+        (expected - 5.0).abs() < 1e-9,
+        "expected 5.00, got {expected}"
+    );
+    let aggregate =
+        CostUsagePricing::codex_day_aggregate_cost_usd("gpt-6-astra", 500_000, 0, 0, Some(day))
+            .expect("gpt-6-astra is priced");
+    assert!(expected < aggregate);
+    assert!(
+        (summary.total_cost_usd - expected).abs() < 1e-9,
+        "expected {expected}, got {}",
+        summary.total_cost_usd
+    );
+    let derived = cache
+        .codex_request_splits
+        .get(&day_key)
+        .and_then(|models| models.get("gpt-6-astra"))
+        .expect("the fork split verifies the day bucket");
+    assert_eq!(derived.short, [500_000, 0, 0]);
+}
+
+#[test]
+fn fork_row_with_small_net_delta_but_long_last_usage_prices_long() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    let _parent = write_astra_lines(
+        &sessions,
+        base,
+        "parent-astra-b.jsonl",
+        &[
+            astra_meta("parent-b", None, base),
+            astra_token_row(base + Duration::seconds(1), 100_000, None),
+        ],
+    );
+    let scanner = app_scanner(7, &cache_root, &sessions);
+    scanner.scan_codex_detailed_with_cache(None);
+
+    let child = write_astra_lines(
+        &sessions,
+        base,
+        "child-astra-b.jsonl",
+        &[
+            astra_meta("child-b", Some("parent-b"), base + Duration::seconds(2)),
+            astra_token_row(base + Duration::seconds(3), 100_100, Some(300_000)),
+        ],
+    );
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    let day = base.with_timezone(&Local).date_naive();
+    let day_key = day.format("%Y-%m-%d").to_string();
+    let child_usage = cached_file(&cache, &child);
+    assert_eq!(cached_input_total(child_usage), 100);
+    let child_split = child_usage
+        .codex_request_split
+        .get(&day_key)
+        .and_then(|models| models.get("gpt-6-astra"))
+        .expect("the child saved its parse-time request split");
+    assert_eq!(child_split.long, [100, 0, 0]);
+    assert_eq!(child_split.short, [0, 0, 0]);
+
+    let expected = CostUsagePricing::codex_split_cost_usd(
+        "gpt-6-astra",
+        [100_000, 0, 0],
+        [100, 0, 0],
+        Some(day),
+    )
+    .expect("gpt-6-astra is priced");
+    assert!(
+        (expected - 1.002).abs() < 1e-9,
+        "expected 1.002, got {expected}"
+    );
+    let aggregate =
+        CostUsagePricing::codex_day_aggregate_cost_usd("gpt-6-astra", 100_100, 0, 0, Some(day))
+            .expect("gpt-6-astra is priced");
+    assert!(expected > aggregate);
+    assert!(
+        (summary.total_cost_usd - expected).abs() < 1e-9,
+        "expected {expected}, got {}",
+        summary.total_cost_usd
+    );
+}
+
+#[test]
+fn fork_total_only_rows_keep_the_aggregate_price() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    let _parent = write_astra_lines(
+        &sessions,
+        base,
+        "parent-astra-c.jsonl",
+        &[
+            astra_meta("parent-c", None, base),
+            astra_token_row(base + Duration::seconds(1), 100_000, None),
+        ],
+    );
+    let scanner = app_scanner(7, &cache_root, &sessions);
+    scanner.scan_codex_detailed_with_cache(None);
+
+    let child = write_astra_lines(
+        &sessions,
+        base,
+        "child-astra-c.jsonl",
+        &[
+            astra_meta("child-c", Some("parent-c"), base + Duration::seconds(2)),
+            astra_token_row(base + Duration::seconds(3), 300_000, None),
+            astra_token_row(base + Duration::seconds(4), 500_000, None),
+        ],
+    );
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    let day = base.with_timezone(&Local).date_naive();
+    let day_key = day.format("%Y-%m-%d").to_string();
+    let child_usage = cached_file(&cache, &child);
+    assert_eq!(cached_input_total(child_usage), 400_000);
+    assert!(
+        child_usage
+            .codex_request_split
+            .get(&day_key)
+            .and_then(|models| models.get("gpt-6-astra"))
+            .is_none(),
+        "total-only fork rows have no parse-time split"
+    );
+    let aggregate =
+        CostUsagePricing::codex_day_aggregate_cost_usd("gpt-6-astra", 500_000, 0, 0, Some(day))
+            .expect("gpt-6-astra is priced");
+    assert!(
+        (aggregate - 10.0).abs() < 1e-9,
+        "aggregate expected 10.00, got {aggregate}"
+    );
+    assert!(
+        (summary.total_cost_usd - aggregate).abs() < 1e-9,
+        "expected {aggregate}, got {}",
+        summary.total_cost_usd
+    );
+    assert!(
+        cache
+            .codex_request_splits
+            .get(&day_key)
+            .and_then(|models| models.get("gpt-6-astra"))
+            .is_none(),
+        "a total-only fork keeps the day bucket on the aggregate rule"
+    );
+}
+
+#[test]
+fn fork_rows_without_a_usable_request_input_keep_the_aggregate_price() {
+    // The first value is absent, the second is one the fast parser rejects.
+    for bad_input in [None, Some("unknown")] {
+        let (_root, sessions, cache_root) = codex_scan_dirs();
+        let base = recent_codex_fixture_time();
+        write_astra_lines(
+            &sessions,
+            base,
+            "parent-astra-d.jsonl",
+            &[
+                astra_meta("parent-d", None, base),
+                astra_token_row(base + Duration::seconds(1), 100_000, None),
+            ],
+        );
+        let scanner = app_scanner(7, &cache_root, &sessions);
+        scanner.scan_codex_detailed_with_cache(None);
+
+        let row = astra_token_row(base + Duration::seconds(3), 400_000, Some(0));
+        let mut row: serde_json::Value = serde_json::from_str(&row).unwrap();
+        let last = row["payload"]["info"]["last_token_usage"]
+            .as_object_mut()
+            .unwrap();
+        last.remove("input_tokens");
+        if let Some(bad_input) = bad_input {
+            last.insert("input_tokens".into(), json!(bad_input));
+        }
+        let child = write_astra_lines(
+            &sessions,
+            base,
+            "child-astra-d.jsonl",
+            &[
+                astra_meta("child-d", Some("parent-d"), base + Duration::seconds(2)),
+                row.to_string(),
+            ],
+        );
+        let (_, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+        let child_usage = cached_file(&cache, &child);
+        assert_eq!(cached_input_total(child_usage), 300_000, "{bad_input:?}");
+        let day_key = base
+            .with_timezone(&Local)
+            .date_naive()
+            .format("%Y-%m-%d")
+            .to_string();
+        assert!(
+            child_usage
+                .codex_request_split
+                .get(&day_key)
+                .and_then(|models| models.get("gpt-6-astra"))
+                .is_none(),
+            "an unknown request size must not be saved as a short request: {bad_input:?}"
+        );
+    }
+}
+
+#[test]
+fn a_previously_complete_file_that_grows_with_an_unfinished_line_keeps_per_request_pricing() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    let day = base.with_timezone(&Local).date_naive();
+    let dir = partition_dir(&sessions, day);
+    std::fs::create_dir_all(&dir).unwrap();
+    let t0 = base.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let body = format!(
+        "{}\n{}\n",
+        format_args!(
+            r#"{{"timestamp":"{t0}","type":"session_meta","payload":{{"id":"0199a213-81c0-7800-8aa1-000000000901","timestamp":"{t0}","cwd":"/work"}}}}"#
+        ),
+        astra_request_line(0, 1),
+    );
+    let path = dir.join("rollout-complete-then-active.jsonl");
+    std::fs::write(&path, body).unwrap();
+    let key = path.to_string_lossy().to_string();
+
+    // Scan 1 finishes cleanly and populates `codex_source_rows`.
+    let (first, _, first_cache) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert_eq!(
+        first_cache
+            .codex_source_rows
+            .get(&key)
+            .map(|entry| entry.rows.len()),
+        Some(1),
+        "precondition: Scan 1 stores one source row"
+    );
+    let one_request_cost = 2.0 + 5.0 * 5e-5;
+    assert!(
+        (first.total_cost_usd - one_request_cost).abs() < 1e-9,
+        "scan 1: expected {one_request_cost}, got {}",
+        first.total_cost_usd
+    );
+
+    // Codex starts a second turn: writes one complete 200K request and starts
+    // streaming the next line. `codex_source_rows` stays stale at 1 row while
+    // `usage.days` and `usage.codex_request_split` advance to 2 requests.
+    append(
+        &path,
+        &format!("{}\n{UNFINISHED_LINE}", astra_request_line(1, 2)),
+    );
+    let (second, _, second_cache) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert_eq!(
+        second_cache
+            .codex_source_rows
+            .get(&key)
+            .map(|entry| entry.rows.len()),
+        Some(1),
+        "precondition: stale source rows from Scan 1 remain while the tail is unfinished"
+    );
+    let day_key = CostUsageDayRange::day_key(day);
+    assert_eq!(
+        second_cache
+            .codex_request_splits
+            .get(&day_key)
+            .and_then(|models| models.get("gpt-6-astra"))
+            .copied(),
+        Some(crate::core::CodexRequestSplit {
+            short: [400_000, 0, 10],
+            long: [0, 0, 0],
+        }),
+        "persisted split must be used when cached source rows are stale"
+    );
+    let report = JsonlScanner::cached_cost_report_for_range(
+        &second_cache,
+        &CostUsageDayRange::new(day, day),
+    );
+    assert!(
+        (report.total_cost_usd - TWO_ASTRA_REQUESTS_COST).abs() < 1e-9,
+        "cached day report with stale source rows: expected {TWO_ASTRA_REQUESTS_COST}, got {}",
+        report.total_cost_usd
+    );
+    let (_, day_summary_cost) = daily_history::codex_day_summary(
+        &day_key,
+        &second_cache.days[&day_key],
+        &second_cache.codex_request_splits,
+    )
+    .expect("valid day key");
+    assert!(
+        (day_summary_cost - TWO_ASTRA_REQUESTS_COST).abs() < 1e-9,
+        "daily history: expected {TWO_ASTRA_REQUESTS_COST}, got {day_summary_cost}"
+    );
+    // Reloading from disk and hydrating splits reproduces the same cost.
+    let mut reloaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    crate::cost_scanner::hydrate_codex_request_splits(&mut reloaded);
+    let reloaded_report =
+        JsonlScanner::cached_cost_report_for_range(&reloaded, &CostUsageDayRange::new(day, day));
+    assert!(
+        (reloaded_report.total_cost_usd - TWO_ASTRA_REQUESTS_COST).abs() < 1e-9,
+        "reloaded hydrated report: expected {TWO_ASTRA_REQUESTS_COST}, got {}",
+        reloaded_report.total_cost_usd
+    );
+    assert!(
+        (second.total_cost_usd - TWO_ASTRA_REQUESTS_COST).abs() < 1e-9,
+        "returned summary with stale source rows: expected {TWO_ASTRA_REQUESTS_COST}, got {}",
+        second.total_cost_usd
     );
 }

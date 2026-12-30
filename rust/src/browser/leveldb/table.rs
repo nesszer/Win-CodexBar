@@ -64,10 +64,6 @@ impl BlockHandle {
     }
 }
 
-/// Feed every put/delete found in the table `data` to `emit`.
-///
-/// A data block that cannot be decoded is skipped (and counted in the returned failure count) so
-/// one bad block does not hide the rest of the table; a bad footer or index block is an error.
 #[cfg(test)]
 pub(super) fn read_table(data: &[u8], emit: &mut impl FnMut(Record)) -> Result<usize, TableError> {
     read_table_until(data, &mut |record| {
@@ -77,6 +73,10 @@ pub(super) fn read_table(data: &[u8], emit: &mut impl FnMut(Record)) -> Result<u
     .map(|(skipped, _)| skipped)
 }
 
+/// Feed every put/delete found in the table `data` to `emit` until it asks the scan to stop.
+///
+/// A data block or record that cannot be decoded is skipped (and counted in the returned failure
+/// count) so it does not hide the rest of the table; a bad footer or index block is an error.
 pub(super) fn read_table_until(
     data: &[u8],
     emit: &mut impl FnMut(Record) -> bool,
@@ -94,21 +94,27 @@ pub(super) fn read_table_until(
 
     let index_block = read_block(data, index)?;
     validate_index_block(&index_block)?;
-    let mut skipped_blocks = 0usize;
-    for (_separator, handle_bytes) in BlockEntries::new(&index_block)? {
+    let mut skipped = 0usize;
+    let mut index_entries = BlockEntries::new(&index_block)?;
+    for (_separator, handle_bytes) in index_entries.by_ref() {
         let (handle, _) = BlockHandle::parse(handle_bytes).ok_or(TableError::BadBlock)?;
         let block = read_block(data, handle);
         let Ok(block) = block else {
-            skipped_blocks += 1;
+            skipped += 1;
             continue;
         };
-        match validate_data_block(&block).and_then(|_| emit_block_records(&block, emit)) {
+        match validate_data_block(&block)
+            .and_then(|_| emit_block_records(&block, emit, &mut skipped))
+        {
             Ok(true) => {}
-            Ok(false) => return Ok((skipped_blocks, false)),
-            Err(_) => skipped_blocks += 1,
+            Ok(false) => return Ok((skipped, false)),
+            Err(_) => skipped += 1,
         }
     }
-    Ok((skipped_blocks, true))
+    if index_entries.failed {
+        return Err(TableError::BadBlock);
+    }
+    Ok((skipped, true))
 }
 
 fn validate_index_block(block: &[u8]) -> Result<(), TableError> {
@@ -151,6 +157,7 @@ fn validate_data_block(block: &[u8]) -> Result<(), TableError> {
 fn emit_block_records(
     block: &[u8],
     emit: &mut impl FnMut(Record) -> bool,
+    skipped: &mut usize,
 ) -> Result<bool, TableError> {
     let mut entries = BlockEntries::new(block)?;
     for (internal_key, value) in entries.by_ref() {
@@ -162,7 +169,10 @@ fn emit_block_records(
         let value = match packed & 0xff {
             KIND_VALUE => Some(copy_bytes(value)?),
             KIND_DELETE => None,
-            _ => continue,
+            _ => {
+                *skipped += 1;
+                continue;
+            }
         };
         if !emit(Record {
             key: copy_bytes(user_key)?,

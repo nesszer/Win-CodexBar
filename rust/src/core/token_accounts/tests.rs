@@ -68,6 +68,7 @@ const EXPECTED_SUPPORT_ROWS: &[&str] = &[
     "OpenCodeGo|API keys or sessions|Store labeled OpenCode Go API keys or Cookie headers.|API key or Cookie: ...|env_or_cookie:OPENCODE_API_KEY|false|None",
     "Aixy|API keys|Store multiple Aixy API keys.|Paste Aixy API key…|env:AIXY_API_KEY|false|None",
     "IBMBob|API keys|Store multiple IBM Bob API keys.|Paste API key…|env:BOBSHELL_API_KEY|false|None",
+    "WorkBuddy|Session cookies|All saved sessions use the same User-Agent.|Cookie: …|cookie|true|None",
 ];
 
 #[test]
@@ -86,6 +87,24 @@ fn test_token_account_support() {
     assert!(!TokenAccountSupport::is_supported(ProviderId::Hyper));
     assert!(!TokenAccountSupport::is_supported(ProviderId::GitKraken));
     assert!(!TokenAccountSupport::is_supported(ProviderId::Bifrost));
+}
+
+#[test]
+fn only_mistral_and_workbuddy_project_a_saved_account_in_the_usage_command() {
+    let projecting: Vec<ProviderId> = ProviderId::all()
+        .iter()
+        .copied()
+        .filter(|&provider| {
+            TokenAccountSupport::for_provider(provider)
+                .is_some_and(|support| support.cli_projects_account)
+        })
+        .collect();
+    assert_eq!(
+        projecting
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>(),
+        [ProviderId::Mistral, ProviderId::WorkBuddy].into()
+    );
 }
 
 #[test]
@@ -156,6 +175,45 @@ fn upstream_account_sources_normalize_and_classify_selected_credentials() {
             .as_deref(),
         Some("go_key")
     );
+}
+
+#[test]
+fn effective_source_mode_matches_the_provider_rules() {
+    let kinds = [TokenAccountKind::Cookie, TokenAccountKind::ApiKey];
+    let requested_modes = [
+        SourceMode::Auto,
+        SourceMode::Web,
+        SourceMode::Cli,
+        SourceMode::OAuth,
+    ];
+    for &provider in ProviderId::all() {
+        for kind in kinds {
+            for requested in requested_modes {
+                let mut account = TokenAccountOverride::from_account(
+                    provider,
+                    TokenAccount::new("selected", "fixture-token"),
+                );
+                account.kind = kind;
+                let expected = match provider {
+                    ProviderId::Kimi | ProviderId::MiniMax => Some(SourceMode::Web),
+                    ProviderId::Doubao => Some(SourceMode::OAuth),
+                    ProviderId::OpenCodeGo => {
+                        if kind == TokenAccountKind::Cookie && requested == SourceMode::Auto {
+                            Some(SourceMode::Web)
+                        } else {
+                            Some(requested)
+                        }
+                    }
+                    _ => None,
+                };
+                assert_eq!(
+                    account.effective_source_mode(requested),
+                    expected,
+                    "{provider:?} {kind:?} {requested:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -495,4 +553,90 @@ fn move_account_to_its_own_position_is_a_no_op() {
         vec![first_id, second_id, third_id]
     );
     assert_eq!(data.active_index, 1);
+}
+
+#[test]
+fn only_a_missing_store_means_no_accounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = TokenAccountStore::with_path(dir.path().join("token-accounts.json"));
+    assert!(missing.load().unwrap().is_empty());
+    // A directory can't be read as a file on any platform.
+    let unreadable = TokenAccountStore::with_path(dir.path().to_path_buf());
+    assert!(matches!(unreadable.load(), Err(TokenAccountError::Io(_))));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_store_behind_a_locked_folder_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let locked = dir.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    let path = locked.join("token-accounts.json");
+    fs::write(&path, "{}").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let root_ignores_modes = fs::read(&path).is_ok();
+    let loaded = TokenAccountStore::with_path(path).load();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(root_ignores_modes || loaded.is_err());
+}
+
+#[test]
+fn a_malformed_store_error_never_quotes_its_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("token-accounts.json");
+    fs::write(
+        &path,
+        r#"{"version":"fixture-secret","providers":"fixture-secret"}"#,
+    )
+    .unwrap();
+    let error = TokenAccountStore::with_path(path).load().unwrap_err();
+    let mut text = format!("{error} {error:?}");
+    text.push_str(&format!("{:?}", anyhow::Error::from(error)));
+    assert!(!text.contains("fixture-secret"), "{text}");
+}
+
+#[test]
+fn removing_an_account_keeps_the_active_one_active() {
+    let mut data = ProviderAccountData::new();
+    for label in ["First", "Second", "Third", "Fourth"] {
+        data.add_account(TokenAccount::new(label, "token"));
+    }
+    let ids: Vec<_> = data.accounts.iter().map(|a| a.id).collect();
+    let active = |data: &ProviderAccountData| data.active_account().map(|a| a.label.clone());
+    data.set_active(2);
+
+    data.remove_account(ids[0]).expect("an earlier account");
+    assert_eq!(active(&data).as_deref(), Some("Third"));
+    data.remove_account(ids[3]).expect("a later account");
+    assert_eq!(active(&data).as_deref(), Some("Third"));
+    data.remove_account(ids[2]).expect("the active account");
+    assert_eq!(active(&data).as_deref(), Some("Second"));
+    data.remove_account(ids[1]).expect("the last account");
+    assert_eq!((active(&data), data.active_index), (None, 0));
+}
+
+#[test]
+fn saving_keeps_accounts_of_providers_this_build_does_not_know() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("token-accounts.json");
+    let unknown = serde_json::json!({"accounts": [{"future": true}], "newField": 7});
+    let file = serde_json::json!({"version": 1, "providers": {
+        "from-a-newer-version": unknown,
+        "codex": {"version": 1, "accounts": [], "active_index": 0},
+    }});
+    fs::write(&path, file.to_string()).unwrap();
+    let store = TokenAccountStore::with_path(path.clone());
+
+    // An account the caller dropped stays dropped; the unknown one stays.
+    store.save(&HashMap::new()).expect("save");
+    assert!(store.load().expect("load").is_empty());
+
+    let saved: serde_json::Value =
+        serde_json::from_str(&crate::secure_file::read_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved["providers"],
+        serde_json::json!({"from-a-newer-version": unknown})
+    );
 }

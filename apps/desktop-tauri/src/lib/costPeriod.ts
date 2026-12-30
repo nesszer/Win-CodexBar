@@ -1,4 +1,5 @@
 import type { LocaleKey } from "../i18n/keys";
+import { fill } from "./localeText";
 
 /**
  * History window ("cost reporting period") helpers. The persisted form mirrors
@@ -74,10 +75,6 @@ export function isPresetCostPeriod(raw: string): boolean {
 export function rollingDays(raw: string | null | undefined): number | null {
   const parsed = parseCostPeriod(raw);
   return parsed?.kind === "rolling" ? parsed.days : null;
-}
-
-function fill(template: string, value: string): string {
-  return template.replace("{}", value);
 }
 
 /** Long label, for headings and captions ("Month to date", "Last 7 days"). */

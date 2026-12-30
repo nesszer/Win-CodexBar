@@ -1427,6 +1427,15 @@ impl WindowsWindowInner {
         self.update_ime_enabled(handle);
         unsafe { ValidateRect(Some(handle), None).ok().log_err() };
 
+        // CodexBar patch: keep frames coming until the touchpad gesture and its inertia end.
+        // Asked for after ValidateRect, which would erase an invalidation made during this draw.
+        if self.state.direct_manipulation.needs_update() {
+            self.state
+                .frame_wanted
+                .store(true, std::sync::atomic::Ordering::Release);
+            wake_vsync_thread();
+        }
+
         Some(0)
     }
 

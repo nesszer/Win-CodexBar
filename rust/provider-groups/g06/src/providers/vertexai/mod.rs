@@ -3,15 +3,6 @@
 //! Fetches usage data from Google Cloud Vertex AI
 //! Uses Google Cloud credentials for authentication
 
-mod token_refresher;
-
-// Re-exports for OAuth token refresh
-#[allow(
-    unused_imports,
-    reason = "imports needed for future VertexAI provider wiring"
-)]
-pub use token_refresher::{RefreshError, VertexAIOAuthCredentials, VertexAITokenRefresher};
-
 use async_trait::async_trait;
 use std::path::PathBuf;
 
@@ -298,6 +289,10 @@ fn parse_access_token_response(body: &[u8]) -> Result<String, ProviderError> {
 
 #[async_trait]
 impl Provider for VertexAIProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::VertexAI
     }

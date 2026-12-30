@@ -6,7 +6,7 @@
 //! Refresh login and Cancel login. Those run on codexbar's Claude account manager on a background
 //! thread, then the list reloads, as the Tauri run() does. Reconciliation: a switch begins a generation and
 //! shows "reconciling" until the list reloads, then completes it (claude_reconcile.rs), as the Tauri
-//! shell does. Still captioned: the swap-accounts section (the real one is claude_swap_accounts.rs).
+//! shell does.
 use super::*;
 use crate::claude_reconcile::{
     self, ClaudeReconciliationState, ClaudeReconciliationStatus, ClaudeReconciliationToken,
@@ -80,7 +80,7 @@ fn err_text(e: std::io::Error) -> String {
     e.to_string()
 }
 
-fn section_caption(text: impl Into<SharedString>) -> Div {
+pub(super) fn section_caption(text: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .text_size(px(11.0))
@@ -126,44 +126,117 @@ pub(crate) fn claude_mutation_guard() -> Result<std::sync::MutexGuard<'static, (
     }
 }
 
+/// Compare the standalone usage credentials the saved Claude account fetches
+/// with across `apply`, returning `apply`'s result and whether the credentials
+/// changed. While Claude Code's own login is read, the saved account is not
+/// fetched and there is nothing to compare, so a failed `apply` counts as
+/// changed: it may have replaced that login before it failed. A snapshot that
+/// fails before or after `apply` also counts as changed, so a read failure never
+/// blocks the change.
+fn apply_comparing_standalone_credentials<S: PartialEq>(
+    read_claude_code_credentials: bool,
+    mut snapshot: impl FnMut() -> Result<S, String>,
+    apply: impl FnOnce() -> Result<(), String>,
+) -> (Result<(), String>, bool) {
+    if read_claude_code_credentials {
+        let result = apply();
+        let failed = result.is_err();
+        return (result, failed);
+    }
+    let before = snapshot();
+    if let Err(error) = &before {
+        eprintln!("Claude standalone credentials snapshot before change failed: {error}");
+    }
+    let result = apply();
+    let after = snapshot();
+    if let Err(error) = &after {
+        eprintln!("Claude standalone credentials snapshot after change failed: {error}");
+    }
+    let changed = match (before, after) {
+        (Ok(before), Ok(after)) => before != after,
+        _ => true,
+    };
+    (result, changed)
+}
+
+fn standalone_credentials_change(
+    manager: &AccountManager,
+    apply: impl FnOnce() -> Result<(), String>,
+) -> (Result<(), String>, bool) {
+    apply_comparing_standalone_credentials(
+        Settings::load().claude_allow_reading_claude_code_credentials,
+        || {
+            manager
+                .standalone_usage_credentials_snapshot()
+                .map_err(|e| e.to_string())
+        },
+        apply,
+    )
+}
+
+/// A switch or a new sign-in invalidates old usage when it succeeded or when the
+/// credentials changed, even if it reported an error afterwards.
+fn switch_invalidation(result: &Result<(), String>, changed: bool) -> bool {
+    result.is_ok() || changed
+}
+
 impl ClaudeAction {
     /// Runs on a background thread. Mutations hold the credential lock, as the Tauri shell does.
-    fn run(self) -> Result<(), String> {
+    /// Sets `invalidate` when the credentials the next fetch uses changed.
+    fn run(self, invalidate: &mut bool) -> Result<(), String> {
         match self {
             ClaudeAction::Switch(id) => {
                 let _mutation = claude_mutation_guard()?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 claude_accounts::require_cli_closed().map_err(err_text)?;
-                AccountManager::new()
-                    .and_then(|m| m.switch(&id))
-                    .map_err(err_text)
-                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
+                let manager = AccountManager::new().map_err(err_text)?;
+                let (result, changed) = standalone_credentials_change(&manager, || {
+                    manager.switch(&id).map_err(err_text)
+                });
+                if result.is_ok() {
+                    crate::auto_resume::clear(ProviderId::Claude);
+                }
+                *invalidate = switch_invalidation(&result, changed);
+                result
             }
             ClaudeAction::SaveCurrent => {
                 let _mutation = claude_mutation_guard()?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
-                AccountManager::new()
-                    .and_then(|m| m.save_current())
-                    .map_err(err_text)
-                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
+                let manager = AccountManager::new().map_err(err_text)?;
+                let (result, changed) = standalone_credentials_change(&manager, || {
+                    manager.save_current().map_err(err_text)
+                });
+                *invalidate = changed;
+                result?;
+                crate::auto_resume::clear(ProviderId::Claude);
+                Ok(())
             }
             ClaudeAction::Remove(id) => {
                 let _mutation = claude_mutation_guard()?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
-                AccountManager::new()
-                    .and_then(|m| m.remove(&id))
-                    .map_err(err_text)
-                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
+                let manager = AccountManager::new().map_err(err_text)?;
+                let (result, changed) = standalone_credentials_change(&manager, || {
+                    manager.remove(&id).map_err(err_text)
+                });
+                *invalidate = changed;
+                result?;
+                crate::auto_resume::clear(ProviderId::Claude);
+                Ok(())
             }
             ClaudeAction::Reauthenticate(id) => {
                 let _mutation = claude_mutation_guard()?;
                 claude_accounts::begin_login();
                 let login = claude_accounts::login().map_err(err_text)?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
-                AccountManager::new()
-                    .and_then(|m| m.reauthenticate(&id, login))
-                    .map_err(err_text)
-                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
+                let manager = AccountManager::new().map_err(err_text)?;
+                let (result, changed) = standalone_credentials_change(&manager, || {
+                    manager.reauthenticate(&id, login).map_err(err_text)
+                });
+                if result.is_ok() {
+                    crate::auto_resume::clear(ProviderId::Claude);
+                }
+                *invalidate = switch_invalidation(&result, changed);
+                result
             }
             ClaudeAction::Add => {
                 let _mutation = claude_mutation_guard()?;
@@ -173,30 +246,16 @@ impl ClaudeAction {
                 AccountManager::new()
                     .and_then(|m| m.import(login))
                     .map_err(err_text)
-                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
+                    .inspect(|()| {
+                        crate::auto_resume::clear(ProviderId::Claude);
+                        *invalidate = true;
+                    })
             }
         }
     }
 }
 
 /// Runs one action (or only the reload when `op` is None) and then reloads the list.
-/// Runs a Claude account switch with its reconciliation, as the Switch button does.
-/// `claude_swap_accounts.rs` will call this for its own switch rows once it is ported.
-#[allow(dead_code)] // no caller until claude_swap_accounts.rs is ported
-pub(crate) fn switch_claude_account(
-    cx: &mut Context<SettingsView>,
-    id: String,
-    done: SharedString,
-) {
-    claude_run(
-        cx,
-        Some(ClaudeOp {
-            action: ClaudeAction::Switch(id),
-            done: Some(done),
-        }),
-    );
-}
-
 fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
     let started = CLAUDE_SECTION.with(|s| {
         let mut s = s.borrow_mut();
@@ -232,27 +291,36 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
     if acting {
         cx.notify();
     }
+    let store_only = matches!(
+        op.as_ref().map(|o| &o.action),
+        Some(ClaudeAction::SaveCurrent | ClaudeAction::Remove(_))
+    );
     let task = cx.background_executor().spawn(async move {
+        let mut invalidate = false;
         let result = match op {
-            Some(op) => op.action.run(),
+            Some(op) => op.action.run(&mut invalidate),
             None => Ok(()),
         };
-        let listed = load_claude_rows().map(|mut rows| {
-            let mut usage = if Settings::load().claude_allow_reading_claude_code_credentials {
-                fetch_claude_usage(&rows)
-            } else {
-                claude_credentials_off_usage(&rows)
-            };
-            for row in &mut rows {
-                row.usage = usage.remove(&row.id);
-            }
-            rows
-        });
-        (result, listed)
+        (result, invalidate)
     });
+    let bg = cx.background_executor().clone();
     cx.spawn(async move |this, cx| {
-        let (result, listed) = task.await;
+        let (result, invalidate) = task.await;
         let applied = acting && result.is_ok();
+        // On the app and before the usage loads, so the change counts at once, also
+        // when Settings has closed.
+        cx.update(|cx| {
+            if invalidate && store_only {
+                crate::credentials_changed(cx, ProviderId::Claude);
+            } else if invalidate {
+                crate::account_changed(cx, ProviderId::Claude);
+            }
+            if applied || invalidate {
+                crate::tray::sync(cx);
+                crate::settings_changed(cx);
+            }
+        });
+        let listed = bg.spawn(async move { load_claude_rows_with_usage() }).await;
         CLAUDE_SECTION.with(|s| {
             let mut s = s.borrow_mut();
             s.busy = false;
@@ -271,25 +339,33 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
                 Err(e) => s.error = Some(e),
             }
         });
-        this.update(cx, |_, cx| {
-            if applied {
-                crate::tray::sync(cx);
-                crate::settings_changed(cx);
-            }
-            cx.notify();
-        })
-        .ok();
+        this.update(cx, |_, cx| cx.notify()).ok();
     })
     .detach();
 }
 
+/// Runs on a background thread: the saved accounts with each one's usage.
+fn load_claude_rows_with_usage() -> Result<Vec<ClaudeRow>, String> {
+    load_claude_rows().map(|mut rows| {
+        let mut usage = if Settings::load().claude_allow_reading_claude_code_credentials {
+            fetch_claude_usage(&rows)
+        } else {
+            claude_credentials_off_usage(&rows)
+        };
+        for row in &mut rows {
+            row.usage = usage.remove(&row.id);
+        }
+        rows
+    })
+}
+
 /// Ordinals run 1..n in list order; a duplicate id keeps its first number.
-fn claude_ordinals(rows: &[ClaudeRow]) -> HashMap<String, usize> {
+pub(super) fn ordinals<'a>(ids: impl Iterator<Item = &'a String>) -> HashMap<String, usize> {
     let mut map = HashMap::new();
-    for row in rows {
-        if !map.contains_key(&row.id) {
+    for id in ids {
+        if !map.contains_key(id) {
             let next = map.len() + 1;
-            map.insert(row.id.clone(), next);
+            map.insert(id.clone(), next);
         }
     }
     map
@@ -386,28 +462,6 @@ fn claude_credentials_off_usage(rows: &[ClaudeRow]) -> HashMap<String, ClaudeUsa
         .collect()
 }
 
-/// Mirrors codex_accounts' format_window: "7d 25% used" or "2h 75% left".
-fn claude_window_text(
-    used: f64,
-    minutes: Option<u32>,
-    show_as_used: bool,
-    used_label: &str,
-    left_label: &str,
-) -> String {
-    let used = used.round().clamp(0.0, 100.0) as i64;
-    let pct = if show_as_used {
-        format!("{used}% {used_label}")
-    } else {
-        format!("{}% {left_label}", 100 - used)
-    };
-    let span = match minutes.map(i64::from) {
-        Some(m) if m > 0 && m % 1440 == 0 => format!("{}d ", m / 1440),
-        Some(m) if m > 0 && m % 60 == 0 => format!("{}h ", m / 60),
-        _ => String::new(),
-    };
-    format!("{span}{pct}")
-}
-
 impl SettingsView {
     /// The usage caption under an account's name.
     fn claude_usage_text(&self, row: &ClaudeRow) -> SharedString {
@@ -433,9 +487,9 @@ impl SettingsView {
             .windows
             .iter()
             .map(|w| {
-                claude_window_text(
+                super::codex_accounts::format_window(
                     w.used,
-                    w.minutes,
+                    w.minutes.map(f64::from),
                     shown,
                     used_label.trim(),
                     left_label.trim(),
@@ -468,7 +522,7 @@ impl SettingsView {
                 .is_some_and(|snap| snap.status == ClaudeReconciliationStatus::Pending)
         });
         let word = self.t(K::Account);
-        let ordinals = claude_ordinals(&rows);
+        let ordinals = ordinals(rows.iter().map(|row| &row.id));
 
         let mut fields: Vec<AnyElement> = Vec::new();
         fields.push(section_caption(self.t(K::ClaudeAccountsHint)).into_any_element());
@@ -631,5 +685,42 @@ impl SettingsView {
         } else {
             button.opacity(0.5).into_any_element()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn failed_switch_that_changed_standalone_credentials_invalidates_and_keeps_error() {
+        let changed = Cell::new(false);
+        let (result, credentials_changed) = apply_comparing_standalone_credentials(
+            false,
+            || Ok(changed.get()),
+            || {
+                changed.set(true);
+                Err("original switch error".to_string())
+            },
+        );
+        assert_eq!(result.as_ref().unwrap_err(), "original switch error");
+        assert!(credentials_changed);
+        assert!(switch_invalidation(&result, credentials_changed));
+    }
+
+    #[test]
+    fn while_claude_codes_login_is_read_only_a_failed_change_counts() {
+        let no_snapshot = || -> Result<(), String> { panic!("nothing to compare") };
+        let (result, changed) = apply_comparing_standalone_credentials(true, no_snapshot, || {
+            Err("identity update failed".to_string())
+        });
+        assert_eq!(result.unwrap_err(), "identity update failed");
+        assert!(changed);
+
+        let (result, changed) =
+            apply_comparing_standalone_credentials(true, no_snapshot, || Ok(()));
+        assert!(result.is_ok());
+        assert!(!changed);
     }
 }

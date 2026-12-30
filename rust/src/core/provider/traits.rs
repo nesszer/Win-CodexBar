@@ -116,6 +116,12 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Whether a fetch starts a CLI child process. Such fetches keep their refresh slot
+    /// until they finish instead of releasing it after `SLOT_HOLD`.
+    fn spawns_cli_child(&self) -> bool {
+        false
+    }
+
     /// Whether an explicitly selected manual cookie outranks a token-account override.
     fn manual_cookie_precedes_token_account(&self) -> bool {
         false
@@ -169,13 +175,6 @@ pub trait Provider: Send + Sync {
     /// neither core lane is exhausted, instead of the fuller lane. An
     /// exhausted primary or secondary lane still wins, primary first.
     fn automatic_metric_prefers_secondary_window(&self) -> bool {
-        false
-    }
-
-    /// Whether Automatic metric selection keeps the session window while it
-    /// has room and otherwise uses the secondary window, so an exhausted
-    /// session does not hide spare credits.
-    fn automatic_prefers_window_with_room(&self) -> bool {
         false
     }
 
@@ -364,6 +363,22 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether cookies Off still leaves an API-key lane in Auto and API.
+    ///
+    /// When true, Off keeps the usage source (Web excepted) and sets
+    /// [`FetchContext::manual_cookie_missing`], so the provider reads no
+    /// browser and uses its key.
+    fn cookies_off_keeps_key_lane(&self) -> bool {
+        false
+    }
+
+    /// Whether `serve`, `guard` and the dashboard pass the cookie saved under
+    /// a Manual source, so they never answer with a browser login that may be
+    /// another account.
+    fn polls_use_saved_cookie(&self) -> bool {
+        false
+    }
+
     /// Request host whose cookies browser import reads, for providers whose
     /// session cookies live on a parent domain shared with unrelated sites.
     /// `None` imports every cookie under [`ProviderId::cookie_domain`].
@@ -392,12 +407,13 @@ pub trait Provider: Send + Sync {
         false
     }
 
-    /// Whether a present manual cookie keeps the configured usage source
-    /// instead of forcing `SourceMode::Web`.
+    /// Whether the manual cookie source keeps the configured usage source,
+    /// with or without a cookie, instead of forcing `SourceMode::Web` or `Cli`.
     ///
     /// When true, the shell passes the selected source (if the provider offers
     /// it) with the manual cookie, so the cookie only scopes the web session
-    /// that source may use. Otherwise a manual cookie routes to Web.
+    /// that source may use. An empty manual source then doesn't set
+    /// [`FetchContext::auto_prefer_web`]. Otherwise a manual cookie routes to Web.
     fn manual_cookie_keeps_usage_source(&self) -> bool {
         false
     }

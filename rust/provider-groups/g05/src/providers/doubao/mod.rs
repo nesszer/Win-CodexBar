@@ -102,14 +102,8 @@ impl DoubaoProvider {
 
         let status = response.status();
         let bytes = response.bytes().await?;
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(ProviderError::AuthRequired);
-        }
-        if !status.is_success() {
-            return Err(ProviderError::Other(format!(
-                "Doubao Coding Plan API returned {status}: {}",
-                sanitized_body(&String::from_utf8_lossy(&bytes))
-            )));
+        if let Some(error) = coding_plan_status_error(status, &String::from_utf8_lossy(&bytes)) {
+            return Err(error);
         }
 
         Ok(coding_plan_snapshot(decode_coding_plan_usage(&bytes)?))
@@ -288,6 +282,58 @@ fn string_header(headers: &reqwest::header::HeaderMap, name: &str) -> Option<Str
         .map(|value| value.to_string())
 }
 
+enum DurationRead {
+    Absent,
+    Invalid,
+    Seconds(f64),
+}
+
+/// Duration tokens must cover the whole header. A gap such as the minus in
+/// `1m-90s` is invalid; a header with no unit is [`DurationRead::Absent`].
+fn read_duration(lowered: &str) -> DurationRead {
+    let Ok(pattern) = regex_lite::Regex::new(r"(\d+(?:\.\d+)?)(ms|[dhms])") else {
+        return DurationRead::Invalid;
+    };
+    let mut seconds = 0.0_f64;
+    let mut end = 0usize;
+    let mut saw = false;
+    for caps in pattern.captures_iter(lowered) {
+        let Some(whole) = caps.get(0) else {
+            return DurationRead::Invalid;
+        };
+        if whole.start() != end {
+            return DurationRead::Invalid;
+        }
+        saw = true;
+        end = whole.end();
+        let (Some(num), Some(unit)) = (caps.get(1), caps.get(2)) else {
+            return DurationRead::Invalid;
+        };
+        let Ok(num) = num.as_str().parse::<f64>() else {
+            return DurationRead::Invalid;
+        };
+        if !num.is_finite() || num < 0.0 {
+            return DurationRead::Invalid;
+        }
+        let part = match unit.as_str() {
+            "d" => num * 86_400.0,
+            "h" => num * 3_600.0,
+            "m" => num * 60.0,
+            "s" => num,
+            "ms" => num / 1_000.0,
+            _ => return DurationRead::Invalid,
+        };
+        seconds += part;
+    }
+    if !saw {
+        return DurationRead::Absent;
+    }
+    if end != lowered.len() || !seconds.is_finite() {
+        return DurationRead::Invalid;
+    }
+    DurationRead::Seconds(seconds)
+}
+
 /// Parses an `x-ratelimit-reset-requests` value. Accepts, in order: an RFC 3339 date; duration
 /// strings such as `500ms` or `1m30.5s` (added to `now`); bare seconds (added to `now`); and
 /// epoch seconds (absolute) for values of 1e9 or more. Empty, zero, negative and other values give `None`.
@@ -300,28 +346,21 @@ fn parse_reset_time(value: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         return Some(dt.with_timezone(&Utc));
     }
 
-    let lowered = trimmed.to_ascii_lowercase();
-    let pattern = regex_lite::Regex::new(r"(\d+(?:\.\d+)?)(ms|[dhms])").ok()?;
-    let mut seconds = 0.0_f64;
-    for caps in pattern.captures_iter(&lowered) {
-        let (Some(num), Some(unit)) = (caps.get(1), caps.get(2)) else {
-            continue;
-        };
-        let Ok(num) = num.as_str().parse::<f64>() else {
-            continue;
-        };
-        match unit.as_str() {
-            "d" => seconds += num * 86_400.0,
-            "h" => seconds += num * 3_600.0,
-            "m" => seconds += num * 60.0,
-            "s" => seconds += num,
-            "ms" => seconds += num / 1_000.0,
-            _ => {}
-        }
+    // The duration pattern would skip the sign and read "-30s" as 30 seconds.
+    if trimmed.starts_with('-') {
+        return None;
     }
-    if seconds > 0.0 {
-        let delta = std::time::Duration::try_from_secs_f64(seconds).ok()?;
-        return now.checked_add_signed(TimeDelta::from_std(delta).ok()?);
+
+    let lowered = trimmed.to_ascii_lowercase();
+    match read_duration(&lowered) {
+        DurationRead::Seconds(seconds) if seconds > 0.0 => {
+            let delta = std::time::Duration::try_from_secs_f64(seconds).ok()?;
+            return now.checked_add_signed(TimeDelta::from_std(delta).ok()?);
+        }
+        // A duration-shaped value that does not consume the whole header, such
+        // as `1m-90s`, is invalid. It must not fall through to bare seconds.
+        DurationRead::Seconds(_) | DurationRead::Invalid => return None,
+        DurationRead::Absent => {}
     }
 
     let bare: f64 = trimmed.parse().ok()?;
@@ -345,14 +384,19 @@ struct DoubaoCodingPlanCredentials {
 
 impl DoubaoCodingPlanCredentials {
     fn from_env() -> Option<Self> {
+        Self::from_env_with(|name| std::env::var(name).ok())
+    }
+
+    fn from_env_with(env: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let cleaned = |name: &str| crate::providers::clean_setting(&env(name)?);
         let access_key_id = DOUBAO_ACCESS_KEY_ID_ENVS
             .iter()
-            .find_map(|name| cleaned_env(name))?;
+            .find_map(|name| cleaned(name))?;
         let secret_access_key = DOUBAO_SECRET_ACCESS_KEY_ENVS
             .iter()
-            .find_map(|name| cleaned_env(name))?;
-        let region = cleaned_env("VOLCENGINE_REGION")
-            .or_else(|| cleaned_env("DOUBAO_REGION"))
+            .find_map(|name| cleaned(name))?;
+        let region = cleaned("VOLCENGINE_REGION")
+            .or_else(|| cleaned("DOUBAO_REGION"))
             .unwrap_or_else(|| "cn-beijing".to_string());
         Some(Self {
             access_key_id,
@@ -403,13 +447,6 @@ impl DoubaoCodingPlanCredentials {
         }
         None
     }
-}
-
-fn cleaned_env(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
 }
 
 fn string_key(value: &serde_json::Value, keys: &[&str]) -> Option<String> {
@@ -666,6 +703,19 @@ fn percent_encode(value: &str, encode_slash: bool) -> String {
         .collect()
 }
 
+fn coding_plan_status_error(status: reqwest::StatusCode, body: &str) -> Option<ProviderError> {
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Some(ProviderError::AuthRequired);
+    }
+    if !status.is_success() {
+        return Some(ProviderError::Other(format!(
+            "Doubao Coding Plan API returned {status}: {}",
+            sanitized_body(body)
+        )));
+    }
+    None
+}
+
 fn sanitized_body(body: &str) -> String {
     crate::core::sanitized_body(body, 200)
 }
@@ -676,8 +726,20 @@ impl Default for DoubaoProvider {
     }
 }
 
+/// Runs the arkcli subprocess on the blocking pool; it polls for up to 15 s and must not
+/// hold an async worker thread.
+async fn fetch_arkcli_usage_off_thread() -> Result<UsageSnapshot, ProviderError> {
+    tokio::task::spawn_blocking(fetch_arkcli_usage)
+        .await
+        .map_err(|err| ProviderError::Other(err.to_string()))?
+}
+
 #[async_trait]
 impl Provider for DoubaoProvider {
+    fn spawns_cli_child(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::Doubao
     }
@@ -694,6 +756,12 @@ impl Provider for DoubaoProvider {
         }
         match ctx.source_mode {
             SourceMode::Auto | SourceMode::OAuth => {
+                if ctx.api_key.as_deref().is_some_and(is_incomplete_key_pair) {
+                    return Err(ProviderError::Other(
+                        "Save both Volcengine keys in Doubao settings, or clear both and set the pair in the environment."
+                            .to_string(),
+                    ));
+                }
                 if let Some(credentials) = Self::coding_plan_credentials(ctx.api_key.as_deref()) {
                     return Ok(ProviderFetchResult::new(
                         self.fetch_coding_plan(&credentials).await?,
@@ -703,7 +771,7 @@ impl Provider for DoubaoProvider {
                 // Prefer arkcli when available so Agent Plan / team quotas surface
                 // without signed API credentials (upstream 0.45).
                 if resolve_arkcli_binary().is_some() {
-                    match fetch_arkcli_usage() {
+                    match fetch_arkcli_usage_off_thread().await {
                         Ok(snap) => return Ok(ProviderFetchResult::new(snap, "arkcli")),
                         Err(ProviderError::AuthRequired) => {
                             return Err(ProviderError::AuthRequired);
@@ -721,7 +789,7 @@ impl Provider for DoubaoProvider {
                 ))
             }
             SourceMode::Cli => {
-                let snap = fetch_arkcli_usage()?;
+                let snap = fetch_arkcli_usage_off_thread().await?;
                 Ok(ProviderFetchResult::new(snap, "arkcli"))
             }
             SourceMode::Web => Err(ProviderError::UnsupportedSource(ctx.source_mode)),
@@ -772,9 +840,15 @@ impl Provider for DoubaoProvider {
     }
 
     fn saved_key_is_usable(&self, key: &str) -> bool {
-        let key = key.trim();
-        !(key.starts_with("AKLT") && !key.contains('|') && !key.starts_with('{'))
+        !key.trim().is_empty() && !is_incomplete_key_pair(key)
     }
+}
+
+fn is_incomplete_key_pair(saved: &str) -> bool {
+    let trimmed = saved.trim();
+    !trimmed.is_empty()
+        && DoubaoCodingPlanCredentials::parse(trimmed).is_none()
+        && (trimmed.starts_with("AKLT") || trimmed.starts_with('{') || trimmed.contains('|'))
 }
 
 fn selected_ark_api_key(ctx: &FetchContext) -> Result<String, ProviderError> {

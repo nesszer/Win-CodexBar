@@ -8,8 +8,8 @@
 use super::usage_items::usage_window_hidden;
 use super::*;
 use crate::model::{
-    Display, DisplayDetail, Expiry, Lane, PlanNote, Row, RowKind, claude_plan_note, expiry,
-    provider_detail, row,
+    Display, DisplayDetail, Expiry, Lane, PlanNote, Row, RowKind, balance_row, claude_plan_note,
+    expiry, provider_detail, row,
 };
 use crate::white;
 use gpui::{FontWeight, Hsla, relative, rgba};
@@ -323,7 +323,16 @@ impl SettingsView {
             let r = row(label, w, *lane, cli, &display, false, now);
             shown.push((usage_rank(&key), r));
         }
-        if shown.is_empty() {
+        let detail = provider_detail(cli);
+        // Seeded display details already list the balance.
+        if detail.as_ref().is_none_or(|d| d.display_details.is_empty()) {
+            shown.extend(balance_row(entry, &display).map(|r| (0, r)));
+        }
+        if shown.is_empty()
+            && detail
+                .as_ref()
+                .is_none_or(|d| d.inventory.is_empty() && d.display_details.is_empty())
+        {
             return div().hidden();
         }
         shown.sort_by_key(|(rank, _)| *rank);
@@ -332,7 +341,6 @@ impl SettingsView {
             .iter()
             .map(|(_, r)| usage_row(r, lang).into_any_element())
             .collect();
-        let detail = provider_detail(cli);
         let now_ts = now.timestamp() as f64;
         if let Some(note) =
             claude_plan_note(cli, detail.as_ref().and_then(|d| d.subscription.as_ref()))

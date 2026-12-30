@@ -104,6 +104,14 @@ impl BrowserType {
         }
     }
 
+    /// Resolve a stable browser key back to its browser type.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::all()
+            .iter()
+            .copied()
+            .find(|browser| browser.key() == key)
+    }
+
     /// Resolve a profile root under Windows AppData. Firefox and Opera require
     /// Roaming; local-root browsers remain resolvable when Roaming is unavailable.
     pub fn user_data_dir(&self, local: &Path, roaming: Option<&Path>) -> Option<PathBuf> {
@@ -195,11 +203,15 @@ impl BrowserDetector {
             }
         }
 
+        browsers.retain(|browser| super::choice::allows(browser.browser_type));
         browsers
     }
 
     /// Detect a specific browser
     pub fn detect(browser_type: BrowserType) -> Option<DetectedBrowser> {
+        if !super::choice::allows(browser_type) {
+            return None;
+        }
         let user_data_dir = Self::get_user_data_dir(browser_type)?;
         Self::detect_at_path(browser_type, user_data_dir)
     }

@@ -61,6 +61,7 @@ function rows(entries: OverviewEntry[], options: Partial<MinimalOverviewOptions>
     {
       showAsUsed: false,
       resetTimeRelative: true,
+      resetTimeShowBoth: false,
       hidePersonalInfo: false,
       providerMetrics: {},
       now: NOW,
@@ -169,6 +170,15 @@ describe("minimalOverviewRows", () => {
     });
     expect(row.value).toBe("20%");
     expect(row.description).toBe("Codex, 20% used, Resets in 1d");
+  });
+
+  it("shows the countdown and the clock time together when both are chosen", () => {
+    const [row] = rows([entry("codex", { displayName: "Codex", secondary: weekly(20, 24) })], {
+      resetTimeRelative: false,
+      resetTimeShowBoth: true,
+    });
+    expect(row.reset).toMatch(/^1d \([A-Z][a-z]{2},? \d{1,2}:\d{2}\s[AP]M\)$/);
+    expect(row.description).toMatch(/^Codex, 80% left, Resets in 1d \(.+\)$/);
   });
 
   it("marks estimates and shows a balance in place of a percent", () => {

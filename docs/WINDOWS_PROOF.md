@@ -245,15 +245,15 @@ pnpm --dir apps/desktop-tauri run tauri:build
 
 ## GPUI shell proof
 
-The GPUI shell is `apps/desktop-gpui`: crate `codexbar-desktop-gpui`, exe `codexbar-desktop-gpui.exe`. It has no webview, so CDP and `pnpm proof:check` don't apply to it. The Tauri shell stays in the repo until migration stage 6 (`apps/desktop-gpui/MIGRATION.md`). The GPUI proof has five parts.
+The GPUI shell is `apps/desktop-gpui`: crate `codexbar-desktop-gpui`, built exe `codexbar-desktop-gpui.exe` (installed as `codexbar.exe`). It has no webview, so CDP and `pnpm proof:check` don't apply to it. The Tauri shell is installed as `codexbar-legacy.exe` and stays in the repo until migration stage 6 (`apps/desktop-gpui/MIGRATION.md`). The GPUI proof has five parts.
 
 ### 1. View tests
 
 Run `cargo test -p codexbar-desktop-gpui`. The tests in `apps/desktop-gpui/src/view_tests.rs` render views on GPUI's test context (`TestAppContext`). They open no real window, and CircleCI's `ci-tests-a` slice runs them on its Windows image.
 
-- `a11y`, `a11y_a`, `a11y_b`, `a11y_c`, `a11y_d`: accessibility tree checks on GPUI's test platform. The tree is read back as JSON. Every clickable Usage & Spend control has an accessible name, except the icon-only ids listed in `a11y_b.rs`.
+- `a11y`, `a11y_a`, `a11y_b`, `a11y_c`, `a11y_d`: accessibility tree checks on GPUI's test platform. The tree is read back as JSON. Every control that needs a name has one.
 - `focus`, `keyboard`: Tab and Shift-Tab through Settings controls; every clickable control is also a Tab stop.
-- `panes_a`, `panes_b`: open each Settings pane. These only read settings and never call `SettingsView::update` or `Settings::save`.
+- `panes`: open each Settings pane. These only read settings and never call `SettingsView::update` or `Settings::save`.
 - `settings_changes`: changes settings through `SettingsView::update`. Each test holds `save_lock()`.
 - `spend_keys`: Usage & Spend keyboard checks on synthetic data.
 

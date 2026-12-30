@@ -62,6 +62,7 @@ import langdock from "./icons/ProviderIcon-langdock.svg?raw";
 import linkup from "./icons/ProviderIcon-linkup.svg?raw";
 import kiro from "./icons/ProviderIcon-kiro.svg?raw";
 import lithosai from "./icons/ProviderIcon-lithosai.svg?raw";
+import lumo from "./icons/ProviderIcon-lumo.svg?raw";
 import llmman from "./icons/ProviderIcon-llmman.svg?raw";
 import llmproxy from "./icons/ProviderIcon-llmproxy.svg?raw";
 import manus from "./icons/ProviderIcon-manus.svg?raw";
@@ -199,6 +200,7 @@ const RAW: Record<string, string> = {
   linkup: tint(linkup),
   kiro: tint(kiro),
   lithosai: tint(lithosai),
+  lumo: tint(lumo),
   llmman: tint(llmman),
   llmproxy: tint(llmproxy),
   manus: tint(manus),
@@ -359,6 +361,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   langdock:    { id: "langdock",    brandColor: "#5A4AE7", fallbackLetter: "L", svgPath: RAW.langdock },
   linkup:      { id: "linkup",      brandColor: "#202020", fallbackLetter: "L", svgPath: RAW.linkup },
   lithosai:    { id: "lithosai",    brandColor: "#6B7280", fallbackLetter: "L", svgPath: RAW.lithosai },
+  lumo:        { id: "lumo",        brandColor: "#6D4AFF", fallbackLetter: "L", svgPath: RAW.lumo },
   museai:      { id: "museai",      brandColor: "#0668E1", fallbackLetter: "M", svgPath: RAW.museai },
   workbuddy:   { id: "workbuddy",   brandColor: "#0DC8A6", fallbackLetter: "W", svgPath: RAW.workbuddy },
   openaiapi:   { id: "openaiapi",   brandColor: "#0f826e", fallbackLetter: "O" },

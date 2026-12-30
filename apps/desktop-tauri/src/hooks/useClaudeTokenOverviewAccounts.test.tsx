@@ -20,7 +20,7 @@ type TokenList = Awaited<ReturnType<typeof getTokenAccounts>>;
 type UsageList = Awaited<ReturnType<typeof getProviderAccountUsage>>;
 
 /** The hook reads only `accounts` from the token response. */
-function tokenList(accounts: Array<{ id: string; label: string }>): TokenList {
+function tokenList(accounts: Array<{ id: string; label: string; isActive?: boolean }>): TokenList {
   return { accounts } as unknown as TokenList;
 }
 
@@ -78,5 +78,29 @@ describe("useClaudeTokenOverviewAccounts", () => {
 
     expect(result.current.loaded).toBe(false);
     expect(result.current.accounts).toEqual([]);
+  });
+
+  it("shows no account rows when Automatic leaves every saved account inactive", async () => {
+    tauriMocks.getTokenAccounts.mockResolvedValue(
+      tokenList([
+        { id: "a", label: "Work", isActive: false },
+        { id: "b", label: "Personal", isActive: false },
+      ]),
+    );
+    const { result } = renderHook(() => useClaudeTokenOverviewAccounts({ enabled: true }));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.accounts).toEqual([]);
+  });
+
+  it("keeps every row while one saved account is active", async () => {
+    tauriMocks.getTokenAccounts.mockResolvedValue(
+      tokenList([
+        { id: "a", label: "Work", isActive: true },
+        { id: "b", label: "Personal", isActive: false },
+      ]),
+    );
+    const { result } = renderHook(() => useClaudeTokenOverviewAccounts({ enabled: true }));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.accounts.map((account) => account.id)).toEqual(["a", "b"]);
   });
 });

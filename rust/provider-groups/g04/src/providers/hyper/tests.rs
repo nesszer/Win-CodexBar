@@ -773,17 +773,10 @@ fn keys_are_cleaned_like_upstream_settings_values() {
 }
 
 #[test]
-fn provider_capabilities_match_the_upstream_descriptor() {
+fn cookie_flags_and_unclear_errors_match_the_upstream_descriptor() {
     let provider = HyperProvider::new();
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web, SourceMode::OAuth]
-    );
-    assert!(provider.supports_web());
     assert!(provider.cookie_source_scopes_session_only());
     assert!(provider.owns_browser_cookie_resolution());
-    assert!(!provider.metadata().default_enabled);
-    assert_eq!(crate::core::brand_color(ProviderId::Hyper), "#FF60FF");
     assert_eq!(
         provider.error_state_kind(&ProviderError::Other(RATE_LIMITED.into())),
         ProviderStateKind::Unknown

@@ -113,6 +113,7 @@ fn scan_timestamps(
         &mut BufReader::with_capacity(capacity, std::io::Cursor::new(bytes)),
         max_bytes,
         eof_is_final,
+        None,
         |obj: &Value, _payload: &Value| {
             seen.push(
                 obj.get("timestamp")

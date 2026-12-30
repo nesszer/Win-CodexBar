@@ -548,3 +548,25 @@ fn google_developer_exposes_a_cookie_source_picker_and_routes_each_choice() {
     assert_eq!(ctx.source_mode, SourceMode::Cli);
     assert!(ctx.manual_cookie_header.is_none());
 }
+
+#[test]
+fn lumo_has_no_source_picker_and_never_preloads_a_browser() {
+    let settings = Settings::default();
+    assert!(super::provider_cookie_source_lookup(&settings, "lumo").is_none());
+    let values: Vec<_> = super::cookie_source_options_for("lumo", Language::English)
+        .into_iter()
+        .map(|option| option.value)
+        .collect();
+    assert!(values.is_empty());
+
+    let ctx = session_context(ProviderId::Lumo, None, "auto", None);
+    assert_eq!(ctx.source_mode, SourceMode::Web);
+    assert!(ctx.manual_cookie_header.is_none());
+    assert!(!ctx.manual_cookie_missing);
+
+    let cookie = "AUTH-fixtureuid=fixture-token";
+    let ctx = session_context(ProviderId::Lumo, None, "auto", Some(cookie));
+    assert_eq!(ctx.source_mode, SourceMode::Web);
+    assert_eq!(ctx.manual_cookie_header.as_deref(), Some(cookie));
+    assert!(!ctx.manual_cookie_missing);
+}

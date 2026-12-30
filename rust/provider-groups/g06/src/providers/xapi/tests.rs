@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod xapi_tests {
-    use crate::core::{Provider, ProviderId};
-    use crate::providers::xapi::{XapiProvider, parse_account_id, parse_credits};
+    use crate::providers::xapi::{parse_account_id, parse_credits};
     use serde_json::{Map, Value, json};
 
     fn object(value: Value) -> Map<String, Value> {
@@ -14,18 +13,6 @@ mod xapi_tests {
             .iter()
             .map(|d| (d.title().to_string(), d.value().to_string()))
             .collect()
-    }
-
-    #[test]
-    fn provider_metadata() {
-        let provider = XapiProvider::new();
-        assert_eq!(provider.id(), ProviderId::Xapi);
-        assert_eq!(provider.metadata().display_name, "X API");
-        assert_eq!(provider.metadata().session_label, "Balance");
-        assert!(!provider.metadata().supports_opus);
-        assert!(!provider.metadata().supports_credits);
-        assert!(!provider.metadata().default_enabled);
-        assert!(!provider.metadata().is_primary);
     }
 
     #[test]
@@ -133,15 +120,6 @@ mod xapi_tests {
         assert!(message(429).contains("X API console is rate limited."));
         assert!(message(503).contains("X developer console is unavailable."));
         assert!(message(418).contains("X developer console returned HTTP 418."));
-    }
-
-    #[test]
-    fn provider_available_sources() {
-        let provider = XapiProvider::new();
-        let sources = provider.available_sources();
-        assert_eq!(sources.len(), 2);
-        assert!(sources.contains(&crate::core::SourceMode::Auto));
-        assert!(sources.contains(&crate::core::SourceMode::Web));
     }
 }
 

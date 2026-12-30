@@ -153,9 +153,13 @@ impl InfiniClient {
                 let body = response.text().await.unwrap_or_default();
                 Err(InfiniError::ServerError(body))
             }
-            _ => Err(InfiniError::HttpError(
-                response.error_for_status().unwrap_err(),
-            )),
+            _ => match response.error_for_status() {
+                Err(e) => Err(InfiniError::HttpError(e)),
+                Ok(_) => Err(InfiniError::ServerError(format!(
+                    "unexpected HTTP status {}",
+                    status.as_u16()
+                ))),
+            },
         }
     }
 }
@@ -319,6 +323,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn client_fetch_usage_reports_unexpected_statuses_without_panicking() {
+        for status in [201, 202, 204, 304] {
+            let (server, mock) = usage_server(status, "").await;
+            let client =
+                InfiniClient::new("sk-cp-test-key".to_string()).with_base_url(server.url());
+
+            let error = client.fetch_usage().await.unwrap_err();
+
+            mock.assert_async().await;
+            assert!(matches!(error, InfiniError::ServerError(_)), "{error:?}");
+            let message = error.to_string();
+            assert!(message.contains(&status.to_string()), "{message}");
+            assert!(!message.contains("sk-cp-test-key"), "{message}");
+        }
+    }
+
+    #[tokio::test]
+    async fn client_fetch_usage_not_found_is_an_http_error() {
+        let (server, mock) = usage_server(404, "").await;
+        let client = InfiniClient::new("sk-cp-test-key".to_string()).with_base_url(server.url());
+
+        let error = client.fetch_usage().await.unwrap_err();
+
+        mock.assert_async().await;
+        assert!(matches!(error, InfiniError::HttpError(_)), "{error:?}");
+    }
+
+    #[tokio::test]
     async fn provider_fetch_usage_success() {
         let (server, mock) = usage_server(
             200,
@@ -357,6 +389,25 @@ mod tests {
         mock.assert_async().await;
         assert!(result.is_err());
     }
+
+    #[test]
+    fn environment_key_loses_one_quote_pair() {
+        for (raw, expected) in [
+            ("sk-test", Some("sk-test")),
+            ("\"sk-test\"", Some("sk-test")),
+            ("'sk-test'", Some("sk-test")),
+            ("  'sk-test'  ", Some("sk-test")),
+            ("\"'sk-test'\"", Some("'sk-test'")),
+            ("\"", None),
+            ("'", None),
+            ("", None),
+        ] {
+            let key = InfiniProvider::read_api_key(|name| {
+                (name == "INFINI_API_KEY").then(|| raw.to_string())
+            });
+            assert_eq!(key.as_deref(), expected, "{raw:?}");
+        }
+    }
 }
 
 // ==================== InfiniProvider ====================
@@ -381,8 +432,8 @@ impl InfiniProvider {
     }
 
     /// 从环境变量读取 API Key
-    fn read_api_key() -> Option<String> {
-        std::env::var("INFINI_API_KEY").ok()
+    fn read_api_key(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+        crate::providers::env_api_key(&["INFINI_API_KEY"], lookup)
     }
 }
 
@@ -408,7 +459,7 @@ impl Provider for InfiniProvider {
             }
             // Use provided key but preserve the base_url from self.client
             InfiniClient::new(api_key.clone()).with_base_url(self.client.base_url().to_string())
-        } else if let Some(env_key) = Self::read_api_key() {
+        } else if let Some(env_key) = Self::read_api_key(|name| std::env::var(name).ok()) {
             // Use env key but preserve the base_url from self.client
             InfiniClient::new(env_key).with_base_url(self.client.base_url().to_string())
         } else if !self.client.api_key.is_empty() {
