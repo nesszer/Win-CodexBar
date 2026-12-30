@@ -317,6 +317,66 @@ fn the_balance_detail_is_drawn_once() {
     assert!(matches!(&matching[0].kind, RowKind::Detail { .. }));
 }
 
+fn shown_value(row: &Row) -> Option<&str> {
+    match &row.kind {
+        RowKind::Info { primary, .. } => Some(primary),
+        RowKind::Detail { value, .. } => Some(value),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_hidden_lumo_headline_and_matching_detail_draw_the_balance_once() {
+    let headline = RateWindow::informational("12 credits").hidden_on_card();
+    let detail = ProviderDisplayDetail::new("balance", "Balance", "12 credits").unwrap();
+    let result = ProviderFetchResult::new(UsageSnapshot::new(headline), "test")
+        .with_display_detail(Some(detail));
+    let p = provider(ProviderId::Lumo, result);
+    let rows = rows_of(&p, &look(std::slice::from_ref(&p)));
+    let count = rows
+        .iter()
+        .filter(|row| shown_value(row) == Some("12 credits"))
+        .count();
+    assert_eq!(count, 1, "{rows:?}");
+}
+
+#[test]
+fn a_breakdown_with_other_values_keeps_the_deepseek_balance_row() {
+    let headline = RateWindow::informational("$12.34").hidden_on_card();
+    let paid = ProviderDisplayDetail::new("paid", "Paid", "$10.00").unwrap();
+    let granted = ProviderDisplayDetail::new("granted", "Granted", "$2.34").unwrap();
+    let result = ProviderFetchResult::new(UsageSnapshot::new(headline), "test")
+        .with_display_details(vec![paid, granted]);
+    let p = provider(ProviderId::DeepSeek, result);
+    let rows = rows_of(&p, &look(std::slice::from_ref(&p)));
+    assert!(
+        rows.iter().any(|row| shown_value(row) == Some("$12.34")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn next_detail_deadline_picks_the_earliest_future_deadline() {
+    let now = now();
+    let past = now - Duration::seconds(5);
+    let later = now + Duration::seconds(30);
+    let sooner = now + Duration::seconds(10);
+    let with_deadline = |at: DateTime<Utc>| {
+        let detail = detail_row("Temporary").with_hides_at(at);
+        provider(ProviderId::Ollama, info_result(vec![detail]))
+    };
+    let providers = vec![
+        with_deadline(later),
+        with_deadline(past),
+        with_deadline(sooner),
+    ];
+    assert_eq!(next_detail_deadline(&providers, now), Some(sooner));
+    assert_eq!(next_detail_deadline(&providers[..1], now), Some(later));
+    assert_eq!(next_detail_deadline(&providers[1..2], now), None);
+    let no_details = provider(ProviderId::Ollama, info_result(Vec::new()));
+    assert_eq!(next_detail_deadline(&[no_details], now), None);
+}
+
 #[test]
 fn a_detail_row_past_hides_at_is_not_drawn() {
     let past = now() - Duration::seconds(1);

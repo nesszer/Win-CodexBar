@@ -990,10 +990,14 @@ fn rows_of(p: &Provider, look: &Look) -> Vec<Row> {
     let detail_allowed =
         !(look.compact() && rows.iter().any(|r| !matches!(r.kind, RowKind::Info { .. })));
     if detail_allowed {
-        let drops_balance = p
-            .balance_label
-            .as_deref()
-            .is_some_and(|label| p.display_details.iter().any(|detail| detail.title == label));
+        let balance = p.balance();
+        let drops_balance = p.display_details.iter().any(|detail| {
+            !detail.hides_at.is_some_and(|t| t <= look.now)
+                && (p.balance_label.as_deref() == Some(detail.title.as_str())
+                    || balance.is_some_and(|balance| {
+                        detail.value.as_deref().map(str::trim) == Some(balance)
+                    }))
+        });
         rows.extend(detail_rows(p, look));
         if !drops_balance {
             rows.extend(model::balance_row(p, &look.display));
@@ -1002,6 +1006,18 @@ fn rows_of(p: &Provider, look: &Look) -> Vec<Row> {
         rows.extend(model::balance_row(p, &look.display));
     }
     rows
+}
+
+fn next_detail_deadline(
+    providers: &[Provider],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    providers
+        .iter()
+        .flat_map(|p| p.display_details.iter())
+        .filter_map(|detail| detail.hides_at)
+        .filter(|&deadline| deadline > now)
+        .min()
 }
 
 /// The tray draws the "Exhausted" line as a 10 px caption.
@@ -1209,6 +1225,8 @@ pub(crate) struct Panel {
     copied: Option<CardKey>,
     /// Clears `copied`; a newer copy replaces it, which cancels the older timer.
     copied_timer: Option<gpui::Task<()>>,
+    /// Wakes sync when the next display detail expires; replaced or dropped on each sync.
+    detail_timer: Option<gpui::Task<()>>,
     /// Settings > Menu > "movable tray panel" was on when the flyout opened.
     movable: bool,
     /// The saved "movable tray panel" setting, as of the last sync.
@@ -1352,6 +1370,15 @@ impl Panel {
         }
         self.fit_window(window, cx);
         cx.notify();
+        self.detail_timer = next_detail_deadline(&self.providers, self.look.now).map(|deadline| {
+            let wait = (deadline + chrono::Duration::seconds(1) - chrono::Utc::now())
+                .to_std()
+                .unwrap_or(Duration::ZERO);
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update_in(cx, |this, window, cx| this.sync(window, cx));
+            })
+        });
     }
 
     fn step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -2454,6 +2481,7 @@ pub(crate) fn build_panel(
         focus,
         copied: None,
         copied_timer: None,
+        detail_timer: None,
         movable,
         movable_saved: movable,
         opened_at: Instant::now(),
@@ -3563,6 +3591,56 @@ mod card_rows_tests {
         });
         cx.run_until_parked();
         (window, cx)
+    }
+
+    #[test]
+    fn an_open_panel_drops_a_detail_when_its_deadline_passes() {
+        let _guard = crate::view_tests::save_lock();
+        let _restore = Restore(Settings::load());
+        let mut s = Settings::load();
+        s.cost_usage_enabled = false;
+        s.agent_sessions_enabled = false;
+        s.save().expect("settings save");
+        let deadline = chrono::Utc::now() + chrono::Duration::milliseconds(3000);
+        let detail = codexbar::core::ProviderDisplayDetail::new("temp", "Temporary detail", "soon")
+            .expect("valid detail")
+            .with_hides_at(deadline);
+        let result = codexbar::core::ProviderFetchResult::new(
+            codexbar::core::UsageSnapshot::new(codexbar::core::RateWindow::informational("$5.00")),
+            "test",
+        )
+        .with_display_detail(Some(detail));
+        let p = crate::live::to_provider(ProviderId::Ollama, Ok(result), None, chrono::Utc::now());
+        let mut cx = crate::view_tests::test_cx();
+        cx.update(|app| crate::install_store(vec![p], None, None, app));
+        let window = cx.add_window(|window, cx| {
+            let parts = flyout_parts(cx, &Settings::load());
+            let mode = FlyoutMode::Live {
+                blur_dismiss: false,
+            };
+            build_panel(parts, false, mode, window, cx)
+        });
+        window
+            .update(&mut cx, |panel, window, cx| panel.sync(window, cx))
+            .expect("the flyout stays open");
+        cx.run_until_parked();
+        let has_detail = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |panel, _, _| {
+                    panel
+                        .rows
+                        .iter()
+                        .flatten()
+                        .any(|row| row.label == "Temporary detail")
+                })
+                .expect("the flyout stays open")
+        };
+        assert!(has_detail(&mut cx));
+        std::thread::sleep(std::time::Duration::from_millis(3100));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(5));
+        cx.run_until_parked();
+        assert!(!has_detail(&mut cx));
     }
 
     #[test]

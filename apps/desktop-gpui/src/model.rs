@@ -2217,6 +2217,7 @@ mod live_detail_tests {
 
     #[test]
     fn live_burndown_merges_into_provider_detail() {
+        let _guard = crate::view_tests::save_lock();
         let id = "r4-live-merge-test";
         let start = chrono::DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z")
             .expect("valid timestamp")
@@ -2249,6 +2250,7 @@ mod live_detail_tests {
 
     #[test]
     fn live_display_details_merge_into_provider_detail() {
+        let _guard = crate::view_tests::save_lock();
         let id = "r4-live-display-details-test";
         set_live_details(vec![(
             id.to_string(),
