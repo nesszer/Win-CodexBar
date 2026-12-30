@@ -1,3 +1,12 @@
+; Microsoft's engine flags every new installer from Inno Setup 6.7 with LZMA as
+; Trojan:Win32/Wacatac.B!ml, even one that holds only our icon (VirusTotal,
+; 2026-12-30). The same files built with 6.5.4 got no flag. Scan a test
+; installer before changing this version, here and in
+; scripts/install-release-prerequisites.ps1.
+#if DecodeVer(Ver, 3) != "6.5.4"
+  #error Build this installer with Inno Setup 6.5.4 (scripts\install-release-prerequisites.ps1 installs it).
+#endif
+
 #define MyAppName "CodexBar"
 #ifndef AppVersion
   #define AppVersion "0.0.0-dev"
