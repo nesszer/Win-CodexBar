@@ -239,11 +239,11 @@ fn title_case_words(raw: &str) -> String {
         .join(" ")
 }
 
-fn redact_emails_in_text(text: &str, enabled: bool) -> String {
+pub(crate) fn redact_emails_in_text(text: &str, enabled: bool) -> String {
     PersonalInfoRedactor::redact_emails_in_text(Some(text), enabled).unwrap_or_default()
 }
 
-fn hide_emails_in_title(text: &str, enabled: bool) -> String {
+pub(crate) fn hide_emails_in_title(text: &str, enabled: bool) -> String {
     PersonalInfoRedactor::hide_emails_in_text(Some(text), enabled).unwrap_or_default()
 }
 
@@ -281,6 +281,7 @@ mod tests {
             secondary_value: None,
             progress: None,
             chart: None,
+            hides_at: None,
         }
     }
 

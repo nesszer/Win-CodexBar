@@ -169,6 +169,7 @@ pub(crate) fn to_provider(
         balance_label: None,
         has_successful_claude_cli_quota: false,
         retained: false,
+        display_details: Vec::new(),
     };
     let result = match result {
         Ok(r) => r,
@@ -225,6 +226,11 @@ pub(crate) fn to_provider(
         .cost
         .as_ref()
         .map(crate::usage_spend::CostSnapshotBridge::from_core);
+    p.display_details = result
+        .display_details()
+        .iter()
+        .map(model::DisplayDetail::from)
+        .collect();
     p.plan = u.login_method.clone();
     p.email = u.account_email.clone();
     p.organization = u.account_organization.clone();
@@ -756,6 +762,11 @@ fn live_detail(
             now,
         ),
         open_ai_api_usage: result.open_ai_api_usage.clone(),
+        display_details: result
+            .display_details()
+            .iter()
+            .map(model::DisplayDetail::from)
+            .collect(),
     }
 }
 
