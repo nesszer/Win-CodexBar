@@ -225,11 +225,11 @@ impl Rect {
     }
 }
 
-/// The work area that holds most of `panel`. Ties go to the nearer centre, as in
+/// The index of the work area that holds most of `panel`. Ties go to the nearer centre, as in
 /// Tauri's `best_work_area`. None when there are no areas.
-pub fn best_work_area(areas: &[Rect], panel: Rect) -> Option<Rect> {
-    let mut best: Option<(Rect, f32, f32)> = None;
-    for area in areas {
+pub fn best_work_area(areas: &[Rect], panel: Rect) -> Option<usize> {
+    let mut best: Option<(usize, f32, f32)> = None;
+    for (index, area) in areas.iter().enumerate() {
         let overlap = panel.overlap_area(area);
         let dist = panel.center_distance(area);
         let better = match best {
@@ -239,10 +239,10 @@ pub fn best_work_area(areas: &[Rect], panel: Rect) -> Option<Rect> {
             }
         };
         if better {
-            best = Some((*area, overlap, dist));
+            best = Some((index, overlap, dist));
         }
     }
-    best.map(|(area, _, _)| area)
+    best.map(|(index, _, _)| index)
 }
 
 /// Moves `stored` so a panel of `size` lies inside `area`, keeping `MARGIN` from
@@ -256,16 +256,22 @@ pub fn clamp_into(stored: (f32, f32), size: (f32, f32), area: Rect) -> (f32, f32
 }
 
 /// Where a panel of `size` opens at a stored origin: clamped into the display it
-/// mostly covers. None when no display is known.
-pub fn placed_origin(stored: (f32, f32), size: (f32, f32), areas: &[Rect]) -> Option<(f32, f32)> {
+/// mostly covers, with that display's index in `areas`. The caller needs the index because
+/// displays with different scales can overlap in screen units, so the origin alone does not
+/// say which one was picked. None when no display is known.
+pub fn placed_origin(
+    stored: (f32, f32),
+    size: (f32, f32),
+    areas: &[Rect],
+) -> Option<(usize, (f32, f32))> {
     let panel = Rect {
         x: stored.0,
         y: stored.1,
         w: size.0,
         h: size.1,
     };
-    let area = best_work_area(areas, panel)?;
-    Some(clamp_into(stored, size, area))
+    let index = best_work_area(areas, panel)?;
+    Some((index, clamp_into(stored, size, areas[index])))
 }
 
 /// Turns the user's drags into saves. Moves inside `SETTLE` of opening only record
@@ -364,7 +370,7 @@ mod tests {
             w: 300.0,
             h: 400.0,
         };
-        assert_eq!(best_work_area(&[left, right], panel), Some(right));
+        assert_eq!(best_work_area(&[left, right], panel), Some(1));
         assert_eq!(best_work_area(&[], panel), None);
     }
 
@@ -373,7 +379,34 @@ mod tests {
         assert_eq!(placed_origin((10.0, 10.0), (300.0, 400.0), &[]), None);
         assert_eq!(
             placed_origin((10.0, 10.0), (300.0, 400.0), &[SCREEN]),
-            Some((10.0, 10.0))
+            Some((0, (10.0, 10.0)))
+        );
+    }
+
+    #[test]
+    fn placed_origin_names_the_display_when_displays_overlap() {
+        // 1920 px at 100%, then 2560 px at 150% to its right: in screen units the second
+        // starts at 1280, inside the first.
+        let primary = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1040.0,
+        };
+        let secondary = Rect {
+            x: 1280.0,
+            y: 0.0,
+            w: 1706.7,
+            h: 920.0,
+        };
+        let (stored, size) = ((1460.0, 150.0), (418.5, 300.0));
+        assert_eq!(
+            placed_origin(stored, size, &[primary, secondary]),
+            Some((1, stored))
+        );
+        assert_eq!(
+            placed_origin(stored, size, &[secondary, primary]),
+            Some((0, stored))
         );
     }
 

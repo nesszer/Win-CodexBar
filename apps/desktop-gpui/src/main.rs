@@ -1311,7 +1311,7 @@ impl Panel {
         let old_w = f32::from(old.size.width) * applied;
         let old_h = f32::from(old.size.height) * applied;
         let centre = (old_x + old_w / 2.0, old_y + old_h / 2.0);
-        let screen_h = work_area(Some(centre), cx).map_or(content * zoom, |b| {
+        let screen_h = window_work_area(window, centre, cx).map_or(content * zoom, |b| {
             capped_height(content * zoom, f32::from(b.size.height))
         });
         let h = screen_h / zoom;
@@ -1361,7 +1361,7 @@ impl Panel {
             return;
         }
         let centre = (old.x + old.w / 2.0, old.y + old.h / 2.0);
-        let Some(area) = work_area(Some(centre), cx).map(|b| flyout_placement::Rect {
+        let Some(area) = window_work_area(window, centre, cx).map(|b| flyout_placement::Rect {
             x: f32::from(b.origin.x),
             y: f32::from(b.origin.y),
             w: f32::from(b.size.width),
@@ -2224,12 +2224,23 @@ fn work_area(point: Option<(f32, f32)>, cx: &App) -> Option<gpui::Bounds<gpui::P
     display_at(point, cx).map(|d| d.visible_bounds())
 }
 
-/// The DPI scale of the display `bounds` is centred on. A hidden window can still be on
+/// The work area of the display an open window is on, else of the display under `centre`.
+fn window_work_area(
+    window: &Window,
+    centre: (f32, f32),
+    cx: &App,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    window_place::window_display_id(window)
+        .and_then(|id| cx.displays().into_iter().find(|d| d.id() == id))
+        .map(|d| d.visible_bounds())
+        .or_else(|| work_area(Some(centre), cx))
+}
+
+/// The DPI scale of the display the panel was placed on. A hidden window can still be on
 /// another display, so its own DPI may not fit the place it is about to open at.
-fn target_dpi_scale(bounds: Bounds<gpui::Pixels>, window: &Window, cx: &App) -> f32 {
-    let centre = bounds.center();
-    display_at(Some((f32::from(centre.x), f32::from(centre.y))), cx)
-        .and_then(|d| window_place::display_dpi_scale(d.id()))
+fn target_dpi_scale(display: Option<gpui::DisplayId>, window: &Window) -> f32 {
+    display
+        .and_then(window_place::display_dpi_scale)
         .unwrap_or_else(|| window_place::dpi_scale(window))
 }
 
@@ -2304,18 +2315,20 @@ fn flyout_origin(
     height: f32,
     settings: &codexbar::settings::Settings,
     cx: &App,
-) -> gpui::Point<gpui::Pixels> {
+) -> (gpui::Point<gpui::Pixels>, Option<gpui::DisplayId>) {
     if let Some(p) = proof_origin() {
-        return p;
+        let display = display_at(Some((f32::from(p.x), f32::from(p.y))), cx);
+        return (p, display.map(|d| d.id()));
     }
-    if let Some(p) = stored_origin(width, height, settings, cx) {
-        return p;
+    if let Some((p, display)) = stored_origin(width, height, settings, cx) {
+        return (p, Some(display));
     }
     // The same display the height was capped to: the one under the tray icon.
     let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
-    let Some(b) = work_area(anchor_point, cx) else {
-        return point(px(0.0), px(0.0));
+    let Some(display) = display_at(anchor_point, cx) else {
+        return (point(px(0.0), px(0.0)), None);
     };
+    let b = display.visible_bounds();
     let area = flyout_placement::Rect {
         x: f32::from(b.origin.x),
         y: f32::from(b.origin.y),
@@ -2323,7 +2336,7 @@ fn flyout_origin(
         h: f32::from(b.size.height),
     };
     let (x, y) = place_in_area(anchor, width, height, area);
-    point(px(x), px(y))
+    (point(px(x), px(y)), Some(display.id()))
 }
 
 /// Tray menu "Open CodexBar": open the flyout unless it is already open.
@@ -2340,12 +2353,12 @@ fn stored_origin(
     height: f32,
     settings: &codexbar::settings::Settings,
     cx: &App,
-) -> Option<gpui::Point<gpui::Pixels>> {
+) -> Option<(gpui::Point<gpui::Pixels>, gpui::DisplayId)> {
     if !settings.tray_panel_movable {
         return None;
     }
-    let areas: Vec<flyout_placement::Rect> = cx
-        .displays()
+    let displays = cx.displays();
+    let areas: Vec<flyout_placement::Rect> = displays
         .iter()
         .map(|d| {
             // The work area (taskbar excluded), as Tauri clamps to.
@@ -2358,9 +2371,9 @@ fn stored_origin(
             }
         })
         .collect();
-    let (x, y) =
+    let (index, (x, y)) =
         flyout_placement::placed_origin(flyout_placement::stored()?, (width, height), &areas)?;
-    Some(point(px(x), px(y)))
+    Some((point(px(x), px(y)), displays[index].id()))
 }
 
 /// A moved panel stays open when it loses focus (Tauri: no blur dismiss while placed).
@@ -2642,10 +2655,8 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     let (width, height) = scaled_size(content, zoom, area_h);
     parts.content_height = height / zoom;
     let grows_up = tray_grows_up(anchor.as_ref(), cx);
-    let bounds = Bounds::new(
-        flyout_origin(anchor, width, height, &settings, cx),
-        size(px(width), px(height)),
-    );
+    let (origin, display) = flyout_origin(anchor, width, height, &settings, cx);
+    let bounds = Bounds::new(origin, size(px(width), px(height)));
     let opened_bottom = f32::from(bounds.origin.y) + height;
     let blur_dismiss = !seed_mode() && std::env::var_os("CODEXBAR_PROOF_MODE").is_none();
     if std::mem::replace(&mut cx.default_global::<Flyout>().opening, true) {
@@ -2666,7 +2677,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                 panel.bottom = Some(opened_bottom);
                 panel
             });
-            let s = target_dpi_scale(bounds, window, cx);
+            let s = target_dpi_scale(display, window);
             let phys = |v: gpui::Pixels| (f32::from(v) * s).round() as i32;
             let changed = (window_place::content_scale(window) - zoom).abs() > 0.001;
             window_place::raw_hwnd(window).map(|hwnd| {
@@ -2767,9 +2778,9 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
         if !show_now {
             let placed = cx.update(|cx| {
                 handle
-                    .update(cx, |_, window, cx| {
+                    .update(cx, |_, window, _| {
                         let hwnd = window_place::raw_hwnd(window)?;
-                        let s = target_dpi_scale(bounds, window, cx);
+                        let s = target_dpi_scale(display, window);
                         let phys = |v: gpui::Pixels| (f32::from(v) * s).round() as i32;
                         let changed = (window_place::content_scale(window) - zoom).abs() > 0.001;
                         Some((

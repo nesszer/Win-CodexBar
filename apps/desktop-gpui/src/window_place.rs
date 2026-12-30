@@ -103,6 +103,24 @@ pub fn dpi_scale(window: &Window) -> f32 {
     window.scale_factor()
 }
 
+/// The display Windows says the window is on (None off Windows or without an HWND).
+/// Screen units can't answer this: displays with different scales can overlap in them.
+pub fn window_display_id(window: &Window) -> Option<gpui::DisplayId> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+        let hwnd = HWND(raw_hwnd(window)? as *mut core::ffi::c_void);
+        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        (!monitor.is_invalid()).then(|| gpui::DisplayId::new(monitor.0 as u64))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        None
+    }
+}
+
 /// The DPI scale of a display (None off Windows or when the display is gone).
 pub fn display_dpi_scale(id: gpui::DisplayId) -> Option<f32> {
     #[cfg(windows)]
