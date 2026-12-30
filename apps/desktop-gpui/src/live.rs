@@ -128,6 +128,7 @@ fn window(
         extra_id: None,
         pace,
         description_is_detail: w.description_is_detail,
+        usage_known: w.usage_known(),
         daily_target: allows_pace
             .then(|| {
                 id.pace_capability()

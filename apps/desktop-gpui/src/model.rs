@@ -65,6 +65,8 @@ pub struct RateWindow {
     pub pace: Option<Pace>,
     /// The description is a detail line, not a reset (bridge `descriptionIsDetail`).
     pub description_is_detail: bool,
+    /// False when the provider sent the window without a usage number; `used` is then 0.
+    pub usage_known: bool,
     pub daily_target: Option<DailyTarget>,
     /// Bridge `monthlyLimitBlock`: Some while a longer exhausted pool blocks
     /// this window; the inner value is the pool's reset (None holds the block).
@@ -326,6 +328,7 @@ fn rate_window(v: &Value) -> Option<RateWindow> {
         extra_id: None,
         pace,
         description_is_detail: flag(v, "descriptionIsDetail"),
+        usage_known: true,
         daily_target: v.get("dailyTarget").and_then(|d| {
             Some(DailyTarget {
                 amount: num(d, "amount")?,
@@ -1499,6 +1502,7 @@ mod tests {
             extra_id: None,
             pace,
             description_is_detail: false,
+            usage_known: true,
             daily_target: None,
             block: None,
         }

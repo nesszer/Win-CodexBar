@@ -200,6 +200,7 @@ mod tests {
                     extra_id: None,
                     pace: None,
                     description_is_detail: false,
+                    usage_known: true,
                     daily_target: None,
                     block: None,
                 },
