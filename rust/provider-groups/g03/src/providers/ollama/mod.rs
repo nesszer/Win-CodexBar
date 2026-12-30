@@ -365,8 +365,13 @@ impl OllamaProvider {
     /// Parse usage data from the Ollama settings HTML page
     fn parse_usage_html(&self, html: &str) -> Result<UsageSnapshot, ProviderError> {
         let wallet_balance = parse_credit_wallet_balance(html);
+        // A header email, plan badge, or sign-out control is a positive
+        // signed-in signal. A free account with no usage yet has none of the
+        // meters or the wallet, and the page may still contain a "Sign in" link.
+        let signed_in = self.page_is_positively_signed_in(html);
         // Check if we're signed out
-        if html.contains("Sign in")
+        if !signed_in
+            && html.contains("Sign in")
             && !html.contains("Cloud Usage")
             && !html.contains("Included usage")
             && !OLLAMA_MONTHLY_USAGE_LABELS
@@ -391,6 +396,7 @@ impl OllamaProvider {
             && session_block.is_none()
             && weekly_block.is_none()
             && wallet_balance.is_none()
+            && !signed_in
         {
             return Err(ProviderError::Parse(
                 "Could not find usage data on Ollama settings page".to_string(),
@@ -507,6 +513,15 @@ impl OllamaProvider {
     /// Only that element is read, matching upstream CodexBar: a page-wide scan would
     /// pick up unrelated addresses (footer/support links). A missing header yields no email.
     fn parse_account_email(&self, html: &str) -> Option<String> {
+        let raw = self.header_email_text(html)?;
+        raw.contains('@').then_some(raw)
+    }
+
+    /// Text of the `id="header-email"` element, when that element is present.
+    ///
+    /// The element itself is the signed-in marker. The text is an email only when
+    /// it contains `@`; otherwise the caller keeps the marker and stores no address.
+    fn header_email_text(&self, html: &str) -> Option<String> {
         // Walk start tags attribute by attribute: a quoted value is consumed whole, so text
         // such as `data-x=' id="header-email"'` or `data-id="header-email"` cannot match.
         let tag_re = Regex::new(
@@ -515,16 +530,54 @@ impl OllamaProvider {
         .ok()?;
         let attr_re =
             Regex::new(r#"([^\s=>/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+)))?"#).ok()?;
-        let raw = tag_re.captures_iter(html).find_map(|tag| {
+        tag_re.captures_iter(html).find_map(|tag| {
             let is_header = attr_re.captures_iter(tag.get(1)?.as_str()).any(|attr| {
                 let value = attr.get(2).or(attr.get(3)).or(attr.get(4));
                 attr[1].eq_ignore_ascii_case("id")
                     && value.is_some_and(|v| v.as_str() == "header-email")
             });
-            is_header.then(|| tag.get(2).map_or("", |m| m.as_str()).trim())
-        })?;
-        raw.contains('@').then(|| raw.to_string())
+            is_header.then(|| tag.get(2).map_or("", |m| m.as_str()).trim().to_string())
+        })
     }
+
+    /// True when the settings page shows an account, not merely the absence of a meter.
+    ///
+    /// Any one marker is enough: the header email element, an Included/Cloud usage
+    /// plan badge, or a sign-out control. A "Usage credits" heading with no balance
+    /// is not enough: that page still has no usable data.
+    fn page_is_positively_signed_in(&self, html: &str) -> bool {
+        self.header_email_text(html).is_some()
+            || self.quota_section_plan_name(html).is_some()
+            || has_account_sign_out(html)
+    }
+
+    /// Plan badge in the quota section. The wallet heading is excluded so a
+    /// credits block with no balance stays a parse error.
+    fn quota_section_plan_name(&self, html: &str) -> Option<String> {
+        for pattern in [
+            r#"Included usage\s*</span\s*>\s*<span[^>]*>([^<]+)</span"#,
+            r#"Cloud Usage\s*</span>\s*<span[^>]*>([^<]+)</span>"#,
+        ] {
+            let re = Regex::new(pattern).ok()?;
+            if let Some(plan) = re
+                .captures(html)
+                .and_then(|caps| caps.get(1))
+                .map(|m| m.as_str().trim().to_string())
+                .filter(|value| !value.is_empty())
+            {
+                return Some(plan);
+            }
+        }
+        None
+    }
+}
+
+/// A sign-out control's own text. A mention elsewhere in the page is not a control.
+fn has_account_sign_out(html: &str) -> bool {
+    let Ok(re) = Regex::new(r"(?i)>\s*(?:sign\s*out|log\s*out|logout)\s*<") else {
+        return false;
+    };
+    re.is_match(html)
 }
 
 #[async_trait]
@@ -1654,6 +1707,91 @@ mod tests {
             provider.parse_usage_html(r#"<a href="/signin">Sign in</a>"#),
             Err(ProviderError::AuthRequired)
         ));
+    }
+
+    #[test]
+    fn signed_in_free_page_without_meters_reports_no_quota() {
+        // Synthetic new free account: plan badge and header email, no usage
+        // meter and no credit wallet. A sign-in link must not flip it to signed-out.
+        let provider = OllamaProvider::new();
+        let snapshot = provider
+            .parse_usage_html(
+                r#"
+                    <a href="/signin">Sign in</a>
+                    <h2 id="header-email">user@example.com</h2>
+                    <button type="button">Sign out</button>
+                    <h2>
+                      <span>Included usage</span>
+                      <span>free</span>
+                    </h2>
+                    <p>No cloud usage yet.</p>
+                "#,
+            )
+            .expect("a signed-in page with no meters is valid");
+
+        assert!(snapshot.primary.is_informational);
+        assert!(snapshot.primary.hidden_on_card);
+        assert_eq!(
+            snapshot.primary.reset_description.as_deref(),
+            Some("No quota reported")
+        );
+        assert_eq!(snapshot.account_email.as_deref(), Some("user@example.com"));
+        assert_eq!(snapshot.login_method.as_deref(), Some("free"));
+        assert!(snapshot.secondary.is_none());
+        assert!(!snapshot.primary.usage_known);
+    }
+
+    #[test]
+    fn header_email_alone_is_signed_in_even_beside_a_sign_in_link() {
+        let provider = OllamaProvider::new();
+        let snapshot = provider
+            .parse_usage_html(
+                r#"<a href="/signin">Sign in</a><h2 id="header-email">user@example.com</h2>"#,
+            )
+            .expect("header email proves the session");
+
+        assert!(snapshot.primary.is_informational);
+        assert_eq!(
+            snapshot.primary.reset_description.as_deref(),
+            Some("No quota reported")
+        );
+        assert_eq!(snapshot.account_email.as_deref(), Some("user@example.com"));
+        assert_eq!(snapshot.login_method, None);
+    }
+
+    #[test]
+    fn sign_out_control_alone_is_signed_in_without_a_meter() {
+        let provider = OllamaProvider::new();
+        let snapshot = provider
+            .parse_usage_html(r#"<button>Log out</button><p>Account</p>"#)
+            .expect("a sign-out control proves the session");
+
+        assert!(snapshot.primary.is_informational);
+        assert_eq!(
+            snapshot.primary.reset_description.as_deref(),
+            Some("No quota reported")
+        );
+        assert_eq!(snapshot.account_email, None);
+    }
+
+    #[test]
+    fn signed_out_page_is_still_auth_required() {
+        let provider = OllamaProvider::new();
+        assert!(matches!(
+            provider.parse_usage_html(r#"<main><a href="/signin">Sign in</a></main>"#),
+            Err(ProviderError::AuthRequired)
+        ));
+    }
+
+    #[test]
+    fn unrecognized_page_is_still_a_parse_error() {
+        let provider = OllamaProvider::new();
+        let error = provider
+            .parse_usage_html(r#"<html><body><p>Nothing useful</p></body></html>"#)
+            .expect_err("a page with no account marker and no usage data must not validate");
+        assert!(
+            matches!(&error, ProviderError::Parse(message) if message == "Could not find usage data on Ollama settings page")
+        );
     }
 
     #[test]
