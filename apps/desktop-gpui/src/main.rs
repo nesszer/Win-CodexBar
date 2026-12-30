@@ -55,14 +55,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use codexbar::core::{ProviderId, RefreshInteraction};
 use codexbar::locale::{LocaleKey, format_locale, get_text};
-use codexbar::settings::Language;
+use codexbar::settings::{Language, USAGE_ITEM_DETAIL_SECTION_PREFIX};
 use futures::StreamExt;
 use gpui::{
     App, AssetSource, Bounds, BoxShadow, ClipboardItem, Context, Div, Entity, FocusHandle,
     FontWeight, Global, Hsla, InteractiveElement, KeyBinding, MouseButton, MouseDownEvent,
     MouseUpEvent, Role, SharedString, Stateful, Window, WindowBounds, WindowControlArea,
-    WindowHandle, WindowKind, WindowOptions, actions, div, point, prelude::*, px, rgb, rgba, size,
-    svg,
+    WindowHandle, WindowKind, WindowOptions, actions, div, point, prelude::*, px, relative, rgb,
+    rgba, size, svg,
 };
 use gpui_platform::application;
 use model::{Display, Provider, Row, RowKind, Spend};
@@ -876,10 +876,104 @@ thread_local! {
     static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Rows shown per display-detail section (Tauri MAX_ROWS_PER_SECTION).
+const DETAIL_ROWS_PER_SECTION: usize = 24;
+const DETAIL_BAR_H: f32 = 4.0;
+const DETAIL_CHART_H: f32 = 40.0;
+
+fn detail_rows(p: &Provider, look: &Look) -> Vec<Row> {
+    use crate::settings_window::providers_pane::usage_items::{
+        hide_emails_in_title, redact_emails_in_text,
+    };
+    let lang = look.display.lang;
+    let hide = look.hide_personal_info;
+    let hidden = look.display.hidden_usage_item_ids.get(&p.id);
+    let mut rows = Vec::new();
+    let mut current_section: Option<String> = None;
+    let mut section_count = 0usize;
+    for d in &p.display_details {
+        if d.hides_at.is_some_and(|t| t <= look.now) {
+            continue;
+        }
+        let hidden_id = format!(
+            "{USAGE_ITEM_DETAIL_SECTION_PREFIX}{}",
+            redact_emails_in_text(&d.title, hide)
+        );
+        if hidden.is_some_and(|ids| ids.contains(&hidden_id)) {
+            continue;
+        }
+        let raw_section = d.section_title.as_deref().filter(|t| !t.trim().is_empty());
+        let same_section = raw_section == current_section.as_deref();
+        if same_section && section_count >= DETAIL_ROWS_PER_SECTION {
+            continue;
+        }
+        if !same_section {
+            current_section = raw_section.map(str::to_owned);
+            section_count = 0;
+        }
+        section_count += 1;
+        let section = (!same_section)
+            .then(|| {
+                raw_section.map(|title| {
+                    let title = hide_emails_in_title(title, hide);
+                    codexbar::locale::window_labels::localize_window_label(
+                        &title, lang, None, None, None,
+                    )
+                })
+            })
+            .flatten();
+        let title = hide_emails_in_title(&d.title, hide);
+        let label =
+            codexbar::locale::window_labels::localize_window_label(&title, lang, None, None, None);
+        let value = d.value.as_deref().unwrap_or("");
+        let value = codexbar::locale::provider_text::localize_provider_text(
+            &redact_emails_in_text(value, hide),
+            lang,
+        );
+        let secondary = d.secondary_value.as_deref().map(|text| {
+            codexbar::locale::provider_text::localize_provider_text(
+                &redact_emails_in_text(text, hide),
+                lang,
+            )
+        });
+        let percent = d.progress.and_then(|(used, total)| {
+            let pct = used / total * 100.0;
+            (total > 0.0 && pct.is_finite()).then(|| pct.clamp(0.0, 100.0))
+        });
+        let chart = d
+            .chart
+            .as_ref()
+            .map(|points| points.iter().map(|point| point.value).collect())
+            .unwrap_or_default();
+        rows.push(Row {
+            label,
+            kind: RowKind::Detail {
+                section,
+                value,
+                secondary,
+                percent,
+                chart,
+            },
+            percent_text: None,
+            reset_text: None,
+            meta_text: None,
+            detail_text: None,
+            exhausted: false,
+            fill: 0.0,
+            pace_percent: None,
+            pace_deficit: false,
+            markers: Vec::new(),
+            high_contrast_ticks: look.display.high_contrast_ticks,
+        });
+    }
+    rows
+}
+
 fn rows_of(p: &Provider, look: &Look) -> Vec<Row> {
     #[cfg(test)]
     ROWS_BUILT.with(|built| built.set(built.get() + 1));
-    p.windows
+    let mut rows: Vec<Row> = p
+        .windows
         .iter()
         .map(|(label, w, lane)| {
             model::row(
@@ -892,8 +986,22 @@ fn rows_of(p: &Provider, look: &Look) -> Vec<Row> {
                 look.now,
             )
         })
-        .chain(model::balance_row(p, &look.display))
-        .collect()
+        .collect();
+    let detail_allowed =
+        !(look.compact() && rows.iter().any(|r| !matches!(r.kind, RowKind::Info { .. })));
+    if detail_allowed {
+        let drops_balance = p
+            .balance_label
+            .as_deref()
+            .is_some_and(|label| p.display_details.iter().any(|detail| detail.title == label));
+        rows.extend(detail_rows(p, look));
+        if !drops_balance {
+            rows.extend(model::balance_row(p, &look.display));
+        }
+    } else {
+        rows.extend(model::balance_row(p, &look.display));
+    }
+    rows
 }
 
 /// The tray draws the "Exhausted" line as a 10 px caption.
@@ -909,8 +1017,26 @@ fn small_height(text: &str, width: f32, cx: &App) -> f32 {
 /// CardMetricRow heights: 6 px gaps between title, bar and text lines.
 fn row_height(r: &Row, classic: bool, cx: &App) -> f32 {
     let line = 6.0 + LINE_H;
-    match r.kind {
+    match &r.kind {
         RowKind::Blocked | RowKind::Info { .. } => 16.0 + line,
+        RowKind::Detail {
+            section,
+            percent,
+            chart,
+            ..
+        } => {
+            let mut heights = vec![LINE_H];
+            if section.is_some() {
+                heights.insert(0, LINE_H);
+            }
+            if percent.is_some() {
+                heights.push(DETAIL_BAR_H);
+            }
+            if !chart.is_empty() {
+                heights.push(DETAIL_CHART_H);
+            }
+            heights.iter().sum::<f32>() + 6.0 * heights.len().saturating_sub(1) as f32
+        }
         RowKind::Metric => {
             let mut h = 16.0 + 6.0 + if classic { 6.0 } else { 8.0 };
             if !classic && (r.percent_text.is_some() || r.reset_text.is_some()) {
@@ -1492,6 +1618,96 @@ impl Panel {
                         .child(Self::small(pal, primary.clone()).text_color(rgb(pal.text)))
                         .children(secondary.clone().map(|t| Self::small(pal, t))),
                 );
+            }
+            RowKind::Detail {
+                section,
+                value,
+                secondary,
+                percent,
+                chart,
+            } => {
+                let mut col = div().flex().flex_col().gap(px(6.0));
+                if let Some(section) = section {
+                    col = col.child(
+                        div()
+                            .h(px(LINE_H))
+                            .text_size(px(10.0))
+                            .line_height(px(LINE_H))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(pal.text_2))
+                            .truncate()
+                            .child(section.clone()),
+                    );
+                }
+                let mut values = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .justify_end()
+                    .gap(px(4.0))
+                    .child(
+                        Self::small(pal, value.clone())
+                            .min_w_0()
+                            .text_color(rgb(pal.text)),
+                    );
+                if let Some(secondary) = secondary {
+                    values = values.child(Self::small(pal, secondary.clone()).min_w_0());
+                }
+                col = col.child(
+                    div()
+                        .h(px(LINE_H))
+                        .flex()
+                        .items_start()
+                        .gap(px(8.0))
+                        .child(
+                            Self::small(pal, r.label.clone())
+                                .flex_none()
+                                .max_w(px(CONTENT_W * 0.55)),
+                        )
+                        .child(values),
+                );
+                if let Some(percent) = percent {
+                    col = col.child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(DETAIL_BAR_H))
+                            .rounded(px(DETAIL_BAR_H / 2.0))
+                            .bg(pal.tint(0.1))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .h_full()
+                                    .w(relative((*percent as f32 / 100.0).clamp(0.0, 1.0)))
+                                    .rounded(px(DETAIL_BAR_H / 2.0))
+                                    .bg(rgb(color)),
+                            ),
+                    );
+                }
+                if !chart.is_empty() {
+                    let max = chart.iter().copied().max().unwrap_or(0);
+                    let max = if max == 0 { 1 } else { max } as f32;
+                    let bars = chart.iter().map(move |value| {
+                        let ratio = (*value as f32 / max).clamp(0.0, 1.0);
+                        div()
+                            .flex_1()
+                            .h(relative(ratio))
+                            .rounded(px(1.0))
+                            .bg(rgb(color))
+                    });
+                    col = col.child(
+                        div()
+                            .h(px(DETAIL_CHART_H))
+                            .w_full()
+                            .flex()
+                            .gap(px(1.0))
+                            .items_end()
+                            .children(bars),
+                    );
+                }
+                return col;
             }
             RowKind::Metric => {}
         }
@@ -2754,6 +2970,7 @@ mod provider_staleness_tests {
             balance_label: None,
             has_successful_claude_cli_quota: false,
             retained: false,
+            display_details: Vec::new(),
         }
     }
 
@@ -2942,6 +3159,7 @@ mod apply_settled_batch_tests {
             balance_label: None,
             has_successful_claude_cli_quota: false,
             retained: false,
+            display_details: Vec::new(),
         }
     }
 

@@ -215,6 +215,7 @@ mod tests {
             balance_label: None,
             has_successful_claude_cli_quota: false,
             retained: false,
+            display_details: Vec::new(),
         }
     }
 
