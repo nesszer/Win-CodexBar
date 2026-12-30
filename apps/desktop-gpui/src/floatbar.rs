@@ -175,7 +175,10 @@ fn metrics(p: &Provider, s: &Settings) -> Vec<(RateWindow, &'static str)> {
         {
             visible()
                 .find(|(_, w, lane)| {
-                    *lane == Lane::Secondary && !w.informational && w.minutes == Some(WEEK_MINUTES)
+                    *lane == Lane::Secondary
+                        && !w.informational
+                        && w.usage_known
+                        && w.minutes == Some(WEEK_MINUTES)
                 })
                 .or(first)
         } else {
@@ -1165,6 +1168,7 @@ mod tests {
         );
         let settings = Settings {
             ui_language: Language::Chinese,
+            float_bar_show_reset_inline: true,
             ..Settings::default()
         };
         let result = pills(&[provider], &settings);
@@ -1173,6 +1177,25 @@ mod tests {
             get_text(Language::Chinese, LocaleKey::ProviderTextNoActiveSession)
         );
         assert!(result[0].segments[0].reset.is_none());
+    }
+
+    #[test]
+    fn absent_session_ignores_a_weekly_window_without_a_usage_number() {
+        use codexbar::core::{ProviderFetchResult, RateWindow, UsageSnapshot};
+        let weekly = RateWindow {
+            window_minutes: Some(10_080),
+            ..RateWindow::new(0.0)
+        }
+        .with_usage_known(false);
+        let usage = UsageSnapshot::new(RateWindow::no_active_session()).with_secondary(weekly);
+        let provider = crate::live::to_provider(
+            ProviderId::Codex,
+            Ok(ProviderFetchResult::new(usage, "oauth")),
+            None,
+            chrono::Utc::now(),
+        );
+        let result = pills(&[provider], &Settings::default());
+        assert_eq!(result[0].segments[0].label, "No active 5h session");
     }
 
     #[test]
