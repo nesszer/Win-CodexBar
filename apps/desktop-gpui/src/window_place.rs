@@ -103,6 +103,24 @@ pub fn dpi_scale(window: &Window) -> f32 {
     window.scale_factor()
 }
 
+/// The DPI scale of a display (None off Windows or when the display is gone).
+pub fn display_dpi_scale(id: gpui::DisplayId) -> Option<f32> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Graphics::Gdi::HMONITOR;
+        use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+        let monitor = HMONITOR(u64::from(id) as *mut core::ffi::c_void);
+        let (mut x, mut y) = (0, 0);
+        unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) }.ok()?;
+        Some(x as f32 / 96.0)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        None
+    }
+}
+
 /// Shows a hidden window without activating it, with its client area at
 /// `x, y` and `w` x `h` (physical pixels), on top of the topmost band.
 #[cfg(windows)]
@@ -110,10 +128,22 @@ pub fn show_at(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
     use windows::Win32::Foundation::{HWND, POINT, RECT};
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetWindowRect, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
+        GetClientRect, GetWindowRect, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        SWP_SHOWWINDOW, SetWindowPos,
     };
     let hwnd = HWND(hwnd as *mut core::ffi::c_void);
     unsafe {
+        // Move while hidden first: on a display with another DPI, Windows resizes the
+        // window during the move, which would undo the size set below.
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
         let (mut wr, mut cr, mut client) = (RECT::default(), RECT::default(), POINT::default());
         if GetWindowRect(hwnd, &mut wr).is_err()
             || GetClientRect(hwnd, &mut cr).is_err()
