@@ -82,6 +82,9 @@ async fn malformed_bodies_fail_closed_without_disclosing_the_response() {
         r#"{"balance":1,"reserved":0}"#,
         r#"{"balance":1,"reserved":0,"available":"private-response-marker"}"#,
         r#"{"balance":1,"reserved":0,"available":1,"unit":7}"#,
+        r#"{"balance":1,"reserved":0,"available":1,"unit":" "}"#,
+        r#"{"balance":1,"reserved":0,"available":1,"unit":"eur\u001b[2J"}"#,
+        r#"{"balance":1,"reserved":0,"available":1,"unit":"abcdefghijklmnopq"}"#,
         r#"{"balance":1e309,"reserved":0,"available":1}"#,
     ] {
         let error = fetch_with(200, body).await.expect_err(body);
@@ -109,6 +112,31 @@ async fn http_errors_use_friendly_guidance_and_never_echo_the_body() {
         assert!(message.contains(expected), "{status}: {message}");
         assert!(!message.contains("private-response-marker"));
     }
+}
+
+#[tokio::test]
+async fn redirects_are_not_followed() {
+    let mut server = Server::new_async().await;
+    let redirect = server
+        .mock("GET", CREDITS_PATH)
+        .with_status(302)
+        .with_header("location", "/moved")
+        .expect(1)
+        .create_async()
+        .await;
+    let target = server
+        .mock("GET", "/moved")
+        .with_body(CONTRACT)
+        .expect(0)
+        .create_async()
+        .await;
+    let error = RefuselessProvider::with_base_url(&server.url())
+        .fetch_usage(&context(SourceMode::Auto))
+        .await
+        .expect_err("redirect is refused");
+    assert!(error.to_string().contains(REQUEST_FAILED), "{error}");
+    redirect.assert_async().await;
+    target.assert_async().await;
 }
 
 #[tokio::test]

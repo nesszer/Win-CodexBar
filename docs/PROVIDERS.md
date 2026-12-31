@@ -1309,10 +1309,12 @@ The response contract is
   shown as a number followed by the unit.
 - There is no meter, reset date, pace or history, because the endpoint reports
   no quota.
-- Missing or non-numeric counters fail parsing. 401 asks you to check the API
-  key, 403 reports that the account can't be used, 429 reports rate limiting,
-  and other HTTP statuses report a failed request. Response bodies are never
-  echoed in errors.
+- `balance`, `reserved` and `available` are required: a missing or non-numeric
+  one fails parsing, and so does a `unit` that isn't a short ASCII word.
+  `key_spent` is optional: its row is left out unless the value is numeric.
+- 401 asks you to check the API key, 403 reports that the account can't be
+  used, 429 reports rate limiting, and other HTTP statuses report a failed
+  request. Response bodies are never echoed in errors.
 
 ### Aerostack
 

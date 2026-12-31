@@ -143,6 +143,12 @@ impl Credits {
     }
 }
 
+/// The unit reaches the terminal through the CLI brief, so only a short ASCII
+/// word is accepted: no control characters or escape sequences.
+fn is_unit(unit: &str) -> bool {
+    (1..=16).contains(&unit.len()) && unit.bytes().all(|byte| byte.is_ascii_alphabetic())
+}
+
 /// `{"object":"credits","balance":..,"reserved":..,"available":..,
 /// "key_spent":..,"unit":"usd",..}`. The three balance counters must be finite
 /// JSON numbers; `available` may be negative while reserved spend settles.
@@ -160,7 +166,7 @@ fn parse_credits(body: &[u8]) -> Result<Credits, ProviderError> {
     let required = |field: &str| number(field).ok_or_else(unrecognized);
     let unit = match object.get("unit") {
         None | Some(Value::Null) => "usd".to_owned(),
-        Some(Value::String(unit)) if !unit.trim().is_empty() => unit.trim().to_lowercase(),
+        Some(Value::String(unit)) if is_unit(unit.trim()) => unit.trim().to_lowercase(),
         Some(_) => return Err(unrecognized()),
     };
     Ok(Credits {
