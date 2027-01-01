@@ -2,7 +2,6 @@
 //! records into summaries, daily buckets and quota history.
 
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
