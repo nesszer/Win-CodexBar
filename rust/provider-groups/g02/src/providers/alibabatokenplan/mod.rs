@@ -113,7 +113,8 @@ impl AlibabaTokenPlanProvider {
 
     async fn fetch_via_web(&self, ctx: &FetchContext) -> Result<UsageSnapshot, ProviderError> {
         let region = Self::resolve_region(ctx);
-        let (api_cookie, dashboard_cookie) = Self::resolve_cookie_headers(ctx, region)?;
+        let (api_cookie, dashboard_cookie) =
+            Self::resolve_cookie_headers(ctx, region, &|name| std::env::var(name).ok())?;
         let client = crate::core::credentialed_http_client_builder()
             .timeout(std::time::Duration::from_secs(ctx.web_timeout.max(1)))
             .build()
@@ -165,20 +166,28 @@ impl AlibabaTokenPlanProvider {
     fn resolve_cookie_headers(
         ctx: &FetchContext,
         region: Region,
+        env: &dyn Fn(&str) -> Option<String>,
     ) -> Result<SessionHeaders, ProviderError> {
         if let Some(raw) = ctx
             .manual_cookie_header
             .as_deref()
-            .and_then(normalize_cookie_header)
+            .filter(|raw| !raw.trim().is_empty())
         {
-            return Ok((raw.clone(), raw));
+            if let Some(header) = normalize_cookie_header(raw) {
+                return Ok((header.clone(), header));
+            }
+            // A saved cookie that cannot be used never activates another login;
+            // under Automatic a leftover value does not block it.
+            if !ctx.automatic_cookie_source {
+                return Err(ProviderError::NoCookies);
+            }
         }
         for env_name in [
             "ALIBABA_TOKEN_PLAN_COOKIE",
             "ALIBABA_TOKEN_PLAN_COOKIE_HEADER",
             "BAILIAN_TOKEN_PLAN_COOKIE",
         ] {
-            if let Ok(raw) = std::env::var(env_name)
+            if let Some(raw) = env(env_name)
                 && let Some(header) = normalize_cookie_header(&raw)
             {
                 return Ok((header.clone(), header));

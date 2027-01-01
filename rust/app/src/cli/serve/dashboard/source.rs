@@ -8,6 +8,7 @@
 //! the finished (late) result via the coordinator — never a discarded build.
 
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,7 +23,7 @@ use crate::cli::usage::scope_key_lane;
 use crate::cli::usage::{LoadedAccounts, scope_key_lane_to};
 use crate::core::{
     CostScanOptions, FetchContext, ProviderAccountData, ProviderFetchResult, ProviderId,
-    TokenAccount, TokenAccountSupport,
+    SourceMode, TokenAccount, TokenAccountSupport,
 };
 use crate::cost_scanner::{self, CostScanner};
 use crate::providers::{
@@ -654,6 +655,50 @@ pub(in crate::cli::serve) enum PreparedUsageAccounts {
 }
 
 impl PreparedUsageAccounts {
+    /// A key part describing the exact ordered account plan and credentials the
+    /// fetch will consume, without exposing raw credentials or labels. `None`
+    /// for a provider that keeps its single row.
+    pub(in crate::cli::serve) fn key_part(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Claude(Ok(None)) => None,
+            Self::Claude(Err(error)) => {
+                let mut hasher = DefaultHasher::new();
+                error.hash(&mut hasher);
+                Some(format!("claude:err:{:016x}", hasher.finish()))
+            }
+            Self::Claude(Ok(Some(rows))) => {
+                let mut hasher = DefaultHasher::new();
+                for row in rows {
+                    row.account.id.hash(&mut hasher);
+                    row.account.label.hash(&mut hasher);
+                    row.account.token.hash(&mut hasher);
+                    row.active.hash(&mut hasher);
+                    hash_fetch_context(&row.ctx, &mut hasher);
+                }
+                Some(format!("claude:{}:{:016x}", rows.len(), hasher.finish()))
+            }
+            Self::Plan(Err(error)) => {
+                let mut hasher = DefaultHasher::new();
+                error.hash(&mut hasher);
+                Some(format!("plan:err:{:016x}", hasher.finish()))
+            }
+            Self::Plan(Ok(plan)) if plan.passive => Some("plan:passive".to_string()),
+            Self::Plan(Ok(plan)) => {
+                let mut hasher = DefaultHasher::new();
+                plan.active_id.hash(&mut hasher);
+                plan.rows.len().hash(&mut hasher);
+                for (account, ctx) in &plan.rows {
+                    account.id.hash(&mut hasher);
+                    account.label.hash(&mut hasher);
+                    account.token.hash(&mut hasher);
+                    hash_fetch_context(ctx, &mut hasher);
+                }
+                Some(format!("plan:{}:{:016x}", plan.rows.len(), hasher.finish()))
+            }
+        }
+    }
+
     pub(in crate::cli::serve) async fn finish(
         self,
         web_timeout: u64,
@@ -688,6 +733,26 @@ impl PreparedUsageAccounts {
             }
         }
     }
+}
+
+fn hash_fetch_context(ctx: &FetchContext, hasher: &mut DefaultHasher) {
+    let source = match ctx.source_mode {
+        SourceMode::Auto => 0u8,
+        SourceMode::OAuth => 1,
+        SourceMode::Web => 2,
+        SourceMode::Cli => 3,
+    };
+    source.hash(hasher);
+    ctx.manual_cookie_header.hash(hasher);
+    ctx.manual_cookie_missing.hash(hasher);
+    ctx.api_key.hash(hasher);
+    ctx.manual_user_agent.hash(hasher);
+    ctx.api_region.hash(hasher);
+    ctx.workspace_id.hash(hasher);
+    ctx.organization_id.hash(hasher);
+    ctx.gateway_url.hash(hasher);
+    ctx.token_account_isolated.hash(hasher);
+    ctx.key_lane_allowed.hash(hasher);
 }
 
 pub(in crate::cli::serve) fn prepare_usage_accounts(

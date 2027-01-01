@@ -27,10 +27,12 @@ pub(super) fn read(
     env: &dyn Fn(&str) -> Option<String>,
     home_dir: Option<PathBuf>,
 ) -> Option<Session> {
+    if let Some(saved) = non_blank(saved_cookie) {
+        return strip_quotes(saved).and_then(|cookie| parse_cookie(&cookie));
+    }
     let env_cookie = env("LUMO_COOKIE");
-    let override_cookie = cleaned(saved_cookie).or_else(|| cleaned(env_cookie.as_deref()));
-    if let Some(cookie) = override_cookie {
-        return parse_cookie(&cookie);
+    if let Some(from_env) = non_blank(env_cookie.as_deref()) {
+        return strip_quotes(from_env).and_then(|cookie| parse_cookie(&cookie));
     }
 
     let env_home = env("LUMO_HOME");
@@ -74,11 +76,12 @@ pub(super) fn valid(uid: &str, token: &str) -> bool {
     uid_ok && token_ok
 }
 
-fn cleaned(raw: Option<&str>) -> Option<String> {
-    let mut value = raw?.trim();
-    if value.is_empty() {
-        return None;
-    }
+fn non_blank(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn strip_quotes(value: &str) -> Option<String> {
+    let mut value = value;
     if value.len() >= 2 {
         let bytes = value.as_bytes();
         let first = bytes[0];
@@ -93,6 +96,10 @@ fn cleaned(raw: Option<&str>) -> Option<String> {
     } else {
         Some(value.to_owned())
     }
+}
+
+fn cleaned(raw: Option<&str>) -> Option<String> {
+    non_blank(raw).and_then(strip_quotes)
 }
 
 fn parse_cookie(cookie: &str) -> Option<Session> {
@@ -302,6 +309,42 @@ mod tests {
         .unwrap();
         assert_eq!(session.uid, "env-user");
         assert_eq!(session.token, "env-token");
+    }
+
+    #[test]
+    fn quoted_empty_cookies_fail_closed_instead_of_falling_back() {
+        let dir = tempdir().unwrap();
+        write_login(dir.path(), ACCOUNT, CREDENTIALS);
+        let home = dir.path().to_str().unwrap();
+        let fallback_env = [
+            ("LUMO_COOKIE", "AUTH-env-user=env-token"),
+            ("LUMO_HOME", home),
+        ];
+        for cookie in ["\"\"", "''", "\"  \"", "' '"] {
+            let saved = read(
+                Some(cookie),
+                &env(&fallback_env),
+                Some(dir.path().to_path_buf()),
+            );
+            assert!(saved.is_none(), "saved {cookie:?}");
+            let from_env = read(
+                None,
+                &env(&[("LUMO_COOKIE", cookie), ("LUMO_HOME", home)]),
+                Some(dir.path().to_path_buf()),
+            );
+            assert!(from_env.is_none(), "env {cookie:?}");
+        }
+
+        // An absent or whitespace-only saved cookie still falls back to the env
+        // cookie, and with no env cookie to the file login.
+        for absent in [None, Some("   ")] {
+            let session = read(absent, &env(&fallback_env), None);
+            assert_eq!(session.unwrap().uid, "env-user");
+        }
+        for absent in [None, Some("   ")] {
+            let session = read(absent, &env(&[("LUMO_HOME", home)]), None);
+            assert_eq!(session.unwrap().uid, "secretUID");
+        }
     }
 
     #[test]

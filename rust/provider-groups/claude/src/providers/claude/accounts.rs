@@ -126,6 +126,16 @@ pub fn config_dir() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("Home directory not found."))
 }
 
+#[cfg(test)]
+static TEST_ROOT_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(super) fn set_test_root_override(root: PathBuf) {
+    if TEST_ROOT_OVERRIDE.set(root).is_err() {
+        // The first root wins; child tests set it once per process.
+    }
+}
+
 impl AccountManager {
     pub fn new() -> io::Result<Self> {
         let config_dir = config_dir()?;
@@ -136,6 +146,14 @@ impl AccountManager {
                 .ok_or_else(|| io::Error::other("Home directory not found."))?
                 .join(".claude.json")
         };
+        #[cfg(test)]
+        let root = match TEST_ROOT_OVERRIDE.get() {
+            Some(root) => root.clone(),
+            None => dirs::config_dir()
+                .ok_or_else(|| io::Error::other("Configuration directory not found."))?
+                .join("CodexBar/claude-accounts"),
+        };
+        #[cfg(not(test))]
         let root = dirs::config_dir()
             .ok_or_else(|| io::Error::other("Configuration directory not found."))?
             .join("CodexBar/claude-accounts");

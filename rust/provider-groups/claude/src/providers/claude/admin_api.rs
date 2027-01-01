@@ -164,7 +164,13 @@ fn clean_key(raw: &str) -> Option<String> {
 /// The one rule for recognizing an Anthropic Admin API key supplied as a
 /// credential. OAuth paths must never send such a key as a bearer token.
 pub(super) fn cleaned_admin_api_key(raw: &str) -> Option<String> {
-    clean_key(raw).filter(|key| key.starts_with("sk-ant-admin") || key.contains("admin"))
+    clean_key(raw).filter(|key| {
+        !crate::core::TokenAccountSupport::is_claude_oauth_token(key)
+            && !key
+                .get(..10)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sk-ant-oat"))
+            && (key.starts_with("sk-ant-admin") || key.contains("admin"))
+    })
 }
 
 pub(super) fn is_admin_api_key(raw: &str) -> bool {

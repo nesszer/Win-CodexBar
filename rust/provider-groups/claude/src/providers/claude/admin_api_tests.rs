@@ -61,6 +61,15 @@ fn admin_key_rule_matches_prefixed_and_quoted_keys_only() {
     assert_eq!(cleaned_admin_api_key("''"), None);
     assert!(!is_admin_api_key("sk-ant-oat01-fixture"));
     assert!(!is_admin_api_key(" "));
+    for oauth in [
+        "sk-ant-oat01-fixtureadminfixture",
+        " 'sk-ant-oat01-fixtureadminfixture' ",
+        "Bearer sk-ant-oat01-fixtureadminfixture",
+        "SK-ANT-OAT01-fixtureadminfixture",
+    ] {
+        assert_eq!(cleaned_admin_api_key(oauth), None, "{oauth}");
+        assert!(!is_admin_api_key(oauth), "{oauth}");
+    }
 }
 
 #[test]

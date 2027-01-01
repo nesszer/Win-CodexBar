@@ -283,7 +283,23 @@ fn prepare_usage_provider(
         || cookies.clone(),
         &mut provider_ctx,
     );
-    let active_account = account_key_part(provider_id, settings, &loaded);
+    let accounts = if all_accounts {
+        prepare_usage_accounts(
+            provider_id,
+            settings,
+            raw_accounts,
+            cookies,
+            api_keys,
+            web_timeout,
+        )
+    } else {
+        PreparedUsageAccounts::None
+    };
+    let active_account = if all_accounts {
+        accounts.key_part()
+    } else {
+        account_key_part(provider_id, settings, &loaded)
+    };
     let cookie_choice = cookie_key_part(settings, provider_id, &provider_ctx);
     let mut key = usage_operation_key(
         provider_id,
@@ -299,18 +315,6 @@ fn prepare_usage_provider(
         key.push_str(":usage-source=");
         key.push_str(settings.usage_source(provider_id));
     }
-    let accounts = if all_accounts {
-        prepare_usage_accounts(
-            provider_id,
-            settings,
-            raw_accounts,
-            cookies,
-            api_keys,
-            web_timeout,
-        )
-    } else {
-        PreparedUsageAccounts::None
-    };
     PreparedUsage {
         ctx: provider_ctx,
         key,
@@ -2275,6 +2279,221 @@ mod tests {
     fn daily_empty_array_has_no_rows() {
         let daily = daily_json(vec![]);
         assert_eq!(daily.as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn malformed_saved_lumo_cookie_fails_closed_before_any_fallback_login() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            runtime.block_on(async {
+                use crate::core::Provider as _;
+                let id = ProviderId::Lumo;
+                let mut settings = Settings::default();
+                settings.set_cookie_source(id, "manual");
+                let raw: Result<HashMap<ProviderId, ProviderAccountData>, String> =
+                    Ok(HashMap::new());
+                let base = FetchContext::default();
+
+                let home = tempfile::tempdir().expect("temp dir");
+                let lumo = home.path().join(".lumo");
+                std::fs::create_dir_all(&lumo).expect("login dir");
+                std::fs::write(
+                    lumo.join("account.json"),
+                    r#"{"store":"file","api_url":"https://lumo.proton.me/api","client_id":"linux-lumo-cli"}"#,
+                )
+                .expect("account file");
+                std::fs::write(
+                    lumo.join("credentials.json"),
+                    r#"{"tokens":{"uid":"fixture-user","access_token":"fixture-token"}}"#,
+                )
+                .expect("credentials file");
+                let env = HashMap::from([(
+                    "LUMO_COOKIE".to_string(),
+                    "AUTH-fixture-user=fixture-token".to_string(),
+                )]);
+
+                let mut cookies = ManualCookies::default();
+                cookies.set(id.cli_name(), "\"\"");
+                cookies.save().expect("save cookies");
+                let prepared = prepare_usage_provider(
+                    id,
+                    &settings,
+                    &base,
+                    false,
+                    false,
+                    &raw,
+                    &ManualCookies::load(),
+                    &ApiKeys::default(),
+                    60,
+                );
+                assert_eq!(
+                    prepared.ctx.manual_cookie_header.as_deref(),
+                    Some("\"\"")
+                );
+                let mut server = mockito::Server::new_async().await;
+                let none = server
+                    .mock("GET", crate::providers::lumo::BALANCE_PATH)
+                    .expect(0)
+                    .create_async()
+                    .await;
+                let provider = crate::providers::LumoProvider::with_fixture(
+                    &server.url(),
+                    env.clone(),
+                    Some(home.path().to_path_buf()),
+                );
+                let error = provider
+                    .fetch_usage(&prepared.ctx)
+                    .await
+                    .expect_err("a quoted empty saved cookie fails closed");
+                assert!(matches!(
+                    error,
+                    crate::core::ProviderError::NotInstalled(ref message)
+                        if message == "Use a Lumo Code file login or set LUMO_COOKIE to one AUTH-<UID>=<value> cookie."
+                ));
+                none.assert_async().await;
+
+                // Control: with no saved cookie the valid fallback login is used.
+                let prepared = prepare_usage_provider(
+                    id,
+                    &settings,
+                    &base,
+                    false,
+                    false,
+                    &raw,
+                    &ManualCookies::default(),
+                    &ApiKeys::default(),
+                    60,
+                );
+                assert_eq!(prepared.ctx.manual_cookie_header, None);
+                let one = server
+                    .mock("GET", crate::providers::lumo::BALANCE_PATH)
+                    .with_status(200)
+                    .with_header("content-type", "application/json")
+                    .with_body(r#"{"Code":1000,"Balance":"5"}"#)
+                    .expect(1)
+                    .create_async()
+                    .await;
+                let result = provider
+                    .fetch_usage(&prepared.ctx)
+                    .await
+                    .expect("valid fallback login");
+                one.assert_async().await;
+                assert_eq!(result.display_details()[0].value(), "5 credits");
+            });
+        });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expanded_usage_key_changes_when_a_waiting_accounts_token_rotates() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
+        let normal = collect_usage_rows(
+            vec![ProviderId::Mistral],
+            None,
+            false,
+            |_| "mistral-normal".to_string(),
+            &operations,
+            &spacing,
+            |provider_id| async move { json!({ "provider": provider_id.cli_name() }) },
+        )
+        .await;
+        assert_eq!(normal, vec![json!({ "provider": "mistral" })]);
+
+        let id = ProviderId::Mistral;
+        let mut settings = Settings::default();
+        settings.set_cookie_source(id, "manual");
+        let base = FetchContext::default();
+        let cookies = ManualCookies::default();
+        let api_keys = ApiKeys::default();
+        let mut data = ProviderAccountData::new();
+        data.add_account(crate::core::TokenAccount::new("A", "ory_session_a=1"));
+        data.add_account(crate::core::TokenAccount::new("B", "ory_session_b=old"));
+        data.set_active(0);
+        let raw = Ok(HashMap::from([(id, data.clone())]));
+
+        let prepared = prepare_usage_provider(
+            id, &settings, &base, true, false, &raw, &cookies, &api_keys, 60,
+        );
+        let key_1 = prepared.key.clone();
+        assert!(!key_1.contains("ory_session"), "{key_1}");
+        assert!(!key_1.contains("old"), "{key_1}");
+
+        let runs = Arc::new(AtomicUsize::new(0));
+        let runs_1 = Arc::clone(&runs);
+        let operations_1 = operations.clone();
+        let spacing_1 = spacing.clone();
+        let poll_key = key_1.clone();
+        let poll_1 = tokio::spawn(async move {
+            collect_usage_rows(
+                vec![ProviderId::Mistral],
+                None,
+                true,
+                move |_| poll_key.clone(),
+                &operations_1,
+                &spacing_1,
+                move |provider_id| {
+                    let runs = Arc::clone(&runs_1);
+                    async move {
+                        runs.fetch_add(1, Ordering::SeqCst);
+                        json!({ "provider": provider_id.cli_name(), "source": "poll1" })
+                    }
+                },
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(
+            operations.usage.is_running(&key_1),
+            "forced poll waits in ForcedSpacing under its key"
+        );
+        assert_eq!(runs.load(Ordering::SeqCst), 0);
+
+        let mut rotated = data.clone();
+        rotated.accounts[1].token = "ory_session_b=new".to_string();
+        let raw_2 = Ok(HashMap::from([(id, rotated)]));
+        let prepared_2 = prepare_usage_provider(
+            id, &settings, &base, true, false, &raw_2, &cookies, &api_keys, 60,
+        );
+        let key_2 = prepared_2.key;
+        assert_ne!(key_1, key_2);
+        assert!(!key_2.contains("new"), "{key_2}");
+
+        let poll_key = key_2.clone();
+        let rows_2 = collect_usage_rows(
+            vec![ProviderId::Mistral],
+            None,
+            false,
+            move |_| poll_key.clone(),
+            &operations,
+            &spacing,
+            |provider_id| async move {
+                json!({ "provider": provider_id.cli_name(), "source": "new-b" })
+            },
+        )
+        .await;
+        assert_eq!(
+            rows_2,
+            vec![json!({ "provider": "mistral", "source": "new-b" })]
+        );
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            0,
+            "the rotated request does not join the waiting poll"
+        );
+
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let rows_1 = poll_1.await.unwrap();
+        assert_eq!(
+            rows_1,
+            vec![json!({ "provider": "mistral", "source": "poll1" })]
+        );
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
     }
 
     #[test]

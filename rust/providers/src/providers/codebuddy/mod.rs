@@ -222,6 +222,9 @@ impl CodeBuddyProvider {
         {
             return Ok(Credential::Cookie(normalized));
         }
+        if saved_cookie_is_unusable(ctx) {
+            return Err(ProviderError::NoCookies);
+        }
         if let Some(from_file) = read_cookie_file() {
             return Ok(Credential::Cookie(from_file));
         }
@@ -540,6 +543,15 @@ fn read_cookie_file() -> Option<String> {
     let path = cookie_file_path()?;
     let raw = std::fs::read_to_string(path).ok()?;
     normalize_cookie_header(&raw)
+}
+
+fn saved_cookie_is_unusable(ctx: &FetchContext) -> bool {
+    !ctx.automatic_cookie_source
+        && ctx
+            .manual_cookie_header
+            .as_deref()
+            .filter(|raw| !raw.trim().is_empty())
+            .is_some_and(|raw| normalize_cookie_header(raw).is_none())
 }
 
 fn normalize_cookie_header(raw: &str) -> Option<String> {
@@ -977,7 +989,10 @@ impl Provider for CodeBuddyProvider {
                         }
                     }
                 }
-                Err(err) if matches!(ctx.source_mode, SourceMode::Auto) => {
+                Err(err)
+                    if matches!(ctx.source_mode, SourceMode::Auto)
+                        && !saved_cookie_is_unusable(ctx) =>
+                {
                     // No credentials at all: Auto may soft-fail to the shared
                     // cache (written by us or by statusline helpers).
                     self.fetch_local_cache(None).or(Err(err))

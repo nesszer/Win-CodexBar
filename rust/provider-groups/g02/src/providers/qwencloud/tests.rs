@@ -333,3 +333,46 @@ fn every_message_key_tells_a_sign_out_from_a_login_outage() {
         }
     }
 }
+
+#[test]
+fn malformed_saved_cookie_fails_closed_instead_of_using_another_login() {
+    let env = |_name: &str| Some("login=other".to_string());
+    for raw in ["\"\"", "Cookie:", "junk"] {
+        let ctx = FetchContext {
+            manual_cookie_header: Some(raw.to_string()),
+            ..Default::default()
+        };
+        assert!(
+            matches!(
+                QwenCloudProvider::resolve_cookie_headers(&ctx, &env),
+                Err(ProviderError::NoCookies)
+            ),
+            "{raw:?}"
+        );
+    }
+    for ctx in [
+        FetchContext::default(),
+        FetchContext {
+            manual_cookie_header: Some("   ".to_string()),
+            ..Default::default()
+        },
+        FetchContext {
+            manual_cookie_header: Some("\"\"".to_string()),
+            automatic_cookie_source: true,
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            QwenCloudProvider::resolve_cookie_headers(&ctx, &env).unwrap(),
+            ("login=other".to_string(), "login=other".to_string())
+        );
+    }
+    let saved = FetchContext {
+        manual_cookie_header: Some("a=b".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        QwenCloudProvider::resolve_cookie_headers(&saved, &env).unwrap(),
+        ("a=b".to_string(), "a=b".to_string())
+    );
+}

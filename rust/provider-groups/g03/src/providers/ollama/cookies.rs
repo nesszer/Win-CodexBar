@@ -84,6 +84,17 @@ pub(super) fn resolve_cookie_source(
             .ok_or(ProviderError::NoCookies);
     }
 
+    // A non-blank saved cookie that did not normalize fails closed; it never
+    // activates a browser or cached login.
+    if !ctx.automatic_cookie_source
+        && ctx
+            .manual_cookie_header
+            .as_deref()
+            .is_some_and(|header| !header.trim().is_empty())
+    {
+        return Err(manual_cookie_header_empty_error());
+    }
+
     // Manual source with nothing pasted: fail closed before any browser import
     // (upstream `OllamaUsageError.manualCookieHeaderEmpty`, #3891).
     if ctx.manual_cookie_missing {
@@ -320,6 +331,27 @@ mod tests {
             resolve_cookie_source(&ctx),
             Err(ProviderError::NoCookies)
         ));
+    }
+
+    #[test]
+    fn unusable_saved_cookie_fails_closed_without_a_browser() {
+        crate::browser::choice::sync_scoped("no-such-browser".to_string(), || {
+            for saved in ["\"\"", "Cookie:"] {
+                let ctx = FetchContext {
+                    manual_cookie_header: Some(saved.to_string()),
+                    automatic_cookie_source: false,
+                    ..FetchContext::default()
+                };
+                assert!(
+                    matches!(
+                        resolve_cookie_source(&ctx),
+                        Err(ProviderError::Other(message))
+                            if message.contains("no cookie header is configured")
+                    ),
+                    "{saved:?}"
+                );
+            }
+        });
     }
 
     #[test]

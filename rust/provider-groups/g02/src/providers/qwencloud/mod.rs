@@ -121,7 +121,8 @@ impl QwenCloudProvider {
         &self,
         ctx: &FetchContext,
     ) -> Result<ProviderFetchResult, ProviderError> {
-        let (home_cookie, data_cookie) = Self::resolve_cookie_headers(ctx)?;
+        let (home_cookie, data_cookie) =
+            Self::resolve_cookie_headers(ctx, &|name| std::env::var(name).ok())?;
         let client = crate::core::credentialed_http_client_builder()
             .timeout(std::time::Duration::from_secs(ctx.web_timeout.max(1)))
             .build()
@@ -201,16 +202,26 @@ impl QwenCloudProvider {
 
     /// Home and data cookie headers. Manual and env headers serve both hosts;
     /// otherwise the browser profile supplies one header per host.
-    fn resolve_cookie_headers(ctx: &FetchContext) -> Result<SessionHeaders, ProviderError> {
-        if let Some(header) = ctx
+    fn resolve_cookie_headers(
+        ctx: &FetchContext,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<SessionHeaders, ProviderError> {
+        if let Some(raw) = ctx
             .manual_cookie_header
             .as_deref()
-            .and_then(normalize_cookie_header)
+            .filter(|raw| !raw.trim().is_empty())
         {
-            return Ok((header.clone(), header));
+            if let Some(header) = normalize_cookie_header(raw) {
+                return Ok((header.clone(), header));
+            }
+            // A saved cookie that cannot be used never activates another login;
+            // under Automatic a leftover value does not block it.
+            if !ctx.automatic_cookie_source {
+                return Err(ProviderError::NoCookies);
+            }
         }
         for env_name in ["QWEN_CLOUD_COOKIE", "QWEN_CLOUD_COOKIE_HEADER"] {
-            if let Ok(raw) = std::env::var(env_name)
+            if let Some(raw) = env(env_name)
                 && let Some(header) = normalize_cookie_header(&raw)
             {
                 return Ok((header.clone(), header));

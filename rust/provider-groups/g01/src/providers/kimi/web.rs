@@ -131,6 +131,12 @@ fn explicit_header(
             None => manual,
         });
     }
+    // A saved cookie that cannot be used never activates an environment login.
+    if manual_header.is_some_and(|header| !header.trim().is_empty())
+        && !browser_import_allowed(cookie_source)
+    {
+        return None;
+    }
     if cookie_source.eq_ignore_ascii_case("off") {
         return None;
     }
@@ -1410,5 +1416,22 @@ mod tests {
                 ["eyJ.env.token"]
             );
         }
+    }
+    #[test]
+    fn unusable_saved_cookie_never_activates_an_environment_login() {
+        let lookup = env_lookup(&[("KIMI_AUTH_TOKEN", "eyJ.env.token")]);
+        assert_eq!(explicit_header(Some("\"\""), "manual", &lookup), None);
+        assert_eq!(
+            explicit_header(None, "manual", &lookup).as_deref(),
+            Some("kimi-auth=eyJ.env.token")
+        );
+        assert_eq!(
+            explicit_header(Some("  "), "manual", &lookup).as_deref(),
+            Some("kimi-auth=eyJ.env.token")
+        );
+        assert_eq!(
+            explicit_header(Some("\"\""), "auto", &lookup).as_deref(),
+            Some("kimi-auth=eyJ.env.token")
+        );
     }
 }
