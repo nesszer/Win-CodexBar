@@ -256,19 +256,20 @@ fn is_sensitive_decoded_key(decoded: &str) -> bool {
     .any(|key| lower.ends_with(key))
 }
 
-/// Whether a tail holds a quoted key with a `\uXXXX` escape whose decoded name
-/// is sensitive.
-fn has_unicode_escaped_key(tail: &str) -> bool {
-    has_unicode_escaped_key_at_depth(tail, 0)
+/// The start of the last quoted key in `text` whose decoded name holds a
+/// `\uXXXX` escape and is sensitive.
+fn last_unicode_escaped_key_start(text: &str) -> Option<usize> {
+    unicode_escaped_key_start_at_depth(text, 0)
 }
 
-fn has_unicode_escaped_key_at_depth(text: &str, depth: usize) -> bool {
+fn unicode_escaped_key_start_at_depth(text: &str, depth: usize) -> Option<usize> {
     if !contains_unicode_escape(text) {
-        return false;
+        return None;
     }
     if depth >= MAX_UNICODE_KEY_ESCAPE_DEPTH {
-        return true;
+        return Some(0);
     }
+    let mut last_start: Option<usize> = None;
     let bytes = text.as_bytes();
     for &quote in b"\"'" {
         let mut last_quote: Option<usize> = None;
@@ -290,23 +291,25 @@ fn has_unicode_escaped_key_at_depth(text: &str, depth: usize) -> bool {
                     while next < bytes.len() && matches!(bytes[next], b' ' | b'\t') {
                         next += 1;
                     }
-                    if next < bytes.len()
+                    let direct = next < bytes.len()
                         && matches!(bytes[next], b':' | b'=')
                         && contains_unicode_escape(content)
-                        && is_sensitive_decoded_key(&decode_escaped_key(content))
-                    {
-                        return true;
-                    }
-                    if depth == 0
+                        && is_sensitive_decoded_key(&decode_escaped_key(content));
+                    let nested = !direct
+                        && depth == 0
                         && contains_unicode_escape(content)
                         && content.contains(['"', '\''])
-                    {
-                        let unescaped = unescape_quoted_layer(content);
-                        if unescaped != content
-                            && has_unicode_escaped_key_at_depth(&unescaped, depth + 1)
-                        {
-                            return true;
+                        && {
+                            let unescaped = unescape_quoted_layer(content);
+                            unescaped != content
+                                && unicode_escaped_key_start_at_depth(&unescaped, depth + 1)
+                                    .is_some()
+                        };
+                    if direct || nested {
+                        if depth > 0 {
+                            return Some(open);
                         }
+                        last_start = Some(last_start.map_or(open, |prev| prev.max(open)));
                     }
                 }
                 last_quote = Some(index);
@@ -320,11 +323,12 @@ fn has_unicode_escaped_key_at_depth(text: &str, depth: usize) -> bool {
     }
     if depth > 0 && text.contains(['"', '\'']) {
         let unescaped = unescape_quoted_layer(text);
-        if unescaped != text && has_unicode_escaped_key_at_depth(&unescaped, depth + 1) {
-            return true;
+        if unescaped != text && unicode_escaped_key_start_at_depth(&unescaped, depth + 1).is_some()
+        {
+            return Some(0);
         }
     }
-    false
+    last_start
 }
 
 /// A secret key whose value starts with an auth header label. Captures what
@@ -613,11 +617,9 @@ fn is_query_secret_key(name: &str) -> bool {
 }
 
 /// Whether `tail` holds a secret key whose value no rule masks completely. Such
-/// a tail is hidden whole.
+/// a tail is hidden whole. Callers already verified the full suffix has no
+/// Unicode-escaped sensitive key.
 fn has_unmasked_secret(tail: &str) -> bool {
-    if has_unicode_escaped_key(tail) {
-        return true;
-    }
     let mut from = 0;
     let mut query_end = 0usize;
     for key in any_secret_key_regex().captures_iter(tail) {
@@ -1201,25 +1203,39 @@ impl Masked {
     fn mask_matches_preserving_marked_quotes(&mut self, regex: &Regex) {
         let quoted = marked_plain_quoted_ranges(&self.text);
         let mut quoted_idx = 0usize;
-        let ranges: Vec<_> = regex
-            .captures_iter(&self.text)
-            .filter_map(|captures| {
-                let whole = captures.get(0)?;
-                let start = captures.get(1).map_or(whole.start(), |key| key.end());
-                let mut end = whole.end();
-                if let Some((range, json_pair)) = enclosing_range(&quoted, &mut quoted_idx, start)
-                    && end > range.end
-                {
-                    let rest = &self.text[range.end + 1..];
-                    if has_unicode_escaped_key(rest) {
-                        end = self.text.len();
-                    } else if is_safe_tail_after_quote(rest, end - (range.end + 1), *json_pair) {
-                        end = range.end;
-                    }
+        let mut unicode_key_start: Option<Option<usize>> = None;
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        for captures in regex.captures_iter(&self.text) {
+            let Some(whole) = captures.get(0) else {
+                continue;
+            };
+            let start = captures.get(1).map_or(whole.start(), |key| key.end());
+            let mut end = whole.end();
+            if let Some((range, json_pair)) = enclosing_range(&quoted, &mut quoted_idx, start)
+                && end > range.end
+            {
+                let rest = &self.text[range.end + 1..];
+                let last_unicode_key = *unicode_key_start
+                    .get_or_insert_with(|| last_unicode_escaped_key_start(&self.text));
+                if last_unicode_key.is_some_and(|open| open > range.end) {
+                    end = self.text.len();
+                } else if is_safe_tail_after_quote(rest, end - (range.end + 1), *json_pair) {
+                    end = range.end;
                 }
-                (start < end).then_some(start..end)
-            })
-            .collect();
+            }
+            if start < end {
+                if let Some(last) = ranges.last_mut()
+                    && start < last.end
+                {
+                    last.end = last.end.max(end);
+                } else {
+                    ranges.push(start..end);
+                }
+                if end == self.text.len() {
+                    break;
+                }
+            }
+        }
         self.mask(&ranges);
     }
 
@@ -3209,6 +3225,81 @@ mod tests {
             "{output}"
         );
         assert_eq!(SecretRedactor::redact(&output), output);
+    }
+
+    #[test]
+    fn extended_unicode_tail_mask_merges_covered_matches() {
+        for input in [
+            r#"token="x?token=[REDACTED]"&code=1 detail='{"\u0070assword":"sample"}'"#,
+            r#"token="x?token=[REDACTED]"&code=1&code=2 token="x?token=[REDACTED]"&code=3 detail='{"\u0070assword":"sample"}'"#,
+            r#"password="a Bearer [REDACTED]",detail="a Bearer [REDACTED]" token='{"\u0070assword":"sample"}'"#,
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert!(!output.contains("sample"), "{input} leaked in {output}");
+                assert!(!output.contains("x?token="), "{input} leaked in {output}");
+                assert!(
+                    output.contains("[REDACTED]"),
+                    "{input} lost marker in {output}"
+                );
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+        let before = r#"{"\u0070assword":"first"} token="x?token=[REDACTED]",status=ok"#;
+        for output in [
+            SecretRedactor::redact(before),
+            crate::logging::safe_error_message(before),
+        ] {
+            assert!(!output.contains("x?token="), "{before} leaked in {output}");
+            assert!(
+                output.contains(",status=ok"),
+                "{before} lost trailing diagnostic in {output}"
+            );
+            assert!(
+                output.contains("[REDACTED]"),
+                "{before} lost marker in {output}"
+            );
+            assert_eq!(SecretRedactor::redact(&output), output, "{before}");
+        }
+    }
+
+    #[test]
+    fn repeated_marked_value_diagnostics_scale_linearly() {
+        use std::time::{Duration, Instant};
+
+        let fragment = r#"token="x?token=[REDACTED]",status=ok"#;
+        let _ = SecretRedactor::redact(fragment);
+        for suffix in ["", " retry \\u2014 later"] {
+            let small = format!("{}{}", vec![fragment; 250].join(" "), suffix.repeat(250));
+            let large = format!(
+                "{}{}",
+                vec![fragment; 4_000].join(" "),
+                suffix.repeat(4_000)
+            );
+            let output = SecretRedactor::redact(&large);
+            assert!(!output.contains("x?token="), "leaked in {output:?}");
+            assert_eq!(output.matches("status=ok").count(), 4_000);
+            if !suffix.is_empty() {
+                assert!(output.contains(suffix), "lost suffix in {output:?}");
+            }
+            assert!(output.contains("[REDACTED]"));
+            assert_eq!(SecretRedactor::redact(&output), output);
+
+            let start = Instant::now();
+            for _ in 0..16 {
+                let _ = SecretRedactor::redact(&small);
+            }
+            let small_16x = start.elapsed();
+            let start = Instant::now();
+            let _ = SecretRedactor::redact(&large);
+            let large_time = start.elapsed();
+            assert!(
+                large_time <= small_16x.saturating_mul(4) + Duration::from_millis(25),
+                "{suffix:?}: large run took {large_time:?}, 16 small runs took {small_16x:?}"
+            );
+        }
     }
 
     #[test]
