@@ -207,9 +207,13 @@ fn escaped_value_len(text: &str, depth: usize) -> usize {
         match byte {
             b'\\' => backslashes += 1,
             b'\r' | b'\n' => return index,
-            // A header rule ate the backslashes of a quote inside the value. A
-            // marker that is the whole value was closed by the outer string.
-            b'"' if backslashes == 0
+            // A header rule ate the backslashes of a quote inside an escaped
+            // value (`depth > 0`). A marker that is the whole value was closed
+            // by the outer string. A plain quoted value (`depth == 0`) always
+            // closes at its unescaped closing quote and cannot run into
+            // following fields.
+            b'"' if depth > 0
+                && backslashes == 0
                 && index > MARKER.len()
                 && text.as_bytes()[..index].ends_with(MARKER) => {}
             b'"' if backslashes < depth => return index - backslashes,
@@ -415,14 +419,13 @@ fn hide_missed_secrets(original: &str, masked: &mut Masked) {
         let closed = original[range.end..]
             .trim_start_matches('\\')
             .starts_with('"');
-        // In an escaped value, a marker does not mean the rest is hidden. A
-        // plain one is left to the rules: when a marker ends it, this range
-        // runs on into the next fields.
-        let escaped = original[..range.start].ends_with("\\\"");
+        // Both escaped and plain quoted values containing a marker plus
+        // alphanumeric text are covered. The range stops at the closing quote,
+        // so it does not run past it into following fields.
         let has_text = value
             .split(MARKER)
             .any(|part| part.chars().any(char::is_alphanumeric));
-        if closed && has_text && (escaped || !value.contains(MARKER)) {
+        if closed && has_text {
             secret[range.clone()].fill(true);
             quoted[range].fill(true);
         }
@@ -1372,6 +1375,56 @@ mod tests {
                 once,
                 "not idempotent case {idx}"
             );
+        }
+    }
+
+    #[test]
+    fn redacts_text_before_marker_in_plain_quoted_value_and_keeps_following_fields() {
+        let input = r#"token="example-value [REDACTED]"&code=1234"#;
+        let output = SecretRedactor::redact(input);
+        assert!(!output.contains("example-value"), "{output}");
+        assert!(!output.contains("1234"), "{output}");
+        assert!(output.contains("&code="), "{output}");
+        assert_eq!(SecretRedactor::redact(&output), output);
+
+        for input in [
+            r#"token="example-value?token=[REDACTED]"&code=1234"#,
+            r#"token="example-value ?code=[REDACTED]"&code=1234"#,
+            r#"token="example-value&token=[REDACTED]"&code=1234"#,
+            r#"password="one two ?token=[REDACTED]"&code=1234"#,
+            r#"token="example-value Bearer [REDACTED]" status=ok"#,
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("example-value"), "{input} -> {output}");
+            assert!(!output.contains("one"), "{input} -> {output}");
+            assert!(!output.contains("two"), "{input} -> {output}");
+            assert!(!output.contains("1234"), "{input} -> {output}");
+            assert!(
+                output.contains("&code=[REDACTED]") || output.contains("status=ok"),
+                "{input} -> {output}"
+            );
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+
+        for (input, kept) in [
+            (
+                r#"token="example-value [REDACTED]" status=timeout detail="retry later""#,
+                r#"status=timeout detail="retry later""#,
+            ),
+            (
+                r#"token="example-value [REDACTED]"&status=ok"#,
+                r#"&status=ok"#,
+            ),
+            (
+                r#"password="abc [REDACTED]" status=timeout detail="retry later""#,
+                r#"status=timeout detail="retry later""#,
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("example-value"), "{input} -> {output}");
+            assert!(!output.contains("abc"), "{input} -> {output}");
+            assert!(output.contains(kept), "{input} -> {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
         }
     }
 }
