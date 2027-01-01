@@ -1043,6 +1043,7 @@ TokenAccountEditCancel = Отмена
 TokenAccountEditKeepCredentialHint = Оставьте поле пустым, чтобы сохранить текущие учётные данные.
 TokenAccountMoveUp = Переместить вверх
 TokenAccountMoveDown = Переместить вниз
+TokenAccountSelectionChanged = Другая программа одновременно изменила выбранный аккаунт. Сделайте этот аккаунт активным ещё раз.
 TrayPaceBadgeSlow = Медленно
 TrayPaceBadgeSteady = Устойчивый
 TrayPaceBadgeRacing = Быстро

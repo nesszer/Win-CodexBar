@@ -1636,6 +1636,7 @@ locale_keys! {
     TokenAccountEditKeepCredentialHint,
     TokenAccountMoveUp,
     TokenAccountMoveDown,
+    TokenAccountSelectionChanged,
 
     // Phase 9 - Tray / pop-out pace badges + countdowns
     TrayPaceBadgeSlow,

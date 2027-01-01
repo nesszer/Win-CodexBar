@@ -997,6 +997,7 @@ TokenAccountEditCancel = 取消
 TokenAccountEditKeepCredentialHint = 留空则保留已保存的凭据。
 TokenAccountMoveUp = 上移
 TokenAccountMoveDown = 下移
+TokenAccountSelectionChanged = 另一个程序同时更改了所选账户。请重新将此账户设为活动账户。
 TrayPaceBadgeSlow = 缓慢
 TrayPaceBadgeSteady = 稳定
 TrayPaceBadgeRacing = 加速

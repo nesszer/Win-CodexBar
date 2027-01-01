@@ -8,7 +8,6 @@ use crate::process_environment::ProcessEnvironment;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -776,6 +775,8 @@ pub enum TokenAccountError {
     /// Only the position: the decoder's own text can quote a stored credential.
     #[error("the token account file is not valid (line {line}, column {column})")]
     Json { line: usize, column: usize },
+    #[error("another CodexBar process is changing token accounts; try again")]
+    Busy,
 }
 
 impl From<serde_json::Error> for TokenAccountError {
@@ -836,16 +837,20 @@ impl TokenAccountStore {
         Ok(result)
     }
 
-    /// Save all accounts to disk
+    /// Save all accounts to disk, replacing what other processes saved since
+    /// `accounts` was loaded. To change saved accounts, use [`Self::lock`].
     pub fn save(
         &self,
         accounts: &HashMap<ProviderId, ProviderAccountData>,
     ) -> Result<(), TokenAccountError> {
-        // Ensure directory exists
-        if let Some(parent) = self.file_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        self.lock()?.save(accounts)
+    }
 
+    /// The caller holds the lock.
+    fn write(
+        &self,
+        accounts: &HashMap<ProviderId, ProviderAccountData>,
+    ) -> Result<(), TokenAccountError> {
         // Keep the entries of providers this build does not know.
         let mut providers = self.read_entries()?;
         providers.retain(|key, _| ProviderId::from_cli_name(key).is_none());
@@ -872,15 +877,14 @@ impl TokenAccountStore {
         Ok(all.get(&provider).cloned().unwrap_or_default())
     }
 
-    /// Save accounts for a specific provider
+    /// Save accounts for a specific provider, replacing what other processes
+    /// saved since `data` was loaded. To change saved accounts, use [`Self::lock`].
     pub fn save_provider(
         &self,
         provider: ProviderId,
         data: &ProviderAccountData,
     ) -> Result<(), TokenAccountError> {
-        let mut all = self.load()?;
-        all.insert(provider, data.clone());
-        self.save(&all)
+        self.lock()?.save_provider(provider, data)
     }
 }
 
@@ -941,6 +945,9 @@ impl TokenAccountOverride {
         }
     }
 }
+
+mod lock;
+pub use lock::LockedTokenAccounts;
 
 #[cfg(test)]
 mod tests;

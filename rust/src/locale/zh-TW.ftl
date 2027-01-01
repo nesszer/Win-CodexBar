@@ -997,6 +997,7 @@ TokenAccountEditCancel = 取消
 TokenAccountEditKeepCredentialHint = 留空則保留已儲存的憑據。
 TokenAccountMoveUp = 上移
 TokenAccountMoveDown = 下移
+TokenAccountSelectionChanged = 另一個程式同時變更了所選帳戶。請重新將此帳戶設為使用中。
 TrayPaceBadgeSlow = 緩慢
 TrayPaceBadgeSteady = 穩定
 TrayPaceBadgeRacing = 加速

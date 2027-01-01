@@ -81,7 +81,8 @@ async fn save_device_token(
 
     // The match above can make one network call per legacy account; reload so
     // edits saved meanwhile by the desktop app or another CLI are kept.
-    let mut data = store.load_provider(ProviderId::Copilot)?;
+    let accounts = store.lock()?;
+    let mut data = accounts.load_provider(ProviderId::Copilot)?;
     let existing_index =
         existing_id.and_then(|id| data.accounts.iter().position(|account| account.id == id));
 
@@ -106,7 +107,7 @@ async fn save_device_token(
         data.set_active(data.accounts.len().saturating_sub(1));
     }
 
-    store.save_provider(ProviderId::Copilot, &data)?;
+    accounts.save_provider(ProviderId::Copilot, &data)?;
     Ok(saved)
 }
 

@@ -1043,6 +1043,7 @@ TokenAccountEditCancel = İptal
 TokenAccountEditKeepCredentialHint = Kayıtlı kimlik bilgisini korumak için boş bırakın.
 TokenAccountMoveUp = Yukarı taşı
 TokenAccountMoveDown = Aşağı taşı
+TokenAccountSelectionChanged = Başka bir program aynı anda seçili hesabı değiştirdi. Bu hesabı yeniden etkinleştirin.
 TrayPaceBadgeSlow = Yavaş
 TrayPaceBadgeSteady = Dengeli
 TrayPaceBadgeRacing = Hızlı

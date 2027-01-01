@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 /// Pins every provider's token-account metadata so table refactors stay byte-identical.
 #[test]
@@ -639,4 +640,52 @@ fn saving_keeps_accounts_of_providers_this_build_does_not_know() {
         saved["providers"],
         serde_json::json!({"from-a-newer-version": unknown})
     );
+}
+
+#[test]
+fn two_writers_keep_each_others_accounts() {
+    const EACH: usize = 20;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("token-accounts.json");
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        // Each writer has its own store and file handle, as two processes do.
+        for (writer, provider) in [("app", ProviderId::Zai), ("cli", ProviderId::Kimi)] {
+            let (store, start) = (TokenAccountStore::with_path(path.clone()), &start);
+            scope.spawn(move || {
+                start.wait();
+                for n in 0..EACH {
+                    // One list both writers change, and one of its own.
+                    for id in [ProviderId::Claude, provider] {
+                        let accounts = store.lock().expect("lock");
+                        let mut data = accounts.load_provider(id).expect("load");
+                        data.add_account(TokenAccount::new(format!("{writer}-{n}"), "token"));
+                        accounts.save_provider(id, &data).expect("save");
+                    }
+                }
+            });
+        }
+    });
+    let saved = TokenAccountStore::with_path(path).load().unwrap();
+    assert_eq!(saved[&ProviderId::Claude].count(), 2 * EACH);
+    assert_eq!(saved[&ProviderId::Zai].count(), EACH);
+    assert_eq!(saved[&ProviderId::Kimi].count(), EACH);
+}
+
+#[test]
+fn a_held_lock_reports_busy_still_allows_reading_and_ends_with_its_holder() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = TokenAccountStore::with_path(dir.path().join("token-accounts.json"));
+    store
+        .save_provider(ProviderId::Zai, &ProviderAccountData::new())
+        .unwrap();
+    let held = store.lock().unwrap();
+    let wait = std::time::Duration::from_millis(50);
+    assert!(matches!(
+        store.lock_within(wait),
+        Err(TokenAccountError::Busy)
+    ));
+    assert!(store.load().is_ok());
+    drop(held);
+    assert!(store.lock_within(wait).is_ok());
 }
