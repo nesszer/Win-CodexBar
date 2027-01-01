@@ -70,7 +70,7 @@ use claude_scan::{
     zero_fill_uninitialized_claude_daily_costs,
 };
 use claude_transcript_cache::{TranscriptPersistence, prune_existing_store};
-use claude_usage::ClaudeUsageDedupKey;
+use claude_usage::{ClaudeCountedKeys, ClaudeUsageDedupKey};
 pub use daily_history::{
     ClaudeDailyAndHourlyCosts, DailyCostAndIncomplete, add_opencode_history_to_codex_daily,
     get_claude_daily_and_hourly_cost_history, get_daily_cost_and_incomplete_history,
@@ -394,9 +394,7 @@ struct ClaudeRecordWalk {
     /// The walk read only a token account's mapped config directory.
     account_mapped: bool,
     scan: ClaudeFileScanResult,
-    /// Keys of every counted record; they resolve incomplete requests.
-    completed_keys: HashSet<ClaudeUsageDedupKey>,
-    incomplete: ClaudeIncompleteTracker,
+    incomplete: ClaudeIncompleteReport,
     /// Files that contributed at least one record.
     files_with_usage: u32,
 }
@@ -681,19 +679,23 @@ impl CostScanner {
         let mut unknown_cost_dates = HashSet::new();
 
         let mut quota_records = Vec::new();
-        let walk = self.walk_claude_records(&cutoff, cancel, |record| {
-            let summary_ok = add_claude_record_to_summary(&mut summary, record);
-            let cost_ok =
-                add_claude_record_to_daily_costs(&mut daily_cost, &mut unknown_cost_dates, record);
-            let tokens_ok = add_claude_record_to_daily_tokens(&mut daily_tokens, record);
-            if let Some(quota_record) = quota_history_record_from_usage(record) {
-                quota_records.push(quota_record);
-            }
-            summary_ok && cost_ok && tokens_ok
-        });
+        let roots = self.claude_projects_roots();
+        let ([walk], _) =
+            self.walk_claude_windows_with(&roots, [cutoff], cancel, true, |_, record| {
+                let summary_ok = add_claude_record_to_summary(&mut summary, record);
+                let cost_ok = add_claude_record_to_daily_costs(
+                    &mut daily_cost,
+                    &mut unknown_cost_dates,
+                    record,
+                );
+                let tokens_ok = add_claude_record_to_daily_tokens(&mut daily_tokens, record);
+                if let Some(quota_record) = quota_history_record_from_usage(record) {
+                    quota_records.push(quota_record);
+                }
+                summary_ok && cost_ok && tokens_ok
+            });
         summary.sessions_count = walk.files_with_usage;
-        let incomplete_report = walk.incomplete.resolve(&walk.completed_keys);
-        incomplete_report.apply_to(&mut summary);
+        walk.incomplete.apply_to(&mut summary);
 
         if !walk.account_mapped {
             crate::pi_session_cost::scan_pi_compatible_into(
@@ -722,7 +724,7 @@ impl CostScanner {
             summary,
             daily_cost: sorted_days(daily_cost),
             daily_tokens: sorted_days(daily_tokens),
-            daily_incomplete: incomplete_report.daily_sorted(),
+            daily_incomplete: walk.incomplete.daily_sorted(),
             quota_history: ClaudeQuotaHistoryScan {
                 records: quota_records,
                 history_coverage_established: complete,
@@ -833,8 +835,22 @@ impl CostScanner {
         roots: &claude_roots::ClaudeProjectsRoots,
         cutoffs: [DateTime<Utc>; N],
         cancel: Option<&AtomicBool>,
+        on_record: impl FnMut(usize, &ClaudeUsageRecord) -> bool,
+    ) -> ([ClaudeRecordWalk; N], usize) {
+        self.walk_claude_windows_with(roots, cutoffs, cancel, false, on_record)
+    }
+
+    fn walk_claude_windows_with<const N: usize>(
+        &self,
+        roots: &claude_roots::ClaudeProjectsRoots,
+        cutoffs: [DateTime<Utc>; N],
+        cancel: Option<&AtomicBool>,
+        keep_keys: bool,
         mut on_record: impl FnMut(usize, &ClaudeUsageRecord) -> bool,
     ) -> ([ClaudeRecordWalk; N], usize) {
+        const {
+            assert!(N <= 8, "one window bit per byte");
+        }
         let mut walks: [ClaudeRecordWalk; N] = std::array::from_fn(|_| ClaudeRecordWalk {
             roots_present: !roots.paths.is_empty(),
             account_mapped: roots.account_mapped,
@@ -852,6 +868,9 @@ impl CostScanner {
             }
         };
         let mut pricing = ClaudeScanPricingResolver::default();
+        let mut counted = ClaudeCountedKeys::default();
+        let mut incomplete: [ClaudeIncompleteTracker; N] =
+            std::array::from_fn(|_| ClaudeIncompleteTracker::default());
         let mut paths = Vec::new();
         let traversal_read_failures =
             self.walk_claude_roots(&roots.paths, &earliest, cancel, &mut |path| {
@@ -883,23 +902,26 @@ impl CostScanner {
                 let mut windows: Vec<_> = cutoffs
                     .iter()
                     .zip(&mut walks)
+                    .zip(&mut incomplete)
                     .enumerate()
-                    .filter(|(_, (cutoff, _))| {
-                        **cutoff == earliest || modified.is_none_or(|at| at >= **cutoff)
-                    })
-                    .map(|(index, (cutoff, walk))| ClaudeFileWindow {
-                        index,
-                        cutoff,
-                        seen: &mut walk.completed_keys,
-                        incomplete: &mut walk.incomplete,
-                        result: ClaudeFileScanResult::default(),
+                    .filter_map(|(index, ((cutoff, _), tracker))| {
+                        (*cutoff == earliest || modified.is_none_or(|at| at >= *cutoff)).then_some(
+                            ClaudeFileWindow {
+                                index,
+                                cutoff,
+                                incomplete: tracker,
+                                result: ClaudeFileScanResult::default(),
+                            },
+                        )
                     })
                     .collect();
                 scan_claude_file_windows(
                     path,
                     &mut windows,
+                    &mut counted,
                     cancel,
                     &mut pricing,
+                    keep_keys,
                     |index, record| on_record(index, record) && record.timestamp.is_some(),
                 );
                 let results: Vec<_> = windows
@@ -914,16 +936,15 @@ impl CostScanner {
                 }
                 persistence.finish(path);
             });
-            // The keys only settle unfinished requests. Freeing the others takes
-            // a while, so it runs beside the store's last writes.
-            let unused: Vec<_> = walks
-                .iter_mut()
-                .filter(|walk| walk.scan.incomplete_requests == 0)
-                .map(|walk| std::mem::take(&mut walk.completed_keys))
-                .collect();
-            scope.spawn(move || drop(unused));
             persistence.close();
         });
+        for (index, tracker) in incomplete.into_iter().enumerate() {
+            walks[index].incomplete = tracker.resolve_with(|key| {
+                counted
+                    .get(&key.id())
+                    .is_some_and(|bits| bits & (1u8 << index) != 0)
+            });
+        }
         for walk in &mut walks {
             walk.scan.read_failures = walk
                 .scan

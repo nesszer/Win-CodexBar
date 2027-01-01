@@ -135,5 +135,7 @@ mod spend_windows_codex;
 #[path = "tests/spend_windows_claude.rs"]
 mod spend_windows_claude;
 
+#[path = "tests/spend_windows_claude_random.rs"]
+mod spend_windows_claude_random;
 #[path = "tests/totals.rs"]
 mod totals;

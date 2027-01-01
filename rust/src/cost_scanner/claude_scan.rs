@@ -2,18 +2,19 @@
 //! records into summaries, daily buckets and quota history.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 use super::claude_breakdowns::ClaudeBreakdowns;
 use super::claude_incomplete::ClaudeIncompleteTracker;
 use super::claude_pricing::ClaudeScanPricingResolver;
 use super::claude_transcript_cache::{ClaudeTranscriptRow, cached_transcript};
-use super::claude_usage::{ClaudeUsageDedupKey, session_key_from_path, should_count_claude_record};
+use super::claude_usage::{ClaudeCountedKeys, ClaudeUsageDedupKey, session_key_from_path};
 use super::window::ScanWindow;
 use super::{
     ClaudeFileScanResult, ClaudeRecordWalk, ClaudeUsageRecord, CostSummary, is_cancelled, today,
@@ -23,13 +24,13 @@ use crate::claude_quota_history::{
 };
 use crate::cost_reporting_period::cost_bucket_zone;
 
-/// One reporting window while one transcript is read. Every window has its own
-/// `seen` set: a row outside a shorter window must not hide its copy inside it.
+/// One reporting window while one transcript is read. The shared counted map
+/// holds one bit per window, so a row outside a shorter window never hides its
+/// copy inside it.
 pub(super) struct ClaudeFileWindow<'a> {
     /// Handed to `on_record`, so the caller knows which window counted the row.
     pub(super) index: usize,
     pub(super) cutoff: &'a DateTime<Utc>,
-    pub(super) seen: &'a mut HashSet<ClaudeUsageDedupKey>,
     pub(super) incomplete: &'a mut ClaudeIncompleteTracker,
     /// What the transcript added to this window.
     pub(super) result: ClaudeFileScanResult,
@@ -48,17 +49,31 @@ pub(super) fn scan_claude_file_with_pricing<F>(
 where
     F: FnMut(&ClaudeUsageRecord),
 {
+    let mut counted = ClaudeCountedKeys::default();
+    for key in seen.iter() {
+        counted.insert(key.id(), 1);
+    }
     let mut windows = [ClaudeFileWindow {
         index: 0,
         cutoff,
-        seen,
         incomplete,
         result: ClaudeFileScanResult::default(),
     }];
-    scan_claude_file_windows(path, &mut windows, cancel, pricing, |_, record| {
-        on_record(record);
-        true
-    });
+    scan_claude_file_windows(
+        path,
+        &mut windows,
+        &mut counted,
+        cancel,
+        pricing,
+        true,
+        |_, record| {
+            if let Some(key) = &record.dedup_key {
+                seen.insert(key.clone());
+            }
+            on_record(record);
+            true
+        },
+    );
     windows[0].result
 }
 
@@ -68,8 +83,10 @@ where
 pub(super) fn scan_claude_file_windows(
     path: &Path,
     windows: &mut [ClaudeFileWindow<'_>],
+    counted: &mut ClaudeCountedKeys,
     cancel: Option<&AtomicBool>,
     pricing: &mut ClaudeScanPricingResolver,
+    keep_keys: bool,
     mut on_record: impl FnMut(usize, &ClaudeUsageRecord) -> bool,
 ) {
     let transcript = cached_transcript(path);
@@ -79,11 +96,23 @@ pub(super) fn scan_claude_file_windows(
         window.result.read_failures = read_failures;
         window.result.malformed_lines = transcript.malformed_lines();
     }
-    // Neighbouring rows mostly share their session and folder, so the owned
-    // strings move from one record to the next.
+    // One record is reused for every row of the file; its session and folder
+    // strings are rewritten only when a counted row changes origin.
+    let mut record = ClaudeUsageRecord {
+        model: String::new(),
+        pricing_known: false,
+        timestamp: None,
+        dedup_key: None,
+        input: 0,
+        output: 0,
+        cache_create: 0,
+        cache_read: 0,
+        cost: None,
+        session_id: None,
+        cwd: None,
+    };
     let mut origin = None;
-    let (mut session_id, mut cwd) = (None, None);
-    for row in transcript.rows() {
+    for (row, key_id) in transcript.rows_with_ids() {
         if is_cancelled(cancel) {
             break;
         }
@@ -102,36 +131,46 @@ pub(super) fn scan_claude_file_windows(
                 }
             }
             ClaudeTranscriptRow::Usage(row) => {
-                let mut record = row.to_record(pricing);
-                let mut attributed = false;
-                let same_origin = origin == Some((&row.session_id, &row.cwd));
-                for window in windows.iter_mut() {
-                    if !should_count_claude_record(&record, window.cutoff, window.seen) {
-                        continue;
+                let mut admitted = 0u8;
+                for window in windows.iter() {
+                    if row.timestamp.is_none_or(|at| at >= *window.cutoff) {
+                        admitted |= 1u8 << window.index;
                     }
-                    if !attributed {
-                        if !same_origin {
-                            session_id = row
-                                .session_id
-                                .as_deref()
-                                .map(str::to_string)
-                                .or_else(|| session_key_from_path(path));
-                            cwd = row.cwd.as_deref().map(str::to_string);
-                            origin = Some((&row.session_id, &row.cwd));
-                        }
-                        record.session_id = session_id.take();
-                        record.cwd = cwd.take();
-                        attributed = true;
+                }
+                if admitted == 0 {
+                    continue;
+                }
+                let new = match key_id {
+                    Some(key_id) => {
+                        let bits = counted.entry(key_id).or_insert(0);
+                        let new = admitted & !*bits;
+                        *bits |= admitted;
+                        new
+                    }
+                    None => admitted,
+                };
+                if new == 0 {
+                    continue;
+                }
+                row.fill_record(&mut record, pricing, keep_keys);
+                if origin != Some((&row.session_id, &row.cwd)) {
+                    record.session_id = row
+                        .session_id
+                        .as_deref()
+                        .map(str::to_string)
+                        .or_else(|| session_key_from_path(path));
+                    record.cwd = row.cwd.as_deref().map(str::to_string);
+                    origin = Some((&row.session_id, &row.cwd));
+                }
+                for window in windows.iter_mut() {
+                    if new & (1u8 << window.index) == 0 {
+                        continue;
                     }
                     window.result.counted += 1;
                     if !on_record(window.index, &record) {
                         window.result.aggregation_failures =
                             window.result.aggregation_failures.saturating_add(1);
                     }
-                }
-                if attributed {
-                    session_id = record.session_id;
-                    cwd = record.cwd;
                 }
             }
         }
@@ -176,9 +215,7 @@ impl ClaudeSummaryBuilder {
             mut breakdowns,
         } = self;
         summary.sessions_count = walk.files_with_usage;
-        walk.incomplete
-            .resolve(&walk.completed_keys)
-            .apply_to(&mut summary);
+        walk.incomplete.apply_to(&mut summary);
 
         // OMP / pi-compatible anthropic rows, deduped across shared files.
         // A mapped account directory owns only its own transcripts.
@@ -243,7 +280,8 @@ pub(super) fn add_claude_record_to_summary(
     summary: &mut CostSummary,
     record: &ClaudeUsageRecord,
 ) -> bool {
-    if !record.pricing_known {
+    let model = record.model.as_str();
+    if !record.pricing_known && !summary.unknown_models.contains(model) {
         summary.unknown_models.insert(record.model.clone());
     }
 
@@ -254,18 +292,24 @@ pub(super) fn add_claude_record_to_summary(
 
     if let Some(cost) = record.cost {
         complete &= checked_add_finite(&mut summary.total_cost_usd, cost);
-        complete &= checked_add_finite(
-            summary.by_model.entry(record.model.clone()).or_insert(0.0),
-            cost,
-        );
+        let model_cost = if let Some(total) = summary.by_model.get_mut(model) {
+            total
+        } else {
+            summary.by_model.entry(record.model.clone()).or_insert(0.0)
+        };
+        complete &= checked_add_finite(model_cost, cost);
     } else {
         complete = false;
     }
 
-    let model_tokens = summary
-        .by_model_tokens
-        .entry(record.model.clone())
-        .or_default();
+    let model_tokens = if let Some(tokens) = summary.by_model_tokens.get_mut(model) {
+        tokens
+    } else {
+        summary
+            .by_model_tokens
+            .entry(record.model.clone())
+            .or_default()
+    };
     complete &= checked_add_assign(&mut model_tokens.input_tokens, record.input);
     complete &= checked_add_assign(&mut model_tokens.output_tokens, record.output);
     complete &=
@@ -339,8 +383,51 @@ pub(super) fn add_claude_record_to_daily_costs(
     let Some(timestamp) = record.timestamp else {
         return true;
     };
-    let day = today::day_key(cost_bucket_zone().date(timestamp));
-    add_claude_cost_to_day(daily_costs, unknown_cost_dates, &day, record)
+    let date = cost_bucket_zone().date(timestamp);
+    with_day_key(date, |day| {
+        add_claude_cost_to_day(daily_costs, unknown_cost_dates, day, record)
+    })
+}
+
+/// Longest `YYYY-MM-DD` text that fits the stack buffer used by `with_day_key`.
+const DAY_KEY_BUF_LEN: usize = 16;
+
+/// A fixed stack buffer that `write!` can fill, so a day key needs no heap
+/// allocation on the per-row path.
+struct StackDayKey {
+    buf: [u8; DAY_KEY_BUF_LEN],
+    len: usize,
+}
+
+impl std::fmt::Write for StackDayKey {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        let end = self.len + text.len();
+        if end > self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len..end].copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+/// Calls `with` with the same text as `today::day_key(date)`, without a heap
+/// allocation for a normal year. Falls back to the allocating form otherwise.
+fn with_day_key<R>(date: NaiveDate, with: impl FnOnce(&str) -> R) -> R {
+    let mut key = StackDayKey {
+        buf: [0; DAY_KEY_BUF_LEN],
+        len: 0,
+    };
+    let written = super::today::write_day_key(&mut key, date).is_ok();
+    let fallback;
+    let text: &str = match (written, std::str::from_utf8(&key.buf[..key.len])) {
+        (true, Ok(text)) => text,
+        _ => {
+            fallback = today::day_key(date);
+            &fallback
+        }
+    };
+    with(text)
 }
 
 /// Add the cost of a record that falls on `day`.

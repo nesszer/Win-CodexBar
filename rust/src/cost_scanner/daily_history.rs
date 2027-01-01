@@ -129,10 +129,17 @@ pub(super) struct LastDayKey(Option<(NaiveDate, String)>);
 
 impl LastDayKey {
     pub(super) fn key(&mut self, date: NaiveDate) -> &str {
-        if self.0.as_ref().is_none_or(|(last, _)| *last != date) {
-            self.0 = None;
+        let (last, text) = self
+            .0
+            .get_or_insert_with(|| (date, String::with_capacity(10)));
+        if *last != date || text.is_empty() {
+            *last = date;
+            text.clear();
+            if today::write_day_key(text, date).is_err() {
+                *text = today::day_key(date);
+            }
         }
-        &self.0.get_or_insert_with(|| (date, today::day_key(date))).1
+        text
     }
 }
 
@@ -174,7 +181,7 @@ impl ClaudeDailyCosts {
         }
         (
             (sorted_days(self.daily), hourly, complete),
-            walk.incomplete.resolve(&walk.completed_keys).daily_sorted(),
+            walk.incomplete.daily_sorted(),
         )
     }
 }

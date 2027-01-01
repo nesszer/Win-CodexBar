@@ -30,7 +30,9 @@ use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 
 use super::claude_transcript_store::{StoredTranscript, TranscriptStore, WRITE_CHUNK};
-use super::claude_usage::{ClaudeUsageDedupKey, ClaudeUsageRow, event_dedup_key, event_model};
+use super::claude_usage::{
+    ClaudeKeyId, ClaudeUsageDedupKey, ClaudeUsageRow, event_dedup_key, event_model,
+};
 use super::{ClaudeEvent, is_cancelled, is_preliminary_claude_usage};
 
 /// Transcripts no walk asked for in this long are dropped from memory.
@@ -60,10 +62,33 @@ pub(super) enum ClaudeTranscriptRow {
 #[derive(Debug, Default)]
 struct ParsedLines {
     rows: Vec<ClaudeTranscriptRow>,
+    /// One entry per row: `Some` only for a usage row that carries a dedup key.
+    ids: Vec<Option<ClaudeKeyId>>,
     malformed_lines: u32,
 }
 
 impl ParsedLines {
+    fn push_row(&mut self, row: ClaudeTranscriptRow, id: Option<ClaudeKeyId>) {
+        self.rows.push(row);
+        self.ids.push(id);
+    }
+
+    fn from_rows(rows: Vec<ClaudeTranscriptRow>, malformed_lines: u32) -> Self {
+        let ids = rows.iter().map(Self::row_id).collect();
+        Self {
+            rows,
+            ids,
+            malformed_lines,
+        }
+    }
+
+    fn row_id(row: &ClaudeTranscriptRow) -> Option<ClaudeKeyId> {
+        match row {
+            ClaudeTranscriptRow::Usage(row) => row.dedup_key.as_ref().map(ClaudeUsageDedupKey::id),
+            ClaudeTranscriptRow::Preliminary { .. } => None,
+        }
+    }
+
     fn push_line(&mut self, line: &[u8]) {
         let Ok(line) = std::str::from_utf8(line) else {
             self.malformed_lines = self.malformed_lines.saturating_add(1);
@@ -80,14 +105,18 @@ impl ParsedLines {
             return;
         }
         if is_preliminary_claude_usage(&event) {
-            self.rows.push(ClaudeTranscriptRow::Preliminary {
-                dedup_key: event_dedup_key(&event),
-                model: event_model(&event).into(),
-                timestamp: event.parsed_timestamp(),
-            });
+            self.push_row(
+                ClaudeTranscriptRow::Preliminary {
+                    dedup_key: event_dedup_key(&event),
+                    model: event_model(&event).into(),
+                    timestamp: event.parsed_timestamp(),
+                },
+                None,
+            );
         } else if let Some(mut row) = ClaudeUsageRow::from_event(&event) {
             self.share_strings(&mut row);
-            self.rows.push(ClaudeTranscriptRow::Usage(row));
+            let id = row.dedup_key.as_ref().map(ClaudeUsageDedupKey::id);
+            self.push_row(ClaudeTranscriptRow::Usage(row), id);
         }
     }
 
@@ -307,6 +336,22 @@ impl CachedTranscript {
         }
     }
 
+    pub(super) fn rows_with_ids(
+        &self,
+    ) -> impl Iterator<Item = (&ClaudeTranscriptRow, Option<ClaudeKeyId>)> {
+        self.lines
+            .rows
+            .iter()
+            .zip(self.lines.ids.iter().copied())
+            .chain(
+                self.unterminated
+                    .rows
+                    .iter()
+                    .zip(self.unterminated.ids.iter().copied()),
+            )
+    }
+
+    #[cfg(test)]
     pub(super) fn rows(&self) -> impl Iterator<Item = &ClaudeTranscriptRow> {
         self.lines.rows.iter().chain(&self.unterminated.rows)
     }
@@ -365,10 +410,7 @@ impl CachedTranscript {
             modified: stored.modified,
             parsed_len: stored.parsed_len,
             fingerprint: stored.fingerprint,
-            lines: ParsedLines {
-                rows: stored.rows,
-                malformed_lines: stored.malformed_lines,
-            },
+            lines: ParsedLines::from_rows(stored.rows, stored.malformed_lines),
             ..Self::default()
         };
         transcript.saved = Some((store_id, transcript.header()));
