@@ -43,8 +43,11 @@ fn main() {
         .display()
         .to_string()
         .replace('\\', "/");
+    // Without the pragma, rc.exe reads this UTF-8 file in the system code page
+    // and can't find the icon when its path has non-ASCII characters.
     let rc = format!(
-        r#"1 ICON "{icon_path}"
+        r#"#pragma code_page(65001)
+1 ICON "{icon_path}"
 1 VERSIONINFO
 FILEVERSION {major},{minor},{patch},0
 PRODUCTVERSION {major},{minor},{patch},0
