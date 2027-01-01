@@ -18,6 +18,10 @@ tokio::task_local! {
     static CHOICE: String;
 }
 
+/// The choice of a fetch whose cookie source is Off. It matches no browser,
+/// and no cached cookie is stored under it by an allowed browser read.
+pub(super) const OFF: &str = "off";
+
 /// The browser chosen for the automatic cookie import running on this task.
 /// `None` outside a scope; `Some("")` means Automatic.
 pub fn current() -> Option<String> {
@@ -49,19 +53,32 @@ pub fn spawn_blocking<T: Send + 'static>(
 }
 
 /// Run `future` with the saved browser choice for `id`.
+///
+/// Cookies Off allows no browser.
 pub async fn scoped_for<F: Future>(id: ProviderId, future: F) -> F::Output {
-    let browser_id = Settings::load().browser_id(id).to_string();
-    scoped(browser_id, future).await
+    scoped(saved_choice(&Settings::load(), id), future).await
+}
+
+/// The saved choice for `id`: [`OFF`] when the cookie source is Off, else the
+/// saved browser key (`""` = Automatic).
+fn saved_choice(settings: &Settings, id: ProviderId) -> String {
+    if settings.cookie_source(id) == "off" {
+        OFF.to_string()
+    } else {
+        settings.browser_id(id).to_string()
+    }
 }
 
 /// Whether the current choice allows reading `browser_type`.
 ///
 /// The Claude desktop app's cookie store is an explicit account opt-in, not a
-/// generic browser candidate, so it is always allowed.
+/// generic browser candidate, so it is always allowed except under Off, which
+/// allows no browser.
 pub fn allows(browser_type: BrowserType) -> bool {
     match current() {
         None => true,
         Some(choice) if choice.is_empty() => true,
+        Some(choice) if choice == OFF => false,
         Some(_) if browser_type == BrowserType::ClaudeDesktop => true,
         Some(choice) => browser_type.key() == choice,
     }
@@ -216,6 +233,29 @@ mod tests {
         assert_eq!(candidates, 0);
         assert!(matches!(error, CookieError::BrowserNotInstalled));
         assert!(store.reads().is_empty());
+    }
+
+    #[test]
+    fn cookies_off_reads_no_browser() {
+        let mut settings = Settings::default();
+        settings.set_browser_id(ProviderId::Grok, "brave");
+        settings.set_cookie_source(ProviderId::Grok, "off");
+        assert_eq!(saved_choice(&settings, ProviderId::Grok), OFF);
+
+        let store = FakeCookieStore::default()
+            .cookies(BrowserType::Chrome, "a.test", &[("s", "chrome")])
+            .cookies(BrowserType::Brave, "a.test", &[("s", "brave")]);
+        let (candidates, claude_desktop_allowed) =
+            sync_scoped(saved_choice(&settings, ProviderId::Grok), || {
+                let candidates = BrowserCookieScan::with_store(&store, &["a.test"]).count();
+                (candidates, allows(BrowserType::ClaudeDesktop))
+            });
+        assert_eq!(candidates, 0);
+        assert!(store.reads().is_empty());
+        assert!(!claude_desktop_allowed);
+
+        settings.set_cookie_source(ProviderId::Grok, "auto");
+        assert_eq!(saved_choice(&settings, ProviderId::Grok), "brave");
     }
 
     #[test]

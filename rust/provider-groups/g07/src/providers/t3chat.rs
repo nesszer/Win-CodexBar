@@ -135,8 +135,14 @@ impl T3ChatProvider {
                 ));
             }
         }
-        // A saved account must not be answered with the browser's login.
-        if saved_account {
+        // Neither a saved account nor an unusable saved cookie may be answered
+        // with the browser's login.
+        let unusable_saved_cookie = !ctx.automatic_cookie_source
+            && ctx
+                .manual_cookie_header
+                .as_deref()
+                .is_some_and(|header| !header.trim().is_empty());
+        if saved_account || unusable_saved_cookie {
             return Err(ProviderError::AuthRequired);
         }
 
@@ -369,10 +375,6 @@ impl Provider for T3ChatProvider {
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::Web]
     }
-
-    fn polls_use_saved_cookie(&self) -> bool {
-        true
-    }
 }
 
 #[cfg(test)]
@@ -565,6 +567,36 @@ mod tests {
     }
 
     #[test]
+    fn an_unusable_saved_cookie_never_uses_the_browser_login() {
+        for saved in ["Cookie:", "\"\"", "not a cookie"] {
+            let manual = FetchContext {
+                manual_cookie_header: Some(saved.to_string()),
+                automatic_cookie_source: false,
+                ..FetchContext::default()
+            };
+            assert!(
+                matches!(
+                    resolve_without_a_browser(&manual),
+                    Err(ProviderError::AuthRequired)
+                ),
+                "manual {saved:?}"
+            );
+            let automatic = FetchContext {
+                manual_cookie_header: Some(saved.to_string()),
+                automatic_cookie_source: true,
+                ..FetchContext::default()
+            };
+            assert!(
+                matches!(
+                    resolve_without_a_browser(&automatic),
+                    Err(ProviderError::NoCookies)
+                ),
+                "automatic {saved:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_saved_account_known_only_by_its_kind_never_uses_the_browser_login() {
         let ctx = FetchContext {
             manual_cookie_header: Some("not a cookie".to_string()),
@@ -587,11 +619,6 @@ mod tests {
         };
         let context = resolve_without_a_browser(&ctx).unwrap();
         assert_eq!(context.cookie_header, "a=b");
-    }
-
-    #[test]
-    fn polls_use_the_saved_cookie() {
-        assert!(T3ChatProvider::new().polls_use_saved_cookie());
     }
 
     #[test]

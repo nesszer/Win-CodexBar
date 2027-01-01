@@ -142,8 +142,9 @@ impl NotionProvider {
         Self
     }
 
-    /// A usable pasted header is the only session tried. Otherwise each
-    /// browser's session is tried in turn, moving on only after a 401.
+    /// A usable pasted header is the only session tried. A pasted header that
+    /// cannot be used fails and never reads a browser. Otherwise each browser's
+    /// session is tried in turn, moving on only after a 401.
     async fn fetch_via_web(
         &self,
         ctx: &FetchContext,
@@ -156,6 +157,14 @@ impl NotionProvider {
             && let Some(header) = normalize_cookie_header(raw)
         {
             return Self::fetch_with_cookie(ctx, &client, &header, BASE_URL).await;
+        }
+        if !ctx.automatic_cookie_source
+            && ctx
+                .manual_cookie_header
+                .as_deref()
+                .is_some_and(|header| !header.trim().is_empty())
+        {
+            return Err(ProviderError::AuthRequired);
         }
         let mut sessions = browser_cookie_sessions(ctx, COOKIE_DOMAINS);
         let mut rejected = None;
@@ -1030,6 +1039,37 @@ mod tests {
         assert_eq!(rolling_minutes(Some("30d")), None);
         assert_eq!(rolling_minutes(Some("720h")), None);
         assert_eq!(minutes_from_window_token(Some("1w")), Some(7 * 24 * 60));
+    }
+
+    #[tokio::test]
+    async fn unusable_saved_cookie_fails_closed_without_a_browser() {
+        let provider = NotionProvider::new();
+        let manual = FetchContext {
+            manual_cookie_header: Some("Cookie:".to_string()),
+            automatic_cookie_source: false,
+            ..FetchContext::default()
+        };
+        assert!(matches!(
+            crate::browser::choice::scoped(
+                "no-such-browser".to_string(),
+                provider.fetch_via_web(&manual),
+            )
+            .await,
+            Err(ProviderError::AuthRequired)
+        ));
+        let automatic = FetchContext {
+            manual_cookie_header: Some("Cookie:".to_string()),
+            automatic_cookie_source: true,
+            ..FetchContext::default()
+        };
+        assert!(!matches!(
+            crate::browser::choice::scoped(
+                "no-such-browser".to_string(),
+                provider.fetch_via_web(&automatic),
+            )
+            .await,
+            Err(ProviderError::AuthRequired)
+        ));
     }
 
     #[test]

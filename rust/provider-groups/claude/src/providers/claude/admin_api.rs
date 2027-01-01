@@ -99,10 +99,7 @@ impl ClaudeAdminApiFetcher {
                 return Some(cleaned);
             }
         }
-        ctx.api_key
-            .as_deref()
-            .and_then(clean_key)
-            .filter(|key| key.starts_with("sk-ant-admin") || key.contains("admin"))
+        ctx.api_key.as_deref().and_then(cleaned_admin_api_key)
     }
 
     async fn fetch_json<T: serde::de::DeserializeOwned>(
@@ -162,6 +159,22 @@ fn cost_report_query(
 fn clean_key(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_matches('"').trim_matches('\'').trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// The one rule for recognizing an Anthropic Admin API key supplied as a
+/// credential. OAuth paths must never send such a key as a bearer token.
+pub(super) fn cleaned_admin_api_key(raw: &str) -> Option<String> {
+    clean_key(raw).filter(|key| {
+        !crate::core::TokenAccountSupport::is_claude_oauth_token(key)
+            && !key
+                .get(..10)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sk-ant-oat"))
+            && (key.starts_with("sk-ant-admin") || key.contains("admin"))
+    })
+}
+
+pub(super) fn is_admin_api_key(raw: &str) -> bool {
+    cleaned_admin_api_key(raw).is_some()
 }
 
 #[derive(Debug, Deserialize)]

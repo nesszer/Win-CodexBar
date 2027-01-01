@@ -695,7 +695,7 @@ fn usage_claude_auto_without_a_saved_cookie_reads_no_browser() {
         (Some("auto"), auto, pasted, None, None, true, false),
         (None, auto, pasted, Some(&cookie_account), None, true, false),
         (Some("auto"), auto, None, None, None, false, false),
-        (Some("off"), auto, None, None, None, false, false),
+        (Some("off"), auto, None, None, None, false, true),
         (None, SourceMode::OAuth, None, None, None, false, false),
         (None, SourceMode::Web, None, None, None, false, false),
         (None, SourceMode::Cli, None, None, None, false, false),
@@ -1846,7 +1846,7 @@ fn usage_cookies_off_keeps_kimi_and_codex_key_lanes() {
             Some("synthetic-key"),
             "{provider:?}"
         );
-        assert!(!ctx.manual_cookie_missing, "{provider:?}");
+        assert!(ctx.manual_cookie_missing, "{provider:?}");
     }
 }
 
@@ -1962,19 +1962,58 @@ fn polls_send_the_saved_cookie_only_under_a_manual_source() {
 }
 
 #[test]
-fn polls_apply_cookies_off_only_to_a_provider_with_a_key_lane() {
-    for (provider, missing) in [(ProviderId::Mistral, true), (ProviderId::Cursor, false)] {
+fn polls_use_the_selected_session_account_before_the_saved_cookie() {
+    crate::cli::fetch_context::test_support::with_empty_config(|| {
+        let id = ProviderId::WorkBuddy;
         let mut settings = Settings::default();
-        settings.set_cookie_source(provider, "off");
+        settings.set_cookie_source(id, "manual");
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("Work", "session=selected"));
+        data.set_active(0);
+        let store = crate::core::TokenAccountStore::new();
+        store.save_provider(id, &data).unwrap();
+        let mut cookies = crate::settings::ManualCookies::default();
+        cookies.set(id.cli_name(), "session=stored");
+
         let mut ctx = FetchContext::default();
-        super::scope_key_lane(
-            provider,
-            &settings,
-            crate::settings::ManualCookies::load,
-            &mut ctx,
+        super::scope_key_lane(id, &settings, || cookies.clone(), &mut ctx);
+        assert_eq!(
+            ctx.manual_cookie_header.as_deref(),
+            Some("session=selected")
         );
-        assert_eq!(ctx.manual_cookie_missing, missing, "{provider:?}");
-    }
+        assert!(ctx.token_account_isolated);
+
+        store
+            .save_provider(id, &ProviderAccountData::new())
+            .unwrap();
+        let mut ctx = FetchContext::default();
+        super::scope_key_lane(id, &settings, || cookies, &mut ctx);
+        assert_eq!(ctx.manual_cookie_header.as_deref(), Some("session=stored"));
+    });
+}
+
+#[test]
+fn polls_cookies_off_forbid_browser_reads_for_every_provider() {
+    crate::cli::fetch_context::test_support::with_empty_config(|| {
+        for provider in [
+            ProviderId::Mistral,
+            ProviderId::Cursor,
+            ProviderId::OpenCodeGo,
+            ProviderId::Lumo,
+        ] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(provider, "off");
+            let mut ctx = FetchContext::default();
+            super::scope_key_lane(
+                provider,
+                &settings,
+                crate::settings::ManualCookies::default,
+                &mut ctx,
+            );
+            assert!(ctx.manual_cookie_missing, "{provider:?}");
+            assert!(ctx.manual_cookie_header.is_none(), "{provider:?}");
+        }
+    });
 }
 
 #[test]
@@ -2003,7 +2042,7 @@ fn an_unreadable_account_store_never_lets_the_mistral_key_answer() {
         ProviderId::Mistral,
         &settings,
         &unreadable,
-        crate::settings::ManualCookies::load,
+        crate::settings::ManualCookies::default,
         &mut poll,
     );
     assert!(poll.api_key.is_none() && poll.manual_cookie_missing && poll.token_account_isolated);
@@ -2021,37 +2060,40 @@ fn an_unreadable_account_store_never_lets_the_mistral_key_answer() {
 
 #[test]
 fn mistral_commands_follow_the_saved_usage_source() {
-    for (saved, asked, expected) in [
-        ("oauth", SourceMode::Auto, SourceMode::OAuth),
-        ("web", SourceMode::Auto, SourceMode::Web),
-        ("auto", SourceMode::Auto, SourceMode::Auto),
-        ("oauth", SourceMode::Web, SourceMode::Web),
-    ] {
-        let mut settings = Settings::default();
-        settings.set_usage_source(ProviderId::Mistral, saved);
-        let usage = super::fetch_helpers::usage_fetch_context(
-            ProviderId::Mistral,
-            &usage_command(ProviderId::Mistral, asked, None, false),
-            &settings,
-            None,
-            || None,
-            crate::settings::ManualCookies::default,
-        )
-        .unwrap();
-        let mut poll = FetchContext {
-            source_mode: asked,
-            ..FetchContext::default()
-        };
-        super::scope_key_lane(
-            ProviderId::Mistral,
-            &settings,
-            crate::settings::ManualCookies::load,
-            &mut poll,
-        );
-        assert_eq!(usage.source_mode, expected, "usage {saved}");
-        assert_eq!(poll.source_mode, expected, "poll {saved}");
-        assert!(usage.key_lane_allowed && poll.key_lane_allowed, "{saved}");
-    }
+    crate::cli::fetch_context::test_support::with_empty_config(|| {
+        for (saved, asked, expected) in [
+            ("oauth", SourceMode::Auto, SourceMode::OAuth),
+            ("web", SourceMode::Auto, SourceMode::Web),
+            ("auto", SourceMode::Auto, SourceMode::Auto),
+            ("oauth", SourceMode::Web, SourceMode::Web),
+        ] {
+            let mut settings = Settings::default();
+            settings.set_usage_source(ProviderId::Mistral, saved);
+            let usage = super::fetch_helpers::usage_fetch_context(
+                ProviderId::Mistral,
+                &usage_command(ProviderId::Mistral, asked, None, false),
+                &settings,
+                None,
+                || None,
+                crate::settings::ManualCookies::default,
+            )
+            .unwrap();
+            let mut poll = FetchContext {
+                source_mode: asked,
+                ..FetchContext::default()
+            };
+            super::scope_key_lane_to(
+                ProviderId::Mistral,
+                &settings,
+                &Ok(None),
+                crate::settings::ManualCookies::default,
+                &mut poll,
+            );
+            assert_eq!(usage.source_mode, expected, "usage {saved}");
+            assert_eq!(poll.source_mode, expected, "poll {saved}");
+            assert!(usage.key_lane_allowed && poll.key_lane_allowed, "{saved}");
+        }
+    });
 }
 
 #[test]

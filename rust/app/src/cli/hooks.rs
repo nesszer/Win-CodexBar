@@ -2,7 +2,10 @@
 
 use super::fetch_context::effective_web_timeout;
 use super::print_json;
-use super::usage::ProviderSelection;
+use super::usage::{
+    LoadedAccounts, ProviderSelection, apply_stored_credentials, load_cli_accounts,
+    scope_key_lane_to,
+};
 use clap::{Args, Subcommand};
 use serde::Serialize;
 use std::time::Duration;
@@ -11,8 +14,11 @@ use crate::core::{
     FetchContext, HookEvent, HookEventType, HookProviderObservation, HookProviderStatus,
     HookQuotaLaneKey, HookQuotaLaneObservation, HookQuotaWindow, HookRateLimiter, HookRunner,
     HookTransitionDetector, HooksConfig, ProviderError, ProviderId, RateWindow, SourceMode,
+    TokenAccountKind, TokenAccountSupport,
 };
-use crate::providers::instantiate_provider;
+use crate::providers::{
+    close_unknown_account_lanes, instantiate_provider, token_account_session_is_passive,
+};
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{StatusIndicator, fetch_provider_status};
 
@@ -265,22 +271,22 @@ fn resolve_hooks_watch_providers(
     Ok(enabled)
 }
 
-/// The hook watcher's fetch settings, read from saved settings the same way as the app.
-fn hooks_fetch_context(
+/// The hook watcher's fetch settings, read from saved settings the same way as
+/// the app, before the saved cookie step.
+fn base_hooks_context(
     provider_id: ProviderId,
     settings: &Settings,
     api_key: Option<String>,
     source_mode: SourceMode,
     web_timeout: u64,
     verbose: bool,
-    load_cookies: impl FnOnce() -> ManualCookies,
 ) -> FetchContext {
     let workspace = settings.workspace_id(provider_id);
     let organization = settings.organization_id(provider_id);
     let region = settings.api_region(provider_id);
     let gateway = settings.gateway_url(provider_id);
 
-    let mut ctx = FetchContext {
+    FetchContext {
         source_mode,
         include_credits: false,
         web_timeout,
@@ -295,14 +301,12 @@ fn hooks_fetch_context(
         requires_optional_usage_completeness: false,
         optional_details_enabled: settings.optional_details_enabled(provider_id),
         ..FetchContext::default()
-    };
-    super::fetch_context::populate_saved_cookie(provider_id, settings, load_cookies, &mut ctx);
-    ctx
+    }
 }
 
-/// [`hooks_fetch_context`] with the rules of `codexbar usage` applied, both
-/// from at most one read of the saved cookies.
-fn scoped_hooks_context(
+/// The hook watcher's fetch settings, read from saved settings the same way as the app.
+#[cfg(test)]
+fn hooks_fetch_context(
     provider_id: ProviderId,
     settings: &Settings,
     api_key: Option<String>,
@@ -311,23 +315,175 @@ fn scoped_hooks_context(
     verbose: bool,
     load_cookies: impl FnOnce() -> ManualCookies,
 ) -> FetchContext {
-    let cookies = std::cell::LazyCell::new(load_cookies);
-    let mut ctx = hooks_fetch_context(
+    let mut ctx = base_hooks_context(
         provider_id,
         settings,
         api_key,
         source_mode,
         web_timeout,
         verbose,
-        || ManualCookies::clone(&cookies),
     );
-    super::usage::scope_key_lane(
+    super::fetch_context::populate_saved_cookie(provider_id, settings, load_cookies, &mut ctx);
+    ctx
+}
+
+fn source_mode_label(mode: SourceMode) -> &'static str {
+    match mode {
+        SourceMode::Auto => "auto",
+        SourceMode::OAuth => "oauth",
+        SourceMode::Web => "web",
+        SourceMode::Cli => "cli",
+    }
+}
+
+/// The context of the selected saved session account alone, isolated so no other login answers for it. None when no such account is active, or when its session may not be sent.
+fn selected_session_context(
+    provider_id: ProviderId,
+    settings: &Settings,
+    accounts: &LoadedAccounts,
+    api_key: Option<&str>,
+    source_mode: SourceMode,
+) -> Result<Option<FetchContext>, ProviderError> {
+    let provider = instantiate_provider(provider_id);
+    let Some(account) = settings
+        .selected_token_account(provider_id, accounts.as_ref().ok().and_then(Option::as_ref))
+    else {
+        return Ok(None);
+    };
+    if provider.cookies_off_keeps_key_lane()
+        || TokenAccountSupport::account_kind(provider_id, &account.token)
+            != TokenAccountKind::Cookie
+    {
+        return Ok(None);
+    }
+    let has_env_override = TokenAccountSupport::env_override(provider_id, &account.token).is_some();
+    let mut settings = settings.clone();
+    let name = match source_mode {
+        SourceMode::OAuth => Some("oauth"),
+        SourceMode::Web => Some("web"),
+        SourceMode::Cli => Some("cli"),
+        SourceMode::Auto => None,
+    };
+    if let Some(name) = name {
+        settings.set_usage_source(provider_id, name);
+    }
+    if token_account_session_is_passive(provider_id, &settings) {
+        return Ok(None);
+    }
+    let compatible = match source_mode {
+        SourceMode::Auto => true,
+        SourceMode::Web => !has_env_override,
+        SourceMode::OAuth => {
+            has_env_override || provider.api_key_lane_precedes_cookies() || provider.web_is_opt_in()
+        }
+        SourceMode::Cli => provider.web_is_opt_in(),
+    };
+    if !compatible {
+        return Err(ProviderError::Other(format!(
+            "Selected {} account cannot be used with --source {}",
+            provider_id.display_name(),
+            source_mode_label(source_mode)
+        )));
+    }
+    if settings.cookie_source(provider_id) == "off" && !has_env_override {
+        return Ok(None);
+    }
+    let effective_source =
+        SourceMode::parse(settings.usage_source(provider_id)).unwrap_or_default();
+    let mut api_keys = ApiKeys::default();
+    if (provider.api_key_lane_precedes_cookies() || provider.web_is_opt_in())
+        && effective_source != SourceMode::Web
+        && let Some(key) = api_key.filter(|key| !key.trim().is_empty())
+    {
+        api_keys.set(provider_id.cli_name(), key, None);
+    }
+    let own = crate::cli::serve::dashboard::source::account_fetch_context(
+        provider_id,
+        &settings,
+        &ManualCookies::default(),
+        &api_keys,
+        account,
+    );
+    if source_mode != SourceMode::Auto && own.source_mode != source_mode {
+        return Err(ProviderError::Other(format!(
+            "Selected {} account cannot be used with --source {}",
+            provider_id.display_name(),
+            source_mode_label(source_mode)
+        )));
+    }
+    Ok(Some(own))
+}
+
+/// The hook watcher's fetch settings with the rules of `codexbar usage`
+/// applied, both from at most one read of the saved cookies.
+fn scoped_hooks_context(
+    provider_id: ProviderId,
+    settings: &Settings,
+    api_key: Option<String>,
+    source_mode: SourceMode,
+    web_timeout: u64,
+    verbose: bool,
+    load_cookies: impl FnOnce() -> ManualCookies,
+) -> Result<FetchContext, ProviderError> {
+    let cookies = std::cell::LazyCell::new(load_cookies);
+    let accounts = load_cli_accounts(provider_id, settings, None);
+    let mut ctx = base_hooks_context(
         provider_id,
         settings,
+        api_key,
+        source_mode,
+        web_timeout,
+        verbose,
+    );
+    if !instantiate_provider(provider_id).cookies_off_keeps_key_lane()
+        && let Err(error) = apply_stored_credentials(provider_id, settings, &accounts, &mut ctx)
+    {
+        tracing::warn!(provider = provider_id.cli_name(), %error, "selected account unavailable");
+        close_unknown_account_lanes(&mut ctx);
+        return Ok(ctx);
+    }
+    let accounts_ref = accounts.as_ref().ok().and_then(Option::as_ref);
+    let selected = settings
+        .selected_token_account(provider_id, accounts_ref)
+        .is_some();
+    if source_mode != SourceMode::Auto && selected && ctx.source_mode != source_mode {
+        return Err(ProviderError::Other(format!(
+            "Selected {} account cannot be used with --source {}",
+            provider_id.display_name(),
+            source_mode_label(source_mode)
+        )));
+    }
+    if !ctx.token_account_isolated
+        && let Some(mut own) = selected_session_context(
+            provider_id,
+            settings,
+            &accounts,
+            ctx.api_key.as_deref(),
+            source_mode,
+        )?
+    {
+        own.include_credits = false;
+        own.web_timeout = web_timeout;
+        own.verbose = verbose;
+        own.requires_optional_usage_completeness = false;
+        own.organization_id = None;
+        return Ok(own);
+    }
+    scope_key_lane_to(
+        provider_id,
+        settings,
+        &accounts,
         || ManualCookies::clone(&cookies),
         &mut ctx,
     );
-    ctx
+    let selected = ctx.token_account_isolated
+        || settings
+            .selected_token_account(provider_id, accounts.as_ref().ok().and_then(Option::as_ref))
+            .is_some();
+    if selected {
+        ctx.organization_id = None;
+    }
+    Ok(ctx)
 }
 
 async fn hooks_watch_observation(
@@ -342,18 +498,34 @@ async fn hooks_watch_observation(
         None => HookProviderStatus::Unknown,
     };
 
-    let api_key = ApiKeys::load()
-        .get(provider_id.cli_name())
-        .map(|s| s.to_string());
-    let ctx = scoped_hooks_context(
+    let ctx = match scoped_hooks_context(
         provider_id,
         settings,
-        api_key,
+        None,
         source_mode,
         web_timeout,
         verbose,
         ManualCookies::load,
-    );
+    ) {
+        Ok(ctx) => ctx,
+        Err(err) => {
+            tracing::warn!(
+                provider = provider_id.cli_name(),
+                source = ?source_mode,
+                error = %err,
+                "selected saved account incompatible with requested source"
+            );
+            return HookProviderObservation {
+                provider: provider_id.cli_name().to_string(),
+                lanes: Vec::new(),
+                status,
+                refresh_failure_status: Some(hook_refresh_failure_status(&err)),
+                account_display_name: None,
+                successful_usage: None,
+                account_discriminator: None,
+            };
+        }
+    };
 
     let provider = instantiate_provider(provider_id);
     match crate::browser::choice::scoped_for(provider_id, provider.fetch_usage(&ctx)).await {
@@ -834,7 +1006,8 @@ mod tests {
             for (source, no_browser) in [(SourceMode::Auto, true), (SourceMode::OAuth, false)] {
                 let ctx = scoped_hooks_context(id, &settings, None, source, 30, false, || {
                     crate::cli::fetch_context::test_support::cookies_then_save_one(id)
-                });
+                })
+                .expect("hooks context");
                 assert_eq!(ctx.source_mode, source);
                 assert_eq!(ctx.manual_cookie_header, None, "{source:?}");
                 assert_eq!(ctx.manual_cookie_missing, no_browser, "{source:?}");
@@ -862,8 +1035,687 @@ mod tests {
                 Some("synthetic-key"),
                 "{provider:?}"
             );
-            assert!(!ctx.manual_cookie_missing, "{provider:?}");
+            assert!(ctx.manual_cookie_missing, "{provider:?}");
         }
+    }
+
+    #[test]
+    fn hooks_watch_context_uses_the_selected_saved_account() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let workbuddy = ProviderId::WorkBuddy;
+            let mut settings = Settings::default();
+            settings.set_cookie_source(workbuddy, "manual");
+            let mut cookies = ManualCookies::default();
+            cookies.set(workbuddy.cli_name(), "session=stored");
+            cookies.save().expect("save cookies");
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new("Work", "session=selected"));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(workbuddy, &data)
+                .expect("save accounts");
+            let ctx = scoped_hooks_context(
+                workbuddy,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                Some("session=selected")
+            );
+            assert!(
+                !ctx.manual_cookie_header
+                    .unwrap_or_default()
+                    .contains("stored")
+            );
+            assert!(!ctx.manual_cookie_missing);
+
+            // With no saved manual cookie, the selected account still supplies
+            // its cookie and never fails closed.
+            let ctx = scoped_hooks_context(
+                workbuddy,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::default,
+            )
+            .expect("hooks context");
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                Some("session=selected")
+            );
+            assert!(!ctx.manual_cookie_missing);
+
+            // An explicit Automatic cookie source leaves the saved cookie
+            // account inactive.
+            settings.set_cookie_source(workbuddy, "auto");
+            let ctx = scoped_hooks_context(
+                workbuddy,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert!(!ctx.token_account_isolated);
+            assert_ne!(
+                ctx.manual_cookie_header.as_deref(),
+                Some("session=selected")
+            );
+
+            let openrouter = ProviderId::OpenRouter;
+            let mut settings = Settings::default();
+            settings.set_organization_id(openrouter, "org-fixture");
+            let mut keys = crate::settings::ApiKeys::default();
+            keys.set(openrouter.cli_name(), "sk-or-v1-stored", None);
+            keys.save().expect("save api keys");
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new("Work", "sk-or-v1-selected"));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(openrouter, &data)
+                .expect("save accounts");
+            let ctx = scoped_hooks_context(
+                openrouter,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::default,
+            )
+            .expect("hooks context");
+            assert_eq!(ctx.api_key.as_deref(), Some("sk-or-v1-selected"));
+            assert_eq!(ctx.organization_id, None);
+
+            // A corrupt account store fails closed for a key-lane provider,
+            // even with a stored key.
+            let mistral = ProviderId::Mistral;
+            let mut settings = Settings::default();
+            settings.set_cookie_source(mistral, "manual");
+            let mut keys = crate::settings::ApiKeys::default();
+            keys.set(mistral.cli_name(), "stored-mistral-key", None);
+            keys.save().expect("save api keys");
+            std::fs::write(crate::core::TokenAccountStore::default_path(), "{ not json")
+                .expect("corrupt accounts");
+            let ctx = scoped_hooks_context(
+                mistral,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::default,
+            )
+            .expect("hooks context");
+            assert!(!ctx.key_lane_allowed);
+            assert_eq!(ctx.api_key, None);
+            assert_eq!(ctx.manual_cookie_header, None);
+            assert!(ctx.manual_cookie_missing);
+            assert!(ctx.token_account_isolated);
+        });
+    }
+
+    #[test]
+    fn hooks_watch_keeps_stored_mimo_api_key_when_cookie_account_is_selected() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let mimo = ProviderId::MiMo;
+            let selected_cookie = "mimo-mi-st_serviceToken=selected; userId=1";
+            let mut keys = ApiKeys::default();
+            keys.set(mimo.cli_name(), "tp-stored", None);
+            keys.save().expect("save api keys");
+            let mut cookies = ManualCookies::default();
+            cookies.set(mimo.cli_name(), "mimo-mi-st_serviceToken=stored; userId=1");
+            cookies.save().expect("save cookies");
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new("Work", selected_cookie));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(mimo, &data)
+                .expect("save accounts");
+
+            let mut settings = Settings::default();
+            settings.set_cookie_source(mimo, "manual");
+
+            // Saved API source with CLI Auto uses the stored key, not a cookie.
+            settings.set_usage_source(mimo, "oauth");
+            let ctx = scoped_hooks_context(
+                mimo,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(ctx.source_mode, SourceMode::OAuth);
+            assert_eq!(ctx.api_key.as_deref(), Some("tp-stored"));
+            assert_eq!(ctx.manual_cookie_header, None);
+
+            // Saved Auto with CLI OAuth also uses the stored key.
+            settings.set_usage_source(mimo, "auto");
+            let ctx = scoped_hooks_context(
+                mimo,
+                &settings,
+                None,
+                SourceMode::OAuth,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(ctx.source_mode, SourceMode::OAuth);
+            assert_eq!(ctx.api_key.as_deref(), Some("tp-stored"));
+            assert_eq!(ctx.manual_cookie_header, None);
+
+            // Saved Auto with CLI Auto keeps the key lane ahead of the cookie.
+            let ctx = scoped_hooks_context(
+                mimo,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(ctx.source_mode, SourceMode::Auto);
+            assert_eq!(ctx.api_key.as_deref(), Some("tp-stored"));
+            assert_eq!(ctx.manual_cookie_header, None);
+
+            // Saved Web with CLI Auto sends the selected cookie account only.
+            settings.set_usage_source(mimo, "web");
+            let ctx = scoped_hooks_context(
+                mimo,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(ctx.source_mode, SourceMode::Web);
+            assert_eq!(ctx.manual_cookie_header.as_deref(), Some(selected_cookie));
+            assert_eq!(ctx.api_key, None);
+            assert!(ctx.token_account_isolated);
+
+            // Saved Auto with CLI Web sends the selected cookie account only.
+            settings.set_usage_source(mimo, "auto");
+            let ctx = scoped_hooks_context(
+                mimo,
+                &settings,
+                None,
+                SourceMode::Web,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(ctx.source_mode, SourceMode::Web);
+            assert_eq!(ctx.manual_cookie_header.as_deref(), Some(selected_cookie));
+            assert_eq!(ctx.api_key, None);
+            assert!(ctx.token_account_isolated);
+
+            // Without a stored key, Auto uses the selected cookie account.
+            let mut keys = ApiKeys::load();
+            keys.keys.remove(mimo.cli_name());
+            keys.save().expect("clear api key");
+            let ctx = scoped_hooks_context(
+                mimo,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(ctx.source_mode, SourceMode::Web);
+            assert_eq!(ctx.manual_cookie_header.as_deref(), Some(selected_cookie));
+            assert_eq!(ctx.api_key, None);
+            assert!(ctx.token_account_isolated);
+
+            // Without a stored key, an explicit API source still answers from
+            // the API lane with no key or cookie.
+            settings.set_usage_source(mimo, "oauth");
+            let ctx = scoped_hooks_context(
+                mimo,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(ctx.source_mode, SourceMode::OAuth);
+            assert_eq!(ctx.api_key, None);
+            assert_eq!(ctx.manual_cookie_header, None);
+        });
+    }
+
+    #[test]
+    fn hooks_watch_context_isolates_every_selected_session_account() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let claude = ProviderId::Claude;
+            let settings = Settings::default();
+            let mut cookies = ManualCookies::default();
+            cookies.set(claude.cli_name(), "sessionKey=stored");
+            cookies.save().expect("save cookies");
+            let mut keys = ApiKeys::default();
+            keys.set(claude.cli_name(), "sk-ant-oat01-stored", None);
+            keys.save().expect("save api keys");
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new(
+                "Work",
+                "sessionKey=selected",
+            ));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(claude, &data)
+                .expect("save accounts");
+            let ctx = scoped_hooks_context(
+                claude,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                Some("sessionKey=selected")
+            );
+            assert_eq!(ctx.api_key, None);
+            assert!(ctx.token_account_isolated);
+            assert_eq!(ctx.source_mode, SourceMode::Web);
+            assert!(!ctx.include_credits);
+            assert_eq!(ctx.web_timeout, 30);
+
+            // An explicit OAuth account uses its own token as the key.
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new(
+                "Work",
+                "sk-ant-oat01-selected",
+            ));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(claude, &data)
+                .expect("save accounts");
+            let ctx = scoped_hooks_context(
+                claude,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(ctx.api_key.as_deref(), Some("sk-ant-oat01-selected"));
+            assert_eq!(ctx.manual_cookie_header, None);
+            assert!(ctx.token_account_isolated);
+            assert_eq!(ctx.source_mode, SourceMode::OAuth);
+
+            // A saved cookie account for another cookie provider is isolated too.
+            let cursor = ProviderId::Cursor;
+            let mut cursor_settings = Settings::default();
+            cursor_settings.set_cookie_source(cursor, "manual");
+            let mut cookies = ManualCookies::default();
+            cookies.set(cursor.cli_name(), "WorkosCursorSessionToken=stored");
+            cookies.save().expect("save cookies");
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new(
+                "Work",
+                "WorkosCursorSessionToken=selected",
+            ));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(cursor, &data)
+                .expect("save accounts");
+            let ctx = scoped_hooks_context(
+                cursor,
+                &cursor_settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                Some("WorkosCursorSessionToken=selected")
+            );
+            assert!(ctx.token_account_isolated);
+
+            // A cookie source of Off does not send the saved cookie account.
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new(
+                "Work",
+                "sessionKey=selected",
+            ));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(claude, &data)
+                .expect("save accounts");
+            let mut off_settings = Settings::default();
+            off_settings.set_cookie_source(claude, "off");
+            let ctx = scoped_hooks_context(
+                claude,
+                &off_settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert_eq!(ctx.manual_cookie_header, None);
+            assert!(ctx.manual_cookie_missing);
+            assert!(!ctx.token_account_isolated);
+
+            // An explicit Automatic cookie source leaves the saved cookie
+            // account inactive.
+            let mut auto_settings = Settings::default();
+            auto_settings.set_cookie_source(claude, "auto");
+            let ctx = scoped_hooks_context(
+                claude,
+                &auto_settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::load,
+            )
+            .expect("hooks context");
+            assert!(!ctx.token_account_isolated);
+            assert_ne!(
+                ctx.manual_cookie_header.as_deref(),
+                Some("sessionKey=selected")
+            );
+        });
+    }
+
+    #[test]
+    fn hooks_watch_rejects_explicit_source_incompatible_with_selected_claude_cookie_account() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let claude = ProviderId::Claude;
+            let mut settings = Settings::default();
+            settings.set_cookie_source(claude, "manual");
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new(
+                "Work",
+                "sessionKey=selected",
+            ));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(claude, &data)
+                .expect("save accounts");
+
+            for source in [SourceMode::OAuth, SourceMode::Cli] {
+                let err = scoped_hooks_context(
+                    claude,
+                    &settings,
+                    None,
+                    source,
+                    30,
+                    false,
+                    ManualCookies::default,
+                )
+                .expect_err("cookie account cannot satisfy explicit source");
+                assert_eq!(hook_refresh_failure_status(&err), "error", "{source:?}");
+            }
+
+            for source in [SourceMode::Web, SourceMode::Auto] {
+                let ctx = scoped_hooks_context(
+                    claude,
+                    &settings,
+                    None,
+                    source,
+                    30,
+                    false,
+                    ManualCookies::default,
+                )
+                .expect("cookie account satisfies web and auto");
+                assert_eq!(ctx.source_mode, SourceMode::Web, "{source:?}");
+                assert_eq!(
+                    ctx.manual_cookie_header.as_deref(),
+                    Some("sessionKey=selected"),
+                    "{source:?}"
+                );
+                assert!(ctx.token_account_isolated, "{source:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn hooks_watch_rejects_explicit_source_incompatible_with_selected_claude_oauth_account() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let claude = ProviderId::Claude;
+            let mut settings = Settings::default();
+            settings.set_cookie_source(claude, "manual");
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new(
+                "Work",
+                "sk-ant-oat01-selected",
+            ));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(claude, &data)
+                .expect("save accounts");
+
+            for source in [SourceMode::Web, SourceMode::Cli] {
+                let err = scoped_hooks_context(
+                    claude,
+                    &settings,
+                    None,
+                    source,
+                    30,
+                    false,
+                    ManualCookies::default,
+                )
+                .expect_err("oauth account cannot satisfy explicit source");
+                assert_eq!(hook_refresh_failure_status(&err), "error", "{source:?}");
+            }
+
+            for source in [SourceMode::OAuth, SourceMode::Auto] {
+                let ctx = scoped_hooks_context(
+                    claude,
+                    &settings,
+                    None,
+                    source,
+                    30,
+                    false,
+                    ManualCookies::default,
+                )
+                .expect("oauth account satisfies oauth and auto");
+                assert_eq!(ctx.source_mode, SourceMode::OAuth, "{source:?}");
+                assert_eq!(
+                    ctx.api_key.as_deref(),
+                    Some("sk-ant-oat01-selected"),
+                    "{source:?}"
+                );
+                assert_eq!(ctx.manual_cookie_header, None, "{source:?}");
+                assert!(ctx.token_account_isolated, "{source:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn hooks_watch_rejects_oauth_source_for_selected_grok_cookie_account() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let grok = ProviderId::Grok;
+            let mut settings = Settings::default();
+            settings.set_cookie_source(grok, "manual");
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new(
+                "Work",
+                "sso=fixture; session=selected",
+            ));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(grok, &data)
+                .expect("save accounts");
+
+            let err = scoped_hooks_context(
+                grok,
+                &settings,
+                None,
+                SourceMode::OAuth,
+                30,
+                false,
+                ManualCookies::default,
+            )
+            .expect_err("grok cookie account cannot satisfy oauth");
+            assert_eq!(hook_refresh_failure_status(&err), "error");
+        });
+    }
+
+    #[test]
+    fn hooks_watch_rejects_explicit_source_incompatible_with_selected_kimi_cookie_account() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let kimi = ProviderId::Kimi;
+            let mut settings = Settings::default();
+            settings.set_cookie_source(kimi, "manual");
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new("Work", "kimi-auth=selected"));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(kimi, &data)
+                .expect("save accounts");
+
+            for source in [SourceMode::OAuth, SourceMode::Cli] {
+                let err = scoped_hooks_context(
+                    kimi,
+                    &settings,
+                    None,
+                    source,
+                    30,
+                    false,
+                    ManualCookies::default,
+                )
+                .expect_err("cookie account cannot satisfy explicit source");
+                assert_eq!(hook_refresh_failure_status(&err), "error", "{source:?}");
+            }
+
+            for source in [SourceMode::Web, SourceMode::Auto] {
+                let ctx = scoped_hooks_context(
+                    kimi,
+                    &settings,
+                    None,
+                    source,
+                    30,
+                    false,
+                    ManualCookies::default,
+                )
+                .expect("cookie account satisfies web and auto");
+                assert_eq!(
+                    ctx.manual_cookie_header.as_deref(),
+                    Some("kimi-auth=selected"),
+                    "{source:?}"
+                );
+                assert!(ctx.token_account_isolated, "{source:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn hooks_watch_rejects_explicit_source_incompatible_with_selected_doubao_api_key_account() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let doubao = ProviderId::Doubao;
+            let settings = Settings::default();
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new("Work", "ark-fixture-key"));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(doubao, &data)
+                .expect("save accounts");
+
+            for source in [SourceMode::Web, SourceMode::Cli] {
+                let err = scoped_hooks_context(
+                    doubao,
+                    &settings,
+                    None,
+                    source,
+                    30,
+                    false,
+                    ManualCookies::default,
+                )
+                .expect_err("api-key account cannot satisfy explicit source");
+                assert_eq!(hook_refresh_failure_status(&err), "error", "{source:?}");
+            }
+
+            let ctx = scoped_hooks_context(
+                doubao,
+                &settings,
+                None,
+                SourceMode::OAuth,
+                30,
+                false,
+                ManualCookies::default,
+            )
+            .expect("api-key account satisfies oauth");
+            assert_eq!(ctx.api_key.as_deref(), Some("ark-fixture-key"));
+        });
+    }
+
+    #[test]
+    fn hooks_watch_rejects_explicit_source_for_claude_cookie_account_with_cookie_source_off() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let claude = ProviderId::Claude;
+            let mut settings = Settings::default();
+            settings.set_cookie_source(claude, "off");
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new(
+                "Work",
+                "sessionKey=selected",
+            ));
+            data.set_active(0);
+            crate::core::TokenAccountStore::new()
+                .save_provider(claude, &data)
+                .expect("save accounts");
+
+            for source in [SourceMode::OAuth, SourceMode::Cli] {
+                let err = scoped_hooks_context(
+                    claude,
+                    &settings,
+                    None,
+                    source,
+                    30,
+                    false,
+                    ManualCookies::default,
+                )
+                .expect_err("cookie-off account cannot satisfy explicit source");
+                assert_eq!(hook_refresh_failure_status(&err), "error", "{source:?}");
+            }
+
+            let ctx = scoped_hooks_context(
+                claude,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::default,
+            )
+            .expect("auto stays allowed with cookie source off");
+            assert_eq!(ctx.manual_cookie_header, None);
+            assert!(ctx.manual_cookie_missing);
+        });
     }
 
     #[test]

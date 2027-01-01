@@ -525,7 +525,7 @@ Hook rules live in `hooks.json` next to `settings.json`. `hooks enable` and `hoo
 
 `hooks test` runs the matching rules for a sample event. The events are `quota_low`, `quota_reached`, `quota_reset`, `usage_updated`, `provider_unavailable`, `provider_recovered` and `refresh_failed`.
 
-`hooks watch` polls providers and fires hooks on real changes. `--interval` defaults to 300 seconds, with a minimum of 60. `--provider` takes one or more CLI names, comma-separated or repeated. `both` means Codex and Claude, and `all` means every provider; they can be mixed with names, and duplicates are dropped. Without `--provider`, the enabled providers are polled.
+`hooks watch` polls providers and fires hooks on real changes. `--interval` defaults to 300 seconds, with a minimum of 60. `--provider` takes one or more CLI names, comma-separated or repeated. `both` means Codex and Claude, and `all` means every provider; they can be mixed with names, and duplicates are dropped. Without `--provider`, the enabled providers are polled. Selected saved accounts follow the per-provider account and source rules; see [PROVIDERS.md](./PROVIDERS.md#cookie-backed-providers).
 
 `usage_updated` is opt-in. It fires after a successful refresh and carries the primary and secondary quota usage, the window lengths and the reset times when known. Failed or superseded refreshes don't fire it. For Codex it also carries `plan`, `plan_source` and `plan_observed_at` when a plan was reported; see [CONFIGURATION.md](./CONFIGURATION.md).
 

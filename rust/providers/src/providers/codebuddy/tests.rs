@@ -781,6 +781,22 @@ async fn reads_login_token_from_auth_file_and_resolves_it() {
         Ok(Credential::Bearer(_))
     ));
 
+    // A malformed saved cookie fails closed instead of activating the token.
+    for raw in ["\"\"", "Cookie:"] {
+        let malformed = FetchContext {
+            source_mode: SourceMode::Auto,
+            manual_cookie_header: Some(raw.to_string()),
+            ..Default::default()
+        };
+        assert!(
+            matches!(
+                CodeBuddyProvider::new().resolve_credential(&malformed),
+                Err(ProviderError::NoCookies)
+            ),
+            "{raw:?}"
+        );
+    }
+
     // Nor does an account selected in Settings whose cookie is unusable, as
     // the shell builds it (the desktop does not mark CodeBuddy as isolated).
     let selected = FetchContext {

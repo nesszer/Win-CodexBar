@@ -29,21 +29,27 @@ pub(crate) fn populate_saved_cookie(
     load_cookies: impl FnOnce() -> ManualCookies,
     ctx: &mut FetchContext,
 ) {
-    let cookies_off = settings.cookie_source(provider) == "off";
-    if !(cookies_off || settings.cookie_source(provider) == "manual")
-        || !matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web)
-        || ctx.manual_cookie_header.is_some()
-        || ctx.manual_cookie_missing
-        || ctx.token_account_isolated
+    // A cookie the caller already supplied keeps its own immediate error, and a
+    // selected token account keeps its isolated lanes.
+    if ctx.manual_cookie_header.is_some() || ctx.manual_cookie_missing || ctx.token_account_isolated
     {
         return;
     }
-    ctx.manual_cookie_header = (!cookies_off).then(load_cookies).and_then(|cookies| {
-        cookies
-            .get(provider.cli_name())
-            .filter(|cookie| !cookie.trim().is_empty())
-            .map(str::to_owned)
-    });
+    // A stored Off forbids every browser read for every cookie provider, under
+    // any source.
+    if settings.cookie_source(provider) == "off" {
+        ctx.manual_cookie_missing = true;
+        return;
+    }
+    if settings.cookie_source(provider) != "manual"
+        || !matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web)
+    {
+        return;
+    }
+    ctx.manual_cookie_header = load_cookies()
+        .get(provider.cli_name())
+        .filter(|cookie| !cookie.trim().is_empty())
+        .map(str::to_owned);
     // The User-Agent saved with manual cookies goes only with that saved cookie.
     if ctx.manual_cookie_header.is_some() {
         ctx.manual_user_agent = Some(settings.manual_user_agent(provider))
@@ -51,8 +57,8 @@ pub(crate) fn populate_saved_cookie(
             .map(str::to_owned);
     } else {
         let provider = instantiate_provider(provider);
-        ctx.manual_cookie_missing = (cookies_off && provider.cookies_off_keeps_key_lane())
-            || manual_cookie_fails_closed(provider.as_ref(), "manual", None, ctx.source_mode);
+        ctx.manual_cookie_missing =
+            manual_cookie_fails_closed(provider.as_ref(), "manual", None, ctx.source_mode);
     }
 }
 
@@ -199,6 +205,93 @@ mod tests {
             );
             assert!(!ctx.automatic_cookie_source, "{cookie_source}");
         }
+    }
+
+    #[test]
+    fn cookies_off_blocks_browser_reads_for_every_cookie_provider() {
+        for &provider in crate::core::ProviderId::all() {
+            if provider.cookie_domain().is_none() {
+                continue;
+            }
+            let mut settings = Settings::default();
+            settings.set_cookie_source(provider, "off");
+            for mode in [
+                SourceMode::Auto,
+                SourceMode::Web,
+                SourceMode::Cli,
+                SourceMode::OAuth,
+            ] {
+                let mut ctx = fetch_context(None);
+                ctx.source_mode = mode;
+                let loaded = std::cell::Cell::new(false);
+                populate_saved_cookie(
+                    provider,
+                    &settings,
+                    || {
+                        loaded.set(true);
+                        let mut cookies = ManualCookies::default();
+                        cookies.set(provider.cli_name(), "synthetic=saved");
+                        cookies
+                    },
+                    &mut ctx,
+                );
+                assert_eq!(ctx.manual_cookie_header, None, "{provider:?} {mode:?}");
+                assert!(ctx.manual_cookie_missing, "{provider:?} {mode:?}");
+                assert!(!loaded.get(), "{provider:?} {mode:?} never loads cookies");
+            }
+
+            // A cookie the caller already supplied keeps its immediate error.
+            let mut provided = fetch_context(None);
+            provided.manual_cookie_header = Some("provided=fixture".to_string());
+            populate_saved_cookie(provider, &settings, ManualCookies::default, &mut provided);
+            assert_eq!(
+                provided.manual_cookie_header.as_deref(),
+                Some("provided=fixture"),
+                "{provider:?}"
+            );
+            assert!(!provided.manual_cookie_missing, "{provider:?}");
+        }
+    }
+
+    #[test]
+    fn a_stored_off_lets_no_provider_fetch_read_a_browser() {
+        test_support::with_empty_config(|| {
+            let mut settings = Settings::default();
+            let cookie_providers: Vec<_> = ProviderId::all()
+                .iter()
+                .copied()
+                .filter(|id| id.cookie_domain().is_some())
+                .collect();
+            for &id in &cookie_providers {
+                settings.set_cookie_source(id, "off");
+            }
+            settings.save().expect("save settings");
+
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            for &id in &cookie_providers {
+                let allowed = runtime.block_on(crate::browser::choice::scoped_for(id, async {
+                    crate::browser::detection::BrowserType::all()
+                        .iter()
+                        .any(|browser| crate::browser::choice::allows(*browser))
+                }));
+                assert!(!allowed, "{id:?} reads no browser under Off");
+            }
+
+            settings.set_cookie_source(ProviderId::Abacus, "auto");
+            settings.save().expect("save settings");
+            let allowed = runtime.block_on(crate::browser::choice::scoped_for(
+                ProviderId::Abacus,
+                async {
+                    crate::browser::detection::BrowserType::all()
+                        .iter()
+                        .any(|browser| crate::browser::choice::allows(*browser))
+                },
+            ));
+            assert!(allowed, "Abacus reads a browser under Auto");
+        });
     }
 
     #[test]

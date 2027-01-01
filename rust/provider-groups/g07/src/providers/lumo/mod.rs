@@ -94,8 +94,9 @@ impl LumoProvider {
         }
     }
 
-    #[cfg(test)]
-    fn with_fixture(
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_fixture(
         base_url: &str,
         env: std::collections::HashMap<String, String>,
         home: Option<PathBuf>,

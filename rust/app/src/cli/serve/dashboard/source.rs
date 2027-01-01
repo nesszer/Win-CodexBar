@@ -8,6 +8,7 @@
 //! the finished (late) result via the coordinator — never a discarded build.
 
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,9 +19,11 @@ use tokio::time::Instant;
 
 use crate::cli::fetch_context::populate_api_region_from_settings;
 use crate::cli::usage::scope_key_lane;
+#[cfg(test)]
+use crate::cli::usage::{LoadedAccounts, scope_key_lane_to};
 use crate::core::{
     CostScanOptions, FetchContext, ProviderAccountData, ProviderFetchResult, ProviderId,
-    TokenAccount, TokenAccountSupport,
+    SourceMode, TokenAccount, TokenAccountSupport,
 };
 use crate::cost_scanner::{self, CostScanner};
 use crate::providers::{
@@ -265,6 +268,19 @@ fn ordinary_context(provider_id: ProviderId, settings: &Settings) -> FetchContex
     ctx
 }
 
+#[cfg(test)]
+fn ordinary_context_with_accounts(
+    provider_id: ProviderId,
+    settings: &Settings,
+    accounts: &LoadedAccounts,
+    load_cookies: impl FnOnce() -> ManualCookies,
+) -> FetchContext {
+    let mut ctx = FetchContext::default();
+    populate_api_region_from_settings(provider_id, settings, &mut ctx);
+    scope_key_lane_to(provider_id, settings, accounts, load_cookies, &mut ctx);
+    ctx
+}
+
 /// Runs [`ordinary_context`] on a blocking thread, since it can read the
 /// account store and the saved cookies from disk. A panicked task yields the
 /// default context, which never uses a key lane.
@@ -462,7 +478,7 @@ async fn collect_costs(pi_selected: bool) -> HashMap<String, RawCostPayload> {
 }
 
 /// One Claude token account with the fetch context it runs with.
-struct ClaudeAccountRow {
+pub(in crate::cli::serve) struct ClaudeAccountRow {
     account: TokenAccount,
     active: bool,
     ctx: FetchContext,
@@ -481,6 +497,17 @@ fn claude_account_rows(
     let data = store
         .load_provider(ProviderId::Claude)
         .map_err(|error| format!("claude token accounts unavailable: {error}"))?;
+    claude_account_rows_from_data(Ok(data), settings, cookies, api_keys, web_timeout)
+}
+
+fn claude_account_rows_from_data(
+    data: Result<ProviderAccountData, String>,
+    settings: &Settings,
+    cookies: &ManualCookies,
+    api_keys: &ApiKeys,
+    web_timeout: Option<u64>,
+) -> Result<Option<Vec<ClaudeAccountRow>>, String> {
+    let data = data.map_err(|error| format!("claude token accounts unavailable: {error}"))?;
     if data.accounts.is_empty() {
         return Ok(None);
     }
@@ -569,6 +596,10 @@ async fn collect_claude_accounts(
             });
         }
     };
+    collect_claude_rows(rows).await
+}
+
+async fn collect_claude_rows(rows: Vec<ClaudeAccountRow>) -> Option<ClaudeAccountsInput> {
     let mut set = tokio::task::JoinSet::new();
     for (index, row) in rows.into_iter().enumerate() {
         set.spawn(async move {
@@ -610,40 +641,162 @@ async fn collect_claude_accounts(
     })
 }
 
-/// Account rows for `/usage?allAccounts=true` (upstream
-/// `DashboardAccountCollector`). `None` keeps the provider's single row.
-/// Claude reuses the dashboard's Claude account collection and expands its
-/// configured token accounts even while claude-swap is on, as upstream does for
-/// an explicit raw request. Other providers use the dashboard's token-account
-/// plan. No build deadline applies here: the `/usage` provider deadline bounds
-/// these fetches.
-pub(in crate::cli::serve) async fn usage_account_section(
+/// Account rows for `/usage?allAccounts=true` prepared from one read of the
+/// token accounts, saved cookies and stored keys. `None` keeps the provider's
+/// single row. Claude reuses the dashboard's Claude account collection and
+/// expands its configured token accounts even while claude-swap is on, as
+/// upstream does for an explicit raw request. Other providers use the
+/// dashboard's token-account plan. No build deadline applies here: the
+/// `/usage` provider deadline bounds these fetches.
+pub(in crate::cli::serve) enum PreparedUsageAccounts {
+    Claude(Result<Option<Vec<ClaudeAccountRow>>, String>),
+    Plan(Result<Box<AccountPlan>, String>),
+    None,
+}
+
+impl PreparedUsageAccounts {
+    /// A key part describing the exact ordered account plan and credentials the
+    /// fetch will consume, without exposing raw credentials or labels. `None`
+    /// for a provider that keeps its single row.
+    pub(in crate::cli::serve) fn key_part(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Claude(Ok(None)) => None,
+            Self::Claude(Err(error)) => {
+                let mut hasher = DefaultHasher::new();
+                error.hash(&mut hasher);
+                Some(format!("claude:err:{:016x}", hasher.finish()))
+            }
+            Self::Claude(Ok(Some(rows))) => {
+                let mut hasher = DefaultHasher::new();
+                for row in rows {
+                    row.account.id.hash(&mut hasher);
+                    row.account.label.hash(&mut hasher);
+                    row.account.token.hash(&mut hasher);
+                    row.active.hash(&mut hasher);
+                    hash_fetch_context(&row.ctx, &mut hasher);
+                }
+                Some(format!("claude:{}:{:016x}", rows.len(), hasher.finish()))
+            }
+            Self::Plan(Err(error)) => {
+                let mut hasher = DefaultHasher::new();
+                error.hash(&mut hasher);
+                Some(format!("plan:err:{:016x}", hasher.finish()))
+            }
+            Self::Plan(Ok(plan)) if plan.passive => Some("plan:passive".to_string()),
+            Self::Plan(Ok(plan)) => {
+                let mut hasher = DefaultHasher::new();
+                plan.active_id.hash(&mut hasher);
+                plan.rows.len().hash(&mut hasher);
+                for (account, ctx) in &plan.rows {
+                    account.id.hash(&mut hasher);
+                    account.label.hash(&mut hasher);
+                    account.token.hash(&mut hasher);
+                    hash_fetch_context(ctx, &mut hasher);
+                }
+                Some(format!("plan:{}:{:016x}", plan.rows.len(), hasher.finish()))
+            }
+        }
+    }
+
+    pub(in crate::cli::serve) async fn finish(
+        self,
+        web_timeout: u64,
+    ) -> Option<ClaudeAccountsInput> {
+        match self {
+            Self::None => None,
+            Self::Claude(rows) => match rows {
+                Ok(Some(rows)) => collect_claude_rows(rows).await,
+                Ok(None) => None,
+                Err(error) => Some(ClaudeAccountsInput {
+                    accounts: Err(error),
+                    incomplete: false,
+                }),
+            },
+            Self::Plan(plan) => {
+                let plan = match plan {
+                    Ok(plan) => *plan,
+                    Err(error) => {
+                        return Some(ClaudeAccountsInput {
+                            accounts: Err(error),
+                            incomplete: false,
+                        });
+                    }
+                };
+                // A passive plan never fetches its accounts; the provider keeps
+                // its one ordinary row, as the dashboard does.
+                if plan.passive {
+                    return None;
+                }
+                let (_, section) = fetch_account_plan(accounts_only(plan, web_timeout), None).await;
+                Some(section)
+            }
+        }
+    }
+}
+
+fn hash_fetch_context(ctx: &FetchContext, hasher: &mut DefaultHasher) {
+    let source = match ctx.source_mode {
+        SourceMode::Auto => 0u8,
+        SourceMode::OAuth => 1,
+        SourceMode::Web => 2,
+        SourceMode::Cli => 3,
+    };
+    source.hash(hasher);
+    ctx.manual_cookie_header.hash(hasher);
+    ctx.manual_cookie_missing.hash(hasher);
+    ctx.api_key.hash(hasher);
+    ctx.manual_user_agent.hash(hasher);
+    ctx.api_region.hash(hasher);
+    ctx.workspace_id.hash(hasher);
+    ctx.organization_id.hash(hasher);
+    ctx.gateway_url.hash(hasher);
+    ctx.token_account_isolated.hash(hasher);
+    ctx.key_lane_allowed.hash(hasher);
+}
+
+pub(in crate::cli::serve) fn prepare_usage_accounts(
     provider_id: ProviderId,
     settings: &Settings,
+    raw_accounts: &Result<HashMap<ProviderId, ProviderAccountData>, String>,
+    cookies: &ManualCookies,
+    api_keys: &ApiKeys,
     web_timeout: u64,
-) -> Option<ClaudeAccountsInput> {
+) -> PreparedUsageAccounts {
     if provider_id == ProviderId::Claude {
-        return collect_claude_accounts(true, settings, Some(web_timeout)).await;
+        let data = match raw_accounts {
+            Ok(map) => Ok(map.get(&ProviderId::Claude).cloned().unwrap_or_default()),
+            Err(error) => Err(error.clone()),
+        };
+        return PreparedUsageAccounts::Claude(claude_account_rows_from_data(
+            data,
+            settings,
+            cookies,
+            api_keys,
+            Some(web_timeout),
+        ));
     }
-    let plan = match plan_token_accounts_off_runtime(&[provider_id], settings)
-        .await
-        .remove(&provider_id)?
-    {
-        Ok(plan) => plan,
+    if !TokenAccountSupport::is_supported(provider_id) {
+        return PreparedUsageAccounts::None;
+    }
+    let data = match raw_accounts {
+        Ok(map) => map.get(&provider_id).cloned().unwrap_or_default(),
         Err(error) => {
-            return Some(ClaudeAccountsInput {
-                accounts: Err(error),
-                incomplete: false,
-            });
+            return PreparedUsageAccounts::Plan(Err(format!(
+                "token accounts unavailable: {error}"
+            )));
         }
     };
-    // A passive plan never fetches its accounts; the provider keeps its one
-    // ordinary row, as the dashboard does.
-    if plan.passive {
-        return None;
+    if data.accounts.is_empty() {
+        return PreparedUsageAccounts::None;
     }
-    let (_, section) = fetch_account_plan(accounts_only(plan, web_timeout), None).await;
-    Some(section)
+    PreparedUsageAccounts::Plan(Ok(Box::new(account_plan(
+        provider_id,
+        &data,
+        settings,
+        cookies,
+        api_keys,
+    ))))
 }
 
 /// `plan` for `/usage`, which reads only the account rows: the provider's own
@@ -697,9 +850,9 @@ impl BuildDeadline {
 
 /// One provider's configured token accounts for an expanded snapshot, with
 /// each account's fetch context already resolved.
-struct AccountPlan {
+pub(in crate::cli::serve) struct AccountPlan {
     provider_id: ProviderId,
-    rows: Vec<(TokenAccount, FetchContext)>,
+    pub(in crate::cli::serve) rows: Vec<(TokenAccount, FetchContext)>,
     active_id: Option<uuid::Uuid>,
     minimum_delay: Option<Duration>,
     /// The saved sessions are inactive for this route, so the rows are listed
@@ -848,7 +1001,7 @@ fn passive_account_rows(plan: &AccountPlan) -> Vec<AccountFetchEnvelope> {
 /// from the desktop refresh: the stored cookie and key are dropped. Each row
 /// describes that one account, so providers must not fall back to an ambient
 /// login (Grok's ~/.grok switch) or another credential.
-fn account_fetch_context(
+pub(in crate::cli) fn account_fetch_context(
     provider_id: ProviderId,
     settings: &Settings,
     cookies: &ManualCookies,
@@ -1611,28 +1764,117 @@ mod usage_account_tests {
 
     #[test]
     fn an_ordinary_mistral_row_follows_the_saved_source_and_cookies_off() {
-        use crate::core::SourceMode;
-        let id = ProviderId::Mistral;
-        for (source, cookies, mode, missing) in [
-            ("auto", "off", SourceMode::Auto, true),
-            ("oauth", "auto", SourceMode::OAuth, false),
-            ("web", "auto", SourceMode::Web, false),
-        ] {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            use crate::core::SourceMode;
+            let id = ProviderId::Mistral;
+            for (source, cookies, mode, missing) in [
+                ("auto", "off", SourceMode::Auto, true),
+                ("oauth", "auto", SourceMode::OAuth, false),
+                ("web", "auto", SourceMode::Web, false),
+            ] {
+                let mut settings = Settings::default();
+                settings.set_usage_source(id, source);
+                settings.set_cookie_source(id, cookies);
+                let ctx = ordinary_context_with_accounts(
+                    id,
+                    &settings,
+                    &Ok(None),
+                    ManualCookies::default,
+                );
+                assert_eq!(ctx.source_mode, mode, "{source}");
+                assert_eq!(ctx.manual_cookie_missing, missing, "{source}");
+                assert!(ctx.key_lane_allowed, "{source}");
+            }
+        });
+    }
+
+    #[test]
+    fn an_ordinary_row_sends_the_saved_cookie_for_every_cookie_provider() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            for id in [ProviderId::WorkBuddy, ProviderId::Lumo] {
+                let mut settings = Settings::default();
+                settings.set_cookie_source(id, "manual");
+                let mut cookies = ManualCookies::default();
+                cookies.set(id.cli_name(), "synthetic=saved");
+                cookies.save().expect("save cookies");
+                let ctx = ordinary_context(id, &settings);
+                assert_eq!(
+                    ctx.manual_cookie_header.as_deref(),
+                    Some("synthetic=saved"),
+                    "{id:?}"
+                );
+                assert!(!ctx.manual_cookie_missing, "{id:?}");
+
+                // A malformed saved cookie reaches the provider unchanged, so
+                // the provider rejects it instead of using another login.
+                let mut cookies = ManualCookies::default();
+                cookies.set(id.cli_name(), "not-a-cookie");
+                cookies.save().expect("save cookies");
+                let ctx = ordinary_context(id, &settings);
+                assert_eq!(
+                    ctx.manual_cookie_header.as_deref(),
+                    Some("not-a-cookie"),
+                    "{id:?}"
+                );
+                assert!(!ctx.manual_cookie_missing, "{id:?}");
+                if id == ProviderId::Lumo {
+                    use crate::core::Provider as _;
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("runtime");
+                    let error = runtime
+                        .block_on(
+                            crate::providers::LumoProvider::with_base_url("http://127.0.0.1:9")
+                                .fetch_usage(&ctx),
+                        )
+                        .expect_err("a malformed saved cookie fails closed");
+                    assert!(
+                        matches!(
+                            error,
+                            crate::core::ProviderError::NotInstalled(ref message)
+                                if message == "Use a Lumo Code file login or set LUMO_COOKIE to one AUTH-<UID>=<value> cookie."
+                        ),
+                        "{error:?}"
+                    );
+                }
+
+                settings.set_cookie_source(id, "off");
+                let ctx = ordinary_context(id, &settings);
+                assert_eq!(ctx.manual_cookie_header, None, "{id:?}");
+                assert!(ctx.manual_cookie_missing, "{id:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn an_ordinary_row_uses_the_selected_session_account() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let id = ProviderId::WorkBuddy;
             let mut settings = Settings::default();
-            settings.set_usage_source(id, source);
-            settings.set_cookie_source(id, cookies);
+            settings.set_cookie_source(id, "manual");
+            let mut cookies = ManualCookies::default();
+            cookies.set(id.cli_name(), "session=stored");
+            cookies.save().expect("save cookies");
+            let mut data = ProviderAccountData::new();
+            data.add_account(TokenAccount::new("Work", "session=selected"));
+            data.set_active(0);
+            TokenAccountStore::new()
+                .save_provider(id, &data)
+                .expect("save accounts");
             let ctx = ordinary_context(id, &settings);
-            assert_eq!(ctx.source_mode, mode, "{source}");
-            assert_eq!(ctx.manual_cookie_missing, missing, "{source}");
-            assert!(ctx.key_lane_allowed, "{source}");
-        }
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                Some("session=selected")
+            );
+        });
     }
 
     #[test]
     fn an_ordinary_claude_row_without_a_saved_cookie_reads_no_browser() {
         crate::cli::fetch_context::test_support::with_empty_config(|| {
             let id = ProviderId::Claude;
-            for (cookies, no_browser) in [("manual", true), ("auto", false), ("off", false)] {
+            for (cookies, no_browser) in [("manual", true), ("auto", false), ("off", true)] {
                 let mut settings = Settings::default();
                 settings.set_cookie_source(id, cookies);
                 let ctx = ordinary_context(id, &settings);
