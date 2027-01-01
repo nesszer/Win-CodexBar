@@ -311,7 +311,7 @@ fn prewarm_flyout(cx: &mut App) {
         point(px(0.), px(0.)),
         size(px(PANEL_W), px(parts.content_height)),
     );
-    let grows_up = tray_grows_up(None, cx);
+    let grows_up = true;
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -2192,19 +2192,6 @@ pub(crate) fn proof_origin() -> Option<gpui::Point<gpui::Pixels>> {
 /// harness. Otherwise it centers on the tray icon, above it when the taskbar
 /// is at the bottom, kept on the display; without an anchor it sits at the
 /// bottom right.
-/// True when the tray sits in the lower half of the screen, so the flyout opens upward.
-fn tray_grows_up(anchor: Option<&tray::Anchor>, cx: &App) -> bool {
-    let (Some(a), Some(display)) = (anchor, cx.primary_display()) else {
-        return true;
-    };
-    let b = display.bounds();
-    let (top, bottom) = (
-        f32::from(b.origin.y),
-        f32::from(b.origin.y) + f32::from(b.size.height),
-    );
-    a.y + a.h / 2.0 > (top + bottom) / 2.0
-}
-
 /// The display whose work area holds `point`, else the primary display.
 fn display_at(
     point: Option<(f32, f32)>,
@@ -2245,6 +2232,16 @@ fn target_dpi_scale(display: Option<gpui::DisplayId>, window: &Window) -> f32 {
     display
         .and_then(window_place::display_dpi_scale)
         .unwrap_or_else(|| window_place::dpi_scale(window))
+}
+
+/// Whether a new flyout window can be shown as it is created. Windows creates it on the
+/// primary display, and moving it to a display with another scale resizes it, so there it
+/// opens hidden and `show_at` moves it before sizing it.
+fn shows_at_creation(zoom: f32, target: Option<f32>, primary: Option<f32>) -> bool {
+    zoom == 1.0
+        && target
+            .zip(primary)
+            .is_none_or(|(target, primary)| (target - primary).abs() < 0.001)
 }
 
 /// Panel scale from settings: clamped percent as a multiplier (1.0..=2.0).
@@ -2370,6 +2367,104 @@ fn placed_panel(
     })
 }
 
+/// Each display's physical rectangle, scale and screen-unit work area.
+fn display_infos(
+    displays: &[std::rc::Rc<dyn gpui::PlatformDisplay>],
+) -> Vec<flyout_placement::DisplayInfo> {
+    displays
+        .iter()
+        .map(|d| {
+            let scale = window_place::display_dpi_scale(d.id())
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .unwrap_or(1.0);
+            let b = d.bounds();
+            let physical = window_place::display_rect(d.id())
+                .map(|(x, y, w, h)| flyout_placement::Rect {
+                    x: x as f32,
+                    y: y as f32,
+                    w: w as f32,
+                    h: h as f32,
+                })
+                .unwrap_or_else(|| flyout_placement::Rect {
+                    x: f32::from(b.origin.x) * scale,
+                    y: f32::from(b.origin.y) * scale,
+                    w: f32::from(b.size.width) * scale,
+                    h: f32::from(b.size.height) * scale,
+                });
+            // The work area (taskbar excluded), as Tauri clamps to.
+            let work = d.visible_bounds();
+            flyout_placement::DisplayInfo {
+                physical,
+                scale,
+                work: flyout_placement::Rect {
+                    x: f32::from(work.origin.x),
+                    y: f32::from(work.origin.y),
+                    w: f32::from(work.size.width),
+                    h: f32::from(work.size.height),
+                },
+            }
+        })
+        .collect()
+}
+
+/// The complete pure placement decision: display, screen-unit origin and size,
+/// and whether the panel opens upward.
+#[derive(Debug, PartialEq)]
+struct FlyoutPlan {
+    display: usize,
+    origin: (f32, f32),
+    size: (f32, f32),
+    grows_up: bool,
+}
+
+/// Chooses the display from the tray icon's physical centre, converts the anchor to
+/// that display's screen units, then places the panel there (or restores the saved
+/// position on its saved display).
+fn plan_flyout_placement(
+    displays: &[flyout_placement::DisplayInfo],
+    primary: Option<usize>,
+    anchor: Option<tray::Anchor>,
+    content: f32,
+    zoom: f32,
+    stored: Option<(f32, f32)>,
+    stored_display: Option<usize>,
+) -> Option<FlyoutPlan> {
+    let areas: Vec<flyout_placement::Rect> = displays.iter().map(|d| d.work).collect();
+    let anchor_rect = anchor.map(|a| flyout_placement::Rect {
+        x: a.x,
+        y: a.y,
+        w: a.w,
+        h: a.h,
+    });
+    let target = flyout_placement::tray_target(displays, anchor_rect, primary);
+    let grows_up = target.as_ref().is_none_or(|t| t.grows_up);
+    let anchor_display = target.as_ref().map(|t| t.display);
+    let screen_anchor = target
+        .as_ref()
+        .and_then(|t| t.anchor)
+        .map(|r| tray::Anchor {
+            x: r.x,
+            y: r.y,
+            w: r.w,
+            h: r.h,
+        });
+    let placed = placed_panel(
+        &areas,
+        content,
+        zoom,
+        stored,
+        screen_anchor,
+        anchor_display,
+        stored_display,
+    )?;
+    Some(FlyoutPlan {
+        display: placed.display,
+        origin: placed.origin,
+        size: placed.size,
+        grows_up,
+    })
+}
+
 fn place_flyout(
     anchor: Option<tray::Anchor>,
     content: f32,
@@ -2380,31 +2475,32 @@ fn place_flyout(
     gpui::Point<gpui::Pixels>,
     Option<gpui::DisplayId>,
     (f32, f32),
+    bool,
 ) {
     let displays = cx.displays();
-    let areas: Vec<flyout_placement::Rect> = displays
-        .iter()
-        .map(|d| {
-            // The work area (taskbar excluded), as Tauri clamps to.
-            let b = d.visible_bounds();
-            flyout_placement::Rect {
-                x: f32::from(b.origin.x),
-                y: f32::from(b.origin.y),
-                w: f32::from(b.size.width),
-                h: f32::from(b.size.height),
-            }
-        })
-        .collect();
+    let infos = display_infos(&displays);
+    let areas: Vec<flyout_placement::Rect> = infos.iter().map(|d| d.work).collect();
     let index_of = |display: &Option<std::rc::Rc<dyn gpui::PlatformDisplay>>| {
         display
             .as_ref()
             .and_then(|d| displays.iter().position(|x| x.id() == d.id()))
     };
+    let primary = cx
+        .primary_display()
+        .and_then(|d| displays.iter().position(|x| x.id() == d.id()));
+    let anchor_rect = anchor.map(|a| flyout_placement::Rect {
+        x: a.x,
+        y: a.y,
+        w: a.w,
+        h: a.h,
+    });
+    let target = flyout_placement::tray_target(&infos, anchor_rect, primary);
+    let grows_up = target.as_ref().is_none_or(|t| t.grows_up);
     if let Some(p) = proof_origin() {
         let display = display_at(Some((f32::from(p.x), f32::from(p.y))), cx);
         let index = index_of(&display);
         let size = scaled_size(content, zoom, index.map(|i| areas[i].h));
-        return (p, display.map(|d| d.id()), size);
+        return (p, display.map(|d| d.id()), size, grows_up);
     }
     let stored = settings
         .tray_panel_movable
@@ -2419,27 +2515,27 @@ fn place_flyout(
                 .iter()
                 .position(|d| window_place::display_origin(d.id()) == Some(origin))
         });
-    let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
-    let anchor_display = index_of(&display_at(anchor_point, cx));
-    if let Some(placed) = placed_panel(
-        &areas,
+    if let Some(placed) = plan_flyout_placement(
+        &infos,
+        primary,
+        anchor,
         content,
         zoom,
         stored,
-        anchor,
-        anchor_display,
         stored_display,
     ) {
         return (
             point(px(placed.origin.0), px(placed.origin.1)),
             displays.get(placed.display).map(|d| d.id()),
             placed.size,
+            placed.grows_up,
         );
     }
     (
         point(px(0.0), px(0.0)),
         None,
         scaled_size(content, zoom, None),
+        grows_up,
     )
 }
 
@@ -2727,8 +2823,8 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     let zoom = panel_zoom(&settings);
     let mut parts = flyout_parts(cx, &settings);
     let content = parts.content_height;
-    let grows_up = tray_grows_up(anchor.as_ref(), cx);
-    let (origin, display, (width, height)) = place_flyout(anchor, content, zoom, &settings, cx);
+    let (origin, display, (width, height), grows_up) =
+        place_flyout(anchor, content, zoom, &settings, cx);
     parts.content_height = height / zoom;
     let bounds = Bounds::new(origin, size(px(width), px(height)));
     let opened_bottom = f32::from(bounds.origin.y) + height;
@@ -2794,7 +2890,14 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
         spare.update(cx, |_, window, _| window.remove_window()).ok();
         return open_flyout(anchor, cx);
     }
-    let show_now = zoom == 1.0;
+    let primary_scale = cx
+        .primary_display()
+        .and_then(|d| window_place::display_dpi_scale(d.id()));
+    let show_now = shows_at_creation(
+        zoom,
+        display.and_then(window_place::display_dpi_scale),
+        primary_scale,
+    );
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -2804,11 +2907,17 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
             is_minimizable: false,
             show: show_now,
             focus: show_now,
+            display_id: display,
             ..Default::default()
         },
         move |window, cx| {
             if show_now {
-                window_place::pin_origin(window, bounds.origin, cx);
+                window_place::pin_origin_at_scale(
+                    window,
+                    target_dpi_scale(display, window),
+                    bounds.origin,
+                    cx,
+                );
             }
             // Without this the first paint can find nothing dirty and show a
             // blank window until something else invalidates it (70-130 ms on
@@ -3663,6 +3772,273 @@ mod flyout_height_tests {
         };
         let area = flyout_placement::Rect { h: 300.0, ..WORK };
         assert_eq!(rezoom_origin(old, 620.0, 500.0, area, None), (0.0, 0.0));
+    }
+
+    fn display_info(
+        physical: flyout_placement::Rect,
+        scale: f32,
+        work: flyout_placement::Rect,
+    ) -> flyout_placement::DisplayInfo {
+        flyout_placement::DisplayInfo {
+            physical,
+            scale,
+            work,
+        }
+    }
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> flyout_placement::Rect {
+        flyout_placement::Rect { x, y, w, h }
+    }
+
+    fn inside(origin: (f32, f32), size: (f32, f32), area: flyout_placement::Rect) -> bool {
+        let eps = 0.01;
+        origin.0 >= area.x - eps
+            && origin.0 + size.0 <= area.x + area.w + eps
+            && origin.1 >= area.y - eps
+            && origin.1 + size.1 <= area.y + area.h + eps
+    }
+
+    fn scaled_pair() -> (flyout_placement::DisplayInfo, flyout_placement::DisplayInfo) {
+        (
+            display_info(
+                rect(0.0, 0.0, 1920.0, 1080.0),
+                1.0,
+                rect(0.0, 0.0, 1920.0, 1040.0),
+            ),
+            display_info(
+                rect(1920.0, 0.0, 2560.0, 1440.0),
+                1.5,
+                rect(1280.0, 0.0, 1706.6667, 920.0),
+            ),
+        )
+    }
+
+    #[test]
+    fn flyout_plan_uses_the_scaled_second_display_for_every_choice() {
+        let (primary, secondary) = scaled_pair();
+        let plan = plan_flyout_placement(
+            &[primary, secondary],
+            Some(0),
+            anchor(4416.0, 1412.0),
+            1000.0,
+            1.0,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.display, 1);
+        assert!(plan.grows_up);
+        assert_eq!(plan.size.1, 904.0);
+        assert!(inside(plan.origin, plan.size, secondary.work), "{plan:?}");
+        assert!(plan.origin.1 + plan.size.1 <= 1412.0 / 1.5, "{plan:?}");
+    }
+
+    #[test]
+    fn flyout_plan_grows_up_on_a_display_above_the_primary() {
+        let (primary, _) = scaled_pair();
+        let above_bottom = display_info(
+            rect(0.0, -1080.0, 1920.0, 1080.0),
+            1.0,
+            rect(0.0, -1080.0, 1920.0, 1040.0),
+        );
+        let plan = plan_flyout_placement(
+            &[primary, above_bottom],
+            Some(0),
+            anchor(1700.0, -80.0),
+            500.0,
+            1.0,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.display, 1);
+        assert!(plan.grows_up);
+        assert!(
+            plan.origin.1 >= -1080.0 && plan.origin.1 <= -40.0,
+            "{plan:?}"
+        );
+        let bottom = plan.origin.1 + plan.size.1;
+        assert!(bottom <= -40.0 + 0.01, "{plan:?}");
+        let taller = flyout_placement::reanchored_y(plan.origin.1, bottom, 700.0, plan.grows_up);
+        assert_eq!(taller, bottom - 700.0);
+        assert_eq!(taller + 700.0, bottom);
+        assert!(taller >= -1080.0 && taller + 700.0 <= -40.0 + 0.01);
+
+        let above_top = display_info(
+            rect(0.0, -1080.0, 1920.0, 1080.0),
+            1.0,
+            rect(0.0, -1040.0, 1920.0, 1040.0),
+        );
+        let top = plan_flyout_placement(
+            &[primary, above_top],
+            Some(0),
+            anchor(1700.0, -1060.0),
+            500.0,
+            1.0,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(top.display, 1);
+        assert!(!top.grows_up);
+        assert!(top.origin.1 > -1060.0, "{top:?}");
+        assert!(top.origin.1 + top.size.1 <= 0.01, "{top:?}");
+    }
+
+    #[test]
+    fn flyout_plan_picks_the_same_display_when_screen_rects_overlap() {
+        let (primary, secondary) = scaled_pair();
+        for physical_icon in [(2500.0, 1412.0), (1500.0, 1050.0)] {
+            let first = plan_flyout_placement(
+                &[primary, secondary],
+                Some(0),
+                anchor(physical_icon.0, physical_icon.1),
+                500.0,
+                1.0,
+                None,
+                None,
+            )
+            .unwrap();
+            let second = plan_flyout_placement(
+                &[secondary, primary],
+                Some(1),
+                anchor(physical_icon.0, physical_icon.1),
+                500.0,
+                1.0,
+                None,
+                None,
+            )
+            .unwrap();
+            let first_id = [primary, secondary][first.display].physical;
+            let second_id = [secondary, primary][second.display].physical;
+            assert_eq!(first_id, second_id, "icon={physical_icon:?}");
+            assert_eq!(first.origin, second.origin, "icon={physical_icon:?}");
+            assert_eq!(first.size, second.size, "icon={physical_icon:?}");
+            assert_eq!(first.grows_up, second.grows_up, "icon={physical_icon:?}");
+        }
+        let on_secondary = plan_flyout_placement(
+            &[primary, secondary],
+            Some(0),
+            anchor(2500.0, 1412.0),
+            500.0,
+            1.0,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            [primary, secondary][on_secondary.display].physical,
+            secondary.physical
+        );
+        let on_primary = plan_flyout_placement(
+            &[secondary, primary],
+            Some(1),
+            anchor(1500.0, 1050.0),
+            500.0,
+            1.0,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            [secondary, primary][on_primary.display].physical,
+            primary.physical
+        );
+    }
+
+    #[test]
+    fn flyout_plan_keeps_a_single_display_at_100_and_150_percent() {
+        let only_100 = display_info(
+            rect(0.0, 0.0, 1920.0, 1080.0),
+            1.0,
+            rect(0.0, 0.0, 1920.0, 1040.0),
+        );
+        let tray_anchor = tray::Anchor {
+            x: 900.0,
+            y: 770.0,
+            w: 32.0,
+            h: 24.0,
+        };
+        let plan = plan_flyout_placement(
+            &[only_100],
+            Some(0),
+            Some(tray_anchor),
+            400.0,
+            1.0,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.display, 0);
+        assert_eq!(
+            plan.origin,
+            anchor_origin(Some(tray_anchor), 400.0, 1.0, only_100.work)
+        );
+        assert_eq!(plan.size, (310.0, 400.0));
+        assert!(plan.grows_up);
+        let corner =
+            plan_flyout_placement(&[only_100], Some(0), None, 400.0, 1.0, None, None).unwrap();
+        assert_eq!(
+            corner.origin,
+            anchor_origin(None, 400.0, 1.0, only_100.work)
+        );
+        assert_eq!(corner.display, 0);
+        assert!(corner.grows_up);
+
+        let only_150 = display_info(
+            rect(0.0, 0.0, 2560.0, 1440.0),
+            1.5,
+            rect(0.0, 0.0, 1706.6667, 920.0),
+        );
+        for tray_anchor in [anchor(2400.0, 1388.0), None] {
+            let plan =
+                plan_flyout_placement(&[only_150], Some(0), tray_anchor, 1000.0, 1.0, None, None)
+                    .unwrap();
+            assert_eq!(plan.display, 0);
+            assert_eq!(plan.size.1, 904.0);
+            assert!(plan.grows_up);
+            assert!(inside(plan.origin, plan.size, only_150.work), "{plan:?}");
+        }
+    }
+
+    #[test]
+    fn flyout_plan_restores_a_saved_display_and_falls_back_to_the_nearest() {
+        let (primary, secondary) = scaled_pair();
+        let saved = plan_flyout_placement(
+            &[primary, secondary],
+            Some(0),
+            anchor(4416.0, 1412.0),
+            300.0,
+            1.0,
+            Some((1460.0, 150.0)),
+            Some(0),
+        )
+        .unwrap();
+        assert_eq!(saved.display, 0);
+        assert_eq!(saved.origin, (1460.0, 150.0));
+
+        let offscreen = plan_flyout_placement(
+            &[primary, secondary],
+            Some(0),
+            anchor(5000.0, 200.0),
+            400.0,
+            1.0,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(offscreen.display, 1);
+    }
+
+    #[test]
+    fn cold_open_is_hidden_first_on_a_display_with_another_scale() {
+        assert!(shows_at_creation(1.0, Some(1.0), Some(1.0)));
+        assert!(shows_at_creation(1.0, Some(1.5), Some(1.5)));
+        assert!(!shows_at_creation(1.0, Some(1.5), Some(1.0)));
+        assert!(!shows_at_creation(1.0, Some(1.0), Some(1.5)));
+        assert!(!shows_at_creation(1.25, Some(1.0), Some(1.0)));
+        assert!(shows_at_creation(1.0, None, None));
+        assert!(shows_at_creation(1.0, None, Some(1.0)));
     }
 }
 

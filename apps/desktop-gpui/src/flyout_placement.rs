@@ -336,6 +336,109 @@ pub fn reanchored_y(old_y: f32, bottom: f32, new_h: f32, grows_up: bool) -> f32 
     if grows_up { bottom - new_h } else { old_y }
 }
 
+/// One display's physical rectangle and scale, with its work area in screen units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DisplayInfo {
+    /// Full monitor rectangle in physical pixels.
+    pub physical: Rect,
+    /// DPI scale factor (1.0 = 100%).
+    pub scale: f32,
+    /// Work area (taskbar excluded) in screen units.
+    pub work: Rect,
+}
+
+/// The display chosen for the tray panel, the anchor converted to that display's
+/// screen units, and whether the panel opens upward.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrayTarget {
+    pub display: usize,
+    pub anchor: Option<Rect>,
+    pub grows_up: bool,
+}
+
+fn holds_point(r: &Rect, x: f32, y: f32) -> bool {
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+fn nearest_distance(r: &Rect, x: f32, y: f32) -> f32 {
+    let dx = if x < r.x {
+        r.x - x
+    } else if x > r.x + r.w {
+        x - (r.x + r.w)
+    } else {
+        0.0
+    };
+    let dy = if y < r.y {
+        r.y - y
+    } else if y > r.y + r.h {
+        y - (r.y + r.h)
+    } else {
+        0.0
+    };
+    dx * dx + dy * dy
+}
+
+fn safe_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+/// Chooses the display from the tray icon's physical centre first, then converts
+/// the anchor to that display's screen units. The same display decides the height
+/// limit, placement and whether the panel opens upward. Displays whose screen-unit
+/// rectangles overlap still pick the one that physically holds the icon.
+pub fn tray_target(
+    displays: &[DisplayInfo],
+    anchor: Option<Rect>,
+    primary: Option<usize>,
+) -> Option<TrayTarget> {
+    if displays.is_empty() {
+        return None;
+    }
+    let (display, anchor_screen) =
+        match anchor {
+            Some(a) => {
+                let (x, y) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
+                let display =
+                    displays
+                        .iter()
+                        .position(|d| holds_point(&d.physical, x, y))
+                        .or_else(|| {
+                            displays
+                                .iter()
+                                .enumerate()
+                                .min_by(|(_, a), (_, b)| {
+                                    nearest_distance(&a.physical, x, y)
+                                        .total_cmp(&nearest_distance(&b.physical, x, y))
+                                })
+                                .map(|(i, _)| i)
+                        })?;
+                let scale = safe_scale(displays[display].scale);
+                let screen = Rect {
+                    x: a.x / scale,
+                    y: a.y / scale,
+                    w: a.w / scale,
+                    h: a.h / scale,
+                };
+                (display, Some(screen))
+            }
+            None => (primary.filter(|&i| i < displays.len())?, None),
+        };
+    let d = displays[display];
+    let grows_up = match anchor_screen {
+        Some(a) => a.y + a.h / 2.0 > d.work.y + d.work.h / 2.0,
+        None => true,
+    };
+    Some(TrayTarget {
+        display,
+        anchor: anchor_screen,
+        grows_up,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,6 +660,231 @@ mod tests {
         assert!(!f.entries.contains_key(DISPLAY_KEY));
         assert_eq!(f.entries.get("floatbar"), Some(&entry(12, 34)));
         assert!(!clear_flyout_entry(&mut f));
+    }
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.01
+    }
+
+    fn display(x: f32, y: f32, w: f32, h: f32, scale: f32, work: Rect) -> DisplayInfo {
+        DisplayInfo {
+            physical: Rect { x, y, w, h },
+            scale,
+            work,
+        }
+    }
+
+    fn anchor(x: f32, y: f32) -> Rect {
+        Rect {
+            x,
+            y,
+            w: 32.0,
+            h: 24.0,
+        }
+    }
+
+    #[test]
+    fn tray_target_converts_the_icon_on_a_scaled_display_to_its_right() {
+        let primary = display(
+            0.0,
+            0.0,
+            1920.0,
+            1080.0,
+            1.0,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1920.0,
+                h: 1040.0,
+            },
+        );
+        let secondary = display(
+            1920.0,
+            0.0,
+            2560.0,
+            1440.0,
+            1.5,
+            Rect {
+                x: 1280.0,
+                y: 0.0,
+                w: 1706.6667,
+                h: 920.0,
+            },
+        );
+        let target =
+            tray_target(&[primary, secondary], Some(anchor(4416.0, 1412.0)), Some(0)).unwrap();
+        assert_eq!(target.display, 1);
+        let a = target.anchor.unwrap();
+        assert!(close(a.x, 2944.0), "anchor={a:?}");
+        assert!(close(a.y, 1412.0 / 1.5), "anchor={a:?}");
+        assert!(
+            close(a.w, 32.0 / 1.5) && close(a.h, 24.0 / 1.5),
+            "anchor={a:?}"
+        );
+        assert!(target.grows_up);
+    }
+
+    #[test]
+    fn tray_target_grows_up_on_a_display_above_the_primary() {
+        let primary = display(
+            0.0,
+            0.0,
+            1920.0,
+            1080.0,
+            1.0,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1920.0,
+                h: 1040.0,
+            },
+        );
+        let above = display(
+            0.0,
+            -1080.0,
+            1920.0,
+            1080.0,
+            1.0,
+            Rect {
+                x: 0.0,
+                y: -1080.0,
+                w: 1920.0,
+                h: 1040.0,
+            },
+        );
+        let target = tray_target(&[primary, above], Some(anchor(1700.0, -80.0)), Some(0)).unwrap();
+        assert_eq!(target.display, 1);
+        assert!(target.grows_up);
+        let top = tray_target(&[primary, above], Some(anchor(1700.0, -1060.0)), Some(0)).unwrap();
+        assert_eq!(top.display, 1);
+        assert!(!top.grows_up);
+    }
+
+    #[test]
+    fn tray_target_ignores_overlapping_screen_rects_in_both_list_orders() {
+        let primary = display(
+            0.0,
+            0.0,
+            1920.0,
+            1080.0,
+            1.0,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1920.0,
+                h: 1040.0,
+            },
+        );
+        let secondary = display(
+            1920.0,
+            0.0,
+            2560.0,
+            1440.0,
+            1.5,
+            Rect {
+                x: 1280.0,
+                y: 0.0,
+                w: 1706.6667,
+                h: 920.0,
+            },
+        );
+        // 2500 / 1.5 = 1666.7, inside the primary's screen rect too.
+        let a = anchor(2500.0, 1412.0);
+        let first = tray_target(&[primary, secondary], Some(a), Some(0)).unwrap();
+        let second = tray_target(&[secondary, primary], Some(a), Some(1)).unwrap();
+        assert_eq!(first.display, 1);
+        assert_eq!(second.display, 0);
+        assert_eq!(first.anchor, second.anchor);
+        assert!(first.anchor.unwrap().x > 1280.0 && first.anchor.unwrap().x < 1920.0);
+        assert!(first.grows_up && second.grows_up);
+    }
+
+    #[test]
+    fn tray_target_keeps_a_single_display_at_150_percent() {
+        let only = display(
+            0.0,
+            0.0,
+            2560.0,
+            1440.0,
+            1.5,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1706.6667,
+                h: 920.0,
+            },
+        );
+        let target = tray_target(&[only], Some(anchor(2400.0, 1380.0)), Some(0)).unwrap();
+        assert_eq!(target.display, 0);
+        let a = target.anchor.unwrap();
+        assert!(close(a.x, 1600.0) && close(a.y, 920.0), "anchor={a:?}");
+        assert!(target.grows_up);
+    }
+
+    #[test]
+    fn tray_target_uses_a_safe_scale_and_the_work_area_midpoint() {
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(safe_scale(bad), 1.0);
+        }
+        assert_eq!(safe_scale(1.5), 1.5);
+
+        // The work area's midpoint decides grows_up, not the physical rectangle.
+        let d = display(
+            0.0,
+            0.0,
+            1000.0,
+            800.0,
+            0.0,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1000.0,
+                h: 700.0,
+            },
+        );
+        let above_mid = tray_target(&[d], Some(anchor(400.0, 600.0)), Some(0)).unwrap();
+        assert!(above_mid.grows_up);
+        let a = above_mid.anchor.unwrap();
+        assert!(close(a.x, 400.0) && close(a.y, 600.0), "anchor={a:?}");
+        let below_mid = tray_target(&[d], Some(anchor(400.0, 100.0)), Some(0)).unwrap();
+        assert!(!below_mid.grows_up);
+    }
+
+    #[test]
+    fn tray_target_uses_the_nearest_display_when_none_holds_the_icon() {
+        let primary = display(
+            0.0,
+            0.0,
+            1920.0,
+            1080.0,
+            1.0,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1920.0,
+                h: 1040.0,
+            },
+        );
+        let secondary = display(
+            1920.0,
+            0.0,
+            2560.0,
+            1440.0,
+            1.5,
+            Rect {
+                x: 1280.0,
+                y: 0.0,
+                w: 1706.6667,
+                h: 920.0,
+            },
+        );
+        let target =
+            tray_target(&[primary, secondary], Some(anchor(5000.0, 200.0)), Some(0)).unwrap();
+        assert_eq!(target.display, 1);
+        let none = tray_target(&[primary, secondary], None, Some(0)).unwrap();
+        assert_eq!(none.display, 0);
+        assert_eq!(none.anchor, None);
+        assert!(none.grows_up);
     }
 
     #[test]
