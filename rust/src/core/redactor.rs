@@ -158,16 +158,173 @@ fn any_secret_key_regex() -> &'static Regex {
     })
 }
 
-/// A single- or double-quoted key containing a JSON `\uXXXX` escape before
-/// its separator, which the literal key-name rules do not match.
-fn unicode_escaped_key_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
-        Regex::new(
-            r#"(?:"[^"\r\n]*\\+u[0-9a-fA-F]{4}[^"\r\n]*"|'[^'\r\n]*\\+u[0-9a-fA-F]{4}[^'\r\n]*')[ \t]*[:=]"#,
-        )
-        .expect("Invalid unicode escaped key regex")
-    })
+const MAX_UNICODE_KEY_ESCAPE_DEPTH: usize = 8;
+
+/// True when `text` contains a `\uXXXX` escape with four hex digits.
+fn contains_unicode_escape(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for index in 0..bytes.len() {
+        if bytes[index] == b'\\'
+            && bytes.get(index + 1) == Some(&b'u')
+            && bytes
+                .get(index + 2..index + 6)
+                .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Convert one quoted escaping layer (`\\`, `\"`, `\'`) while keeping
+/// other escapes such as `\uXXXX` verbatim.
+fn unescape_quoted_layer(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\'
+            && let Some(&next) = chars.peek()
+            && matches!(next, '\\' | '"' | '\'')
+        {
+            chars.next();
+            out.push(next);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Decode `\uXXXX` and quoted-layer escapes in a candidate key name.
+fn decode_escaped_key(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let chars: Vec<char> = raw.chars().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index] == '\\'
+            && let Some(&next) = chars.get(index + 1)
+        {
+            if matches!(next, '\\' | '"' | '\'') {
+                out.push(next);
+                index += 2;
+                continue;
+            }
+            if next == 'u'
+                && index + 6 <= chars.len()
+                && chars[index + 2..index + 6]
+                    .iter()
+                    .all(|ch| ch.is_ascii_hexdigit())
+            {
+                let hex: String = chars[index + 2..index + 6].iter().collect();
+                let code = u32::from_str_radix(&hex, 16).unwrap_or(0xFFFD);
+                out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+                index += 6;
+                continue;
+            }
+        }
+        out.push(chars[index]);
+        index += 1;
+    }
+    out
+}
+
+/// Whether a decoded key name ends in a sensitive field name.
+fn is_sensitive_decoded_key(decoded: &str) -> bool {
+    let trimmed = decoded.trim_end();
+    let lower = trimmed.to_ascii_lowercase();
+    let lower = lower.trim_end_matches('\\');
+    [
+        "api_key",
+        "apikey",
+        "x-api-key",
+        "x-goog-api-key",
+        "token",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "oauth_token",
+        "device_code",
+        "verification_code",
+        "authorization_code",
+        "client_secret",
+        "secret",
+        "password",
+        "authorization",
+        "cookie",
+    ]
+    .iter()
+    .any(|key| lower.ends_with(key))
+}
+
+/// Whether a tail holds a quoted key with a `\uXXXX` escape whose decoded name
+/// is sensitive.
+fn has_unicode_escaped_key(tail: &str) -> bool {
+    has_unicode_escaped_key_at_depth(tail, 0)
+}
+
+fn has_unicode_escaped_key_at_depth(text: &str, depth: usize) -> bool {
+    if !contains_unicode_escape(text) {
+        return false;
+    }
+    if depth >= MAX_UNICODE_KEY_ESCAPE_DEPTH {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    for &quote in b"\"'" {
+        let mut last_quote: Option<usize> = None;
+        let mut backslashes = 0usize;
+        for (index, &byte) in bytes.iter().enumerate() {
+            if matches!(byte, b'\r' | b'\n') {
+                last_quote = None;
+                backslashes = 0;
+                continue;
+            }
+            if byte == quote {
+                if backslashes % 2 == 1 {
+                    backslashes = 0;
+                    continue;
+                }
+                if let Some(open) = last_quote {
+                    let content = &text[open + 1..index];
+                    let mut next = index + 1;
+                    while next < bytes.len() && matches!(bytes[next], b' ' | b'\t') {
+                        next += 1;
+                    }
+                    if next < bytes.len()
+                        && matches!(bytes[next], b':' | b'=')
+                        && contains_unicode_escape(content)
+                        && is_sensitive_decoded_key(&decode_escaped_key(content))
+                    {
+                        return true;
+                    }
+                    if depth == 0
+                        && contains_unicode_escape(content)
+                        && content.contains(['"', '\''])
+                    {
+                        let unescaped = unescape_quoted_layer(content);
+                        if unescaped != content
+                            && has_unicode_escaped_key_at_depth(&unescaped, depth + 1)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                last_quote = Some(index);
+                backslashes = 0;
+            } else if byte == b'\\' {
+                backslashes += 1;
+            } else {
+                backslashes = 0;
+            }
+        }
+    }
+    if depth > 0 && text.contains(['"', '\'']) {
+        let unescaped = unescape_quoted_layer(text);
+        if unescaped != text && has_unicode_escaped_key_at_depth(&unescaped, depth + 1) {
+            return true;
+        }
+    }
+    false
 }
 
 /// A secret key whose value starts with an auth header label. Captures what
@@ -438,13 +595,31 @@ fn is_safe_tail_after_quote(rest: &str, match_len: usize, json_pair: bool) -> bo
     tail_end(match_len).is_some_and(|end| !has_unmasked_secret(&rest[..end]))
 }
 
+/// Whether `name` is one of the keys matched by `query_secret_regex`.
+fn is_query_secret_key(name: &str) -> bool {
+    [
+        "token",
+        "code",
+        "device_code",
+        "verification_code",
+        "authorization_code",
+        "client_secret",
+        "api_key",
+        "access_token",
+        "refresh_token",
+    ]
+    .iter()
+    .any(|key| name.eq_ignore_ascii_case(key))
+}
+
 /// Whether `tail` holds a secret key whose value no rule masks completely. Such
 /// a tail is hidden whole.
 fn has_unmasked_secret(tail: &str) -> bool {
-    if unicode_escaped_key_regex().is_match(tail) {
+    if has_unicode_escaped_key(tail) {
         return true;
     }
     let mut from = 0;
+    let mut query_end = 0usize;
     for key in any_secret_key_regex().captures_iter(tail) {
         let (Some(pair), Some(name)) = (key.get(0), key.get(2)) else {
             continue;
@@ -454,16 +629,32 @@ fn has_unmasked_secret(tail: &str) -> bool {
         }
         // The query rule masks this value and checks its own tail.
         if tail[..name.start()].ends_with(['?', '&'])
-            && let Some(found) = query_secret_regex().find(&tail[name.start() - 1..])
-            && found.start() == 0
+            && is_query_secret_key(name.as_str())
+            && &tail[name.end()..pair.end()] == "="
         {
-            let value = &tail[pair.end()..name.start() - 1 + found.end()];
-            if is_auth_scheme(value)
-                || (value.starts_with(['\'', '"', '\\', '[', '{']) && !value.starts_with(MARKER))
-            {
-                return true;
+            let q_start = name.start() - 1;
+            let matched_end = if q_start < query_end {
+                (pair.end() < query_end).then_some(query_end)
+            } else {
+                query_secret_regex()
+                    .find(&tail[q_start..])
+                    .filter(|found| found.start() == 0)
+                    .map(|found| {
+                        let end = q_start + found.end();
+                        query_end = end;
+                        end
+                    })
+            };
+            if let Some(end) = matched_end {
+                let value = &tail[pair.end()..end];
+                if is_auth_scheme(value)
+                    || (value.starts_with(['\'', '"', '\\', '[', '{'])
+                        && !value.starts_with(MARKER))
+                {
+                    return true;
+                }
+                continue;
             }
-            continue;
         }
         match masked_value_end(tail, &key) {
             Some(end) if ends_cleanly(&tail[end..]) && !is_auth_scheme(&tail[pair.end()..end]) => {
@@ -1018,13 +1209,13 @@ impl Masked {
                 let mut end = whole.end();
                 if let Some((range, json_pair)) = enclosing_range(&quoted, &mut quoted_idx, start)
                     && end > range.end
-                    && is_safe_tail_after_quote(
-                        &self.text[range.end + 1..],
-                        end - (range.end + 1),
-                        *json_pair,
-                    )
                 {
-                    end = range.end;
+                    let rest = &self.text[range.end + 1..];
+                    if has_unicode_escaped_key(rest) {
+                        end = self.text.len();
+                    } else if is_safe_tail_after_quote(rest, end - (range.end + 1), *json_pair) {
+                        end = range.end;
+                    }
                 }
                 (start < end).then_some(start..end)
             })
@@ -2755,6 +2946,71 @@ mod tests {
         assert_eq!(SecretRedactor::redact(&output), output);
     }
 
+    /// Repeated overlapping query values reuse the scanned extent instead of
+    /// rescanning every suffix, so they redact in linear time.
+    #[test]
+    fn repeated_overlapping_query_tokens_scale_linearly() {
+        use std::time::{Duration, Instant};
+
+        let _ = SecretRedactor::redact(r#"{"token":"x?token=[REDACTED]","message":"?token=a"}"#);
+        for pattern in ["?token=a", "?token=[REDACTED]"] {
+            let small = format!(
+                r#"{{"token":"x?token=[REDACTED]","message":"{}"}}"#,
+                pattern.repeat(250)
+            );
+            let large = format!(
+                r#"{{"token":"x?token=[REDACTED]","message":"{}"}}"#,
+                pattern.repeat(4_000)
+            );
+
+            let output = SecretRedactor::redact(&large);
+            assert!(
+                !output.contains("x?token="),
+                "{pattern:?} leaked in {output:?}"
+            );
+            if pattern == "?token=a" {
+                assert!(
+                    !output.contains("?token=a"),
+                    "{pattern:?} leaked in {output:?}"
+                );
+            }
+            assert!(output.contains("[REDACTED]"), "{pattern:?} lost the marker");
+            assert_eq!(SecretRedactor::redact(&output), output, "{pattern:?}");
+
+            let start = Instant::now();
+            for _ in 0..16 {
+                let _ = SecretRedactor::redact(&small);
+            }
+            let small_16x = start.elapsed();
+            let start = Instant::now();
+            let _ = SecretRedactor::redact(&large);
+            let large_time = start.elapsed();
+            assert!(
+                large_time <= small_16x.saturating_mul(4) + Duration::from_millis(25),
+                "{pattern:?}: large run took {large_time:?}, 16 small runs took {small_16x:?}"
+            );
+        }
+    }
+
+    /// Overlapping query extents still check inner query values and later
+    /// sensitive fields inside the same extent.
+    #[test]
+    fn overlapping_query_extents_still_hide_other_sensitive_fields() {
+        for input in [
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a?token=Basic 987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a?token='b 987654321'"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a?token= 987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a?apiKey=987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a","accessToken": 987654321}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a","detail":"bad token=987654321"}"#,
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("987654321"), "{input} leaked in {output}");
+            assert!(output.contains("[REDACTED]"), "{input} lost the marker");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
     /// The secret is past the end of the rule's match: behind a later comma in
     /// an open container, or in the field after the comma that ends a bearer
     /// match.
@@ -2891,7 +3147,11 @@ mod tests {
         for input in [
             r#"{"token":"x?token=[REDACTED]","data":{"\u0070assword":"ZQSECRET99"}}"#,
             r#"{"token":"x Bearer [REDACTED]","data":{"\u0070assword":"ZQSECRET99"}}"#,
-            r#"{"token":"x?token=[REDACTED]","body":"{\"\\u0070assword\":\"ZQSECRET99\"}"}"#,
+            r#"{"token":"x?token=[REDACTED]","body":"{\\"\\\\u0070assword\\":\\"ZQSECRET99\\"}"}"#,
+            r#"{"token":"x?token=[REDACTED]","data":{"\u0070assword\\":"ZQSECRET99"}}"#,
+            r#"{"token":"x?token=[REDACTED]","status":"timeout","detail":"retry \u2014 \": later","data":{"\u0070assword":"ZQSECRET99"}}"#,
+            r#"{"token":"x?token=[REDACTED]","data":{"\u0061pi_key":"ZQSECRET99"}}"#,
+            r#"{"token":"x?token=[REDACTED]","data":{"\u0041uthorization":"ZQSECRET99"}}"#,
             r#"token="x?token=[REDACTED]",detail='{"\u0070assword":"ZQSECRET99"}'"#,
         ] {
             for output in [
@@ -2903,6 +3163,40 @@ mod tests {
                     output.contains("[REDACTED]"),
                     "{input} lost marker in {output}"
                 );
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+        for (input, kept) in [
+            (
+                r#"{"token":"x?token=[REDACTED]","status":"timeout","detail":"retry \u2014 \": later"}"#,
+                r#""status":"timeout","detail":"retry \u2014 \": later""#,
+            ),
+            (
+                r#"{"token":"x Bearer [REDACTED]","status":"timeout","detail":"retry \u2014 \": later"}"#,
+                r#""status":"timeout","detail":"retry \u2014 \": later""#,
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","status":"timeout","detail":"retry \u2014 \\\": later"}"#,
+                r#""status":"timeout","detail":"retry \u2014 \\\": later""#,
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","status":"timeout","detail":"say \"hi\" \u2014 \": later"}"#,
+                r#""status":"timeout","detail":"say \"hi\" \u2014 \": later""#,
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"detail\":\"retry \\u2014 \\\": later\"}"}"#,
+                r#""body":"{\"detail\":\"retry \\u2014 \\\": later\"}"#,
+            ),
+            (
+                r#"token="x?token=[REDACTED]",status=timeout,detail='retry \u2014 \': later'"#,
+                r#"status=timeout,detail='retry \u2014 \': later'"#,
+            ),
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert!(output.contains(kept), "{input} lost {kept} in {output}");
                 assert_eq!(SecretRedactor::redact(&output), output, "{input}");
             }
         }
