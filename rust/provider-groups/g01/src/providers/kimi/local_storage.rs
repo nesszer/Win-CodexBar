@@ -34,7 +34,13 @@ fn locked(scans: &Scans) -> MutexGuard<'_, BTreeMap<PathBuf, Arc<Scan>>> {
     scans.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Drop every kept scan, including the tokens it holds.
+pub(super) fn clear_kept_scans() {
+    locked(&SCANS).clear();
+}
+
 /// One complete scan of a directory, reused while its database files are unchanged.
+#[derive(Clone)]
 struct Scan {
     origin: String,
     files: Vec<FileStamp>,
@@ -85,7 +91,7 @@ fn tokens_with_scans(
         .take(MAX_PROFILE_DIRECTORIES)
         .map(|profile| local_storage_dir(profile))
         .collect();
-    locked(scans).retain(|dir, _| dirs.contains(dir));
+    forget_missing_directories(scans);
 
     let mut seen = HashSet::new();
     let mut tokens = Vec::new();
@@ -111,7 +117,32 @@ fn tokens_with_scans(
             Err(error) => tracing::debug!(%error, "Kimi local storage is not readable"),
         }
     }
+    drop_expired_tokens(scans, now_unix);
     tokens
+}
+
+/// Drop the scans of directories that no longer exist. A directory missing from one lookup's
+/// profile list may still belong to another lookup. The disk is checked without the lock.
+fn forget_missing_directories(scans: &Scans) {
+    let kept: Vec<PathBuf> = locked(scans).keys().cloned().collect();
+    for dir in kept.iter().filter(|dir| !dir.is_dir()) {
+        locked(scans).remove(dir);
+    }
+}
+
+/// Remove expired tokens from every kept scan, also of directories this lookup did not read.
+fn drop_expired_tokens(scans: &Scans, now_unix: f64) {
+    for scan in locked(scans).values_mut() {
+        if scan
+            .tokens
+            .iter()
+            .any(|token| token.expires_unix <= now_unix)
+        {
+            Arc::make_mut(scan)
+                .tokens
+                .retain(|token| token.expires_unix > now_unix);
+        }
+    }
 }
 
 /// The access tokens of `dir` for `origin` and the bytes a full scan reads, from the last scan when
@@ -181,6 +212,23 @@ fn jwt_expiry(token: &str) -> Option<f64> {
         .get("exp")?
         .as_f64()
         .filter(|expiry| expiry.is_finite())
+}
+
+/// Keep an empty scan of `dir`, for tests outside this module.
+#[cfg(test)]
+pub(super) fn keep_scan_for_test(dir: &Path) {
+    let scan = Scan {
+        origin: String::new(),
+        files: Vec::new(),
+        tokens: Vec::new(),
+        scanned_bytes: 0,
+    };
+    locked(&SCANS).insert(dir.to_path_buf(), Arc::new(scan));
+}
+
+#[cfg(test)]
+pub(super) fn has_kept_scan(dir: &Path) -> bool {
+    locked(&SCANS).contains_key(dir)
 }
 
 #[cfg(test)]

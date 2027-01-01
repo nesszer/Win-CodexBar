@@ -6,6 +6,9 @@
 
 - Tray panel: **Panel scale** works again in the new app: width, text and spacing follow the setting. (#1563)
 - Tray panel: with a scaled second display, it opens on the display with the tray icon, and above the tray there when its taskbar is at the bottom. (#1565)
+- Claude: the CLI is found in the native installer folder (`%USERPROFILE%\.local\bin`) when that folder is not on `PATH`. (#1450)
+- Codex cost: widening the lookback by one day includes that day's usage. (#1456)
+- Settings: a saved language that this version doesn't know loads as English, and all other settings are kept. (#1464)
 
 ---
 

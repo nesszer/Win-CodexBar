@@ -196,13 +196,17 @@ fn codex_file_identity_invalidates_same_path_cache_without_eager_history_read() 
 fn cancelled_fresh_cache_hit_is_not_authoritative() {
     let root = tempfile::tempdir().unwrap();
     let cache_root = root.path().join("cache");
-    let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    let today = Local::now().date_naive();
+    let range = CostUsageDayRange::new(today - Duration::days(6), today);
+    let today = CostUsageDayRange::day_key(today);
     let usage = HashMap::from([(
         today.clone(),
         HashMap::from([("gpt-5.6-sol".to_string(), vec![100, 0, 10])]),
     )]);
     let mut cache = CostUsageCache {
         last_scan_unix_ms: unix_now_ms(),
+        scan_since_key: Some(range.scan_since_key),
+        scan_until_key: Some(range.scan_until_key),
         files: HashMap::from([(
             "cached.jsonl".to_string(),
             CostUsageFileUsage {

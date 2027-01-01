@@ -968,13 +968,17 @@ impl JsonlScanner {
     }
 
     /// Whether `cache` covers the requested day window (for debounce short-circuit).
+    ///
+    /// The cache is stamped with the padded `scan_since_key` and `scan_until_key`
+    /// of the scan that filled it, so compare both ends against the same padded
+    /// keys. A cache without stamps has unknown coverage and must be read again.
     pub fn cache_covers_range(cache: &CostUsageCache, range: &CostUsageDayRange) -> bool {
         match (&cache.scan_since_key, &cache.scan_until_key) {
             (Some(since), Some(until)) => {
-                since.as_str() <= range.since_key.as_str()
-                    && until.as_str() >= range.until_key.as_str()
+                since.as_str() <= range.scan_since_key.as_str()
+                    && until.as_str() >= range.scan_until_key.as_str()
             }
-            _ => !cache.days.is_empty() || !cache.files.is_empty(),
+            _ => false,
         }
     }
 }

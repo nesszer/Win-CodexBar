@@ -118,6 +118,99 @@ fn write_spread(sessions: &Path, count: u64) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The issue #1456 table: two unchanged sessions, today and seven days ago.
+#[test]
+fn widening_the_lookback_by_one_day_includes_that_days_usage() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let today = recent_codex_fixture_time();
+    write_offset_file(&sessions, "today.jsonl", today, 100);
+    write_offset_file(
+        &sessions,
+        "seven-days-ago.jsonl",
+        today - Duration::days(7),
+        100,
+    );
+    let scan = |days: u32| {
+        CostScanner::new(days)
+            .with_cache_root(&cache_root)
+            .with_sessions_dirs(vec![sessions.clone()])
+            .scan_codex_detailed(None)
+            .0
+            .input_tokens
+    };
+
+    assert_eq!(scan(7), 100);
+    assert_eq!(scan(8), 200);
+    assert_eq!(scan(9), 200);
+}
+
+#[test]
+fn legacy_cache_without_window_stamps_is_read_again() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    write_spread(&sessions, 12);
+    let expected = oracle(8, &sessions);
+    scan_saved(8, &sessions, &cache_root, None);
+
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    cache.scan_since_key = None;
+    cache.scan_until_key = None;
+    for entry in cache.files.values_mut() {
+        entry.codex_parsed_since_key = None;
+        entry.codex_parsed_until_key = None;
+    }
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+
+    let loaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    assert!(loaded.scan_since_key.is_none());
+    assert!(loaded.scan_until_key.is_none());
+    let (summary, stats) = CostScanner::new(8)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions.clone()])
+        .scan_codex_detailed(None);
+    assert!(!stats.used_cache_debounce, "unknown coverage was reused");
+    assert_eq!(Totals::of(&summary), expected);
+    assert!(
+        stats.files_parsed > 0,
+        "unknown coverage must re-read files"
+    );
+}
+
+#[test]
+fn cache_range_is_compared_with_the_padded_range_at_both_ends() {
+    let day = |year: i32, month: u32, day: u32| {
+        chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap()
+    };
+    let range = CostUsageDayRange::new(day(2026, 12, 2), day(2026, 12, 20));
+    let mut cache = CostUsageCache {
+        days: HashMap::from([("2026-12-02".to_string(), HashMap::new())]),
+        ..Default::default()
+    };
+    assert!(!JsonlScanner::cache_covers_range(&cache, &range));
+
+    cache.scan_since_key = Some("2026-12-01".to_string());
+    cache.scan_until_key = Some("2026-12-21".to_string());
+    assert!(JsonlScanner::cache_covers_range(&cache, &range));
+
+    cache.scan_since_key = Some("2026-12-02".to_string());
+    assert!(!JsonlScanner::cache_covers_range(&cache, &range));
+
+    cache.scan_since_key = Some("2026-12-01".to_string());
+    cache.scan_until_key = Some("2026-12-20".to_string());
+    assert!(!JsonlScanner::cache_covers_range(&cache, &range));
+
+    cache.scan_since_key = Some("2026-12-01".to_string());
+    cache.scan_until_key = None;
+    assert!(!JsonlScanner::cache_covers_range(&cache, &range));
+
+    cache.scan_since_key = None;
+    cache.scan_until_key = Some("2026-12-21".to_string());
+    assert!(!JsonlScanner::cache_covers_range(&cache, &range));
+
+    cache.scan_since_key = None;
+    cache.scan_until_key = None;
+    assert!(!JsonlScanner::cache_covers_range(&cache, &range));
+}
+
 #[test]
 fn shorter_window_scan_does_not_make_the_next_longer_scan_reparse() {
     let (_root, sessions, cache_root) = codex_scan_dirs();
@@ -911,4 +1004,61 @@ fn a_log_scanned_before_midnight_is_not_parsed_again_after_it() {
         "the log was parsed again after midnight"
     );
     assert_eq!(totals, expected);
+}
+
+/// Forks archived together with their parent can no longer be billed from a new decode.
+/// The first scan of the next day must keep them, also when there are more of them than
+/// one pass may read.
+#[test]
+fn archived_forks_are_kept_by_the_first_scan_of_the_next_day() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let fork = recent_codex_fixture_time() - Duration::days(3);
+    let base = fork - Duration::minutes(5);
+    let mut logs = vec![write_codex_fork_session_fixture(
+        &sessions,
+        "rollout-parent.jsonl",
+        "parent-id",
+        None,
+        fork,
+        base,
+        &[100, 150],
+    )];
+    for n in 0..6 {
+        logs.push(write_codex_fork_session_fixture(
+            &sessions,
+            &format!("rollout-child-{n}.jsonl"),
+            &format!("child-{n}"),
+            Some("parent-id"),
+            fork,
+            fork + Duration::seconds(1),
+            &[150, 180],
+        ));
+    }
+    let (expected, _) = scan_saved(7, &sessions, &cache_root, None);
+    assert_eq!(expected.input, 150 + 6 * 30);
+    for log in &logs {
+        let body = fs::read_to_string(log).unwrap();
+        archive_with_body(log, &body, fork);
+    }
+    assert_eq!(scan_saved(7, &sessions, &cache_root, None).0, expected);
+
+    // As yesterday's last scan would have left it: rows read up to yesterday, and a
+    // window that ends one padded day later, today.
+    let today = Local::now().date_naive();
+    let yesterday = CostUsageDayRange::day_key(today - Duration::days(1));
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    assert!(!cache.codex_scan_incomplete);
+    cache.scan_until_key = Some(CostUsageDayRange::day_key(today));
+    for entry in cache.files.values_mut() {
+        entry.codex_parsed_until_key = Some(yesterday.clone());
+    }
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+
+    let (totals, _) = scan_saved(7, &sessions, &cache_root, Some(4));
+    assert_eq!(totals, expected);
+    let cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    assert!(
+        !cache.codex_scan_incomplete,
+        "archived forks were queued again"
+    );
 }
