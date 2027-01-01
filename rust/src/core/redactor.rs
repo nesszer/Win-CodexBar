@@ -405,17 +405,28 @@ fn is_all_query_secrets(mut rest: &str) -> bool {
 }
 
 /// Whether the text after a marked quoted value's closing quote is only
-/// punctuation, redacted query pairs, or the next field.
-fn is_safe_tail_after_quote(after_quote: &str, json_pair: bool) -> bool {
-    if !after_quote.chars().any(char::is_alphanumeric) || is_all_query_secrets(after_quote) {
-        return true;
-    }
-    let next_field = if json_pair {
-        is_valid_json_tail(after_quote)
-    } else {
-        is_safe_plain_field_tail(after_quote)
+/// punctuation, redacted query pairs, or the next field, up to a boundary
+/// that holds no unmasked secret.
+fn is_safe_tail_after_quote(rest: &str, match_len: usize, json_pair: bool) -> bool {
+    let tail_end = |len| {
+        if json_pair {
+            json_tail_end(rest, len)
+        } else {
+            plain_field_tail_end(rest, len)
+        }
     };
-    next_field && !has_unmasked_secret(after_quote)
+    let after_quote = &rest[..match_len];
+    if !after_quote.chars().any(char::is_alphanumeric) || is_all_query_secrets(after_quote) {
+        // The bearer rule stops at a comma, so the next field is not in its match.
+        if !rest[match_len..].starts_with([',', ';']) {
+            return true;
+        }
+        let len = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '&' | '#'))
+            .unwrap_or(rest.len());
+        return !has_unmasked_secret(&rest[..tail_end(len).unwrap_or(len)]);
+    }
+    tail_end(match_len).is_some_and(|end| !has_unmasked_secret(&rest[..end]))
 }
 
 /// Whether `tail` holds a secret key whose value no rule masks completely. Such
@@ -431,18 +442,31 @@ fn has_unmasked_secret(tail: &str) -> bool {
         }
         // The query rule masks this value and checks its own tail.
         if tail[..name.start()].ends_with(['?', '&'])
-            && query_secret_regex()
-                .find(&tail[name.start() - 1..])
-                .is_some_and(|found| found.start() == 0)
+            && let Some(found) = query_secret_regex().find(&tail[name.start() - 1..])
+            && found.start() == 0
         {
+            let value = &tail[pair.end()..name.start() - 1 + found.end()];
+            if is_auth_scheme(value)
+                || (value.starts_with(['\'', '"', '\\', '[', '{']) && !value.starts_with(MARKER))
+            {
+                return true;
+            }
             continue;
         }
         match masked_value_end(tail, &key) {
-            Some(end) if ends_cleanly(&tail[end..]) => from = end,
+            Some(end) if ends_cleanly(&tail[end..]) && !is_auth_scheme(&tail[pair.end()..end]) => {
+                from = end;
+            }
             _ => return true,
         }
     }
     false
+}
+
+/// Whether a masked value is only the scheme word of an auth header, so the
+/// secret is the next word, which no rule masks.
+fn is_auth_scheme(value: &str) -> bool {
+    value.eq_ignore_ascii_case("basic") || value.eq_ignore_ascii_case("bearer")
 }
 
 /// Whether only closing quotes and brackets stand between a masked value and
@@ -476,6 +500,7 @@ fn masked_value_end(tail: &str, key: &regex_lite::Captures<'_>) -> Option<usize>
     let lower = name.as_str().to_ascii_lowercase();
     let field_rule =
         whole_name && !matches!(lower.as_str(), "token" | "apikey") && !lower.starts_with("x-");
+    let colon = tail[key.get(4).map_or(name.end(), |quote| quote.end())..start].contains(':');
     if value.starts_with(MARKER) {
         return Some(start + MARKER.len());
     }
@@ -485,25 +510,27 @@ fn masked_value_end(tail: &str, key: &regex_lite::Captures<'_>) -> Option<usize>
     if let Some(inner) = unescaped.strip_prefix('"') {
         let after = inner[escaped_value_len(inner, depth)..].trim_start_matches('\\');
         if let Some(rest) = after.strip_prefix('"') {
-            return Some(tail.len() - rest.len());
+            if (key_depth == 0 && depth == 0)
+                || (bare_key && whole_name)
+                || (!bare_key && whole_name && colon)
+            {
+                return Some(tail.len() - rest.len());
+            }
+            return None;
         }
-        let masked_to_line_end = if bare_key {
-            field_rule
-        } else {
-            whole_name && (depth > 0) == (key_depth > 0)
-        };
+        let masked_to_line_end = !bare_key && whole_name && colon && (depth > 0) == (key_depth > 0);
         return masked_to_line_end.then_some(tail.len());
     }
     if !whole_name {
         return None;
     }
 
-    let len = if bare_key {
+    if bare_key {
         let header = lower.starts_with("x-");
-        if !header && !field_rule {
+        if (!header && !field_rule) || value.starts_with(['[', '{', '\'']) {
             return None;
         }
-        value
+        let len = value
             .find(|c: char| {
                 c.is_ascii_whitespace()
                     || matches!(c, ',' | ';')
@@ -513,8 +540,13 @@ fn masked_value_end(tail: &str, key: &regex_lite::Captures<'_>) -> Option<usize>
                         matches!(c, '}' | ']')
                     }
             })
-            .unwrap_or(value.len())
-    } else if key_depth > 0 {
+            .unwrap_or(value.len());
+        return Some(start + len);
+    }
+    if !colon {
+        return None;
+    }
+    let len = if key_depth > 0 {
         escaped_non_string_len(value, key_depth)
     } else if value.starts_with(['[', '{']) {
         json_container_end(value)
@@ -632,20 +664,26 @@ fn skip_json_string(bytes: &[u8], i: &mut usize) -> bool {
     false
 }
 
-/// A valid JSON continuation after a field, ending cleanly at EOF even in the
-/// middle of a string. Rejects glued text and bare non-key tokens after a
-/// comma outside an array.
-fn is_valid_json_tail(after_quote: &str) -> bool {
-    if !starts_with_next_json_field(after_quote) {
-        return false;
+/// How far past its first bytes a kept tail may run inside an open container.
+/// A longer one is hidden, so that nested marked pairs take linear time.
+const MAX_OPEN_TAIL: usize = 1024;
+
+/// The end of a valid JSON continuation after a field, stopping at the first
+/// comma at or past `min_len` outside every container the tail opens.
+/// Truncated strings at EOF are valid;
+/// raw newlines inside strings, glued text and bare non-key tokens after a
+/// comma outside an array are rejected.
+fn json_tail_end(rest: &str, min_len: usize) -> Option<usize> {
+    if !starts_with_next_json_field(&rest[..min_len]) {
+        return None;
     }
-    let bytes = after_quote.as_bytes();
+    let bytes = rest.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() && matches!(bytes[i], b'}' | b']') {
         i += 1;
     }
     if i >= bytes.len() || bytes[i] != b',' {
-        return false;
+        return None;
     }
     i += 1;
     let mut stack: Vec<u8> = Vec::new();
@@ -655,14 +693,14 @@ fn is_valid_json_tail(after_quote: &str) -> bool {
             i += 1;
         }
         if i >= bytes.len() {
-            return true;
+            return Some(i);
         }
         if expect_value {
             match bytes[i] {
                 b'"' => {
                     i += 1;
                     if !skip_json_string(bytes, &mut i) {
-                        return true;
+                        return (i >= bytes.len() && i >= min_len).then_some(i);
                     }
                     expect_value = false;
                 }
@@ -673,7 +711,7 @@ fn is_valid_json_tail(after_quote: &str) -> bool {
                         i += 1;
                     }
                     if i >= bytes.len() {
-                        return true;
+                        return Some(i);
                     }
                     if bytes[i] == b'}' {
                         stack.pop();
@@ -691,7 +729,7 @@ fn is_valid_json_tail(after_quote: &str) -> bool {
                         i += 1;
                     }
                     if i >= bytes.len() {
-                        return true;
+                        return Some(i);
                     }
                     if bytes[i] == b']' {
                         stack.pop();
@@ -708,12 +746,12 @@ fn is_valid_json_tail(after_quote: &str) -> bool {
                         && !matches!(bytes[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n')
                     {
                         if matches!(bytes[i], b'"' | b'{' | b'[') {
-                            return false;
+                            return None;
                         }
                         i += 1;
                     }
                     if i == start {
-                        return false;
+                        return None;
                     }
                     expect_value = false;
                 }
@@ -724,14 +762,14 @@ fn is_valid_json_tail(after_quote: &str) -> bool {
                 Some(b'{') => bytes[i] == b'"',
                 Some(b'[') => false,
                 None => bytes[i] == b'"' || matches!(bytes[i], b'{' | b'['),
-                Some(_) => return false,
+                Some(_) => return None,
             };
             if !key_or_value {
                 if top == Some(b'[') || (top.is_none() && matches!(bytes[i], b'{' | b'[')) {
                     expect_value = true;
                     continue;
                 }
-                return false;
+                return None;
             }
             if bytes[i] != b'"' {
                 expect_value = true;
@@ -739,30 +777,37 @@ fn is_valid_json_tail(after_quote: &str) -> bool {
             }
             i += 1;
             if !skip_json_string(bytes, &mut i) {
-                return true;
+                return (i >= bytes.len() && i >= min_len).then_some(i);
             }
             while i < bytes.len() && bytes[i].is_ascii_whitespace() {
                 i += 1;
             }
             if i >= bytes.len() {
-                return true;
+                return Some(i);
             }
             if bytes[i] != b':' {
-                return false;
+                return None;
             }
             i += 1;
             expect_value = true;
             continue;
         }
         loop {
+            let before_ws = i;
             while i < bytes.len() && bytes[i].is_ascii_whitespace() {
                 i += 1;
             }
             if i >= bytes.len() {
-                return true;
+                return Some(i);
             }
             match bytes[i] {
                 b',' => {
+                    if before_ws >= min_len && stack.is_empty() {
+                        return Some(before_ws);
+                    }
+                    if before_ws >= min_len + MAX_OPEN_TAIL {
+                        return None;
+                    }
                     i += 1;
                     if stack.last() == Some(&b'[') {
                         expect_value = true;
@@ -774,48 +819,98 @@ fn is_valid_json_tail(after_quote: &str) -> bool {
                     if let Some(open) = stack.pop()
                         && open != expected
                     {
-                        return false;
+                        return None;
                     }
                     i += 1;
                 }
-                _ => return false,
+                _ => {
+                    return (stack.is_empty() && before_ws >= min_len && i > before_ws)
+                        .then_some(before_ws);
+                }
             }
         }
     }
 }
 
-/// Whether nothing is glued to the value of a plain field: a marker, one quoted
-/// value (its end can be cut off) or bare text, then only closing brackets.
-fn is_whole_plain_value(value: &str) -> bool {
-    let value = value.trim_end_matches(['}', ']', ')']);
-    if value == MARKER.trim_end_matches(']') {
-        return true;
-    }
-    match value.as_bytes().first() {
-        Some(&quote @ (b'"' | b'\'')) => {
-            let inner = &value[1..];
-            inner.len() - quoted_value_end(inner, quote) <= 1
-        }
-        _ => !value.contains(['"', '\'', '{', '}', '[', ']']),
-    }
-}
-
-/// Every non-empty `,`/`;`-separated field after the leading separator is a
+/// The end of a valid plain `,`/`;`-separated field continuation after a
+/// marked value, covering at least `min_len` bytes. Each field is a
 /// `name=value` pair with nothing glued to its value.
-fn is_safe_plain_field_tail(after_quote: &str) -> bool {
-    let Some(rest) = after_quote.strip_prefix([',', ';']) else {
-        return false;
-    };
-    let mut fields = rest
-        .split([',', ';'])
-        .filter(|field| !field.is_empty())
-        .peekable();
-    fields.peek().is_some()
-        && fields.all(|field| {
-            field
-                .split_once('=')
-                .is_some_and(|(name, value)| is_field_name(name) && is_whole_plain_value(value))
-        })
+fn plain_field_tail_end(rest: &str, min_len: usize) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    if !matches!(bytes.first(), Some(b',' | b';')) {
+        return None;
+    }
+    let mut i = 0usize;
+    let mut count = 0usize;
+    while i < min_len {
+        while i < min_len && matches!(bytes.get(i), Some(b',' | b';')) {
+            i += 1;
+        }
+        if i >= min_len {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-')
+        {
+            i += 1;
+        }
+        if i == name_start || bytes.get(i) != Some(&b'=') {
+            return None;
+        }
+        i += 1;
+        if i >= bytes.len() {
+            return None;
+        }
+        let value_start = i;
+        match bytes[i] {
+            quote @ (b'"' | b'\'') => {
+                i += 1;
+                i += quoted_value_end(&rest[i..], quote);
+                if bytes.get(i) == Some(&quote) {
+                    i += 1;
+                    while matches!(bytes.get(i), Some(b'}' | b']' | b')')) {
+                        i += 1;
+                    }
+                } else if i < bytes.len() {
+                    return None;
+                }
+            }
+            _ if rest[i..].starts_with(MARKER) => {
+                i += MARKER.len();
+                while matches!(bytes.get(i), Some(b'}' | b']' | b')')) {
+                    i += 1;
+                }
+            }
+            _ => {
+                while i < bytes.len()
+                    && !matches!(bytes[i], b',' | b';')
+                    && !bytes[i].is_ascii_whitespace()
+                {
+                    i += 1;
+                }
+                let trimmed = rest[value_start..i].trim_end_matches(['}', ']', ')']);
+                if trimmed != MARKER.trim_end_matches(']')
+                    && trimmed.contains(['"', '\'', '{', '}', '[', ']'])
+                {
+                    return None;
+                }
+            }
+        }
+        if !matches!(bytes.get(i), None | Some(b',' | b';'))
+            && !bytes.get(i).is_some_and(u8::is_ascii_whitespace)
+        {
+            return None;
+        }
+        count += 1;
+        if i >= min_len {
+            break;
+        }
+        if matches!(bytes.get(i), Some(b',' | b';')) {
+            i += 1;
+        }
+    }
+    (count > 0 && i >= min_len).then_some(i)
 }
 
 /// Whether the rest of a value after a closing quote is only `&name=marker`
@@ -903,7 +998,11 @@ impl Masked {
                 let mut end = whole.end();
                 if let Some((range, json_pair)) = enclosing_range(&quoted, &mut quoted_idx, start)
                     && end > range.end
-                    && is_safe_tail_after_quote(&self.text[range.end + 1..end], *json_pair)
+                    && is_safe_tail_after_quote(
+                        &self.text[range.end + 1..],
+                        end - (range.end + 1),
+                        *json_pair,
+                    )
                 {
                     end = range.end;
                 }
@@ -2564,6 +2663,127 @@ mod tests {
             assert!(!output.contains("987654321"), "{input} leaked in {output}");
             assert_eq!(SecretRedactor::redact(&output), output, "{input}");
         }
+    }
+
+    /// Round-4 finding 0 and 1: secret values after a space, and sensitive
+    /// values no rule masks completely, must be hidden in kept tails.
+    #[test]
+    fn finding_0_and_1_tails_hide_secrets_after_spaces_and_unmasked_values() {
+        for input in [
+            r#"{"token":"x?token=[REDACTED]","message":"invalid token=987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"bad apiKey: 987654321","code":4}"#,
+            r#"{"token":"x?token=[REDACTED]","error":"failed password=[REDACTED]987654321"}"#,
+            r#"token="x?token=[REDACTED]",detail="bad token=987654321""#,
+            r#"token="x?token=[REDACTED]",detail="x-api-key: 'a,987654321'""#,
+            r#"{"token":"x?token=[REDACTED]","body":"{\"accessToken\":\"987654321\"}"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"password=[1,987654321]"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"\"password\"=987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"a&apiKey=987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"a#token=987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"\"password\"=\"987654321\""}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"password={a:987654321}"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"password=\"a 987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","status":"ok", "accessToken":987654321}"#,
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("987654321"), "{input} leaked in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    /// The masked word is not the whole secret: an auth scheme word, or a
+    /// quoted query value that has a space.
+    #[test]
+    fn preserved_tails_with_a_secret_after_a_masked_word_are_hidden() {
+        for tail in [
+            r#""message":"password: Basic 987654321"}"#,
+            r#""message":"x-api-key=Basic 987654321","code":4}"#,
+            r#""body":"{\"apiKey\":Basic 987654321}"}"#,
+            r#""url":"u?access_token=Basic 987654321"}"#,
+            r#""url":"u?access_token='a 987654321'"}"#,
+            r#""url":"u?a=1&token=\"a 987654321\""}"#,
+        ] {
+            let input = format!(r#"{{"token":"x?token=[REDACTED]",{tail}"#);
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("987654321"), "{input} leaked in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+        for tail in [
+            r#"detail="secret=Basic 987654321""#,
+            r#"detail="u?token='a 987654321'""#,
+        ] {
+            let input = format!(r#"token="x?token=[REDACTED]",{tail}"#);
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("987654321"), "{input} leaked in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    /// A long open container is not scanned to its end for every marked pair
+    /// in it, which took quadratic time. Its tail is hidden instead.
+    #[test]
+    fn json_tail_end_gives_up_in_a_long_open_container() {
+        let pair = r#"{"token":"x?token=[REDACTED]","a":[ "#;
+        let rest = format!(r#","a":[ {}"#, pair.repeat(50));
+        assert_eq!(json_tail_end(&rest, r#","a":["#.len()), None);
+        assert_eq!(
+            json_tail_end(r#","a":[1, 2],"b":3}"#, r#","a":[1,"#.len()),
+            Some(r#","a":[1, 2]"#.len())
+        );
+        let output = SecretRedactor::redact(&pair.repeat(1_000));
+        assert!(!output.contains("x?token="));
+        assert_eq!(SecretRedactor::redact(&output), output);
+    }
+
+    /// The secret is past the end of the rule's match: behind a later comma in
+    /// an open container, or in the field after the comma that ends a bearer
+    /// match.
+    #[test]
+    fn preserved_tails_with_a_secret_past_the_match_are_hidden() {
+        for input in [
+            r#"{"token":"x?token=[REDACTED]","a":[1, {"x":1,"message":"token=987654321"}]}"#,
+            r#"{"token":"x?token=[REDACTED]","a":[1, {"x":1,"accessToken":987654321}]}"#,
+            r#"{"token":"x?token=[REDACTED]","a":{"b":1, "c":2,"message":"bad token=987654321"}}"#,
+            r#"password="a Bearer [REDACTED]",detail="token=987654321""#,
+            r#"password="a Bearer [REDACTED]";detail="apiKey=987654321",code=1"#,
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert!(!output.contains("987654321"), "{input} leaked in {output}");
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+    }
+
+    #[test]
+    fn preserved_tails_with_spaces_in_containers_keep_their_diagnostics() {
+        for (head, kept_head) in [
+            (
+                r#"{"token":"x?token=[REDACTED]""#,
+                r#"{"token":"[REDACTED]""#,
+            ),
+            (
+                r#"{"token":"a Bearer [REDACTED]""#,
+                r#"{"token":"[REDACTED]""#,
+            ),
+        ] {
+            for tail in [
+                r#","a":[1, 2, 3],"status":"timeout","detail":"retry later"}"#,
+                r#","a":{"b":1, "c":2},"status":"timeout"}"#,
+                r#","a":[1, {"x":1,"message":"token expired"}],"status":"timeout"}"#,
+            ] {
+                let output = SecretRedactor::redact(&format!("{head}{tail}"));
+                assert_eq!(output, format!("{kept_head}{tail}"));
+                assert_eq!(SecretRedactor::redact(&output), output);
+            }
+        }
+        let tail = r#",status="timeout",detail="retry later""#;
+        assert_eq!(
+            SecretRedactor::redact(&format!(r#"password="a Bearer [REDACTED]"{tail}"#)),
+            format!("password=[REDACTED]{tail}")
+        );
     }
 
     #[test]
