@@ -249,7 +249,7 @@ impl<'a> ClaudeActivity<'a> {
         // Dated preliminary rows only invalidate the days they fall on, so they
         // are judged per day below. An undated one cannot be placed on a day and
         // still fails the whole walk.
-        let incomplete = walk.incomplete.resolve(&walk.completed_keys);
+        let incomplete = walk.incomplete;
         walk.scan.incomplete_requests = undated_incomplete_requests(&incomplete);
         let complete = walk.roots_present && !cancelled && walk.scan.is_complete();
         let incomplete_days: HashSet<String> = incomplete.by_day.into_keys().collect();

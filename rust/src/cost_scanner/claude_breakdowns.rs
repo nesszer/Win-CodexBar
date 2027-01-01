@@ -181,19 +181,22 @@ impl ClaudeBreakdowns {
         let Some(session_id) = record.session_id.as_deref() else {
             return;
         };
-        let accumulator = self
-            .sessions
-            .entry(session_id.to_string())
-            .or_insert_with(|| SessionAccumulator {
-                session: ClaudeSessionBreakdown {
-                    session_id: session_id.to_string(),
-                    cwd: None,
-                    models: Vec::new(),
-                    last_activity: None,
-                    totals: ClaudeUsageTotals::default(),
-                },
-                model_costs: HashMap::new(),
-            });
+        let accumulator = match self.sessions.get_mut(session_id) {
+            Some(accumulator) => accumulator,
+            None => self
+                .sessions
+                .entry(session_id.to_string())
+                .or_insert_with(|| SessionAccumulator {
+                    session: ClaudeSessionBreakdown {
+                        session_id: session_id.to_string(),
+                        cwd: None,
+                        models: Vec::new(),
+                        last_activity: None,
+                        totals: ClaudeUsageTotals::default(),
+                    },
+                    model_costs: HashMap::new(),
+                }),
+        };
         if accumulator.session.cwd.is_none()
             && let Some(cwd) = record.cwd.as_deref()
         {
@@ -201,10 +204,16 @@ impl ClaudeBreakdowns {
         }
         accumulator.session.last_activity = accumulator.session.last_activity.max(record.timestamp);
         accumulator.session.totals.add_record(record);
-        *accumulator
-            .model_costs
-            .entry(record.model.clone())
-            .or_insert(0.0) += record.cost.unwrap_or(0.0);
+        let model_cost = if let Some(total) = accumulator.model_costs.get_mut(record.model.as_str())
+        {
+            total
+        } else {
+            accumulator
+                .model_costs
+                .entry(record.model.clone())
+                .or_insert(0.0)
+        };
+        *model_cost += record.cost.unwrap_or(0.0);
     }
 
     /// Folds one Pi/OMP-compatible session's totals into the unnamed project.

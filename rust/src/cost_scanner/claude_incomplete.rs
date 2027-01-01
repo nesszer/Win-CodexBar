@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc};
 
 use super::claude_usage::ClaudeUsageDedupKey;
+use super::today;
 use crate::cost_reporting_period::cost_bucket_zone;
 
 /// Reconciled incomplete-request counts for one scan.
@@ -56,10 +57,12 @@ impl ClaudeIncompleteTracker {
         // Same day keys as the daily cost buckets, so markers land on the
         // chart day they belong to.
         let day = timestamp.map(|timestamp| {
-            cost_bucket_zone()
-                .date(timestamp)
-                .format("%Y-%m-%d")
-                .to_string()
+            let date = cost_bucket_zone().date(timestamp);
+            let mut day = String::with_capacity(10);
+            if today::write_day_key(&mut day, date).is_err() {
+                day = today::day_key(date);
+            }
+            day
         });
         self.rows.push(IncompleteRow {
             key,
@@ -69,13 +72,13 @@ impl ClaudeIncompleteTracker {
     }
 
     /// Drop rows whose request also produced a completed record, then count.
-    pub(super) fn resolve(
+    pub(super) fn resolve_with(
         self,
-        completed: &HashSet<ClaudeUsageDedupKey>,
+        completed: impl Fn(&ClaudeUsageDedupKey) -> bool,
     ) -> ClaudeIncompleteReport {
         let mut report = ClaudeIncompleteReport::default();
         for row in self.rows {
-            if row.key.as_ref().is_some_and(|key| completed.contains(key)) {
+            if row.key.as_ref().is_some_and(&completed) {
                 continue;
             }
             report.total = report.total.saturating_add(1);
@@ -85,6 +88,14 @@ impl ClaudeIncompleteTracker {
             }
         }
         report
+    }
+
+    #[cfg(test)]
+    pub(super) fn resolve(
+        self,
+        completed: &HashSet<ClaudeUsageDedupKey>,
+    ) -> ClaudeIncompleteReport {
+        self.resolve_with(|key| completed.contains(key))
     }
 }
 

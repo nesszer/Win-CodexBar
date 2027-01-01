@@ -1,7 +1,8 @@
 //! Claude "today" totals and the day-key format the cost buckets share.
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use std::collections::HashMap;
+use std::fmt;
 
 /// Local-usage totals for the calendar day (in the cost bucket zone) a scan
 /// bucketed against, read from the same buckets as the daily history so the
@@ -33,4 +34,15 @@ impl TodayUsage {
 /// The `YYYY-MM-DD` key the daily cost and token buckets are filed under.
 pub(crate) fn day_key(date: NaiveDate) -> String {
     date.format("%Y-%m-%d").to_string()
+}
+
+/// Write the same `YYYY-MM-DD` text as [`day_key`] without the heap allocation
+/// that `chrono`'s formatter makes. Years outside 0..=9999 use [`day_key`].
+pub(crate) fn write_day_key(out: &mut impl fmt::Write, date: NaiveDate) -> fmt::Result {
+    let year = date.year();
+    if (0..=9999).contains(&year) {
+        write!(out, "{:04}-{:02}-{:02}", year, date.month(), date.day())
+    } else {
+        out.write_str(&day_key(date))
+    }
 }

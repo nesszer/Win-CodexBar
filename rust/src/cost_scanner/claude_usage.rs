@@ -1,7 +1,13 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::collections::HashMap;
+#[cfg(test)]
 use std::collections::HashSet;
+use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::num::NonZeroU128;
 use std::sync::Arc;
+
+use sha2::{Digest, Sha256};
 
 use super::claude_pricing::ClaudeScanPricingResolver;
 use super::{ClaudeEvent, ClaudeUsageRecord, is_preliminary_claude_usage};
@@ -94,6 +100,7 @@ pub(super) fn claude_usage_dedup_key(
     })
 }
 
+#[cfg(test)]
 pub(super) fn should_count_claude_record(
     record: &ClaudeUsageRecord,
     cutoff: &DateTime<Utc>,
@@ -160,8 +167,14 @@ impl ClaudeUsageRow {
         })
     }
 
-    /// Price the row. `session_id` and `cwd` stay unset until it is counted.
-    pub(super) fn to_record(&self, pricing: &mut ClaudeScanPricingResolver) -> ClaudeUsageRecord {
+    /// Fill the row's priced fields into a reused record. `session_id` and `cwd`
+    /// are left for the caller to set when the row is counted.
+    pub(super) fn fill_record(
+        &self,
+        record: &mut ClaudeUsageRecord,
+        pricing: &mut ClaudeScanPricingResolver,
+        keep_key: bool,
+    ) {
         let pricing_known = pricing.is_known(&self.model);
         let cost = pricing.cost_usd_with_cache_ttl(
             &self.model,
@@ -172,19 +185,43 @@ impl ClaudeUsageRow {
             self.cache_read,
             self.output,
         );
-        ClaudeUsageRecord {
-            model: self.model.to_string(),
-            pricing_known,
-            timestamp: self.timestamp,
-            dedup_key: self.dedup_key.clone(),
-            input: self.input,
-            output: self.output,
-            cache_create: self.cache_create,
-            cache_read: self.cache_read,
-            cost: cost.is_finite().then_some(cost),
+        let model: &str = &self.model;
+        if record.model.as_str() != model {
+            record.model.clear();
+            record.model.push_str(model);
+        }
+        record.pricing_known = pricing_known;
+        record.timestamp = self.timestamp;
+        record.dedup_key = if keep_key {
+            self.dedup_key.clone()
+        } else {
+            None
+        };
+        record.input = self.input;
+        record.output = self.output;
+        record.cache_create = self.cache_create;
+        record.cache_read = self.cache_read;
+        record.cost = cost.is_finite().then_some(cost);
+    }
+
+    /// Price the row. `session_id` and `cwd` stay unset until it is counted.
+    #[cfg(test)]
+    pub(super) fn to_record(&self, pricing: &mut ClaudeScanPricingResolver) -> ClaudeUsageRecord {
+        let mut record = ClaudeUsageRecord {
+            model: String::new(),
+            pricing_known: false,
+            timestamp: None,
+            dedup_key: None,
+            input: 0,
+            output: 0,
+            cache_create: 0,
+            cache_read: 0,
+            cost: None,
             session_id: None,
             cwd: None,
-        }
+        };
+        self.fill_record(&mut record, pricing, true);
+        record
     }
 }
 
@@ -205,4 +242,122 @@ pub(super) fn event_dedup_key(event: &ClaudeEvent) -> Option<ClaudeUsageDedupKey
         event.request_id.as_deref(),
         event.session_id(),
     )
+}
+
+/// Compact 128-bit identity of a [`ClaudeUsageDedupKey`].
+///
+/// At 1.2 million keys the chance that two different keys share the first 128
+/// bits of their SHA-256 is about n^2 / 2^129, near 2^-88, so comparing ids
+/// gives the same de-duplication as comparing the full keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ClaudeKeyId(NonZeroU128);
+
+impl Hash for ClaudeKeyId {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write(&self.0.get().to_le_bytes());
+    }
+}
+
+/// Pass-through hasher for [`ClaudeKeyId`]: the id is already a hash, so keep
+/// its low 64 bits instead of hashing it again.
+#[derive(Default)]
+pub(super) struct ClaudeKeyIdHasher(u64);
+
+impl Hasher for ClaudeKeyIdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut eight = [0u8; 8];
+        let len = bytes.len().min(8);
+        eight[..len].copy_from_slice(&bytes[..len]);
+        self.0 = u64::from_le_bytes(eight);
+    }
+}
+
+/// One map for all windows of a walk: bit i of a value belongs to window i.
+pub(super) type ClaudeCountedKeys = HashMap<ClaudeKeyId, u8, BuildHasherDefault<ClaudeKeyIdHasher>>;
+
+impl ClaudeUsageDedupKey {
+    pub(super) fn id(&self) -> ClaudeKeyId {
+        fn field(hasher: &mut Sha256, value: Option<&str>) {
+            match value {
+                Some(value) => {
+                    hasher.update([1u8]);
+                    let len = u64::try_from(value.len()).unwrap_or(u64::MAX);
+                    hasher.update(len.to_le_bytes());
+                    hasher.update(value.as_bytes());
+                }
+                None => hasher.update([0u8]),
+            }
+        }
+        let mut hasher = Sha256::new();
+        match self {
+            Self::Request {
+                message_id,
+                request_id,
+            } => {
+                hasher.update([1u8]);
+                field(&mut hasher, message_id.as_deref());
+                field(&mut hasher, Some(request_id.as_str()));
+            }
+            Self::Session {
+                session_id,
+                message_id,
+            } => {
+                hasher.update([2u8]);
+                field(&mut hasher, Some(session_id.as_str()));
+                field(&mut hasher, Some(message_id.as_str()));
+            }
+        }
+        let digest = hasher.finalize();
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        let value = u128::from_le_bytes(bytes);
+        ClaudeKeyId(NonZeroU128::new(value).unwrap_or(NonZeroU128::MIN))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(message_id: Option<&str>, request_id: &str) -> ClaudeUsageDedupKey {
+        ClaudeUsageDedupKey::Request {
+            message_id: message_id.map(str::to_string),
+            request_id: request_id.to_string(),
+        }
+    }
+
+    fn session(session_id: &str, message_id: &str) -> ClaudeUsageDedupKey {
+        ClaudeUsageDedupKey::Session {
+            session_id: session_id.to_string(),
+            message_id: message_id.to_string(),
+        }
+    }
+
+    #[test]
+    fn key_ids_distinguish_kind_missing_fields_and_field_borders() {
+        let keys = [
+            request(None, "c"),
+            request(Some(""), "c"),
+            request(Some("ab"), "c"),
+            request(Some("a"), "bc"),
+            session("a", "bc"),
+            session("ab", "c"),
+        ];
+        let ids: Vec<ClaudeKeyId> = keys.iter().map(ClaudeUsageDedupKey::id).collect();
+        for (index, id) in ids.iter().enumerate() {
+            for (offset, other) in ids[index + 1..].iter().enumerate() {
+                assert_ne!(
+                    id,
+                    other,
+                    "keys {:?} and {:?}",
+                    keys[index],
+                    keys[index + 1 + offset]
+                );
+            }
+        }
+    }
 }
