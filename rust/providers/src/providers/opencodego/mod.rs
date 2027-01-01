@@ -754,21 +754,62 @@ impl OpenCodeGoProvider {
             return Err(ProviderError::AuthRequired);
         }
 
-        // A signed-out browser session moves on to the next browser's session.
+        // A signed-out or unsubscribed browser session moves on to the next
+        // browser's session. A provided cookie returned above, so its error is
+        // immediate.
         let mut sessions =
             crate::providers::browser_cookie_sessions(ctx, session_overlay::COOKIE_DOMAINS);
-        let mut rejected = None;
-        for cookie_header in sessions.by_ref() {
-            match self.fetch_with_cookies(ctx, &cookie_header).await {
-                Err(ProviderError::AuthRequired) => rejected = Some(ProviderError::AuthRequired),
-                result => return result,
-            }
-        }
-        match rejected.unwrap_or_else(|| sessions.exhaustion_error()) {
-            ProviderError::NoCookies => Err(ProviderError::AuthRequired),
-            error => Err(error),
+        let transport = Arc::new(HttpWebTransport::new(self.client.clone()));
+        let result = Self::fetch_web_sessions(ctx, sessions.by_ref(), transport).await;
+        match result {
+            Ok(result) => Ok(result),
+            Err(BrowserSessionMiss::Failed(error)) => Err(error),
+            Err(BrowserSessionMiss::Unsubscribed(error)) => Err(error),
+            Err(BrowserSessionMiss::Rejected) => Err(ProviderError::AuthRequired),
+            Err(BrowserSessionMiss::Empty) => match sessions.exhaustion_error() {
+                ProviderError::NoCookies => Err(ProviderError::AuthRequired),
+                error => Err(error),
+            },
         }
     }
+
+    async fn fetch_web_sessions<T: WebTransport>(
+        ctx: &FetchContext,
+        sessions: impl Iterator<Item = String>,
+        transport: Arc<T>,
+    ) -> Result<ProviderFetchResult, BrowserSessionMiss> {
+        let mut rejected = false;
+        let mut unsubscribed = None;
+        for cookie_header in sessions {
+            match Self::fetch_with_transport(ctx, &cookie_header, Arc::clone(&transport)).await {
+                Ok(result) => return Ok(result),
+                Err(ProviderError::AuthRequired) => rejected = true,
+                Err(ProviderError::Parse(message))
+                    if message == session_overlay::NO_SUBSCRIPTION =>
+                {
+                    unsubscribed.get_or_insert(ProviderError::Parse(message));
+                }
+                Err(error) => return Err(BrowserSessionMiss::Failed(error)),
+            }
+        }
+        if let Some(error) = unsubscribed {
+            return Err(BrowserSessionMiss::Unsubscribed(error));
+        }
+        if rejected {
+            Err(BrowserSessionMiss::Rejected)
+        } else {
+            Err(BrowserSessionMiss::Empty)
+        }
+    }
+}
+
+/// Why a web fetch over browser sessions produced no usage.
+#[derive(Debug)]
+enum BrowserSessionMiss {
+    Rejected,
+    Unsubscribed(ProviderError),
+    Empty,
+    Failed(ProviderError),
 }
 
 /// Upstream #5062: Auto waits at most this long for local history.

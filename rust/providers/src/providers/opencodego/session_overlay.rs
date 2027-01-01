@@ -183,6 +183,7 @@ mod tests {
         Quota(f64),
         QuotaExcept(&'static str, f64),
         UnsubscribedExcept(&'static str, f64),
+        UnsubscribedThenRejected(&'static str, f64),
         Rejected,
         Unavailable,
     }
@@ -253,6 +254,24 @@ mod tests {
                     )))
                 }
                 UsageOutcome::UnsubscribedExcept(..) => Ok(console::ConsoleUsage::NoSubscription),
+                UsageOutcome::UnsubscribedThenRejected(subscribed, percent)
+                    if cookie_header.contains(subscribed) =>
+                {
+                    Ok(console::ConsoleUsage::Snapshot(Box::new(
+                        UsageSnapshot::new(RateWindow::with_details(
+                            percent,
+                            Some(300),
+                            None,
+                            None,
+                        )),
+                    )))
+                }
+                UsageOutcome::UnsubscribedThenRejected(..) if cookie_header.contains("stale") => {
+                    Err(ProviderError::AuthRequired)
+                }
+                UsageOutcome::UnsubscribedThenRejected(..) => {
+                    Ok(console::ConsoleUsage::NoSubscription)
+                }
                 UsageOutcome::Rejected => Err(ProviderError::AuthRequired),
                 UsageOutcome::Unavailable => {
                     Err(ProviderError::Other("console unavailable".to_string()))
@@ -480,6 +499,82 @@ mod tests {
             }
             assert_eq!(transport.usage_cookies.lock().unwrap().len(), asked);
         }
+    }
+
+    #[tokio::test]
+    async fn web_fetch_moves_past_an_account_without_a_subscription() {
+        let free = "__Host-console_session=free";
+        let ctx = FetchContext {
+            workspace_id: Some("wrk_console".to_string()),
+            web_timeout: 1,
+            requires_optional_usage_completeness: true,
+            ..FetchContext::default()
+        };
+        let transport = FakeConsole::new(
+            UsageOutcome::UnsubscribedExcept("console_session=console", 42.0),
+            Some(7.5),
+        );
+        let result = OpenCodeGoProvider::fetch_web_sessions(
+            &ctx,
+            [free.to_string(), CONSOLE_COOKIE.to_string()].into_iter(),
+            Arc::clone(&transport),
+        )
+        .await
+        .expect("the subscribed session answers");
+        assert_eq!(result.usage.primary.used_percent, 42.0);
+        assert_eq!(
+            transport.usage_cookies.lock().unwrap().as_slice(),
+            [free, CONSOLE_COOKIE]
+        );
+
+        let free_only = FakeConsole::new(
+            UsageOutcome::UnsubscribedExcept("console_session=console", 42.0),
+            Some(7.5),
+        );
+        let error =
+            OpenCodeGoProvider::fetch_web_sessions(&ctx, [free.to_string()].into_iter(), free_only)
+                .await
+                .expect_err("no browser has a subscription");
+        assert!(matches!(
+            error,
+            super::super::BrowserSessionMiss::Unsubscribed(ProviderError::Parse(message))
+                if message == NO_SUBSCRIPTION
+        ));
+
+        let stale = "__Host-console_session=stale";
+        let mixed = FakeConsole::new(
+            UsageOutcome::UnsubscribedThenRejected("console_session=console", 42.0),
+            Some(7.5),
+        );
+        let error = OpenCodeGoProvider::fetch_web_sessions(
+            &ctx,
+            [free.to_string(), stale.to_string()].into_iter(),
+            Arc::clone(&mixed),
+        )
+        .await
+        .expect_err("no browser has a subscription");
+        assert!(matches!(
+            error,
+            super::super::BrowserSessionMiss::Unsubscribed(ProviderError::Parse(message))
+                if message == NO_SUBSCRIPTION
+        ));
+        assert_eq!(
+            mixed.usage_cookies.lock().unwrap().as_slice(),
+            [free, stale]
+        );
+
+        let provided = FakeConsole::new(
+            UsageOutcome::UnsubscribedExcept("console_session=console", 42.0),
+            Some(7.5),
+        );
+        let error = OpenCodeGoProvider::fetch_with_transport(&ctx, free, Arc::clone(&provided))
+            .await
+            .expect_err("a provided cookie fails immediately");
+        assert!(matches!(
+            error,
+            ProviderError::Parse(message) if message == NO_SUBSCRIPTION
+        ));
+        assert_eq!(provided.usage_cookies.lock().unwrap().as_slice(), [free]);
     }
 
     #[test]

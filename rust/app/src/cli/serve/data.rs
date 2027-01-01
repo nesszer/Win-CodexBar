@@ -30,17 +30,21 @@ use crate::cli::error_kind::{
     ERROR_KIND_TIMEOUT, ERROR_KIND_UNKNOWN, error_row, provider_error_row,
 };
 use crate::cli::usage::{
-    LoadedAccounts, ProviderSelection, apply_stored_credentials, load_cli_accounts,
-    scope_key_lane_to, usage_pace_json,
+    LoadedAccounts, ProviderSelection, apply_stored_credentials, scope_key_lane_to, usage_pace_json,
 };
-use crate::core::{CostScanOptions, FetchContext, ProviderFetchResult, ProviderId};
+use crate::core::{
+    CostScanOptions, FetchContext, ProviderAccountData, ProviderFetchResult, ProviderId,
+    SourceMode, TokenAccountSupport,
+};
 use crate::cost_reporting_period::CostReportingPeriod;
 use crate::cost_scanner::{self, CostScanner};
-use crate::providers::instantiate_provider;
-use crate::settings::{ManualCookies, Settings};
+use crate::providers::{
+    close_unknown_account_lanes, instantiate_provider, unreadable_accounts_fail_closed,
+};
+use crate::settings::{ApiKeys, ManualCookies, Settings};
 
 use super::collection::{AccountFetchEnvelope, ClaudeAccountsInput};
-use super::dashboard::source::usage_account_section;
+use super::dashboard::source::{PreparedUsageAccounts, prepare_usage_accounts};
 use super::forced_spacing::ForcedSpacing;
 use super::json_response;
 use super::operations::{OperationMiss, ServeOperations};
@@ -146,72 +150,90 @@ pub(super) async fn usage_response(
         ..FetchContext::default()
     };
 
-    // Each provider's token accounts are read off the request task, once per
-    // request: the operation key and the fetch use the same active account.
+    // Each provider's token accounts, saved cookies and stored keys are read
+    // off the request task, once per request: the operation key, the fallback
+    // row and any expanded account rows all come from the same read.
     let providers = selection.as_list();
-    let accounts: HashMap<ProviderId, LoadedAccounts> = tokio::task::spawn_blocking({
+    let redact_accounts = settings.hide_personal_info;
+    let pace_work_days = settings.weekly_progress_work_days;
+    let web_timeout = ctx.web_timeout;
+    let prepared: HashMap<ProviderId, PreparedUsage> = tokio::task::spawn_blocking({
         let providers = providers.clone();
         let settings = settings.clone();
+        let base_ctx = ctx.clone();
         move || {
-            providers
-                .into_iter()
-                .map(|provider_id| (provider_id, load_cli_accounts(provider_id, &settings, None)))
-                .collect()
+            let raw_accounts: Result<HashMap<ProviderId, ProviderAccountData>, String> =
+                crate::core::TokenAccountStore::new()
+                    .load()
+                    .map_err(|error| error.to_string());
+            let cookies = ManualCookies::load();
+            let api_keys = ApiKeys::load();
+            let mut prepared = HashMap::new();
+            for provider_id in providers {
+                prepared.insert(
+                    provider_id,
+                    prepare_usage_provider(
+                        provider_id,
+                        &settings,
+                        &base_ctx,
+                        all_accounts,
+                        redact_accounts,
+                        &raw_accounts,
+                        &cookies,
+                        &api_keys,
+                        web_timeout,
+                    ),
+                );
+            }
+            prepared
         }
     })
     .await
     .unwrap_or_default();
-    let not_loaded: LoadedAccounts = Err(anyhow::anyhow!("token accounts were not read"));
-    let active_accounts: HashMap<ProviderId, Option<String>> = providers
+    let keys: HashMap<ProviderId, String> = prepared
         .iter()
-        .map(|id| {
-            let loaded = accounts.get(id).unwrap_or(&not_loaded);
-            (*id, account_key_part(*id, &settings, loaded))
-        })
+        .map(|(id, entry)| (*id, entry.key.clone()))
         .collect();
-    let redact_accounts = settings.hide_personal_info;
+    let prepared = std::sync::Arc::new(std::sync::Mutex::new(prepared));
     let rows = collect_usage_rows(
         providers,
         budget.usage_provider_deadline(),
         force,
-        move |provider_id| {
-            usage_operation_key(
-                provider_id,
-                all_accounts,
-                active_accounts
-                    .get(&provider_id)
-                    .and_then(|active| active.as_deref()),
-                redact_accounts,
-            )
+        |provider_id| {
+            keys.get(&provider_id).cloned().unwrap_or_else(|| {
+                usage_operation_key(
+                    provider_id,
+                    all_accounts,
+                    Some("unreadable"),
+                    redact_accounts,
+                    SourceMode::Auto,
+                    "unavailable",
+                )
+            })
         },
         operations,
         spacing,
-        |provider_id| {
-            let mut provider_ctx = ctx.clone();
-            let loaded = accounts.get(&provider_id).unwrap_or(&not_loaded);
-            if let Err(error) =
-                apply_stored_credentials(provider_id, &settings, loaded, &mut provider_ctx)
-            {
-                tracing::warn!(provider = provider_id.cli_name(), %error, "stored credentials unavailable");
-            }
-            scope_key_lane_to(provider_id, &settings, loaded, ManualCookies::load, &mut provider_ctx);
-            let pace_work_days = settings.weekly_progress_work_days;
-            // An expanded provider's account section builds each account's own
-            // context (the stored key is only its fallback there). The provider
-            // row below runs with the stored credentials, and only when no
-            // section comes back.
-            let account_settings = all_accounts.then(|| settings.clone());
-            let web_timeout = ctx.web_timeout;
+        move |provider_id| {
+            let prepared = std::sync::Arc::clone(&prepared);
             async move {
-                if let Some(settings) = account_settings
-                    && let Some(section) =
-                        usage_account_section(provider_id, &settings, web_timeout).await
-                {
+                let entry = prepared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&provider_id);
+                let Some(entry) = entry else {
+                    return usage_miss_row(provider_id, OperationMiss::Failed);
+                };
+                let (provider_ctx, accounts) = (entry.ctx, entry.accounts);
+                // An expanded provider's account section builds each account's
+                // own context (the stored key is only its fallback there). The
+                // provider row below runs with the stored credentials, and only
+                // when no section comes back.
+                if let Some(section) = accounts.finish(web_timeout).await {
                     return Value::Array(account_usage_rows(
                         provider_id,
                         section,
                         pace_work_days,
-                        settings.hide_personal_info,
+                        redact_accounts,
                     ));
                 }
                 fetch_usage_row(provider_id, provider_ctx, pace_work_days).await
@@ -220,6 +242,99 @@ pub(super) async fn usage_response(
     )
     .await;
     json_response(200, Value::Array(rows))
+}
+
+struct PreparedUsage {
+    ctx: FetchContext,
+    key: String,
+    accounts: PreparedUsageAccounts,
+}
+
+/// One provider's `/usage` preparation from the request's single read of the
+/// token accounts, saved cookies and stored keys.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one provider's preparation takes the request's single read and settings"
+)]
+fn prepare_usage_provider(
+    provider_id: ProviderId,
+    settings: &Settings,
+    base_ctx: &FetchContext,
+    all_accounts: bool,
+    redact_accounts: bool,
+    raw_accounts: &Result<HashMap<ProviderId, ProviderAccountData>, String>,
+    cookies: &ManualCookies,
+    api_keys: &ApiKeys,
+    web_timeout: u64,
+) -> PreparedUsage {
+    let loaded = loaded_accounts_from(provider_id, settings, raw_accounts);
+    let mut provider_ctx = base_ctx.clone();
+    if !instantiate_provider(provider_id).cookies_off_keeps_key_lane()
+        && let Err(error) =
+            apply_stored_credentials(provider_id, settings, &loaded, &mut provider_ctx)
+    {
+        tracing::warn!(provider = provider_id.cli_name(), %error, "stored credentials unavailable");
+        close_unknown_account_lanes(&mut provider_ctx);
+    }
+    scope_key_lane_to(
+        provider_id,
+        settings,
+        &loaded,
+        || cookies.clone(),
+        &mut provider_ctx,
+    );
+    let active_account = account_key_part(provider_id, settings, &loaded);
+    let cookie_choice = cookie_key_part(settings, provider_id, &provider_ctx);
+    let mut key = usage_operation_key(
+        provider_id,
+        all_accounts,
+        active_account.as_deref(),
+        redact_accounts,
+        provider_ctx.source_mode,
+        &cookie_choice,
+    );
+    if all_accounts {
+        // The account rows follow the saved usage source, which the provider
+        // row's effective source does not show for every provider.
+        key.push_str(":usage-source=");
+        key.push_str(settings.usage_source(provider_id));
+    }
+    let accounts = if all_accounts {
+        prepare_usage_accounts(
+            provider_id,
+            settings,
+            raw_accounts,
+            cookies,
+            api_keys,
+            web_timeout,
+        )
+    } else {
+        PreparedUsageAccounts::None
+    };
+    PreparedUsage {
+        ctx: provider_ctx,
+        key,
+        accounts,
+    }
+}
+
+fn loaded_accounts_from(
+    provider_id: ProviderId,
+    settings: &Settings,
+    raw: &Result<HashMap<ProviderId, ProviderAccountData>, String>,
+) -> LoadedAccounts {
+    if !TokenAccountSupport::is_supported(provider_id) {
+        return Ok(None);
+    }
+    match raw {
+        Ok(accounts) => Ok(Some(
+            accounts.get(&provider_id).cloned().unwrap_or_default(),
+        )),
+        Err(error) if unreadable_accounts_fail_closed(provider_id, settings) => {
+            Err(anyhow::anyhow!("{error}"))
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 /// Rows for an expanded provider's account section: one row per account,
@@ -347,8 +462,19 @@ fn usage_operation_key(
     all_accounts: bool,
     active_account: Option<&str>,
     redact: bool,
+    source: SourceMode,
+    cookie_choice: &str,
 ) -> String {
-    let mut key = provider_id.cli_name().to_string();
+    let source = match source {
+        SourceMode::Auto => "auto",
+        SourceMode::OAuth => "oauth",
+        SourceMode::Web => "web",
+        SourceMode::Cli => "cli",
+    };
+    let mut key = format!(
+        "{}:source={source}:cookie={cookie_choice}",
+        provider_id.cli_name()
+    );
     if let Some(account) = active_account {
         key.push_str(":account=");
         key.push_str(account);
@@ -360,6 +486,22 @@ fn usage_operation_key(
         }
     }
     key
+}
+
+/// The cookie source and a hash of the effective cookie header, never the
+/// cookie itself. Changing cookies Off, the saved cookie or its source starts a
+/// new measurement.
+fn cookie_key_part(settings: &Settings, provider_id: ProviderId, ctx: &FetchContext) -> String {
+    let mut part = settings.cookie_source(provider_id).to_string();
+    if let Some(header) = ctx.manual_cookie_header.as_deref() {
+        let mut hasher = DefaultHasher::new();
+        header.hash(&mut hasher);
+        part.push_str(&format!(":header={:x}", hasher.finish()));
+    }
+    if ctx.manual_cookie_missing {
+        part.push_str(":missing");
+    }
+    part
 }
 
 /// What the operation key says about the token account a plain fetch runs with
@@ -708,7 +850,7 @@ mod tests {
             vec![ProviderId::Claude, ProviderId::Codex, ProviderId::Pi],
             budget.usage_provider_deadline(),
             false,
-            |id| usage_operation_key(id, false, None, false),
+            |id| usage_operation_key(id, false, None, false, SourceMode::Auto, "auto"),
             &operations,
             &spacing,
             |provider_id| async move {
@@ -734,7 +876,14 @@ mod tests {
             ]
         );
         assert!(
-            operations.usage.is_running("claude"),
+            operations.usage.is_running(&usage_operation_key(
+                ProviderId::Claude,
+                false,
+                None,
+                false,
+                SourceMode::Auto,
+                "auto",
+            )),
             "the slow fetch keeps running for the next request"
         );
     }
@@ -766,7 +915,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             false,
-            |id| usage_operation_key(id, false, None, false),
+            |id| usage_operation_key(id, false, None, false, SourceMode::Auto, "auto"),
             &operations,
             &spacing,
             |provider_id| async move { ready_row(provider_id) },
@@ -780,7 +929,7 @@ mod tests {
             vec![ProviderId::Claude, ProviderId::Codex],
             None,
             true,
-            |id| usage_operation_key(id, false, None, false),
+            |id| usage_operation_key(id, false, None, false, SourceMode::Auto, "auto"),
             &operations,
             &spacing,
             move |provider_id| {
@@ -834,7 +983,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             force,
-            |id| usage_operation_key(id, all_accounts, None, false),
+            |id| usage_operation_key(id, all_accounts, None, false, SourceMode::Auto, "auto"),
             operations,
             spacing,
             move |provider_id| {
@@ -891,7 +1040,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             true,
-            |id| usage_operation_key(id, true, None, false),
+            |id| usage_operation_key(id, true, None, false, SourceMode::Auto, "auto"),
             &operations,
             &spacing,
             |provider_id| async move {
@@ -917,7 +1066,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             false,
-            |id| usage_operation_key(id, false, None, false),
+            |id| usage_operation_key(id, false, None, false, SourceMode::Auto, "auto"),
             &operations,
             &spacing,
             |provider_id| async move { ready_row(provider_id) },
@@ -931,7 +1080,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             true,
-            |id| usage_operation_key(id, true, None, false),
+            |id| usage_operation_key(id, true, None, false, SourceMode::Auto, "auto"),
             &operations,
             &spacing,
             move |provider_id| {
@@ -963,7 +1112,7 @@ mod tests {
                 vec![ProviderId::Claude],
                 None,
                 false,
-                |id| usage_operation_key(id, false, None, false),
+                |id| usage_operation_key(id, false, None, false, SourceMode::Auto, "auto"),
                 &operations,
                 &spacing,
                 |provider_id| { slow_counted_row(std::sync::Arc::clone(&runs), provider_id) }
@@ -974,7 +1123,7 @@ mod tests {
                     vec![ProviderId::Claude],
                     None,
                     true,
-                    |id| usage_operation_key(id, false, None, false),
+                    |id| usage_operation_key(id, false, None, false, SourceMode::Auto, "auto"),
                     &operations,
                     &spacing,
                     |provider_id| slow_counted_row(std::sync::Arc::clone(&runs), provider_id),
@@ -999,7 +1148,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             false,
-            |id| usage_operation_key(id, false, None, false),
+            |id| usage_operation_key(id, false, None, false, SourceMode::Auto, "auto"),
             &operations,
             &spacing,
             |provider_id| async move { ready_row(provider_id) },
@@ -1011,7 +1160,7 @@ mod tests {
             vec![ProviderId::Claude],
             Some(Instant::now() + Duration::from_secs(1)),
             true,
-            |id| usage_operation_key(id, false, None, false),
+            |id| usage_operation_key(id, false, None, false, SourceMode::Auto, "auto"),
             &operations,
             &spacing,
             |provider_id| counted_row(std::sync::Arc::clone(&runs), provider_id),
@@ -1026,7 +1175,14 @@ mod tests {
             })]
         );
         assert!(
-            operations.usage.is_running("claude"),
+            operations.usage.is_running(&usage_operation_key(
+                ProviderId::Claude,
+                false,
+                None,
+                false,
+                SourceMode::Auto,
+                "auto",
+            )),
             "the waiting measurement keeps its slot"
         );
         assert_eq!(
@@ -1052,7 +1208,7 @@ mod tests {
                 vec![ProviderId::Claude],
                 None,
                 false,
-                |id| usage_operation_key(id, false, None, false),
+                |id| usage_operation_key(id, false, None, false, SourceMode::Auto, "auto"),
                 &operations,
                 &spacing,
                 |provider_id| async move { ready_row(provider_id) },
@@ -1070,7 +1226,7 @@ mod tests {
             vec![ProviderId::Codex, ProviderId::Claude],
             None,
             false,
-            |id| usage_operation_key(id, false, None, false),
+            |id| usage_operation_key(id, false, None, false, SourceMode::Auto, "auto"),
             &operations,
             &spacing,
             |provider_id| async move {
@@ -1104,7 +1260,16 @@ mod tests {
                     vec![ProviderId::Codex],
                     None,
                     false,
-                    |id| usage_operation_key(id, false, Some("account-a"), false),
+                    |id| {
+                        usage_operation_key(
+                            id,
+                            false,
+                            Some("account-a"),
+                            false,
+                            SourceMode::Auto,
+                            "auto",
+                        )
+                    },
                     &operations,
                     &spacing,
                     move |_| {
@@ -1123,6 +1288,8 @@ mod tests {
             false,
             Some("account-a"),
             false,
+            SourceMode::Auto,
+            "auto",
         )) {
             tokio::task::yield_now().await;
         }
@@ -1131,7 +1298,16 @@ mod tests {
             vec![ProviderId::Codex],
             None,
             false,
-            |id| usage_operation_key(id, false, Some("account-b"), false),
+            |id| {
+                usage_operation_key(
+                    id,
+                    false,
+                    Some("account-b"),
+                    false,
+                    SourceMode::Auto,
+                    "auto",
+                )
+            },
             &operations,
             &spacing,
             |_| async { json!({ "provider": "codex", "source": "account-b" }) },
@@ -1151,54 +1327,383 @@ mod tests {
 
     #[test]
     fn the_operation_key_and_the_fetch_name_the_same_account() {
-        let mut data = crate::core::ProviderAccountData::new();
-        data.add_account(crate::core::TokenAccount::new("A", "session=fixture-a"));
-        data.add_account(crate::core::TokenAccount::new("B", "session=fixture-b"));
-        data.set_active(1);
-        let id = data.accounts[1].id.to_string();
-        let mut replaced = data.clone();
-        replaced.accounts[1].token = "session=fixture-c".to_string();
-        let loaded: LoadedAccounts = Ok(Some(data));
-        let settings = Settings::default();
-        let mut ctx = FetchContext::default();
-        scope_key_lane_to(
-            ProviderId::Mistral,
-            &settings,
-            &loaded,
-            ManualCookies::load,
-            &mut ctx,
-        );
-        let part =
-            |loaded: &LoadedAccounts| account_key_part(ProviderId::Mistral, &settings, loaded);
-        let key = part(&loaded).unwrap();
-        assert!(key.starts_with(&id));
-        assert!(
-            !key.contains("fixture"),
-            "the key never holds the credential"
-        );
-        assert!(ctx.manual_cookie_header.unwrap().contains("fixture-b"));
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new("A", "session=fixture-a"));
+            data.add_account(crate::core::TokenAccount::new("B", "session=fixture-b"));
+            data.set_active(1);
+            let id = data.accounts[1].id.to_string();
+            let mut replaced = data.clone();
+            replaced.accounts[1].token = "session=fixture-c".to_string();
+            let loaded: LoadedAccounts = Ok(Some(data));
+            let settings = Settings::default();
+            let mut ctx = FetchContext::default();
+            scope_key_lane_to(
+                ProviderId::Mistral,
+                &settings,
+                &loaded,
+                ManualCookies::default,
+                &mut ctx,
+            );
+            let part =
+                |loaded: &LoadedAccounts| account_key_part(ProviderId::Mistral, &settings, loaded);
+            let key = part(&loaded).unwrap();
+            assert!(key.starts_with(&id));
+            assert!(
+                !key.contains("fixture"),
+                "the key never holds the credential"
+            );
+            assert!(ctx.manual_cookie_header.unwrap().contains("fixture-b"));
 
-        // The same account with a replaced cookie is another measurement.
-        let replaced = part(&Ok(Some(replaced))).unwrap();
-        assert!(replaced.starts_with(&id));
-        assert_ne!(replaced, key);
-        // A refused fetch never joins one that runs without an account.
-        assert_eq!(part(&Ok(None)), None);
-        assert!(part(&Err(anyhow::anyhow!("unreadable"))).is_some());
+            // The same account with a replaced cookie is another measurement.
+            let replaced = part(&Ok(Some(replaced))).unwrap();
+            assert!(replaced.starts_with(&id));
+            assert_ne!(replaced, key);
+            // A refused fetch never joins one that runs without an account.
+            assert_eq!(part(&Ok(None)), None);
+            assert!(part(&Err(anyhow::anyhow!("unreadable"))).is_some());
+        });
     }
 
     #[test]
     fn usage_keys_separate_active_accounts_and_shapes() {
         let codex = ProviderId::Codex;
-        assert_eq!(usage_operation_key(codex, false, None, false), "codex");
-        assert_ne!(
-            usage_operation_key(codex, false, Some("account-a"), false),
-            usage_operation_key(codex, false, Some("account-b"), false),
+        assert_eq!(
+            usage_operation_key(codex, false, None, false, SourceMode::Auto, "auto"),
+            "codex:source=auto:cookie=auto"
         );
         assert_ne!(
-            usage_operation_key(codex, false, Some("account-a"), false),
-            usage_operation_key(codex, true, Some("account-a"), false),
+            usage_operation_key(
+                codex,
+                false,
+                Some("account-a"),
+                false,
+                SourceMode::Auto,
+                "auto"
+            ),
+            usage_operation_key(
+                codex,
+                false,
+                Some("account-b"),
+                false,
+                SourceMode::Auto,
+                "auto"
+            ),
         );
+        assert_ne!(
+            usage_operation_key(
+                codex,
+                false,
+                Some("account-a"),
+                false,
+                SourceMode::Auto,
+                "auto"
+            ),
+            usage_operation_key(
+                codex,
+                true,
+                Some("account-a"),
+                false,
+                SourceMode::Auto,
+                "auto"
+            ),
+        );
+    }
+
+    #[test]
+    fn usage_keys_include_the_effective_source_and_cookie_without_the_cookie() {
+        let codex = ProviderId::Codex;
+        let mut settings = Settings::default();
+        settings.set_cookie_source(codex, "manual");
+        let mut ctx = FetchContext {
+            source_mode: SourceMode::Auto,
+            manual_cookie_header: Some("session=fixture-secret".to_string()),
+            ..FetchContext::default()
+        };
+        let cookie = cookie_key_part(&settings, codex, &ctx);
+        let manual = usage_operation_key(codex, false, None, false, SourceMode::Auto, &cookie);
+        assert!(
+            !manual.contains("fixture-secret"),
+            "the key never holds the cookie"
+        );
+        assert_ne!(
+            manual,
+            usage_operation_key(codex, false, None, false, SourceMode::Web, &cookie),
+            "the effective source is part of the key"
+        );
+
+        ctx.manual_cookie_header = Some("session=other".to_string());
+        let replaced = cookie_key_part(&settings, codex, &ctx);
+        assert_ne!(cookie, replaced);
+        assert_ne!(
+            manual,
+            usage_operation_key(codex, false, None, false, SourceMode::Auto, &replaced),
+            "a replaced cookie is another measurement"
+        );
+
+        settings.set_cookie_source(codex, "off");
+        ctx.manual_cookie_header = None;
+        ctx.manual_cookie_missing = true;
+        let off_cookie = cookie_key_part(&settings, codex, &ctx);
+        assert_ne!(
+            manual,
+            usage_operation_key(codex, false, None, false, SourceMode::Auto, &off_cookie),
+            "cookies Off is another measurement"
+        );
+    }
+
+    #[tokio::test]
+    async fn changing_cookie_or_usage_source_starts_a_new_usage_operation() {
+        let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
+        let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Codex, "manual");
+        let mut ctx = FetchContext {
+            source_mode: SourceMode::Auto,
+            manual_cookie_header: Some("session=fixture-secret".to_string()),
+            ..FetchContext::default()
+        };
+        let cookie_auto = cookie_key_part(&settings, ProviderId::Codex, &ctx);
+        let key_auto = usage_operation_key(
+            ProviderId::Codex,
+            false,
+            None,
+            false,
+            SourceMode::Auto,
+            &cookie_auto,
+        );
+        assert!(
+            !key_auto.contains("fixture-secret"),
+            "the key never holds the cookie"
+        );
+
+        let first = tokio::spawn({
+            let operations = operations.clone();
+            let spacing = spacing.clone();
+            let gate = std::sync::Arc::clone(&gate);
+            let key = key_auto.clone();
+            async move {
+                collect_usage_rows(
+                    vec![ProviderId::Codex],
+                    None,
+                    false,
+                    move |_| key.clone(),
+                    &operations,
+                    &spacing,
+                    move |_| {
+                        let gate = std::sync::Arc::clone(&gate);
+                        async move {
+                            gate.notified().await;
+                            json!({ "provider": "codex", "source": "auto" })
+                        }
+                    },
+                )
+                .await
+            }
+        });
+        while !operations.usage.is_running(&key_auto) {
+            tokio::task::yield_now().await;
+        }
+
+        // Cookies Off while the first fetch is still in flight starts a new
+        // operation instead of joining it.
+        settings.set_cookie_source(ProviderId::Codex, "off");
+        ctx.manual_cookie_header = None;
+        ctx.manual_cookie_missing = true;
+        let cookie_off = cookie_key_part(&settings, ProviderId::Codex, &ctx);
+        let key_off = usage_operation_key(
+            ProviderId::Codex,
+            false,
+            None,
+            false,
+            SourceMode::Auto,
+            &cookie_off,
+        );
+        assert_ne!(key_auto, key_off);
+        let second = collect_usage_rows(
+            vec![ProviderId::Codex],
+            None,
+            false,
+            move |_| key_off.clone(),
+            &operations,
+            &spacing,
+            |_| async { json!({ "provider": "codex", "source": "off" }) },
+        )
+        .await;
+        assert_eq!(
+            second,
+            vec![json!({ "provider": "codex", "source": "off" })]
+        );
+
+        // A changed usage source also gets its own operation.
+        let key_web = usage_operation_key(
+            ProviderId::Codex,
+            false,
+            None,
+            false,
+            SourceMode::Web,
+            &cookie_off,
+        );
+        assert_ne!(key_auto, key_web);
+        let third = collect_usage_rows(
+            vec![ProviderId::Codex],
+            None,
+            false,
+            move |_| key_web.clone(),
+            &operations,
+            &spacing,
+            |_| async { json!({ "provider": "codex", "source": "web" }) },
+        )
+        .await;
+        assert_eq!(third, vec![json!({ "provider": "codex", "source": "web" })]);
+        assert!(
+            operations.usage.is_running(&key_auto),
+            "the first fetch is still in flight"
+        );
+
+        gate.notify_one();
+        assert_eq!(
+            first.await.unwrap(),
+            vec![json!({ "provider": "codex", "source": "auto" })]
+        );
+    }
+
+    #[test]
+    fn usage_preparation_applies_saved_cookies_and_blocks_off_like_usage() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let id = ProviderId::Lumo;
+            let mut settings = Settings::default();
+            settings.set_cookie_source(id, "manual");
+            let raw: Result<HashMap<ProviderId, ProviderAccountData>, String> = Ok(HashMap::new());
+            let base = FetchContext::default();
+
+            let mut cookies = ManualCookies::default();
+            cookies.set(id.cli_name(), "AUTH-fixture=token");
+            cookies.save().expect("save cookies");
+            let prepared = prepare_usage_provider(
+                id,
+                &settings,
+                &base,
+                false,
+                false,
+                &raw,
+                &ManualCookies::load(),
+                &ApiKeys::default(),
+                60,
+            );
+            assert_eq!(
+                prepared.ctx.manual_cookie_header.as_deref(),
+                Some("AUTH-fixture=token")
+            );
+            assert!(!prepared.ctx.manual_cookie_missing);
+            assert!(!prepared.key.contains("token"));
+
+            // A malformed saved cookie reaches the provider unchanged, so it
+            // fails closed instead of falling back to another login.
+            let mut cookies = ManualCookies::default();
+            cookies.set(id.cli_name(), "not-a-cookie");
+            cookies.save().expect("save cookies");
+            let prepared = prepare_usage_provider(
+                id,
+                &settings,
+                &base,
+                false,
+                false,
+                &raw,
+                &ManualCookies::load(),
+                &ApiKeys::default(),
+                60,
+            );
+            assert_eq!(
+                prepared.ctx.manual_cookie_header.as_deref(),
+                Some("not-a-cookie")
+            );
+            assert!(!prepared.ctx.manual_cookie_missing);
+            use crate::core::Provider as _;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            let error = runtime
+                .block_on(
+                    crate::providers::LumoProvider::with_base_url("http://127.0.0.1:9")
+                        .fetch_usage(&prepared.ctx),
+                )
+                .expect_err("a malformed saved cookie fails closed");
+            assert!(matches!(
+                error,
+                crate::core::ProviderError::NotInstalled(ref message)
+                    if message == "Use a Lumo Code file login or set LUMO_COOKIE to one AUTH-<UID>=<value> cookie."
+            ));
+
+            // Cookies Off blocks the browser and sends no saved cookie.
+            settings.set_cookie_source(id, "off");
+            let prepared = prepare_usage_provider(
+                id,
+                &settings,
+                &base,
+                false,
+                false,
+                &raw,
+                &ManualCookies::load(),
+                &ApiKeys::default(),
+                60,
+            );
+            assert_eq_none_and_missing(&prepared.ctx);
+        });
+    }
+
+    fn assert_eq_none_and_missing(ctx: &FetchContext) {
+        assert_eq!(ctx.manual_cookie_header, None);
+        assert!(ctx.manual_cookie_missing);
+    }
+
+    #[test]
+    fn all_accounts_plan_and_fallback_row_share_one_account_read() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let id = ProviderId::Mistral;
+            let mut data = ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new(
+                "Work",
+                "session=fixture-account",
+            ));
+            data.set_active(0);
+            let raw = Ok(HashMap::from([(id, data)]));
+            let settings = Settings::default();
+            let loaded = loaded_accounts_from(id, &settings, &raw);
+            let mut ctx = FetchContext::default();
+            apply_stored_credentials(id, &settings, &loaded, &mut ctx).unwrap();
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                Some("session=fixture-account")
+            );
+
+            let prepared = prepare_usage_accounts(
+                id,
+                &settings,
+                &raw,
+                &ManualCookies::default(),
+                &ApiKeys::default(),
+                7,
+            );
+            match prepared {
+                PreparedUsageAccounts::Plan(Ok(plan)) => assert_eq!(plan.rows.len(), 1),
+                _ => panic!("the snapshot plans the Mistral account row"),
+            }
+
+            let empty: Result<HashMap<ProviderId, ProviderAccountData>, String> =
+                Ok(HashMap::new());
+            let prepared = prepare_usage_accounts(
+                id,
+                &settings,
+                &empty,
+                &ManualCookies::default(),
+                &ApiKeys::default(),
+                7,
+            );
+            assert!(matches!(prepared, PreparedUsageAccounts::None));
+        });
     }
 
     #[test]
@@ -1207,25 +1712,53 @@ mod tests {
         // An allAccounts fetch renders its expanded rows with the privacy
         // setting of the request that started it, so the modes never share it.
         assert_eq!(
-            usage_operation_key(codex, true, None, true),
-            "codex:all-accounts:redacted"
+            usage_operation_key(codex, true, None, true, SourceMode::Auto, "auto"),
+            "codex:source=auto:cookie=auto:all-accounts:redacted"
         );
         assert_eq!(
-            usage_operation_key(codex, true, None, false),
-            "codex:all-accounts"
+            usage_operation_key(codex, true, None, false, SourceMode::Auto, "auto"),
+            "codex:source=auto:cookie=auto:all-accounts"
         );
         assert_ne!(
-            usage_operation_key(codex, true, Some("account-a"), true),
-            usage_operation_key(codex, true, Some("account-a"), false),
+            usage_operation_key(
+                codex,
+                true,
+                Some("account-a"),
+                true,
+                SourceMode::Auto,
+                "auto"
+            ),
+            usage_operation_key(
+                codex,
+                true,
+                Some("account-a"),
+                false,
+                SourceMode::Auto,
+                "auto"
+            ),
         );
         // A plain request has no expanded rows, so the setting does not change its key.
         assert_eq!(
-            usage_operation_key(codex, false, None, true),
-            usage_operation_key(codex, false, None, false),
+            usage_operation_key(codex, false, None, true, SourceMode::Auto, "auto"),
+            usage_operation_key(codex, false, None, false, SourceMode::Auto, "auto"),
         );
         assert_eq!(
-            usage_operation_key(codex, false, Some("account-a"), true),
-            usage_operation_key(codex, false, Some("account-a"), false),
+            usage_operation_key(
+                codex,
+                false,
+                Some("account-a"),
+                true,
+                SourceMode::Auto,
+                "auto"
+            ),
+            usage_operation_key(
+                codex,
+                false,
+                Some("account-a"),
+                false,
+                SourceMode::Auto,
+                "auto"
+            ),
         );
     }
 
@@ -1237,8 +1770,22 @@ mod tests {
     #[tokio::test]
     async fn plain_and_all_account_usage_never_share_an_operation() {
         let bound = Duration::from_secs(5);
-        let plain_key = usage_operation_key(ProviderId::Codex, false, Some("acct-1"), false);
-        let all_key = usage_operation_key(ProviderId::Codex, true, Some("acct-1"), false);
+        let plain_key = usage_operation_key(
+            ProviderId::Codex,
+            false,
+            Some("acct-1"),
+            false,
+            SourceMode::Auto,
+            "auto",
+        );
+        let all_key = usage_operation_key(
+            ProviderId::Codex,
+            true,
+            Some("acct-1"),
+            false,
+            SourceMode::Auto,
+            "auto",
+        );
         assert_ne!(plain_key, all_key);
 
         let operations = DataOperations::default();
@@ -1728,5 +2275,32 @@ mod tests {
     fn daily_empty_array_has_no_rows() {
         let daily = daily_json(vec![]);
         assert_eq!(daily.as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn an_all_accounts_key_follows_the_saved_usage_source() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let id = ProviderId::Cursor;
+            let raw: Result<HashMap<ProviderId, ProviderAccountData>, String> = Ok(HashMap::new());
+            let cookies = ManualCookies::default();
+            let api_keys = ApiKeys::default();
+            let key_for = |source: &str| {
+                let mut settings = Settings::default();
+                settings.set_usage_source(id, source);
+                prepare_usage_provider(
+                    id,
+                    &settings,
+                    &FetchContext::default(),
+                    true,
+                    false,
+                    &raw,
+                    &cookies,
+                    &api_keys,
+                    60,
+                )
+                .key
+            };
+            assert_ne!(key_for("auto"), key_for("web"));
+        });
     }
 }

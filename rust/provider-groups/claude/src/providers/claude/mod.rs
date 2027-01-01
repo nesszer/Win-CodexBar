@@ -561,7 +561,7 @@ impl ClaudeProvider {
             && let Some(token) = ctx
                 .api_key
                 .as_deref()
-                .filter(|token| !token.trim().is_empty())
+                .filter(|token| !token.trim().is_empty() && !admin_api::is_admin_api_key(token))
         {
             return self.oauth_fetcher.fetch_with_access_token(token).await;
         }
@@ -702,7 +702,7 @@ impl ClaudeProvider {
         if let Some(token) = ctx
             .api_key
             .as_deref()
-            .filter(|token| !token.trim().is_empty())
+            .filter(|token| !token.trim().is_empty() && !admin_api::is_admin_api_key(token))
         {
             return self.oauth_fetcher.fetch_with_access_token(token).await;
         }

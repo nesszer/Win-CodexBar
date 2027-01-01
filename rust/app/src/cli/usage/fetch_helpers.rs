@@ -308,11 +308,12 @@ fn apply_saved_source(
 /// Give `serve`, `guard`, `hooks` and `diagnose` the source, account, key and
 /// cookie rules of `codexbar usage` for a provider that keeps its key lane with
 /// cookies off: a selected account is the only one read, and Off reads no
-/// browser. A provider whose polls use the saved cookie gets only that cookie
-/// (`Provider::polls_use_saved_cookie`). A provider that keeps Auto under Manual
-/// without a saved cookie reads no browser either. Other providers are left as
-/// the caller built them. `load_cookies` gives the saved cookies, or a caller's
-/// own read of them, and runs at most once.
+/// browser. Every other cookie provider gets its saved cookie under a Manual
+/// source, or fails closed under an empty Manual source. A provider that keeps
+/// Auto under Manual without a saved cookie reads no browser either. A selected
+/// session account is applied before the saved cookie, as in `codexbar usage`.
+/// `load_cookies` gives the saved cookies, or a caller's own read of them, and
+/// runs at most once.
 pub(crate) fn scope_key_lane(
     provider_id: ProviderId,
     settings: &Settings,
@@ -320,7 +321,12 @@ pub(crate) fn scope_key_lane(
     ctx: &mut crate::core::FetchContext,
 ) {
     let provider = instantiate_provider(provider_id);
+    let projects_account = !provider.cookies_off_keeps_key_lane()
+        && ctx.manual_cookie_header.is_none()
+        && !ctx.manual_cookie_missing
+        && !ctx.token_account_isolated;
     let accounts = if provider.cookies_off_keeps_key_lane()
+        || projects_account
         || manual_cookie_keeps_auto(
             provider.as_ref(),
             settings.cookie_source(provider_id),
@@ -331,6 +337,19 @@ pub(crate) fn scope_key_lane(
     } else {
         Ok(None)
     };
+    if projects_account
+        && let Err(error) = project_cli_account(
+            provider_id,
+            settings,
+            accounts.as_ref().ok().and_then(Option::as_ref),
+            None,
+            ctx,
+        )
+    {
+        tracing::warn!(provider = provider_id.cli_name(), %error, "selected account unavailable");
+        close_unknown_account_lanes(ctx);
+        return;
+    }
     scope_key_lane_to(provider_id, settings, &accounts, load_cookies, ctx);
 }
 
@@ -347,14 +366,12 @@ pub(crate) fn scope_key_lane_to(
     let provider = instantiate_provider(provider_id);
     if !provider.cookies_off_keeps_key_lane() {
         let saved_cookies = std::cell::LazyCell::new(load_cookies);
-        if provider.polls_use_saved_cookie() {
-            populate_saved_cookie(
-                provider_id,
-                settings,
-                || ManualCookies::clone(&saved_cookies),
-                ctx,
-            );
-        }
+        populate_saved_cookie(
+            provider_id,
+            settings,
+            || ManualCookies::clone(&saved_cookies),
+            ctx,
+        );
         let accounts = accounts.as_ref().ok().and_then(Option::as_ref);
         skip_browser_without_saved_cookie(
             provider_id,

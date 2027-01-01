@@ -2070,3 +2070,157 @@ async fn isolated_claude_account_without_a_credential_never_reads_the_ambient_lo
     let error = ClaudeProvider::new().fetch_usage(&ctx).await.unwrap_err();
     assert!(matches!(error, ProviderError::AuthRequired));
 }
+
+const ADMIN_KEY_OAUTH_CHILD: &str = "CODEXBAR_CLAUDE_ADMIN_KEY_OAUTH_TEST";
+const ADMIN_KEY_OAUTH_DONE: &str = "admin key oauth check done";
+
+/// Runs `check` in a child test process with a temporary config folder and no
+/// ambient Claude credentials, keeping the rest of the environment.
+fn in_temp_config_without_claude_env(check: impl AsyncFnOnce()) {
+    if std::env::var_os(ADMIN_KEY_OAUTH_CHILD).is_some() {
+        crate::settings::apply_config_path_env().expect("config path is set");
+        tokio::runtime::Runtime::new().unwrap().block_on(check());
+        println!("{ADMIN_KEY_OAUTH_DONE}");
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--nocapture",
+        ])
+        .env(ADMIN_KEY_OAUTH_CHILD, "1")
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("PATH", &bin)
+        .env(
+            crate::settings::CONFIG_PATH_ENV,
+            home.path().join("settings.json"),
+        )
+        .env_remove("CODEXBAR_CLAUDE_OAUTH_TOKEN")
+        .env_remove("ANTHROPIC_ADMIN_KEY")
+        .env_remove("ANTHROPIC_ADMIN_API_KEY")
+        .env_remove("CLAUDE_AI_SESSION_KEY")
+        .output()
+        .expect("spawn child test");
+    assert!(
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).contains(ADMIN_KEY_OAUTH_DONE),
+        "child test failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn admin_key_in_context_is_never_sent_to_oauth() {
+    in_temp_config_without_claude_env(async || {
+        use mockito::{Matcher, Server};
+        let mut api = Server::new_async().await;
+        let oauth = api
+            .mock("GET", "/api/oauth/usage")
+            .match_query(Matcher::Any)
+            .match_header("authorization", Matcher::Any)
+            .with_status(200)
+            .with_body(r#"{"five_hour":{"utilization":12}}"#)
+            .expect(0)
+            .create_async()
+            .await;
+        let admin = api
+            .mock("GET", Matcher::Regex("^/v1/organizations/".to_string()))
+            .match_header("x-api-key", "sk-ant-admin-fixture")
+            .with_status(200)
+            .with_body(r#"{"data":[]}"#)
+            .expect(2)
+            .create_async()
+            .await;
+        let provider = ClaudeProvider {
+            web_fetcher: ClaudeWebApiFetcher::new(),
+            oauth_fetcher: ClaudeOAuthFetcher::for_test_server(api.url()),
+            admin_fetcher: ClaudeAdminApiFetcher::for_test_server(api.url()),
+        };
+        let ctx = FetchContext {
+            manual_cookie_missing: true,
+            api_key: Some(" 'sk-ant-admin-fixture' ".to_string()),
+            ..Default::default()
+        };
+        let result = provider.fetch_usage(&ctx).await.unwrap();
+        assert_eq!(result.source_label, "admin-api");
+        oauth.assert_async().await;
+        admin.assert_async().await;
+    });
+}
+
+#[test]
+fn explicit_oauth_with_admin_key_never_sends_it_and_errors() {
+    in_temp_config_without_claude_env(async || {
+        use mockito::{Matcher, Server};
+        for key in ["sk-ant-admin-fixture", "org-admin-key"] {
+            let mut api = Server::new_async().await;
+            let oauth = api
+                .mock("GET", "/api/oauth/usage")
+                .match_query(Matcher::Any)
+                .match_header("authorization", Matcher::Any)
+                .with_status(200)
+                .with_body(r#"{"five_hour":{"utilization":12}}"#)
+                .expect(0)
+                .create_async()
+                .await;
+            let provider = ClaudeProvider {
+                web_fetcher: ClaudeWebApiFetcher::new(),
+                oauth_fetcher: ClaudeOAuthFetcher::for_test_server(api.url()),
+                admin_fetcher: ClaudeAdminApiFetcher::for_test_server(api.url()),
+            };
+            let ctx = FetchContext {
+                source_mode: SourceMode::OAuth,
+                api_key: Some(key.to_string()),
+                ..Default::default()
+            };
+            let error = provider.fetch_usage(&ctx).await.unwrap_err();
+            assert!(matches!(error, ProviderError::OAuth(_)), "{key}: {error:?}");
+            oauth.assert_async().await;
+        }
+    });
+}
+
+#[test]
+fn explicit_oauth_with_oauth_token_in_context_sends_it() {
+    in_temp_config_without_claude_env(async || {
+        use mockito::{Matcher, Server};
+        let mut api = Server::new_async().await;
+        let oauth = api
+            .mock("GET", "/api/oauth/usage")
+            .match_query(Matcher::Any)
+            .match_header("authorization", "Bearer sk-ant-oat01-fixture")
+            .with_status(200)
+            .with_body(r#"{"five_hour":{"utilization":12}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let admin = api
+            .mock("GET", Matcher::Regex("^/v1/organizations/".to_string()))
+            .match_header("x-api-key", Matcher::Any)
+            .with_status(200)
+            .with_body(r#"{"data":[]}"#)
+            .expect(0)
+            .create_async()
+            .await;
+        let provider = ClaudeProvider {
+            web_fetcher: ClaudeWebApiFetcher::new(),
+            oauth_fetcher: ClaudeOAuthFetcher::for_test_server(api.url()),
+            admin_fetcher: ClaudeAdminApiFetcher::for_test_server(api.url()),
+        };
+        let ctx = FetchContext {
+            source_mode: SourceMode::OAuth,
+            api_key: Some("sk-ant-oat01-fixture".to_string()),
+            ..Default::default()
+        };
+        let result = provider.fetch_usage(&ctx).await.unwrap();
+        assert_eq!(result.source_label, "oauth");
+        oauth.assert_async().await;
+        admin.assert_async().await;
+    });
+}

@@ -40,6 +40,30 @@ fn cleans_quoted_admin_key() {
 }
 
 #[test]
+fn admin_key_rule_matches_prefixed_and_quoted_keys_only() {
+    assert_eq!(
+        cleaned_admin_api_key("sk-ant-admin-fixture"),
+        Some("sk-ant-admin-fixture".to_string())
+    );
+    assert_eq!(
+        cleaned_admin_api_key(" 'sk-ant-admin-fixture' "),
+        Some("sk-ant-admin-fixture".to_string())
+    );
+    assert_eq!(
+        cleaned_admin_api_key("org-admin-key"),
+        Some("org-admin-key".to_string())
+    );
+    assert!(is_admin_api_key("sk-ant-admin-fixture"));
+    assert!(is_admin_api_key("'sk-ant-admin-fixture'"));
+    assert!(is_admin_api_key("org-admin-key"));
+    assert_eq!(cleaned_admin_api_key("sk-ant-oat01-fixture"), None);
+    assert_eq!(cleaned_admin_api_key("   "), None);
+    assert_eq!(cleaned_admin_api_key("''"), None);
+    assert!(!is_admin_api_key("sk-ant-oat01-fixture"));
+    assert!(!is_admin_api_key(" "));
+}
+
+#[test]
 fn workspace_details_preserve_organization_totals_and_default_workspace_cents() {
     let report = costs(WORKSPACE_FIXTURE);
     for enabled in [false, true] {

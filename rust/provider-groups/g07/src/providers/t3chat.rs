@@ -369,10 +369,6 @@ impl Provider for T3ChatProvider {
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::Web]
     }
-
-    fn polls_use_saved_cookie(&self) -> bool {
-        true
-    }
 }
 
 #[cfg(test)]
@@ -587,11 +583,6 @@ mod tests {
         };
         let context = resolve_without_a_browser(&ctx).unwrap();
         assert_eq!(context.cookie_header, "a=b");
-    }
-
-    #[test]
-    fn polls_use_the_saved_cookie() {
-        assert!(T3ChatProvider::new().polls_use_saved_cookie());
     }
 
     #[test]

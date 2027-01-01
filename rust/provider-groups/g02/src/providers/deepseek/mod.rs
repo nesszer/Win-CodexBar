@@ -227,7 +227,7 @@ impl DeepSeekProvider {
         let selection = chrome_session::ProfileSelection::from_env();
         let client = self.client.clone();
         let resolution = tokio::time::timeout(CHROME_SESSION_DEADLINE, async {
-            let candidates = tokio::task::spawn_blocking(chrome_session::import_tokens)
+            let candidates = crate::browser::choice::spawn_blocking(chrome_session::import_tokens)
                 .await
                 .unwrap_or_default();
             session_resolver::resolve(&candidates, &selection, &CHROME_SESSION_CACHE, |token| {

@@ -271,6 +271,7 @@ mod tests {
         fs::write(&path, legacy).unwrap();
         assert!(CookieHeaderCache::load_for(&path, "").is_some());
         assert!(CookieHeaderCache::load_for(&path, "chrome").is_none());
+        assert!(CookieHeaderCache::load_for(&path, super::super::choice::OFF).is_none());
     }
 
     #[test]

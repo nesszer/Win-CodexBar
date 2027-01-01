@@ -247,3 +247,138 @@ fn pasted_cookie_keeps_the_admin_key_first() {
         assert_eq!(message.matches("Admin API").count(), 1, "{message}");
     });
 }
+
+/// Fetches against mock OAuth and Admin API servers while pinning the exact
+/// bearer token OAuth receives and that it never receives the Admin key.
+async fn fetch_with_key_mocks(
+    ctx: &FetchContext,
+    oauth_bearer: Option<&str>,
+    oauth_calls: usize,
+    admin_calls: usize,
+) -> Result<ProviderFetchResult, ProviderError> {
+    let mut api = Server::new_async().await;
+    let admin_on_oauth = api
+        .mock("GET", "/api/oauth/usage")
+        .match_query(Matcher::Any)
+        .match_header("authorization", "Bearer sk-ant-admin-fixture")
+        .with_status(200)
+        .with_body(r#"{"five_hour":{"utilization":12}}"#)
+        .expect(0)
+        .create_async()
+        .await;
+    let oauth = match oauth_bearer {
+        Some(token) => Some(
+            api.mock("GET", "/api/oauth/usage")
+                .match_query(Matcher::Any)
+                .match_header("authorization", Matcher::Exact(format!("Bearer {token}")))
+                .with_status(200)
+                .with_body(r#"{"five_hour":{"utilization":12}}"#)
+                .expect(oauth_calls)
+                .create_async()
+                .await,
+        ),
+        None => Some(
+            api.mock("GET", "/api/oauth/usage")
+                .match_query(Matcher::Any)
+                .match_header("authorization", Matcher::Any)
+                .with_status(200)
+                .with_body(r#"{"five_hour":{"utilization":12}}"#)
+                .expect(oauth_calls)
+                .create_async()
+                .await,
+        ),
+    };
+    let admin = api
+        .mock("GET", Matcher::Regex("^/v1/organizations/".to_string()))
+        .match_header("x-api-key", "sk-ant-admin-fixture")
+        .with_status(200)
+        .with_body(r#"{"data":[]}"#)
+        .expect(admin_calls)
+        .create_async()
+        .await;
+    let provider = ClaudeProvider {
+        web_fetcher: ClaudeWebApiFetcher::new(),
+        oauth_fetcher: ClaudeOAuthFetcher::for_test_server(api.url()),
+        admin_fetcher: ClaudeAdminApiFetcher::for_test_server(api.url()),
+    };
+    let result = provider.fetch_usage(ctx).await;
+    admin_on_oauth.assert_async().await;
+    if let Some(mock) = oauth {
+        mock.assert_async().await;
+    }
+    admin.assert_async().await;
+    result
+}
+
+#[test]
+fn admin_key_in_context_is_not_sent_to_oauth_and_is_used_by_admin_api() {
+    in_empty_home(None, &[], async || {
+        let ctx = FetchContext {
+            manual_cookie_missing: true,
+            api_key: Some("sk-ant-admin-fixture".to_string()),
+            ..Default::default()
+        };
+        let result = fetch_with_key_mocks(&ctx, None, 0, 2).await.unwrap();
+        assert_eq!(result.source_label, "admin-api");
+    });
+}
+
+#[test]
+fn admin_key_in_context_leaves_oauth_login_to_oauth() {
+    let token = ("CODEXBAR_CLAUDE_OAUTH_TOKEN", "normal-oauth-fixture");
+    in_empty_home(None, &[token], async || {
+        let ctx = FetchContext {
+            manual_cookie_missing: true,
+            api_key: Some("sk-ant-admin-fixture".to_string()),
+            ..Default::default()
+        };
+        let result = fetch_with_key_mocks(&ctx, Some("normal-oauth-fixture"), 1, 0)
+            .await
+            .unwrap();
+        assert_eq!(result.source_label, "oauth");
+    });
+}
+
+#[test]
+fn explicit_oauth_with_admin_key_never_sends_it() {
+    in_empty_home(None, &[], async || {
+        let ctx = FetchContext {
+            source_mode: SourceMode::OAuth,
+            api_key: Some("sk-ant-admin-fixture".to_string()),
+            ..Default::default()
+        };
+        let error = fetch_with_key_mocks(&ctx, None, 0, 0).await.unwrap_err();
+        assert!(matches!(error, ProviderError::OAuth(_)), "{error:?}");
+    });
+}
+
+#[test]
+fn explicit_oauth_with_admin_key_uses_the_normal_oauth_login() {
+    let token = ("CODEXBAR_CLAUDE_OAUTH_TOKEN", "normal-oauth-fixture");
+    in_empty_home(None, &[token], async || {
+        let ctx = FetchContext {
+            source_mode: SourceMode::OAuth,
+            api_key: Some("sk-ant-admin-fixture".to_string()),
+            ..Default::default()
+        };
+        let result = fetch_with_key_mocks(&ctx, Some("normal-oauth-fixture"), 1, 0)
+            .await
+            .unwrap();
+        assert_eq!(result.source_label, "oauth");
+    });
+}
+
+#[test]
+fn explicit_oauth_with_oauth_token_in_context_sends_it() {
+    in_empty_home(None, &[], async || {
+        let ctx = FetchContext {
+            source_mode: SourceMode::OAuth,
+            api_key: Some("sk-ant-oat01-fixture".to_string()),
+            ..Default::default()
+        };
+        let result = fetch_with_key_mocks(&ctx, Some("sk-ant-oat01-fixture"), 1, 0)
+            .await
+            .unwrap();
+        assert_eq!(result.source_label, "oauth");
+    });
+}
