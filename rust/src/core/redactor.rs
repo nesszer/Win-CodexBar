@@ -328,10 +328,7 @@ fn plain_json_secret_value_range(text: &str, val_start: usize) -> Option<Range<u
         }
         b'[' | b'{' => {
             let end = val_start + json_container_end(&text[val_start..]);
-            text[val_start..end]
-                .chars()
-                .any(char::is_alphanumeric)
-                .then_some(val_start..end)
+            Some(val_start..end)
         }
         b'\'' => {
             let content_start = val_start + 1;
@@ -589,7 +586,7 @@ fn escaped_non_string_secret_ranges(text: &str) -> Vec<Range<usize>> {
         }
         let value = &text[start..];
         let len = escaped_non_string_len(value, quote.as_str().len());
-        if &value[..len] != MARKER && value[..len].chars().any(char::is_alphanumeric) {
+        if len > 0 && &value[..len] != MARKER {
             ranges.push(start..start + len);
         }
     }
@@ -2814,6 +2811,56 @@ mod tests {
             assert_eq!(output, expected, "{input}");
             assert_eq!(SecretRedactor::redact(&output), output, "{input}");
         }
+    }
+
+    #[test]
+    fn punctuation_only_secret_containers_are_masked_in_plain_and_escaped_json() {
+        for (input, expected, kept) in [
+            (
+                r#"{"token":"x?token=[REDACTED]","data":{"password":["!!!"],"secret":{"!":"?"}},"code":429}"#,
+                r#"{"token":"[REDACTED]","data":{"password":[REDACTED],"secret":[REDACTED]},"code":429}"#,
+                &["\"code\":429"][..],
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"password\":[\"!!!\"]}","detail":"retry"}"#,
+                r#"{"token":"[REDACTED]","body":"{\"password\":[REDACTED]","detail":"retry"}"#,
+                &[r#""detail":"retry""#][..],
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"secret\":{\"!\":\"?\"}}","detail":"retry"}"#,
+                r#"{"token":"[REDACTED]","body":"{\"secret\":[REDACTED]","detail":"retry"}"#,
+                &[r#""detail":"retry""#][..],
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"verification_code\":!!!,\"status\":\"timeout\"}","detail":"retry"}"#,
+                r#"{"token":"[REDACTED]","body":"{\"verification_code\":[REDACTED],\"status\":\"timeout\"}","detail":"retry"}"#,
+                &[r#"\"status\":\"timeout\""#, r#""detail":"retry""#][..],
+            ),
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert_eq!(output, expected, "{input}");
+                assert!(!output.contains("\"!!!\""), "{input} leaked in {output}");
+                assert!(
+                    !output.contains(r#"\"!\":\"?\""#),
+                    "{input} leaked in {output}"
+                );
+                for text in kept {
+                    assert!(output.contains(text), "{input} lost {text} in {output}");
+                }
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+        let non_sensitive =
+            r#"{"token":"x?token=[REDACTED]","data":{"note":["!!!"],"meta":{"!":"?"}},"code":429}"#;
+        let output = SecretRedactor::redact(non_sensitive);
+        assert_eq!(
+            output,
+            r#"{"token":"[REDACTED]","data":{"note":["!!!"],"meta":{"!":"?"}},"code":429}"#
+        );
+        assert_eq!(SecretRedactor::redact(&output), output);
     }
 
     #[test]
