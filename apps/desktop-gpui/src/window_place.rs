@@ -10,10 +10,15 @@ use gpui::{App, Pixels, Point, Window};
 /// After the window is placed, moves it so its client area starts at `want`.
 /// Runs outside the update: gpui drops a move reported while the app is borrowed.
 pub fn pin_origin(window: &Window, want: Point<Pixels>, cx: &mut App) {
+    pin_origin_at_scale(window, window.scale_factor(), want, cx);
+}
+
+/// Like `pin_origin`, but converts `want` with `scale` instead of the window's
+/// current scale factor (a hidden window can still report another display's DPI).
+pub fn pin_origin_at_scale(window: &Window, scale: f32, want: Point<Pixels>, cx: &mut App) {
     let Some(hwnd) = raw_hwnd(window) else {
         return;
     };
-    let scale = window.scale_factor();
     cx.spawn(async move |_| pin_now(hwnd, scale, want)).detach();
 }
 
@@ -121,8 +126,9 @@ pub fn window_display_id(window: &Window) -> Option<gpui::DisplayId> {
     }
 }
 
-/// The monitor origin of a display in physical pixels (None off Windows or on failure).
-pub fn display_origin(id: gpui::DisplayId) -> Option<(i32, i32)> {
+/// The monitor rectangle of a display in physical pixels: x, y, width, height
+/// (None off Windows or on failure).
+pub fn display_rect(id: gpui::DisplayId) -> Option<(i32, i32, i32, i32)> {
     #[cfg(windows)]
     {
         use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
@@ -134,13 +140,19 @@ pub fn display_origin(id: gpui::DisplayId) -> Option<(i32, i32)> {
         if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
             return None;
         }
-        Some((info.rcMonitor.left, info.rcMonitor.top))
+        let r = info.rcMonitor;
+        Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
     }
     #[cfg(not(windows))]
     {
         let _ = id;
         None
     }
+}
+
+/// The monitor origin of a display in physical pixels (None off Windows or on failure).
+pub fn display_origin(id: gpui::DisplayId) -> Option<(i32, i32)> {
+    display_rect(id).map(|(x, y, _, _)| (x, y))
 }
 
 /// The DPI scale of a display (None off Windows or when the display is gone).

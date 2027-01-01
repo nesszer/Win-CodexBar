@@ -5,6 +5,7 @@
 ### Fixed
 
 - Tray panel: **Panel scale** works again in the new app: width, text and spacing follow the setting. (#1563)
+- Tray panel: with a scaled second display, it opens on the display with the tray icon, and above the tray there when its taskbar is at the bottom. (#1565)
 
 ---
 
