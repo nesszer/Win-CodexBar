@@ -97,6 +97,10 @@ pub(super) fn auto_resume_identity() -> Option<String> {
 /// OAuth usage response from Claude API
 #[derive(Debug, Deserialize)]
 pub struct OAuthUsageResponse {
+    /// Answered from the usage gate's saved body, not by a request.
+    #[serde(skip)]
+    reused: bool,
+
     #[serde(rename = "fiveHour", alias = "five_hour")]
     pub five_hour: Option<UsageWindow>,
 
@@ -478,9 +482,9 @@ impl ClaudeOAuthFetcher {
     /// tests never touch the shared gate file. The CLI version is pinned so
     /// the User-Agent is deterministic.
     #[cfg(test)]
-    fn for_test_server(api_base: impl Into<String>) -> Self {
+    pub(super) fn for_test_server(api_base: impl Into<String>) -> Self {
         Self {
-            client: Client::new(),
+            client: Client::builder().no_proxy().build().unwrap(),
             api_base: api_base.into(),
             usage_gate: Box::leak(Box::new(Mutex::new(usage_gate::UsageGate::new(None)))),
             version_source: ClaudeVersionSource::Fixed(Some(TEST_CLAUDE_CODE_VERSION)),
@@ -676,6 +680,7 @@ impl ClaudeOAuthFetcher {
         let mut result = ProviderFetchResult::new(usage, "oauth")
             .with_display_detail(cloud_credits_row(&usage_response, Utc::now()))
             .with_display_details(breakdown_rows);
+        result.reused = usage_response.reused;
         if let Some(item) = reset_credits_item(&usage_response, Utc::now()) {
             result = result.with_inventory_item(item);
         }
@@ -988,7 +993,11 @@ impl ClaudeOAuthFetcher {
             usage_gate::Decision::Blocked(remaining) => {
                 Some(Err(Self::rate_limited_error(remaining)))
             }
-            usage_gate::Decision::Cached(body) => Self::parse_usage(&body).ok().map(Ok),
+            usage_gate::Decision::Cached(body) => {
+                let mut response = Self::parse_usage(&body).ok()?;
+                response.reused = true;
+                Some(Ok(response))
+            }
             usage_gate::Decision::Proceed => None,
         }
     }

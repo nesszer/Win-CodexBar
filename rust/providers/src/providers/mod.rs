@@ -75,8 +75,8 @@ pub use codexbar_providers_g06::providers::{
 pub use codexbar_providers_g07::providers::{
     abliteration, aerostack, aiand, atlascloud, azureopenai, codebuff, crossmodel, deepgram, fal,
     fireworks, higgsfield, infini, linkup, longcat, lumo, meshy, meta, nanogpt, pi, poe,
-    sailresearch, t3chat, tripo, trustedrouter, typesafe, v0, warp, wayfinder, windsurf, xkiro,
-    zenmux,
+    refuseless, sailresearch, t3chat, tripo, trustedrouter, typesafe, v0, warp, wayfinder,
+    windsurf, xkiro, zenmux,
 };
 pub use commandcode::CommandCodeProvider;
 pub use copilot::CopilotProvider;
@@ -146,6 +146,7 @@ pub use poe::PoeProvider;
 pub use qoder::QoderProvider;
 pub use qwencloud::QwenCloudProvider;
 pub use raycast::RaycastProvider;
+pub use refuseless::RefuselessProvider;
 pub use replicate::ReplicateProvider;
 pub use sailresearch::SailResearchProvider;
 pub use sakana::SakanaProvider;
@@ -190,6 +191,6 @@ pub use dispatch::{
 pub(crate) use fetch_context_builder::test_browser_cookie;
 pub use fetch_context_builder::{
     admit_key_lane, browser_choice_applies, build_fetch_context, close_unknown_account_lanes,
-    manual_cookie_fails_closed, manual_cookie_saved, provider_cookie_domain,
-    token_account_session_is_passive, unreadable_accounts_fail_closed,
+    manual_cookie_fails_closed, manual_cookie_keeps_auto, manual_cookie_saved,
+    provider_cookie_domain, token_account_session_is_passive, unreadable_accounts_fail_closed,
 };

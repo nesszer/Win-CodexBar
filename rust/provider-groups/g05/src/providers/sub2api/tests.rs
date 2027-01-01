@@ -266,6 +266,13 @@ fn cleans_quoted_env_values() {
 }
 
 #[test]
+fn a_lone_quote_env_value_is_empty() {
+    for raw in ["\"", "'", " \" ", " ' "] {
+        assert_eq!(clean_env_value(raw), None, "{raw:?}");
+    }
+}
+
+#[test]
 fn usage_request_includes_days_and_timezone() {
     let base = Url::parse("https://api.example.com").unwrap();
     let url = usage_request_url(&base).unwrap();

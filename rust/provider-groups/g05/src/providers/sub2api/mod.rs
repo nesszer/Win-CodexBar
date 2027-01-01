@@ -251,8 +251,11 @@ pub fn clean_env_value(raw: &str) -> Option<String> {
     if (value.starts_with('"') && value.ends_with('"'))
         || (value.starts_with('\'') && value.ends_with('\''))
     {
-        value = value[1..value.len().saturating_sub(1)].to_string();
-        value = value.trim().to_string();
+        value = value
+            .get(1..value.len() - 1)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
     }
     if value.is_empty() { None } else { Some(value) }
 }

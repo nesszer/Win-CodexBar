@@ -603,9 +603,12 @@ fn totals_from_api_payload(value: &Value) -> Result<CreditTotals, ProviderError>
     let mut reset: Option<DateTime<Utc>> = None;
 
     for account in accounts {
-        total += capacity_credits(account, CapacityKind::Size).unwrap_or(0.0);
-        used += capacity_credits(account, CapacityKind::Used).unwrap_or(0.0);
-        remaining += capacity_credits(account, CapacityKind::Remain).unwrap_or(0.0);
+        let package_size = capacity_credits(account, CapacityKind::Size).unwrap_or(0.0);
+        let package_used = capacity_credits(account, CapacityKind::Used).unwrap_or(0.0);
+        total += package_size;
+        used += package_used;
+        remaining += capacity_credits(account, CapacityKind::Remain)
+            .unwrap_or_else(|| (package_size - package_used).max(0.0));
         if let Some(reset_at) = expire_time(account) {
             reset = Some(reset.map_or(reset_at, |prev| prev.min(reset_at)));
         }

@@ -253,7 +253,7 @@ function Get-InnoSetupCompiler {
         return $command.Source
     }
 
-    throw "Inno Setup compiler not found. Install JRSoftware.InnoSetup with winget or Inno Setup 6 from jrsoftware.org."
+    throw "Inno Setup compiler not found. Run scripts\install-release-prerequisites.ps1, which installs the pinned version."
 }
 
 function Invoke-DownloadWithRetry {

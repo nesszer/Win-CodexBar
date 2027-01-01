@@ -21,7 +21,7 @@ Win-CodexBar is a Windows tray app that shows how much of your AI coding-tool qu
 > **Windows Defender or SmartScreen may warn about or block Win-CodexBar.** Releases aren't code-signed yet: SignPath Foundation approved the project, and signing turns on once its Release certificate is issued. Some antivirus engines also flag the app's browser cookie import (it reads cookies with Windows DPAPI, like malware does) with machine-learning detections such as `Trojan:Win32/Wacatac.B!ml`. These are false positives. New releases are scanned on VirusTotal once published; when a scan finishes, its links are at the end of the release notes. Updates and reports: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
 
 > [!IMPORTANT]
-> The only official downloads are [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) and `winget install Finesssee.Win-CodexBar`. Don't install CodexBar from other sites, and never paste a command someone posts as a "fix".
+> The only official downloads are [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) and `winget install Finesssee.Win-CodexBar`. Don't install CodexBar from other sites, and never paste a command someone posts as a "fix". The official website is [wcb.nesszerra.xyz](https://wcb.nesszerra.xyz); it hosts no downloads and links only to these two.
 
 ## Install
 
@@ -38,7 +38,7 @@ Or download a build from [GitHub Releases](https://github.com/nesszer/Win-CodexB
 - CLI only: `CodexBarCLI-v<version>-windows-x64.zip`
 - Each file has a `.sha256` checksum next to it.
 
-Windows shows "Windows protected your PC" for unsigned downloads. Check the file first: in your download folder, run `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) on the file you downloaded (for example `Get-FileHash .\CodexBar-0.88.3-Setup.exe`) and compare the hash with the one in its `.sha256` file. Only if they match, click **More info**, then **Run anyway**. If they differ, delete the file.
+Windows shows "Windows protected your PC" for unsigned downloads. Check the file first: in your download folder, run `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) on the file you downloaded (for example `Get-FileHash .\CodexBar-0.88.4-Setup.exe`) and compare the hash with the one in its `.sha256` file. Only if they match, click **More info**, then **Run anyway**. If they differ, delete the file.
 
 The installer installs the WebView2 runtime if it is missing. Release builds link the C runtime statically, so they don't need the VC++ redistributable.
 
@@ -176,6 +176,7 @@ For Claude, browser cookies (the `sessionKey`) are preferred, because they match
 | SiliconFlow | API Key | Prepaid balance in CNY (China) or USD (international) |
 | TrustedRouter | API Key | Key spending limit: remaining balance and daily, weekly, monthly and total spend |
 | Tripo | API Key | Available credit balance and reserved (frozen) credits |
+| Refuseless | API Key | Prepaid USD balance: available, reserved, spend with this key |
 | OpenDesign | Browser cookies / manual Cookie header | Five-hour and weekly subscription allowance for the active workspace |
 
 </details>
@@ -241,7 +242,7 @@ A source build names the CLI `codexbar.exe`. See [docs/CLI.md](docs/CLI.md).
 To build a release locally on Windows, use the cached release builder:
 
 ```powershell
-.\scripts\windows-release-build.ps1 -Ref v0.88.3 -SmokeInstall
+.\scripts\windows-release-build.ps1 -Ref v0.88.4 -SmokeInstall
 ```
 
 It builds the Tauri release binary and the console CLI, checks the installer dependencies, packages the installer with Inno Setup, writes the installer and portable files with SHA-256 checksums, and with `-SmokeInstall` runs a silent install and uninstall test. See [docs/BUILDING.md](docs/BUILDING.md#build-a-release-on-windows) and [docs/release/ci-cd.md](docs/release/ci-cd.md).
@@ -270,7 +271,7 @@ See [docs/PRIVACY.md](docs/PRIVACY.md).
 | WSL setup and sign-in tips | [docs/WSL.md](docs/WSL.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
-See [CHANGELOG.md](CHANGELOG.md) for the release history. The current release is 0.88.3.
+See [CHANGELOG.md](CHANGELOG.md) for the release history. The current release is 0.88.4.
 
 ## Local integrations
 

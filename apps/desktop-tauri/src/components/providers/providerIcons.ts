@@ -270,6 +270,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   tripo:       { id: "tripo",       brandColor: "#F8CF00", fallbackLetter: "T", svgPath: RAW.tripo },
   meshy:       { id: "meshy",       brandColor: "#B3F12A", fallbackLetter: "M", svgPath: RAW.meshy },
   higgsfield:  { id: "higgsfield",  brandColor: "#C4FF38", fallbackLetter: "H", svgPath: RAW.higgsfield },
+  refuseless:  { id: "refuseless",  brandColor: "#111111", fallbackLetter: "R", barColor: "label" },
   opendesign: { id: "opendesign", brandColor: "#202020", fallbackLetter: "O", svgPath: RAW.opendesign, barColor: "label" },
   pi:          { id: "pi",          brandColor: "#4d9abf", fallbackLetter: "P", svgPath: RAW.pi },
   codebuff:    { id: "codebuff",    brandColor: "#00ff95", fallbackLetter: "B", svgPath: RAW.codebuff },

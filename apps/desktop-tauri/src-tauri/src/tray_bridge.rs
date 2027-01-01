@@ -213,9 +213,11 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let icon_bytes = include_bytes!("../../../../rust/icons/icon.png");
     let icon = Image::from_bytes(icon_bytes)?;
 
-    let _tray = TrayIconBuilder::with_id("codexbar-main")
+    // Windows 11 puts the text an icon has when it appears on the taskbar before
+    // every later tooltip in its accessible name. Adding a pinned icon without
+    // text avoids that; an icon pinned while the app runs still gets it.
+    let tray = TrayIconBuilder::with_id("codexbar-main")
         .icon(icon)
-        .tooltip("CodexBar Desktop")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
@@ -249,6 +251,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             handle_menu_event(app, event.id().as_ref());
         })
         .build(app)?;
+    let _ = tray.set_tooltip(Some("CodexBar Desktop"));
     crate::proof_tray_menu::record_installed(app.handle(), &menu);
 
     // Apply tray promotion on startup. The NotifyIconSettings entry is created
@@ -554,9 +557,8 @@ fn build_tooltip(
 }
 
 /// `NOTIFYICONDATAW.szTip` holds 128 UTF-16 units; 127 leaves room for the
-/// terminating NUL. The full buffer is only honoured because the vendored
-/// tray-icon sets `cbSize` (see `vendor/tray-icon/PATCHED.md`); with a zeroed
-/// `cbSize` Explorer falls back to the legacy 64-unit tip.
+/// terminating NUL because `tray-icon` copies up to 128 units. `tray-icon`
+/// (>= 0.24.2) sets `cbSize`, so Explorer honours the full buffer.
 const TRAY_TOOLTIP_MAX_UTF16: usize = 127;
 
 fn utf16_len(text: &str) -> usize {

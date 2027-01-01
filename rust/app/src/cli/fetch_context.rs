@@ -1,5 +1,7 @@
 use crate::core::{FetchContext, ProviderId, SourceMode};
-use crate::providers::{instantiate_provider, manual_cookie_fails_closed};
+use crate::providers::{
+    instantiate_provider, manual_cookie_fails_closed, manual_cookie_keeps_auto,
+};
 use crate::settings::{ManualCookies, Settings};
 
 /// Fill a missing API region from the saved provider settings.
@@ -54,10 +56,82 @@ pub(crate) fn populate_saved_cookie(
     }
 }
 
+/// Keep an Auto fetch off the browser when the cookie source is Manual and no
+/// cookie is saved, for a provider that then tries its other sources (the rule
+/// is shared with the app). A selected token account keeps its own sources.
+pub(crate) fn skip_browser_without_saved_cookie(
+    provider: ProviderId,
+    settings: &Settings,
+    account_selected: bool,
+    load_cookies: impl FnOnce() -> ManualCookies,
+    ctx: &mut FetchContext,
+) {
+    let keeps_auto = |cookie: Option<&str>| {
+        manual_cookie_keeps_auto(
+            instantiate_provider(provider).as_ref(),
+            settings.cookie_source(provider),
+            cookie,
+            ctx.source_mode,
+        )
+    };
+    if !account_selected
+        && keeps_auto(ctx.manual_cookie_header.as_deref())
+        && keeps_auto(load_cookies().get(provider.cli_name()))
+    {
+        ctx.manual_cookie_missing = true;
+    }
+}
+
 /// The web timeout a CLI command uses: `--web-timeout 0` means the default
 /// 60 seconds, any other value passes through unchanged.
 pub(crate) fn effective_web_timeout(secs: u64) -> u64 {
     if secs == 0 { 60 } else { secs }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use crate::settings::ManualCookies;
+
+    /// The saved cookies, with a cookie for `provider` saved right after this
+    /// read. A second read would find it.
+    pub(crate) fn cookies_then_save_one(provider: crate::core::ProviderId) -> ManualCookies {
+        let cookies = ManualCookies::load();
+        let mut later = cookies.clone();
+        later.set(provider.cli_name(), "sessionKey=saved-later");
+        later.save().expect("save cookies");
+        cookies
+    }
+
+    /// Runs `check` in a child test process whose saved settings, cookies and
+    /// token accounts are in an empty folder, never the user's own.
+    pub(crate) fn with_empty_config(check: impl FnOnce()) {
+        const CHILD_MARKER: &str = "CODEXBAR_EMPTY_CONFIG_TEST";
+        const CHILD_DONE: &str = "empty config check done";
+        if std::env::var_os(CHILD_MARKER).is_some() {
+            crate::settings::apply_config_path_env().expect("config path is set");
+            check();
+            println!("{CHILD_DONE}");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("temp dir");
+        let test_thread = std::thread::current();
+        let test_name = test_thread.name().expect("test harness names this thread");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture"])
+            .env(CHILD_MARKER, "1")
+            .env(
+                crate::settings::CONFIG_PATH_ENV,
+                dir.path().join("settings.json"),
+            )
+            .output()
+            .expect("spawn child test");
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains(CHILD_DONE),
+            "child test failed\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[cfg(test)]

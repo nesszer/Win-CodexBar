@@ -54,6 +54,8 @@ pub struct WindowsWindowState {
     pub appearance: Cell<WindowAppearance>,
     pub background_appearance: Cell<WindowBackgroundAppearance>,
     pub scale_factor: Cell<f32>,
+    /// CodexBar patch: extra content scale applied on top of the monitor DPI.
+    pub content_scale: Cell<f32>,
     pub restore_from_minimized: Cell<Option<Box<dyn FnMut(RequestFrameOptions)>>>,
 
     pub callbacks: Callbacks,
@@ -209,6 +211,8 @@ impl WindowsWindowState {
             appearance: Cell::new(appearance),
             background_appearance: Cell::new(WindowBackgroundAppearance::Opaque),
             scale_factor: Cell::new(scale_factor),
+            // CodexBar patch: content scale starts at 1.0; scale_factor is DPI * content_scale.
+            content_scale: Cell::new(1.0),
             restore_from_minimized: Cell::new(restore_from_minimized),
             min_size,
             callbacks,
@@ -1625,6 +1629,51 @@ pub(crate) fn window_from_hwnd(hwnd: HWND) -> Option<Rc<WindowsWindowInner>> {
     } else {
         None
     }
+}
+
+/// CodexBar patch: applies a content scale to one window. Must be called outside a GPUI
+/// update (GPUI drops callbacks while the app is borrowed).
+pub(crate) fn apply_content_scale(hwnd: isize, scale: f32) {
+    if !scale.is_finite() || scale <= 0.0 {
+        return;
+    }
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    let Some(inner) = window_from_hwnd(hwnd) else {
+        return;
+    };
+    if inner.state.content_scale.get() == scale {
+        return;
+    }
+    inner.state.content_scale.set(scale);
+    let dpi = unsafe { GetDpiForWindow(inner.hwnd) } as f32 / USER_DEFAULT_SCREEN_DPI as f32;
+    let new_scale = dpi * scale;
+    inner.state.scale_factor.set(new_scale);
+    inner.state.direct_manipulation.set_scale_factor(new_scale);
+
+    let mut client = POINT::default();
+    if unsafe { ClientToScreen(inner.hwnd, &mut client) }.as_bool() {
+        inner.state.origin.set(logical_point(
+            client.x as f32,
+            client.y as f32,
+            new_scale,
+        ));
+    }
+
+    let mut rect = RECT::default();
+    if unsafe { GetClientRect(inner.hwnd, &mut rect) }.is_ok() {
+        let device_size = size(
+            DevicePixels((rect.right - rect.left).max(1)),
+            DevicePixels((rect.bottom - rect.top).max(1)),
+        );
+        inner.handle_size_change(device_size, new_scale, false);
+    }
+}
+
+/// CodexBar patch: the content scale currently applied to the window with this HWND,
+/// or 1.0 when the window is unknown.
+pub(crate) fn content_scale_for_hwnd(hwnd: isize) -> f32 {
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    window_from_hwnd(hwnd).map_or(1.0, |inner| inner.state.content_scale.get())
 }
 
 fn get_module_handle() -> HMODULE {

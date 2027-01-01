@@ -827,6 +827,7 @@ fn gate_precheck_blocks_with_unchanged_error_and_serves_cache_without_request() 
     let cached = ClaudeOAuthFetcher::gate_precheck(&gate, now + 1000, "fp")
         .expect("cached")
         .expect("ok");
+    assert!(cached.reused);
     assert_eq!(cached.five_hour.unwrap().utilization, Some(42.0));
     assert!(ClaudeOAuthFetcher::gate_precheck(&gate, now + 1000, "other").is_none());
 

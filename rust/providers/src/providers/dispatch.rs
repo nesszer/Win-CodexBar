@@ -29,6 +29,7 @@ use crate::providers::MunitoProvider;
 use crate::providers::MuseAIProvider;
 use crate::providers::OpenDesignProvider;
 use crate::providers::ParallelProvider;
+use crate::providers::RefuselessProvider;
 use crate::providers::SiliconFlowProvider;
 use crate::providers::SyntheticProvider;
 use crate::providers::TavilyProvider;
@@ -187,6 +188,7 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::Meshy => Box::new(MeshyProvider::new()),
         ProviderId::Higgsfield => Box::new(HiggsfieldProvider::new()),
         ProviderId::Lumo => Box::new(LumoProvider::new()),
+        ProviderId::Refuseless => Box::new(RefuselessProvider::new()),
     }
 }
 
@@ -371,7 +373,8 @@ pub fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn CostCliExte
         | ProviderId::GoogleDeveloper
         | ProviderId::Meshy
         | ProviderId::Higgsfield
-        | ProviderId::Lumo => None,
+        | ProviderId::Lumo
+        | ProviderId::Refuseless => None,
     }
 }
 

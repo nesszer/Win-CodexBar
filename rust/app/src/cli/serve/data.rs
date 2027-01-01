@@ -37,7 +37,7 @@ use crate::core::{CostScanOptions, FetchContext, ProviderFetchResult, ProviderId
 use crate::cost_reporting_period::CostReportingPeriod;
 use crate::cost_scanner::{self, CostScanner};
 use crate::providers::instantiate_provider;
-use crate::settings::Settings;
+use crate::settings::{ManualCookies, Settings};
 
 use super::collection::{AccountFetchEnvelope, ClaudeAccountsInput};
 use super::dashboard::source::usage_account_section;
@@ -194,7 +194,7 @@ pub(super) async fn usage_response(
             {
                 tracing::warn!(provider = provider_id.cli_name(), %error, "stored credentials unavailable");
             }
-            scope_key_lane_to(provider_id, &settings, loaded, &mut provider_ctx);
+            scope_key_lane_to(provider_id, &settings, loaded, ManualCookies::load, &mut provider_ctx);
             let pace_work_days = settings.weekly_progress_work_days;
             // An expanded provider's account section builds each account's own
             // context (the stored key is only its fallback there). The provider
@@ -1161,7 +1161,13 @@ mod tests {
         let loaded: LoadedAccounts = Ok(Some(data));
         let settings = Settings::default();
         let mut ctx = FetchContext::default();
-        scope_key_lane_to(ProviderId::Mistral, &settings, &loaded, &mut ctx);
+        scope_key_lane_to(
+            ProviderId::Mistral,
+            &settings,
+            &loaded,
+            ManualCookies::load,
+            &mut ctx,
+        );
         let part =
             |loaded: &LoadedAccounts| account_key_part(ProviderId::Mistral, &settings, loaded);
         let key = part(&loaded).unwrap();

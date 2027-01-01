@@ -35,8 +35,8 @@ use std::time::{Duration, Instant};
 
 use crate::agent_sessions::AgentSessionProvider;
 use crate::core::{
-    AccountList, AutoResumeRules, FetchContext, LastGoodFailurePolicy, Provider,
-    ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
+    AccountList, AutoResumeRules, FetchContext, LastGoodFailurePolicy, ManualEmptyCookiePolicy,
+    Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
     ResumeSource, SourceMode, UsageSnapshot,
 };
 use crate::tty::runner::TtyCommandRunner;
@@ -65,7 +65,7 @@ pub use crate::claude_cli::locate_claude_binary;
 use admin_api::ClaudeAdminApiFetcher;
 use cli_binary::detect_claude_version;
 use cli_probe::{
-    claude_cli_error_from_output, claude_passive_probe_env, claude_usage_probe_dir,
+    ProbeOutput, claude_cli_error_from_output, claude_passive_probe_env, claude_usage_probe_dir,
     fetch_claude_cli_usage_text, redacted_probe_screen, resolve_claude_cli_path,
 };
 #[cfg(test)]
@@ -140,6 +140,7 @@ fn cached_cli_result() -> Option<ProviderFetchResult> {
             // A retained payload is useful for display, but cannot prove that
             // the current fetch reached Claude CLI successfully.
             result.has_successful_claude_cli_quota = false;
+            result.reused = true;
             result
         })
 }
@@ -365,13 +366,10 @@ fn auth_status_wait(elapsed: Duration) -> Option<Duration> {
 /// Run the CLI probe once with the initial timeout, then retry once with the
 /// longer timeout when the failure is retryable and budget remains. Errors
 /// from the retry are returned as is.
-async fn probe_cli_with_retry<F, Fut>(
-    started: Instant,
-    mut probe: F,
-) -> Result<String, ProviderError>
+async fn probe_cli_with_retry<T, F, Fut>(started: Instant, mut probe: F) -> Result<T, ProviderError>
 where
     F: FnMut(Duration) -> Fut,
-    Fut: std::future::Future<Output = Result<String, ProviderError>>,
+    Fut: std::future::Future<Output = Result<T, ProviderError>>,
 {
     match probe(CLAUDE_CLI_PROBE_TIMEOUT).await {
         Err(error) if is_retryable_cli_probe_error(&error) => {
@@ -428,6 +426,11 @@ impl Provider for ClaudeProvider {
 
     fn manual_cookie_precedes_token_account(&self) -> bool {
         true
+    }
+
+    /// Auto goes on to OAuth and Claude Code, which need no cookie.
+    fn manual_empty_cookie_policy(&self) -> ManualEmptyCookiePolicy {
+        ManualEmptyCookiePolicy::KeepAuto
     }
 
     fn dashboard_url_for_login_method(&self, login_method: Option<&str>) -> Option<&'static str> {
@@ -565,6 +568,59 @@ impl ClaudeProvider {
         Err(ProviderError::AuthRequired)
     }
 
+    /// Auto's Admin API step, when a key is set. It runs first, or after
+    /// Claude Code for an empty Manual cookie source.
+    async fn fetch_auto_admin(
+        &self,
+        ctx: &FetchContext,
+        failures: &mut Vec<(&'static str, ProviderError)>,
+    ) -> Result<Option<ProviderFetchResult>, ProviderError> {
+        if !self.admin_fetcher.has_credentials(ctx) {
+            return Ok(None);
+        }
+        tracing::debug!("Attempting Admin API fetch for Claude");
+        record_auto_source(failures, "Admin API", self.admin_fetcher.fetch(ctx).await)
+    }
+
+    /// Auto's last sources for an empty Manual cookie source: a configured Admin
+    /// API key, then an env-var session key. Neither reads a browser.
+    async fn fetch_auto_configured_keys(
+        &self,
+        ctx: &FetchContext,
+        failures: &mut Vec<(&'static str, ProviderError)>,
+    ) -> Result<Option<ProviderFetchResult>, ProviderError> {
+        if let Some(result) = self.fetch_auto_admin(ctx, failures).await? {
+            return Ok(Some(result));
+        }
+        let Some(web) = self
+            .web_fetcher
+            .fetch_with_env_session_key(ctx.include_credits)
+            .await
+        else {
+            return Ok(None);
+        };
+        Ok(record_auto_source(failures, "Session key", web)?.map(live_auto_success))
+    }
+
+    /// Auto's sources ahead of OAuth. An empty Manual cookie source has none:
+    /// it reads no browser, and Auto starts at OAuth.
+    async fn fetch_auto_before_oauth(
+        &self,
+        ctx: &FetchContext,
+        failures: &mut Vec<(&'static str, ProviderError)>,
+    ) -> Result<Option<ProviderFetchResult>, ProviderError> {
+        if ctx.manual_cookie_missing {
+            return Ok(None);
+        }
+
+        if let Some(result) = self.fetch_auto_admin(ctx, failures).await? {
+            return Ok(Some(result));
+        }
+
+        let web = record_auto_source(failures, "Web", self.fetch_via_web(ctx).await)?;
+        Ok(web.map(live_auto_success))
+    }
+
     async fn fetch_via_auto(
         &self,
         ctx: &FetchContext,
@@ -572,18 +628,8 @@ impl ClaudeProvider {
     ) -> Result<ProviderFetchResult, ProviderError> {
         let mut failures = Vec::new();
 
-        if self.admin_fetcher.has_credentials(ctx) {
-            tracing::debug!("Attempting Admin API fetch for Claude");
-            let admin = self.admin_fetcher.fetch(ctx).await;
-            if let Some(result) = record_auto_source(&mut failures, "Admin API", admin)? {
-                return Ok(result);
-            }
-        }
-
-        if let Some(result) =
-            record_auto_source(&mut failures, "Web", self.fetch_via_web(ctx).await)?
-        {
-            return Ok(live_auto_success(result));
+        if let Some(result) = self.fetch_auto_before_oauth(ctx, &mut failures).await? {
+            return Ok(result);
         }
 
         // Upstream 0.50.1 #2516: track whether OAuth failed with a revocation.
@@ -623,6 +669,12 @@ impl ClaudeProvider {
             if use_cli_cache {
                 cache_cli_result(result.clone());
             }
+            return Ok(result);
+        }
+
+        if ctx.manual_cookie_missing
+            && let Some(result) = self.fetch_auto_configured_keys(ctx, &mut failures).await?
+        {
             return Ok(result);
         }
 
@@ -713,34 +765,46 @@ impl ClaudeProvider {
         started: Instant,
     ) -> Result<ProviderFetchResult, ProviderError> {
         let claude_path = claude_path.to_path_buf();
-        let visible = probe_cli_with_retry(started, |timeout| {
+        let probe = probe_cli_with_retry(started, |timeout| {
             let claude_path = claude_path.clone();
             async move {
                 let combined = fetch_claude_cli_usage_text(claude_path, timeout).await?;
                 // Replay cursor redraws once; rendering is idempotent on rendered text.
-                let visible = cli_screen::render(&combined, true);
+                let visible = cli_screen::render(&combined.text, true);
                 // Checked inside the probe so a loading stall gets the longer retry.
                 if claude_cli_usage_still_loading(&visible) {
                     return Err(ProviderError::Parse(
                         "Claude CLI /usage is still loading usage data.".to_string(),
                     ));
                 }
-                Ok(visible)
+                Ok(ProbeOutput {
+                    text: visible,
+                    reused: combined.reused,
+                })
             }
         })
         .await?;
+        self.finish_cli_probe_output(probe)
+    }
+
+    fn finish_cli_probe_output(
+        &self,
+        probe: ProbeOutput,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let visible = &probe.text;
         if tracing::enabled!(tracing::Level::TRACE) {
-            tracing::trace!(output = %redacted_probe_screen(&visible), "Claude CLI probe output");
+            tracing::trace!(output = %redacted_probe_screen(visible), "Claude CLI probe output");
         }
 
-        if let Some(error) = claude_cli_error_from_output(&visible) {
+        if let Some(error) = claude_cli_error_from_output(visible) {
             return Err(error);
         }
 
-        let mut result = self.parse_cli_output(&visible)?;
+        let mut result = self.parse_cli_output(visible)?;
         if let Some(identity) = auto_resume_identity() {
             result = result.with_account_identity(identity);
         }
+        result.reused = probe.reused;
         Ok(mark_live_claude_cli_result(result))
     }
 
@@ -965,8 +1029,10 @@ fn claude_auto_fetch_error(failures: Vec<(&'static str, ProviderError)>) -> Prov
     let signed_out = if !browser_sign_in
         && failures
             .iter()
-            .any(|(source, error)| *source == "Web" && matches!(error, ProviderError::NoCookies))
-        && !failures.iter().any(|(source, _)| *source == "Admin API")
+            .all(|(source, error)| *source != "Web" || matches!(error, ProviderError::NoCookies))
+        && !failures
+            .iter()
+            .any(|(source, _)| matches!(*source, "Admin API" | "Session key"))
     {
         failures
             .iter()
@@ -1050,6 +1116,8 @@ fn oauth_fallback_result(
     })
 }
 
+#[cfg(all(test, unix))]
+mod auto_order_tests;
 #[cfg(test)]
 mod tests;
 

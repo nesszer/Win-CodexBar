@@ -22,6 +22,20 @@ use crate::graphics::GraphicsSession;
 use crate::*;
 use gpui::*;
 
+/// CodexBar patch: sets the window origin from the real client top-left at `scale`.
+/// Windows sends no WM_MOVE when a DPI change keeps the position, so the origin must
+/// be refreshed from the window instead.
+pub(crate) fn refresh_origin(state: &WindowsWindowState, handle: HWND, scale: f32) {
+    let mut client = POINT::default();
+    if unsafe { ClientToScreen(handle, &mut client) }.as_bool() {
+        state.origin.set(logical_point(
+            client.x as f32,
+            client.y as f32,
+            scale,
+        ));
+    }
+}
+
 pub(crate) const WM_GPUI_CURSOR_STYLE_CHANGED: u32 = WM_USER + 1;
 pub(crate) const WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD: u32 = WM_GPUI_CURSOR_STYLE_CHANGED + 1;
 pub(crate) const WM_GPUI_DOCK_MENU_ACTION: u32 = WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD + 1;
@@ -182,8 +196,11 @@ impl WindowsWindowInner {
         );
         self.state.origin.set(origin);
         let size = self.state.logical_size.get();
-        let center_x = origin.x.as_f32() + size.width.as_f32() / 2.;
-        let center_y = origin.y.as_f32() + size.height.as_f32() / 2.;
+        // CodexBar patch: display bounds are screen units (physical / DPI), while the
+        // window origin is panel units (physical / (DPI * content_scale)).
+        let content_scale = self.state.content_scale.get();
+        let center_x = (origin.x.as_f32() + size.width.as_f32() / 2.) * content_scale;
+        let center_y = (origin.y.as_f32() + size.height.as_f32() / 2.) * content_scale;
         let monitor_bounds = self.state.display.get().bounds();
         if center_x < monitor_bounds.left().as_f32()
             || center_x > monitor_bounds.right().as_f32()
@@ -256,7 +273,7 @@ impl WindowsWindowInner {
         Some(0)
     }
 
-    fn handle_size_change(
+    pub(crate) fn handle_size_change(
         &self,
         device_size: Size<DevicePixels>,
         scale_factor: f32,
@@ -883,7 +900,9 @@ impl WindowsWindowInner {
         let new_dpi = wparam.loword() as f32;
 
         let is_maximized = self.state.is_maximized();
-        let new_scale_factor = new_dpi / USER_DEFAULT_SCREEN_DPI as f32;
+        // CodexBar patch: the window scale is monitor DPI times the content scale.
+        let new_scale_factor =
+            new_dpi / USER_DEFAULT_SCREEN_DPI as f32 * self.state.content_scale.get();
         self.state.scale_factor.set(new_scale_factor);
         self.state.border_offset.update(handle).log_err();
 
@@ -944,6 +963,10 @@ impl WindowsWindowInner {
                 .log_err();
             }
         }
+
+        // CodexBar patch: when the position does not change Windows sends no WM_MOVE,
+        // so refresh the origin from the real client top-left at the new scale.
+        refresh_origin(&self.state, handle, new_scale_factor);
 
         Some(0)
     }

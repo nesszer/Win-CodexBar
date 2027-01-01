@@ -85,11 +85,7 @@ pub type DailyCostAndIncomplete = (Vec<(String, Option<f64>)>, Vec<(String, u32)
 /// requests (upstream 0.60.5 #3688). Days with no incomplete request are
 /// absent from the second vector; it is empty for every other provider.
 pub fn get_daily_cost_and_incomplete_history(provider: &str, days: u32) -> DailyCostAndIncomplete {
-    if provider == "claude" {
-        let ((daily, _, _), incomplete) = claude_daily_cost_history(days);
-        return (daily, incomplete);
-    }
-    (daily_cost_history(provider, days), Vec::new())
+    daily_cost_history(provider, days)
 }
 
 /// Daily costs, local-hour costs, and whether the Claude walk was complete.
@@ -186,7 +182,7 @@ impl ClaudeDailyCosts {
     }
 }
 
-fn daily_cost_history(provider: &str, days: u32) -> Vec<(String, Option<f64>)> {
+fn daily_cost_history(provider: &str, days: u32) -> DailyCostAndIncomplete {
     let scanner = CostScanner::new(days);
     let today = cost_bucket_zone().date(Utc::now());
     let mut daily_costs = day_slots(
@@ -228,6 +224,10 @@ fn daily_cost_history(provider: &str, days: u32) -> Vec<(String, Option<f64>)> {
                 *slot = (!day.model_pricing_completeness.is_partial()).then_some(cost);
             }
         }
+        "claude" => {
+            let ((daily, _, _), incomplete) = claude_daily_cost_history(days);
+            return (daily, incomplete);
+        }
         "opencodego" => {
             // Per-day cost from the local OpenCode SQLite reader (upstream #2649).
             // Rows are grouped by local calendar day to match Codex/Claude keying.
@@ -255,7 +255,7 @@ fn daily_cost_history(provider: &str, days: u32) -> Vec<(String, Option<f64>)> {
         _ => {}
     }
 
-    sorted_days(daily_costs)
+    (sorted_days(daily_costs), Vec::new())
 }
 
 /// Add this device's opt-in OpenCode recorded spend (upstream #4786) to the

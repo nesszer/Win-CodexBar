@@ -160,7 +160,13 @@ impl FireworksSummary {
         let spend_text = self
             .last_30_days_spend
             .zip(self.currency_code.as_deref())
-            .map(|(spend, _)| format::usd_plain(spend));
+            .map(|(spend, code)| {
+                if code.eq_ignore_ascii_case("USD") {
+                    format::usd_plain(spend)
+                } else {
+                    format!("{spend:.2} {}", code.to_ascii_uppercase())
+                }
+            });
         let mut primary = RateWindow::new(0.0);
         primary.reset_description = spend_text.clone();
         let mut snapshot = UsageSnapshot::new(primary);
@@ -491,6 +497,29 @@ mod tests {
         let usage = summary.to_usage_snapshot();
         assert_eq!(usage.primary.used_percent, 0.0);
         assert_eq!(usage.primary.reset_description.as_deref(), Some("$15.75"));
+    }
+
+    #[test]
+    fn spend_text_uses_the_account_currency() {
+        for (code, expected) in [
+            ("USD", "$15.75"),
+            ("usd", "$15.75"),
+            ("EUR", "15.75 EUR"),
+            ("eur", "15.75 EUR"),
+        ] {
+            let summary = FireworksSummary {
+                last_30_days_spend: Some(15.75),
+                currency_code: Some(code.to_string()),
+            };
+
+            let usage = summary.to_usage_snapshot();
+            assert_eq!(usage.primary.reset_description.as_deref(), Some(expected));
+            assert_eq!(usage.login_method.as_deref(), Some(expected));
+
+            let cost = summary.to_cost_snapshot().unwrap();
+            assert_eq!(cost.used, 15.75);
+            assert!(cost.currency_code.eq_ignore_ascii_case(code));
+        }
     }
 
     #[test]

@@ -15,6 +15,7 @@ use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
     UsageSnapshot,
 };
+use crate::providers::http_util::StatusPolicy;
 
 /// Augment provider
 #[derive(Default)]
@@ -129,9 +130,7 @@ impl AugmentProvider {
             .send()
             .await?;
 
-        if !resp.status().is_success() {
-            return Err(ProviderError::AuthRequired);
-        }
+        usage_status_policy().check(resp.status())?;
 
         let json: serde_json::Value = resp
             .json()
@@ -283,6 +282,10 @@ impl Provider for AugmentProvider {
     }
 }
 
+fn usage_status_policy() -> StatusPolicy<'static> {
+    StatusPolicy::auth_401_403("Augment usage")
+}
+
 fn parse_auggie_account_status(output: &str) -> Result<UsageSnapshot, ProviderError> {
     static MONTHLY_RE: OnceLock<Regex> = OnceLock::new();
     static REMAINING_RE: OnceLock<Regex> = OnceLock::new();
@@ -377,6 +380,25 @@ fn format_integer_credits(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_401_and_403_ask_to_sign_in() {
+        use crate::providers::http_util::status_outcome;
+        for (status, expected) in [
+            (200, "ok"),
+            (401, "auth"),
+            (403, "auth"),
+            (404, "Augment usage returned status 404 Not Found"),
+            (429, "Augment usage returned status 429 Too Many Requests"),
+            (
+                500,
+                "Augment usage returned status 500 Internal Server Error",
+            ),
+            (503, "Augment usage returned status 503 Service Unavailable"),
+        ] {
+            assert_eq!(status_outcome(&usage_status_policy(), status), expected);
+        }
+    }
 
     #[test]
     fn parses_current_auggie_account_status() {

@@ -21,7 +21,7 @@ Rules:
 - Keep parsing, auth and display choices inside the provider module. Shared code has no `if provider == X` branches. When shared code needs a provider-specific answer, add a typed field or a trait method with a default, as `menu_bar_pace_lane` and `reset_regenerates` below do.
 - Keep identity, plan and email per provider. Never show one provider's account data on another provider's card or page.
 
-`ProviderId` has 123 variants. A fresh install enables only Claude and Codex. Kimi K2 and CrossModel are deprecated and stay hidden unless they are already enabled.
+`ProviderId` has 124 variants. A fresh install enables only Claude and Codex. Kimi K2 and CrossModel are deprecated and stay hidden unless they are already enabled.
 
 ## Fetch sources
 
@@ -1282,6 +1282,39 @@ balance. Both are credits, not dollars, so no currency symbol is shown.
   API key in Settings, 429 reports rate limiting, and other HTTP statuses report
   that the request failed. A connection or DNS failure shows a network error
   instead. Response bodies are never echoed in errors.
+
+### Refuseless
+
+Refuseless is disabled by default. In Settings → Providers → Refuseless, enter
+your **API key**, or set `REFUSELESS_API_KEY`; the saved key wins. The key is
+stored with the other API keys and is never written to logs or errors.
+
+The provider makes one free, non-billable request per refresh. It never sends
+inference requests, imports browser cookies, or starts a login flow:
+
+```text
+GET https://api.refuseless.com/v1/credits
+Authorization: Bearer <API key>
+```
+
+The response contract is
+`{"object":"credits","balance":42.5,"reserved":1.2,"available":41.3,"key_spent":3.18,"unit":"usd",...}`.
+
+- The **Credits** section shows **Available** (`available`, the tray value),
+  **Balance**, **Reserved** and, when the response has it, **Spent with this
+  key** (`key_spent`). `available` can be negative while reserved spend settles.
+- `balance` counts paid credits only. Promo credits and plan allowances are not
+  in this endpoint, so they are not shown.
+- Amounts in `usd` (or with no `unit`) are shown in dollars; any other unit is
+  shown as a number followed by the unit.
+- There is no meter, reset date, pace or history, because the endpoint reports
+  no quota.
+- `balance`, `reserved` and `available` are required: a missing or non-numeric
+  one fails parsing, and so does a `unit` that isn't a short ASCII word.
+  `key_spent` is optional: its row is left out unless the value is numeric.
+- 401 asks you to check the API key, 403 reports that the account can't be
+  used, 429 reports rate limiting, and other HTTP statuses report a failed
+  request. Response bodies are never echoed in errors.
 
 ### Aerostack
 

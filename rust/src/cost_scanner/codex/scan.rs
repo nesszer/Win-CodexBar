@@ -444,9 +444,25 @@ impl CostScanner {
         } else {
             cache.previous_report.is_none() && JsonlScanner::cache_covers_range(cache, &range)
         };
-        covered.then(|| {
-            summary_from_codex_cache(self, cache, (window.start, window.end), true, cancel)
-        })
+        (covered && !self.main_cache_knows_archives_before(window.start, &sessions_dirs)).then(
+            || summary_from_codex_cache(self, cache, (window.start, window.end), true, cancel),
+        )
+    }
+
+    /// Whether this scanner's own cache holds an archived log from before
+    /// `start`. When its folder cannot be listed, nothing else gives its day, and
+    /// an all-available window would start too late and still look complete.
+    fn main_cache_knows_archives_before(
+        &self,
+        start: NaiveDate,
+        sessions_dirs: &[PathBuf],
+    ) -> bool {
+        self.period == CostReportingPeriod::AllAvailable && {
+            let home = self.codex_home_scope(sessions_dirs);
+            let path = codex_artifact_path(self.cache_root.as_deref(), home.as_ref());
+            earliest_archived_codex_day(&JsonlScanner::load_cache_at(ProviderId::Codex, &path))
+                .is_some_and(|day| day < start)
+        }
     }
 }
 

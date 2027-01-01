@@ -1,5 +1,63 @@
 # Changelog
 
+## [Windows] Unreleased
+
+### Fixed
+
+- Tray panel: **Panel scale** works again in the new app: width, text and spacing follow the setting. (#1563)
+
+---
+
+## [Windows] 0.88.4 - 2026-12-30
+
+Windows fixes on top of 0.88.3. The ported upstream version is still CodexBar **0.88.3**; nothing from upstream 0.88.4 is included yet. Quota history is recorded again, the float bar shows short reset times, the tray panel scrolls with a touchpad, and usage and cost data load faster.
+
+**After updating:** the quota history chart starts over for saved Claude accounts and most Codex sign-ins, because readings are now stored under the account they came from. Readings that 0.88.3 missed can't be recovered.
+
+### Added
+
+- Tray panel: provider detail rows, such as Muse's "Additional tokens", show again with their progress bars and charts, and in Settings > Providers too. The compact Overview leaves them out for providers with a usage meter. (#1558, #1560)
+
+### Fixed
+
+- Quota history: Claude and Codex readings are recorded again. The new app in 0.88.3 only read the history, so the chart stopped growing. Accounts with a weekly limit but no 5-hour session now get a history as well. (#1549, #1550)
+- Float bar: resets show as a short countdown ("1h 57m") or a clock time instead of the provider's whole sentence, and the countdown updates every minute. (#1559, #1560)
+- Float bar: without an active 5-hour session, the weekly quota is shown, and "No active 5h session" no longer appears twice. Contributed by @derekhe. (#1559, #1551)
+- Tray panel: two-finger touchpad scrolling works. Contributed by @renatoconstanciofilho. (#1536, #1537)
+- Tray panel: it follows the chosen language, like the Settings window. (#1480, #1496)
+- Translations: short labels that had been translated with the wrong meaning are corrected, most of them in Russian. (#1530)
+- Screen readers: the tray panel, the Settings window and three other controls have names, and the tray icon's name no longer starts with its old text in most cases. (#1481, #1556)
+- Accounts: removing an account that is listed before the active one no longer switches accounts, an empty account reference is refused, and accounts of providers this version doesn't know are kept. (#1541)
+- Codex cost: a session log that exists twice is counted once, and an archived fork is left out while two logs claim its parent. (#1532, #1533, #1509, #1510, #1524)
+- Codex cost: a log that is still being written is no longer priced as one long request, and a total from another period or from yesterday no longer stands in for the current one. (#1515, #1518, #1525)
+- Codex cost: `gpt-5.1-codex-mini` uses its own price. Usage that was already scanned keeps the old price until its files are read again. (#1541)
+- Codex cost: a long period no longer stays too low after a scan that stopped at its limit. (#1547)
+- Codex cost: saving no longer leaves empty temporary files behind, and old ones are cleaned up. (#1543)
+- Crashes: an API key that is a single quote character, a Codex base URL that is a single quote, and some non-English text in Ollama and Sakana pages no longer crash the app. (#1513, #1523, #1545, #1548)
+- API keys from the environment work when they are wrapped in quotes. (#1545, #1548)
+- CrossModel: requests send the saved API key instead of asterisks, and amounts use the currency of the usage reply. (#1541, #1548)
+- Sakana: "1%" in page text is no longer read as 100%. (#1545)
+- T3 Chat: cookies in a pasted cURL command are read, and a cURL without cookies no longer falls back to another browser login when the source is Manual. (#1545)
+- Antigravity, Amp, CodeBuddy and Xiaomi MiMo: missing usage numbers are shown as unavailable or as an error instead of an invented value. (#1548)
+- Fireworks shows spend in its own currency, Chutes no longer shows a quota reset as a renewal, and the OpenAI API no longer shows the start of its period as a reset. (#1548)
+
+### Changed
+
+- Refresh: each provider appears as soon as its own fetch ends, and a provider that hangs no longer holds back the others. (#1472, #1473, #1484)
+- Claude cost: logs are read in parallel, and the results are kept between starts, so the first scan after a start is much faster. In one test with real logs, `codexbar cost --provider claude` went from at least 24 s to about 4 s once the results were saved. (#1475, #1485)
+- Codex cost: a rescan with nothing new is about 8 times faster in tests, a first scan reads each finished log once, and switching to a longer period reads only the missing days. (#1476, #1487, #1489, #1495, #1497, #1499)
+- Usage & Spend: it loads from one scan per provider, and long session and project lists draw faster. (#1477, #1482, #1547)
+- Large OpenCode histories stay in memory instead of being read again. (#1479)
+- Cursor, DeepSeek, Deepgram, LongCat and Notion send their requests at the same time, so their rows arrive sooner. (#1506, #1538, #1539)
+- Browser cookies: databases without a cookie for the site are no longer copied, and Kimi reuses its last scan while the browser files are unchanged. (#1498, #1502)
+- CLI: `codexbar usage` and `codexbar diagnose` fetch up to 16 providers at once. (#1531)
+- Less background work: idle checks, status feeds, redraws and file saves read, download and write less, and Low Power also slows the auto-resume reset check. (#1503, #1506, #1507, #1517, #1521, #1535)
+- Rust and frontend packages with open security alerts are updated. (#1554, #1555)
+
+> Release artifacts are unsigned (SignPath onboarding pending); verify them against the attached `.sha256` sidecar files.
+
+---
+
 ## [Windows] 0.88.3 - 2026-12-25
 
 Windows port of upstream CodexBar **0.87.0 → 0.88.3**, plus a new native desktop app (GPUI), opt-in error reports, a Minimal Overview layout and much faster Claude history scans. Four upstream items are not ported yet: Muse's Usage source choice (upstream #5714), the plugin secret CLI (upstream #5464), Google AI Ultra (upstream #5514) and the Codex "No cap" credits row (upstream #5550). Six upstream cost-history changes also wait for timings on Windows (upstream #5754, #5737, #5741, #5837, #5843, #5862).
