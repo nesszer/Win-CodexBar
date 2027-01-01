@@ -124,6 +124,87 @@ fn reused_scan_drops_tokens_that_have_expired() {
         vec![TOKEN_A]
     );
     assert!(tokens_with_scans(&scans, &profiles, origin, NOW + 3600.0).is_empty());
+    assert!(locked(&scans).values().all(|scan| scan.tokens.is_empty()));
+}
+
+#[test]
+fn expired_tokens_leave_scans_of_directories_outside_the_lookup() {
+    let origin = KimiRegion::International.web_base_url();
+    let profile = tempfile::tempdir().unwrap();
+    let dir = local_storage_dir(profile.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    let scans = Scans::default();
+    locked(&scans).insert(
+        dir.clone(),
+        Arc::new(Scan {
+            origin: origin.to_string(),
+            files: Vec::new(),
+            tokens: vec![
+                AccessToken {
+                    value: TOKEN_A.to_string(),
+                    expires_unix: NOW,
+                },
+                AccessToken {
+                    value: TOKEN_B.to_string(),
+                    expires_unix: NOW + 3600.0,
+                },
+            ],
+            scanned_bytes: 0,
+        }),
+    );
+
+    assert!(tokens_with_scans(&scans, &[], origin, NOW).is_empty());
+    let kept = locked(&scans);
+    let scan = kept.get(&dir).expect("kept scan remains");
+    let values: Vec<&str> = scan
+        .tokens
+        .iter()
+        .map(|token| token.value.as_str())
+        .collect();
+    assert_eq!(values, vec![TOKEN_B]);
+}
+
+#[test]
+fn a_lookup_with_a_shorter_profile_list_keeps_other_existing_scans() {
+    let origin = KimiRegion::International.web_base_url();
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let removed = tempfile::tempdir().unwrap();
+    let first_dir = local_storage_dir(first.path());
+    let second_dir = local_storage_dir(second.path());
+    let removed_dir = local_storage_dir(removed.path());
+    for dir in [&first_dir, &second_dir, &removed_dir] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::remove_dir_all(&removed_dir).unwrap();
+    let scans = Scans::default();
+    for (dir, token) in [
+        (&first_dir, TOKEN_A),
+        (&second_dir, TOKEN_B),
+        (&removed_dir, TOKEN_A),
+    ] {
+        locked(&scans).insert(
+            dir.clone(),
+            Arc::new(Scan {
+                origin: origin.to_string(),
+                files: Vec::new(),
+                tokens: vec![AccessToken {
+                    value: token.to_string(),
+                    expires_unix: NOW + 3600.0,
+                }],
+                scanned_bytes: 0,
+            }),
+        );
+    }
+
+    assert_eq!(
+        tokens_with_scans(&scans, &[first.path().to_path_buf()], origin, NOW),
+        vec![TOKEN_A]
+    );
+    let kept = locked(&scans);
+    assert!(kept.contains_key(&first_dir));
+    assert!(kept.contains_key(&second_dir));
+    assert!(!kept.contains_key(&removed_dir));
 }
 
 #[test]

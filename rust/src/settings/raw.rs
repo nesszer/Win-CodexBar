@@ -7,6 +7,16 @@ fn canonical_provider_id(raw: &str) -> Option<String> {
     ProviderId::from_cli_name(raw).map(|provider| provider.cli_name().to_string())
 }
 
+/// A language this build does not know (saved by a newer build) loads as the
+/// default instead of failing the whole settings file.
+fn deserialize_language_or_default<'de, D>(deserializer: D) -> Result<Language, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<Language>(value).unwrap_or_default())
+}
+
 fn canonicalize_provider_id_list(ids: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut seen = HashSet::new();
     ids.into_iter()
@@ -320,6 +330,7 @@ pub(super) struct RawSettings {
     http_proxy_password: String,
     auto_download_updates: bool,
     install_updates_on_quit: bool,
+    #[serde(default, deserialize_with = "deserialize_language_or_default")]
     ui_language: Language,
     /// Field-level default: a file without the key predates "System" and
     /// keeps its chosen language (new installs get true from `Settings::default`).

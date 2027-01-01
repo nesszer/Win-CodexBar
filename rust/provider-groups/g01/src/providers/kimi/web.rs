@@ -18,7 +18,7 @@ use reqwest::Client;
 use super::code_api::MISSING_WEEKLY_DESCRIPTION;
 use super::credential::KimiWebCredential;
 use super::desktop_session::desktop_credential;
-use super::local_storage::local_storage_tokens;
+use super::local_storage::{clear_kept_scans, local_storage_tokens};
 use super::{
     KIMI_SUBSCRIPTION_SERVICE, KIMI_SUBSCRIPTION_STATS_SERVICE, KIMI_WEB_USAGE_SERVICE,
     KimiProvider, KimiRegion, KimiSubscriptionResponse, KimiSubscriptionStatsResponse,
@@ -40,6 +40,13 @@ pub fn cookie_source() -> String {
 /// allowed only when the user selected the automatic source.
 fn browser_import_allowed(cookie_source: &str) -> bool {
     cookie_source.eq_ignore_ascii_case("auto") || cookie_source.eq_ignore_ascii_case("browser")
+}
+
+/// Forget the kept browser scans when `cookie_source` no longer allows browser import.
+fn forget_scans_unless_import_allowed(cookie_source: &str) {
+    if !browser_import_allowed(cookie_source) {
+        clear_kept_scans();
+    }
 }
 
 fn browser_import_error(cookie_source: &str) -> ProviderError {
@@ -160,6 +167,7 @@ fn web_auth_credentials_for_source(
     cookie_source: &str,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Vec<KimiWebCredential> {
+    forget_scans_unless_import_allowed(cookie_source);
     if cookie_source.eq_ignore_ascii_case("off") {
         return Vec::new();
     }
@@ -280,6 +288,7 @@ pub(super) async fn fetch_web_session_isolated(
     // its own session cookie and never fall back to another ambient credential
     // or browser account (upstream per-provider token account routing).
     if account_isolated {
+        forget_scans_unless_import_allowed(&cookie_source());
         let token =
             selected_account_auth_token(cookie_header).map_err(WebFetchFailure::before_token)?;
         let http = client().map_err(WebFetchFailure::before_token)?;
@@ -330,6 +339,7 @@ where
     F: FnMut(KimiWebCredential) -> Fut,
     Fut: Future<Output = Result<T, ProviderError>>,
 {
+    forget_scans_unless_import_allowed(input.cookie_source);
     if let Some(token) = input
         .manual_header
         .and_then(|header| KimiProvider::auth_token_from_cookie_header(header).ok())
@@ -1021,6 +1031,33 @@ mod tests {
                     ..input(None, source, no_desktop, no_token)
                 })
                 .is_empty()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn lookups_without_browser_import_forget_kept_scans() {
+        use super::super::local_storage::{has_kept_scan, keep_scan_for_test};
+
+        let profile = tempfile::tempdir().unwrap();
+        for source in ["off", "manual"] {
+            keep_scan_for_test(profile.path());
+            let (result, _) =
+                run_chain(input(None, source, unread_desktop, unread), accept_all).await;
+            assert!(result.is_err());
+            assert!(!has_kept_scan(profile.path()), "web fetch, source {source}");
+
+            keep_scan_for_test(profile.path());
+            let credentials = web_auth_credentials_for_source(
+                Some("kimi-auth=manual-cookie"),
+                KimiRegion::China,
+                source,
+                |_| None,
+            );
+            assert_eq!(credentials.is_empty(), source == "off");
+            assert!(
+                !has_kept_scan(profile.path()),
+                "enrichment, source {source}"
             );
         }
     }

@@ -702,17 +702,21 @@ pub(super) fn codex_entry_covers_range(
 /// `codex_entry_covers_range`, except that an archived fork is judged by the
 /// cache-wide range. Archived entries outside a pass's candidates are not checked
 /// against its lineage plan, so a fork kept by its own range could stay billed
-/// after its parent became ambiguous.
+/// after its parent became ambiguous. Until a first full scan has finished there
+/// is no cache-wide range, so the entry's own stamps decide; otherwise every pass
+/// would queue the same forks again. The end is compared with the unpadded last day: a cache saved yesterday still covers its archived forks today. Their files no longer change, and decoding one again after its parent was archived would lose its usage.
 pub(super) fn codex_source_entry_covers_range(
     cache: &CostUsageCache,
     entry: &CostUsageFileUsage,
     archived: bool,
     range: &CostUsageDayRange,
 ) -> bool {
-    if archived && super::codex_usage_uses_parent(entry) {
-        JsonlScanner::cache_covers_range(cache, range)
-    } else {
-        codex_entry_covers_range(cache, entry, range)
+    match (&cache.scan_since_key, &cache.scan_until_key) {
+        (Some(since), Some(until)) if archived && super::codex_usage_uses_parent(entry) => {
+            since.as_str() <= range.scan_since_key.as_str()
+                && until.as_str() >= range.until_key.as_str()
+        }
+        _ => codex_entry_covers_range(cache, entry, range),
     }
 }
 
@@ -1303,8 +1307,46 @@ mod tests {
         entry.codex_parsed_since_key = None;
         entry.codex_parsed_until_key = None;
         assert!(!codex_entry_covers_range(&cache, &entry, &range));
-        cache.scan_since_key = Some("2026-12-01".to_string());
-        cache.scan_until_key = Some("2026-12-20".to_string());
+        cache.scan_since_key = Some("2026-11-30".to_string());
+        cache.scan_until_key = Some("2026-12-21".to_string());
         assert!(codex_entry_covers_range(&cache, &entry, &range));
+    }
+
+    #[test]
+    fn an_archived_fork_is_judged_by_its_own_stamps_until_a_full_scan_has_finished() {
+        let range = december_range();
+        let mut entry = test_file_usage(10, HashMap::new());
+        entry.codex_forked_from_id = Some("parent".to_string());
+        entry.codex_parsed_since_key = Some("2026-12-01".to_string());
+        entry.codex_parsed_until_key = Some("2026-12-20".to_string());
+        let mut cache = CostUsageCache::default();
+        assert!(codex_source_entry_covers_range(
+            &cache, &entry, true, &range
+        ));
+
+        cache.scan_since_key = Some("2026-12-01".to_string());
+        cache.scan_until_key = Some("2026-12-21".to_string());
+        assert!(!codex_source_entry_covers_range(
+            &cache, &entry, true, &range
+        ));
+        cache.scan_since_key = Some("2026-11-30".to_string());
+        assert!(codex_source_entry_covers_range(
+            &cache, &entry, true, &range
+        ));
+
+        cache.scan_until_key = Some("2026-12-20".to_string());
+        assert!(codex_source_entry_covers_range(
+            &cache, &entry, true, &range
+        ));
+        cache.scan_until_key = Some("2026-12-19".to_string());
+        assert!(!codex_source_entry_covers_range(
+            &cache, &entry, true, &range
+        ));
+        (cache.scan_since_key, cache.scan_until_key) = (None, None);
+        entry.codex_parsed_since_key = None;
+        entry.codex_parsed_until_key = None;
+        assert!(!codex_source_entry_covers_range(
+            &cache, &entry, true, &range
+        ));
     }
 }
