@@ -233,6 +233,116 @@ struct Masked {
     origin: Vec<Option<usize>>,
 }
 
+/// Plain-quoted secret values that contain an existing marker. The range is
+/// the value without its quotes; the bool says whether it is a JSON pair.
+fn marked_plain_quoted_ranges(text: &str) -> Vec<(Range<usize>, bool)> {
+    let mut ranges = Vec::new();
+    for (regex, json_pair) in [
+        (quoted_secret_regex(), true),
+        (quoted_key_value_regex(), false),
+    ] {
+        for captures in regex.captures_iter(text) {
+            let (Some(pair), Some(quote)) = (captures.get(0), captures.get(1)) else {
+                continue;
+            };
+            if !quote.as_str().is_empty() {
+                continue;
+            }
+            let start = pair.end();
+            let end = start + escaped_value_len(&text[start..], 0);
+            if text.as_bytes().get(end) == Some(&b'"') && text[start..end].contains(MARKER) {
+                ranges.push((start..end, json_pair));
+            }
+        }
+    }
+    ranges
+}
+
+/// True when everything left is redacted query parameters and punctuation.
+fn is_all_query_secrets(mut rest: &str) -> bool {
+    if !rest.starts_with('&') {
+        return false;
+    }
+    while let Some(found) = query_secret_regex().find(rest) {
+        if found.start() != 0 {
+            break;
+        }
+        rest = &rest[found.end()..];
+    }
+    rest.is_empty() || !rest.chars().any(char::is_alphanumeric)
+}
+
+/// Whether the text after a marked quoted value's closing quote is only
+/// punctuation, redacted query pairs, or the next field.
+fn is_safe_tail_after_quote(after_quote: &str, json_pair: bool) -> bool {
+    !after_quote.chars().any(char::is_alphanumeric)
+        || is_all_query_secrets(after_quote)
+        || (json_pair && starts_with_next_json_field(after_quote))
+        || (!json_pair && starts_with_next_plain_field(after_quote))
+}
+
+fn is_field_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The next JSON field: a comma, a quoted name and a colon, also after closing
+/// brackets and before opening ones.
+fn starts_with_next_json_field(after_quote: &str) -> bool {
+    after_quote
+        .trim_start_matches(['}', ']'])
+        .strip_prefix(',')
+        .and_then(|rest| rest.trim_start_matches(['{', '[']).strip_prefix('"'))
+        .and_then(|rest| rest.split_once('"'))
+        .is_some_and(|(name, tail)| is_field_name(name) && tail.starts_with(':'))
+}
+
+/// The next key=value field: a comma or semicolon, a name and an equals sign.
+fn starts_with_next_plain_field(after_quote: &str) -> bool {
+    after_quote
+        .strip_prefix([',', ';'])
+        .and_then(|rest| rest.split_once('='))
+        .is_some_and(|(name, _)| is_field_name(name))
+}
+
+/// Whether the rest of a value after a closing quote is only `&name=marker`
+/// pairs and punctuation.
+fn is_redacted_query_tail(mut rest: &str) -> bool {
+    if !rest.starts_with('&') {
+        return false;
+    }
+    while let Some(after_amp) = rest.strip_prefix('&') {
+        let Some((name, value)) = after_amp.split_once('=') else {
+            return false;
+        };
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return false;
+        }
+        // `secret_field_regex` stops before a marker's closing `]`.
+        let Some(tail) = value
+            .strip_prefix(MARKER)
+            .or_else(|| value.strip_prefix("[REDACTED"))
+        else {
+            return false;
+        };
+        rest = tail;
+    }
+    !rest.chars().any(char::is_alphanumeric)
+}
+
+/// How much of a `secret_field_regex` value to mask. A marked quoted value
+/// followed only by safe text keeps its closing quote and the fields after it.
+fn secret_field_value_end(value: &str) -> usize {
+    if let Some(rest) = value.strip_prefix("\"[REDACTED]\"")
+        && (!rest.chars().any(char::is_alphanumeric) || is_redacted_query_tail(rest))
+    {
+        return MARKER.len() + 2;
+    }
+    value.len()
+}
+
 impl Masked {
     fn new(text: &str) -> Self {
         Self {
@@ -264,12 +374,40 @@ impl Masked {
     /// Masks every match of a rule, except its group 1 and its last
     /// `keep_end` bytes.
     fn mask_matches(&mut self, regex: &Regex, keep_end: usize) {
+        self.mask_values(regex, |value| value.len() - keep_end);
+    }
+
+    /// Like `mask_matches` for a rule whose match can take a closing quote,
+    /// but stops before a plain quoted value's closing quote when the value
+    /// already holds a marker and the rest of the match is safe to keep.
+    fn mask_matches_preserving_marked_quotes(&mut self, regex: &Regex) {
+        let quoted = marked_plain_quoted_ranges(&self.text);
         let ranges: Vec<_> = regex
             .captures_iter(&self.text)
             .filter_map(|captures| {
                 let whole = captures.get(0)?;
                 let start = captures.get(1).map_or(whole.start(), |key| key.end());
-                Some(start..whole.end() - keep_end)
+                let mut end = whole.end();
+                if let Some((range, json_pair)) = quoted.iter().find(|(range, _)| {
+                    range.start <= start && start <= range.end && end > range.end
+                }) && is_safe_tail_after_quote(&self.text[range.end + 1..end], *json_pair)
+                {
+                    end = range.end;
+                }
+                (start < end).then_some(start..end)
+            })
+            .collect();
+        self.mask(&ranges);
+    }
+
+    /// Masks the first `len(value)` bytes of every match after its group 1.
+    fn mask_values(&mut self, regex: &Regex, len: impl Fn(&str) -> usize) {
+        let ranges: Vec<_> = regex
+            .captures_iter(&self.text)
+            .filter_map(|captures| {
+                let whole = captures.get(0)?;
+                let start = captures.get(1).map_or(whole.start(), |key| key.end());
+                Some(start..start + len(&self.text[start..whole.end()]))
             })
             .collect();
         self.mask(&ranges);
@@ -528,12 +666,12 @@ impl SecretRedactor {
     }
 
     fn redact_once(masked: &mut Masked) {
-        masked.mask_matches(bearer_regex(), 0);
+        masked.mask_matches_preserving_marked_quotes(bearer_regex());
         masked.mask_matches(cookie_header_regex(), 0);
-        masked.mask_matches(query_secret_regex(), 0);
+        masked.mask_matches_preserving_marked_quotes(query_secret_regex());
         // The JSON rule's match ends with the closing quote.
         masked.mask_matches(json_secret_regex(), 1);
-        masked.mask_matches(secret_field_regex(), 0);
+        masked.mask_values(secret_field_regex(), secret_field_value_end);
         masked.mask_matches(basic_auth_regex(), 0);
         masked.mask_matches(api_key_header_regex(), 0);
         masked.mask_matches(api_key_regex(), 0);
@@ -1425,6 +1563,170 @@ mod tests {
             assert!(!output.contains("abc"), "{input} -> {output}");
             assert!(output.contains(kept), "{input} -> {output}");
             assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    /// Bug #1468: a rule that stops at an existing marker must not take the
+    /// closing quote after it, or the next pass hides the fields that follow.
+    #[test]
+    fn keeps_the_closing_quote_and_fields_after_an_existing_marker() {
+        for value in [
+            "example-value [REDACTED]",
+            "example-value Bearer [REDACTED]",
+            "example-value?token=[REDACTED]",
+            "example-value&code=[REDACTED]",
+        ] {
+            for fields in [
+                "&code=1234",
+                "&status=ok",
+                ", status=ok",
+                r#" status=timeout detail="retry later""#,
+            ] {
+                for (open, redacted) in [
+                    ("token=", r#"token="[REDACTED]""#),
+                    ("password=", "password=[REDACTED]"),
+                    (r#"{"token":"#, r#"{"token":"[REDACTED]""#),
+                ] {
+                    let input = format!(r#"{open}"{value}"{fields}"#);
+                    let output = SecretRedactor::redact(&input);
+                    assert!(!output.contains("example-value"), "{input} -> {output}");
+                    assert!(!output.contains("1234"), "{input} -> {output}");
+                    assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+                    match fields {
+                        "&code=1234" => {
+                            assert!(output.contains("&code=[REDACTED]"), "{input} -> {output}");
+                        }
+                        ", status=ok" | r#" status=timeout detail="retry later""# => {
+                            assert!(output.contains(fields), "{input} -> {output}");
+                        }
+                        // An unspaced non-secret query field is kept after a
+                        // token= or JSON token value, but not after a password
+                        // or a Bearer value, where the marker itself was the end
+                        // of the secret.
+                        "&status=ok"
+                            if (open == "token=" || open == r#"{"token":"#)
+                                && !value.contains("Bearer") =>
+                        {
+                            assert_eq!(output, format!("{redacted}{fields}"), "{input}");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        // Text glued to the closing quote can still be part of the secret, and
+        // a cookie header still hides the rest of its line.
+        for input in [
+            r#"password="example-value [REDACTED]"SECRET"#,
+            r#"Bearer [REDACTED]"SECRET"#,
+            r#"Cookie: [REDACTED]"; session=SECRET"#,
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("SECRET"), "{input} -> {output}");
+        }
+    }
+
+    /// Round-3 finding 1: standalone markers followed by quotes must keep
+    /// hiding trailing secrets, as the baseline rules did.
+    #[test]
+    fn standalone_marker_followed_by_quotes_still_hides_trailing_secrets() {
+        for (input, expected) in [
+            (r#"Bearer [REDACTED]"}ZQSECRET99"#, "Bearer [REDACTED]"),
+            (r#"?token=[REDACTED]",SECRET"#, "?token=[REDACTED]"),
+            (r#"Bearer [REDACTED]"&next=SECRET"#, "Bearer [REDACTED]"),
+            (
+                r#"password="[REDACTED]"&abc=ZQSECRET99"#,
+                "password=[REDACTED]",
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert_eq!(output, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    /// Round-3 finding 2: marked plain quoted values hide the text before the
+    /// marker and keep the fields that follow, including later quoted fields.
+    #[test]
+    fn marked_plain_quoted_values_preserve_following_fields() {
+        for (input, expected) in [
+            (
+                r#"token="example-value [REDACTED] Bearer abc" status=timeout detail="retry later""#,
+                r#"token="[REDACTED]" status=timeout detail="retry later""#,
+            ),
+            (
+                r#"token="[REDACTED] example-value?token=abc" status=timeout detail="retry later""#,
+                r#"token="[REDACTED]" status=timeout detail="retry later""#,
+            ),
+            (
+                r#"{"token":"example-value [REDACTED] Bearer abc","status":"timeout","detail":"retry later"}"#,
+                r#"{"token":"[REDACTED]","status":"timeout","detail":"retry later"}"#,
+            ),
+            (
+                r#"{"token":"example-value?token=[REDACTED]","status":"timeout","detail":"retry later"}"#,
+                r#"{"token":"[REDACTED]","status":"timeout","detail":"retry later"}"#,
+            ),
+            (
+                r#"token="example-value?token=[REDACTED]") status=ok detail="x""#,
+                r#"token="[REDACTED]") status=ok detail="x""#,
+            ),
+            (
+                r#"token="example-value?token=[REDACTED]". Retry status=ok detail="x""#,
+                r#"token="[REDACTED]". Retry status=ok detail="x""#,
+            ),
+            (
+                r#"password="example-value?token=[REDACTED]") status=ok detail="x""#,
+                r#"password=[REDACTED]) status=ok detail="x""#,
+            ),
+            (
+                r#"password="example-value?token=[REDACTED]". Retry status=ok detail="x""#,
+                r#"password=[REDACTED]. Retry status=ok detail="x""#,
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert_eq!(output, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn marked_plain_quoted_values_preserve_compact_following_fields() {
+        for (input, expected) in [
+            (
+                r#"{"error":{"token":"example-value?token=[REDACTED]"},"status":"timeout","detail":"retry later"}"#,
+                r#"{"error":{"token":"[REDACTED]"},"status":"timeout","detail":"retry later"}"#,
+            ),
+            (
+                r#"[{"token":"example-value&code=[REDACTED]"},{"status":"timeout","detail":"retry later"}]"#,
+                r#"[{"token":"[REDACTED]"},{"status":"timeout","detail":"retry later"}]"#,
+            ),
+            (
+                r#"token="example-value?token=[REDACTED]",status=timeout detail="retry later""#,
+                r#"token="[REDACTED]",status=timeout detail="retry later""#,
+            ),
+            (
+                r#"password="example-value?token=[REDACTED]";status=timeout detail="retry later""#,
+                r#"password=[REDACTED];status=timeout detail="retry later""#,
+            ),
+            (
+                r#"{"error":{"token":"example-value?token=[REDACTED]"},"password":"ZQSECRET99 x"}"#,
+                r#"{"error":{"token":"[REDACTED]"},"password":"[REDACTED]"}"#,
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert_eq!(output, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+
+        for input in [
+            r#"token="example-value?token=[REDACTED]",ZQSECRET99"#,
+            r#"{"token":"example-value?token=[REDACTED]"},ZQSECRET99"#,
+            r#"?token=[REDACTED]",abc=ZQSECRET99"#,
+            r#"?token=[REDACTED]"},{"abc":"ZQSECRET99"}"#,
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("ZQSECRET99"), "{input} -> {output}");
         }
     }
 }

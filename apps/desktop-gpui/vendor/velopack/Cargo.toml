@@ -160,6 +160,3 @@ features = [
     "Wdk_System",
     "Wdk_System_Threading",
 ]
-
-# CodexBar patch: let cargo test --manifest-path run this vendored crate on its own.
-[workspace]

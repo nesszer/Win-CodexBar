@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@sentry/bundler-plugins>glob': '>=15.0.5'
+  '@sentry/bundler-plugins>glob': 15.0.15
   glob>minimatch: '>=11.0.25'
 
 importers:
@@ -1340,8 +1340,8 @@ packages:
     resolution: {integrity: sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==}
     engines: {node: '>= 0.4'}
 
-  glob@15.0.20:
-    resolution: {integrity: sha512-zbhDoU5polLwHCs+HMtGxj9JmcOtIu/hZu1nJ2l5HPpG/63m5/RN+hxbbrkQ482YYTgcOLiU0XL8tTuHACVrzQ==}
+  glob@15.0.15:
+    resolution: {integrity: sha512-pCsvw1D5SH+xXpdQlJvTeWpC7KaiRK0B5odOKqhtRa5UgOOWlsfdT62vjwNqALiNhRpsy9EY9WhlkTmdtE2lZg==}
     engines: {node: 20 || >=22}
 
   gopd@1.2.0:
@@ -2248,7 +2248,7 @@ snapshots:
   '@sentry/bundler-plugins@11.28.0(rollup@4.60.1)':
     dependencies:
       '@sentry/core': 11.28.0
-      glob: 15.0.20
+      glob: 15.0.15
       magic-string: 0.30.21
       oxc-parser: 0.152.0
       sentry: 0.50.0
@@ -2736,7 +2736,7 @@ snapshots:
       dunder-proto: 1.0.1
       es-object-atoms: 1.1.1
 
-  glob@15.0.20:
+  glob@15.0.15:
     dependencies:
       minimatch: 11.0.31
       path-scurry: 4.1.8
