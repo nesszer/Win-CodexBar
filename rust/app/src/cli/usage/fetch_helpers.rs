@@ -4,15 +4,18 @@ use super::UsageCommand;
 use super::render::{
     render_brief_text, render_json_result, render_text_error, render_text_with_status,
 };
-use crate::cli::fetch_context::populate_api_region_from_settings;
 pub(super) use crate::cli::fetch_context::populate_saved_cookie;
+use crate::cli::fetch_context::{
+    populate_api_region_from_settings, skip_browser_without_saved_cookie,
+};
 use crate::cli_usage_cache;
 use crate::core::{
     ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride, TokenAccountStore,
     TokenAccountSupport,
 };
 use crate::providers::{
-    close_unknown_account_lanes, instantiate_provider, unreadable_accounts_fail_closed,
+    close_unknown_account_lanes, instantiate_provider, manual_cookie_keeps_auto,
+    unreadable_accounts_fail_closed,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
@@ -218,16 +221,30 @@ pub(super) fn usage_fetch_context(
     // the saved manual cookie.
     let saved_cookie_allowed =
         !account_projected && command.account.is_none() && !command.all_accounts;
+    // One read, so the header and the no-browser step agree. A saved cookie
+    // this fetch may not use counts as none in both.
+    let saved_cookies = std::cell::LazyCell::new(|| {
+        if saved_cookie_allowed {
+            saved_cookies()
+        } else {
+            ManualCookies::default()
+        }
+    });
     populate_saved_cookie(
         provider_id,
         settings,
-        || {
-            if saved_cookie_allowed {
-                saved_cookies()
-            } else {
-                ManualCookies::default()
-            }
-        },
+        || ManualCookies::clone(&saved_cookies),
+        &mut ctx,
+    );
+    let account_selected = account_ref.is_some()
+        || settings
+            .selected_token_account(provider_id, accounts)
+            .is_some();
+    skip_browser_without_saved_cookie(
+        provider_id,
+        settings,
+        account_selected,
+        || ManualCookies::clone(&saved_cookies),
         &mut ctx,
     );
     populate_saved_organization(
@@ -292,35 +309,62 @@ fn apply_saved_source(
 /// cookie rules of `codexbar usage` for a provider that keeps its key lane with
 /// cookies off: a selected account is the only one read, and Off reads no
 /// browser. A provider whose polls use the saved cookie gets only that cookie
-/// (`Provider::polls_use_saved_cookie`). Other providers are left as the caller
-/// built them.
+/// (`Provider::polls_use_saved_cookie`). A provider that keeps Auto under Manual
+/// without a saved cookie reads no browser either. Other providers are left as
+/// the caller built them. `load_cookies` gives the saved cookies, or a caller's
+/// own read of them, and runs at most once.
 pub(crate) fn scope_key_lane(
     provider_id: ProviderId,
     settings: &Settings,
+    load_cookies: impl FnOnce() -> ManualCookies,
     ctx: &mut crate::core::FetchContext,
 ) {
-    let accounts = if instantiate_provider(provider_id).cookies_off_keeps_key_lane() {
+    let provider = instantiate_provider(provider_id);
+    let accounts = if provider.cookies_off_keeps_key_lane()
+        || manual_cookie_keeps_auto(
+            provider.as_ref(),
+            settings.cookie_source(provider_id),
+            ctx.manual_cookie_header.as_deref(),
+            ctx.source_mode,
+        ) {
         load_cli_accounts(provider_id, settings, None)
     } else {
         Ok(None)
     };
-    scope_key_lane_to(provider_id, settings, &accounts, ctx);
+    scope_key_lane_to(provider_id, settings, &accounts, load_cookies, ctx);
 }
 
 /// [`scope_key_lane`] with accounts the caller already read, so the account
 /// it names elsewhere is the one fetched. Only a provider that keeps its key
-/// lane uses them.
+/// lane, or keeps Auto under Manual without a saved cookie, uses them.
 pub(crate) fn scope_key_lane_to(
     provider_id: ProviderId,
     settings: &Settings,
     accounts: &LoadedAccounts,
+    load_cookies: impl FnOnce() -> ManualCookies,
     ctx: &mut crate::core::FetchContext,
 ) {
     let provider = instantiate_provider(provider_id);
     if !provider.cookies_off_keeps_key_lane() {
+        let saved_cookies = std::cell::LazyCell::new(load_cookies);
         if provider.polls_use_saved_cookie() {
-            populate_saved_cookie(provider_id, settings, ManualCookies::load, ctx);
+            populate_saved_cookie(
+                provider_id,
+                settings,
+                || ManualCookies::clone(&saved_cookies),
+                ctx,
+            );
         }
+        let accounts = accounts.as_ref().ok().and_then(Option::as_ref);
+        skip_browser_without_saved_cookie(
+            provider_id,
+            settings,
+            settings
+                .selected_token_account(provider_id, accounts)
+                .is_some(),
+            || ManualCookies::clone(&saved_cookies),
+            ctx,
+        );
         return;
     }
     apply_saved_source(provider_id, settings, ctx);
@@ -329,7 +373,7 @@ pub(crate) fn scope_key_lane_to(
         close_unknown_account_lanes(ctx);
         return;
     }
-    populate_saved_cookie(provider_id, settings, ManualCookies::load, ctx);
+    populate_saved_cookie(provider_id, settings, load_cookies, ctx);
     ctx.key_lane_allowed = true;
 }
 

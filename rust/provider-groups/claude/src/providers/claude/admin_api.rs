@@ -14,14 +14,16 @@ use crate::core::{
     RateWindow, UsageSnapshot,
 };
 
-const COST_REPORT_URL: &str = "https://api.anthropic.com/v1/organizations/cost_report";
-const MESSAGES_USAGE_URL: &str = "https://api.anthropic.com/v1/organizations/usage_report/messages";
+const API_BASE: &str = "https://api.anthropic.com";
+const COST_REPORT_PATH: &str = "/v1/organizations/cost_report";
+const MESSAGES_USAGE_PATH: &str = "/v1/organizations/usage_report/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const WORKSPACE_SECTION_TITLE: &str = "Workspace spend \u{b7} 30d";
 const MAX_WORKSPACE_ROWS: usize = 20;
 
 pub struct ClaudeAdminApiFetcher {
     client: Client,
+    api_base: String,
 }
 
 impl ClaudeAdminApiFetcher {
@@ -31,6 +33,15 @@ impl ClaudeAdminApiFetcher {
                 .timeout(std::time::Duration::from_secs(20))
                 .build()
                 .unwrap_or_else(|_| Client::new()),
+            api_base: API_BASE.to_string(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test_server(api_base: impl Into<String>) -> Self {
+        Self {
+            client: Client::builder().no_proxy().build().unwrap(),
+            api_base: api_base.into(),
         }
     }
 
@@ -52,7 +63,7 @@ impl ClaudeAdminApiFetcher {
 
         let costs: CostReportResponse = self
             .fetch_json(
-                COST_REPORT_URL,
+                COST_REPORT_PATH,
                 &cost_report_query(&start, &end, ctx.optional_details_enabled),
                 &api_key,
                 "cost_report",
@@ -60,7 +71,7 @@ impl ClaudeAdminApiFetcher {
             .await?;
         let messages: MessagesUsageResponse = self
             .fetch_json(
-                MESSAGES_USAGE_URL,
+                MESSAGES_USAGE_PATH,
                 &[
                     ("starting_at", start.to_rfc3339()),
                     ("ending_at", end.to_rfc3339()),
@@ -96,14 +107,14 @@ impl ClaudeAdminApiFetcher {
 
     async fn fetch_json<T: serde::de::DeserializeOwned>(
         &self,
-        url: &str,
+        path: &str,
         query: &[(&str, String)],
         api_key: &str,
         label: &str,
     ) -> Result<T, ProviderError> {
         let response = self
             .client
-            .get(url)
+            .get(format!("{}{path}", self.api_base))
             .query(query)
             .header("x-api-key", api_key)
             .header("anthropic-version", ANTHROPIC_VERSION)
