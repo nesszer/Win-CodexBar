@@ -158,6 +158,18 @@ fn any_secret_key_regex() -> &'static Regex {
     })
 }
 
+/// A single- or double-quoted key containing a JSON `\uXXXX` escape before
+/// its separator, which the literal key-name rules do not match.
+fn unicode_escaped_key_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?:"[^"\r\n]*\\+u[0-9a-fA-F]{4}[^"\r\n]*"|'[^'\r\n]*\\+u[0-9a-fA-F]{4}[^'\r\n]*')[ \t]*[:=]"#,
+        )
+        .expect("Invalid unicode escaped key regex")
+    })
+}
+
 /// A secret key whose value starts with an auth header label. Captures what
 /// the key=value rule leaves behind.
 fn header_value_secret_regex() -> &'static Regex {
@@ -429,6 +441,9 @@ fn is_safe_tail_after_quote(rest: &str, match_len: usize, json_pair: bool) -> bo
 /// Whether `tail` holds a secret key whose value no rule masks completely. Such
 /// a tail is hidden whole.
 fn has_unmasked_secret(tail: &str) -> bool {
+    if unicode_escaped_key_regex().is_match(tail) {
+        return true;
+    }
     let mut from = 0;
     for key in any_secret_key_regex().captures_iter(tail) {
         let (Some(pair), Some(name)) = (key.get(0), key.get(2)) else {
@@ -505,12 +520,20 @@ fn masked_value_end(tail: &str, key: &regex_lite::Captures<'_>) -> Option<usize>
     let unescaped = value.trim_start_matches('\\');
     let depth = value.len() - unescaped.len();
     if let Some(inner) = unescaped.strip_prefix('"') {
-        let after = inner[escaped_value_len(inner, depth)..].trim_start_matches('\\');
+        let value_len = escaped_value_len(inner, depth);
+        let after = inner[value_len..].trim_start_matches('\\');
         if let Some(rest) = after.strip_prefix('"') {
-            if (key_depth == 0 && depth == 0)
-                || (bare_key && whole_name)
-                || (!bare_key && whole_name && colon)
-            {
+            let inner_value = &inner[..value_len];
+            let covered_by_primary_rule = (key_depth == 0 && depth == 0)
+                || (!bare_key && whole_name && colon && key_depth > 0 && depth > 0);
+            let covered_by_leftovers = whole_name
+                && (bare_key || colon)
+                && (inner_value.is_empty()
+                    || inner_value == MARKER
+                    || inner_value
+                        .split(MARKER)
+                        .any(|part| part.chars().any(char::is_alphanumeric)));
+            if covered_by_primary_rule || covered_by_leftovers {
                 return Some(tail.len() - rest.len());
             }
             return None;
@@ -2861,6 +2884,83 @@ mod tests {
             r#"{"token":"[REDACTED]","data":{"note":["!!!"],"meta":{"!":"?"}},"code":429}"#
         );
         assert_eq!(SecretRedactor::redact(&output), output);
+    }
+
+    #[test]
+    fn unicode_escaped_json_keys_in_preserved_tails_are_hidden() {
+        for input in [
+            r#"{"token":"x?token=[REDACTED]","data":{"\u0070assword":"ZQSECRET99"}}"#,
+            r#"{"token":"x Bearer [REDACTED]","data":{"\u0070assword":"ZQSECRET99"}}"#,
+            r#"{"token":"x?token=[REDACTED]","body":"{\"\\u0070assword\":\"ZQSECRET99\"}"}"#,
+            r#"token="x?token=[REDACTED]",detail='{"\u0070assword":"ZQSECRET99"}'"#,
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert!(!output.contains("ZQSECRET99"), "{input} leaked in {output}");
+                assert!(
+                    output.contains("[REDACTED]"),
+                    "{input} lost marker in {output}"
+                );
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+        let kept =
+            r#"{"token":"x?token=[REDACTED]","status":"timeout","detail":"retry \u2014 later"}"#;
+        let output = SecretRedactor::redact(kept);
+        assert!(output.contains(r#""status":"timeout""#), "{output}");
+        assert!(
+            output.contains(r#""detail":"retry \u2014 later""#),
+            "{output}"
+        );
+        assert_eq!(SecretRedactor::redact(&output), output);
+    }
+
+    #[test]
+    fn punctuation_only_quoted_values_after_escaped_keys_are_hidden() {
+        for input in [
+            r#"token="x?token=[REDACTED]",detail='{\"password\":"!!!"}'"#,
+            r#"token="x?token=[REDACTED]",detail='{"password":\"!!!\"}'"#,
+            r#"token="x?token=[REDACTED]",detail='token=\"!!!\"'"#,
+            r#"token="x?token=[REDACTED]",detail='{\"password\":"[REDACTED]!!!"}'"#,
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert!(!output.contains("!!!"), "{input} leaked in {output}");
+                assert!(
+                    output.contains("[REDACTED]"),
+                    "{input} lost marker in {output}"
+                );
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+        let alphanumeric = r#"token="x?token=[REDACTED]",detail='{\"password\":"abc"}'"#;
+        assert_eq!(
+            SecretRedactor::redact(alphanumeric),
+            r#"token="[REDACTED]",detail='{\"password\":"[REDACTED]"}'"#
+        );
+        for (input, kept) in [
+            (
+                r#"{"token":"x?token=[REDACTED]","data":{"password":"!!!"},"status":"timeout"}"#,
+                r#""status":"timeout""#,
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"password\":\"!!!\"}","status":"timeout"}"#,
+                r#""status":"timeout""#,
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("!!!"), "{input} leaked in {output}");
+            assert!(
+                output.contains("[REDACTED]"),
+                "{input} lost marker in {output}"
+            );
+            assert!(output.contains(kept), "{input} lost {kept} in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
     }
 
     #[test]
