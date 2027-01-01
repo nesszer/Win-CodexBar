@@ -88,6 +88,18 @@ fn json_secret_regex() -> &'static Regex {
     })
 }
 
+/// A sensitive JSON key and its colon, without requiring a quoted value.
+/// Group 1 is the backslash run before the key's opening quote.
+fn plain_json_secret_key_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)(\\*)"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)"[ \t]*:[ \t]*"#,
+        )
+        .expect("Invalid plain JSON secret key regex")
+    })
+}
+
 fn secret_field_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
@@ -119,6 +131,204 @@ fn escaped_json_secret_regex() -> &'static Regex {
         )
         .expect("Invalid escaped JSON secret regex")
     })
+}
+
+/// A sensitive key in JSON escaped inside another string, before any value.
+/// Group 1 is the backslash run before the key's closing quote.
+fn escaped_json_secret_key_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)\\+"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)(\\+)"[ \t]*:[ \t]*"#,
+        )
+        .expect("Invalid escaped JSON secret key regex")
+    })
+}
+
+/// Any secret key and its separator, quoted in any way or bare. Groups: 1 the
+/// opening quote with its backslashes, 2 the name, 3 the backslashes before the
+/// closing quote, 4 the closing quote.
+fn any_secret_key_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)(\\*["'])?(api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)(?:(\\*)(["']))?[ \t]*[:=][ \t]*"#,
+        )
+        .expect("Invalid secret key regex")
+    })
+}
+
+const MAX_UNICODE_KEY_ESCAPE_DEPTH: usize = 8;
+
+/// True when `text` contains a `\uXXXX` escape with four hex digits.
+fn contains_unicode_escape(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for index in 0..bytes.len() {
+        if bytes[index] == b'\\'
+            && bytes.get(index + 1) == Some(&b'u')
+            && bytes
+                .get(index + 2..index + 6)
+                .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Convert one quoted escaping layer (`\\`, `\"`, `\'`) while keeping
+/// other escapes such as `\uXXXX` verbatim.
+fn unescape_quoted_layer(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\'
+            && let Some(&next) = chars.peek()
+            && matches!(next, '\\' | '"' | '\'')
+        {
+            chars.next();
+            out.push(next);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Decode `\uXXXX` and quoted-layer escapes in a candidate key name.
+fn decode_escaped_key(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let chars: Vec<char> = raw.chars().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index] == '\\'
+            && let Some(&next) = chars.get(index + 1)
+        {
+            if matches!(next, '\\' | '"' | '\'') {
+                out.push(next);
+                index += 2;
+                continue;
+            }
+            if next == 'u'
+                && index + 6 <= chars.len()
+                && chars[index + 2..index + 6]
+                    .iter()
+                    .all(|ch| ch.is_ascii_hexdigit())
+            {
+                let hex: String = chars[index + 2..index + 6].iter().collect();
+                let code = u32::from_str_radix(&hex, 16).unwrap_or(0xFFFD);
+                out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+                index += 6;
+                continue;
+            }
+        }
+        out.push(chars[index]);
+        index += 1;
+    }
+    out
+}
+
+/// Whether a decoded key name ends in a sensitive field name.
+fn is_sensitive_decoded_key(decoded: &str) -> bool {
+    let trimmed = decoded.trim_end();
+    let lower = trimmed.to_ascii_lowercase();
+    let lower = lower.trim_end_matches('\\');
+    [
+        "api_key",
+        "apikey",
+        "x-api-key",
+        "x-goog-api-key",
+        "token",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "oauth_token",
+        "device_code",
+        "verification_code",
+        "authorization_code",
+        "client_secret",
+        "secret",
+        "password",
+        "authorization",
+        "cookie",
+    ]
+    .iter()
+    .any(|key| lower.ends_with(key))
+}
+
+/// The start of the last quoted key in `text` whose decoded name holds a
+/// `\uXXXX` escape and is sensitive.
+fn last_unicode_escaped_key_start(text: &str) -> Option<usize> {
+    unicode_escaped_key_start_at_depth(text, 0)
+}
+
+fn unicode_escaped_key_start_at_depth(text: &str, depth: usize) -> Option<usize> {
+    if !contains_unicode_escape(text) {
+        return None;
+    }
+    if depth >= MAX_UNICODE_KEY_ESCAPE_DEPTH {
+        return Some(0);
+    }
+    let mut last_start: Option<usize> = None;
+    let bytes = text.as_bytes();
+    for &quote in b"\"'" {
+        let mut last_quote: Option<usize> = None;
+        let mut backslashes = 0usize;
+        for (index, &byte) in bytes.iter().enumerate() {
+            if matches!(byte, b'\r' | b'\n') {
+                last_quote = None;
+                backslashes = 0;
+                continue;
+            }
+            if byte == quote {
+                if backslashes % 2 == 1 {
+                    backslashes = 0;
+                    continue;
+                }
+                if let Some(open) = last_quote {
+                    let content = &text[open + 1..index];
+                    let mut next = index + 1;
+                    while next < bytes.len() && matches!(bytes[next], b' ' | b'\t') {
+                        next += 1;
+                    }
+                    let direct = next < bytes.len()
+                        && matches!(bytes[next], b':' | b'=')
+                        && contains_unicode_escape(content)
+                        && is_sensitive_decoded_key(&decode_escaped_key(content));
+                    let nested = !direct
+                        && depth == 0
+                        && contains_unicode_escape(content)
+                        && content.contains(['"', '\''])
+                        && {
+                            let unescaped = unescape_quoted_layer(content);
+                            unescaped != content
+                                && unicode_escaped_key_start_at_depth(&unescaped, depth + 1)
+                                    .is_some()
+                        };
+                    if direct || nested {
+                        if depth > 0 {
+                            return Some(open);
+                        }
+                        last_start = Some(last_start.map_or(open, |prev| prev.max(open)));
+                    }
+                }
+                last_quote = Some(index);
+                backslashes = 0;
+            } else if byte == b'\\' {
+                backslashes += 1;
+            } else {
+                backslashes = 0;
+            }
+        }
+    }
+    if depth > 0 && text.contains(['"', '\'']) {
+        let unescaped = unescape_quoted_layer(text);
+        if unescaped != text && unicode_escaped_key_start_at_depth(&unescaped, depth + 1).is_some()
+        {
+            return Some(0);
+        }
+    }
+    last_start
 }
 
 /// A secret key whose value starts with an auth header label. Captures what
@@ -207,9 +417,13 @@ fn escaped_value_len(text: &str, depth: usize) -> usize {
         match byte {
             b'\\' => backslashes += 1,
             b'\r' | b'\n' => return index,
-            // A header rule ate the backslashes of a quote inside the value. A
-            // marker that is the whole value was closed by the outer string.
-            b'"' if backslashes == 0
+            // A header rule ate the backslashes of a quote inside an escaped
+            // value (`depth > 0`). A marker that is the whole value was closed
+            // by the outer string. A plain quoted value (`depth == 0`) always
+            // closes at its unescaped closing quote and cannot run into
+            // following fields.
+            b'"' if depth > 0
+                && backslashes == 0
                 && index > MARKER.len()
                 && text.as_bytes()[..index].ends_with(MARKER) => {}
             b'"' if backslashes < depth => return index - backslashes,
@@ -222,11 +436,731 @@ fn escaped_value_len(text: &str, depth: usize) -> usize {
 
 const MARKER: &str = "[REDACTED]";
 
+/// Length of a JSON object or array starting at the beginning of `text`,
+/// respecting strings and escapes. Stops at a newline or EOF if unclosed.
+fn json_container_end(text: &str) -> usize {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\r' || byte == b'\n' {
+            return index;
+        }
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return index + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    text.len()
+}
+
+/// Value range of a sensitive JSON key's value when it is not a closed quoted
+/// string (numeric, bare, container, single-quoted, unterminated or a marker
+/// with a glued suffix).
+fn plain_json_secret_value_range(text: &str, val_start: usize) -> Option<Range<usize>> {
+    let first = *text.as_bytes().get(val_start)?;
+    if matches!(first, b'\r' | b'\n' | b',' | b';' | b'}' | b']' | b'\\') {
+        return None;
+    }
+    match first {
+        b'"' => {
+            let start = val_start + 1;
+            let end = start + escaped_value_len(&text[start..], 0);
+            if text.as_bytes().get(end) == Some(&b'"')
+                || start == end
+                || &text[start..end] == MARKER
+            {
+                return None;
+            }
+            Some(start..end)
+        }
+        b'[' if text[val_start..].starts_with(MARKER) => {
+            let after = val_start + MARKER.len();
+            let tail_len = text[after..]
+                .char_indices()
+                .find(|(_, c)| c.is_whitespace() || matches!(c, ',' | ';' | '}' | ']'))
+                .map_or(text.len() - after, |(index, _)| index);
+            (tail_len > 0).then_some(val_start..after + tail_len)
+        }
+        b'[' | b'{' => {
+            let end = val_start + json_container_end(&text[val_start..]);
+            Some(val_start..end)
+        }
+        b'\'' => {
+            let content_start = val_start + 1;
+            let mut end = content_start + quoted_value_end(&text[content_start..], b'\'');
+            if text.as_bytes().get(end) == Some(&b'\'') {
+                end += 1;
+            }
+            while let Some(c) = text[end..].chars().next() {
+                if c.is_whitespace() || matches!(c, ',' | ';' | '}' | ']') {
+                    break;
+                }
+                end += c.len_utf8();
+            }
+            Some(val_start..end)
+        }
+        _ => {
+            let end = text[val_start..]
+                .char_indices()
+                .find(|(_, c)| c.is_whitespace() || matches!(c, ',' | ';' | '}' | ']'))
+                .map_or(text.len(), |(index, _)| val_start + index);
+            (end > val_start).then_some(val_start..end)
+        }
+    }
+}
+
 /// Text being redacted, with the original position of every byte. Marker bytes
 /// have none, so a later pass can tell apart equal words by position.
 struct Masked {
     text: String,
     origin: Vec<Option<usize>>,
+}
+
+/// Plain-quoted secret values that contain an existing marker. The range is
+/// the value without its quotes; the bool says whether it is a JSON pair.
+fn marked_plain_quoted_ranges(text: &str) -> Vec<(Range<usize>, bool)> {
+    let mut ranges = Vec::new();
+    for (regex, json_pair) in [
+        (quoted_secret_regex(), true),
+        (quoted_key_value_regex(), false),
+    ] {
+        for captures in regex.captures_iter(text) {
+            let (Some(pair), Some(quote)) = (captures.get(0), captures.get(1)) else {
+                continue;
+            };
+            if !quote.as_str().is_empty() {
+                continue;
+            }
+            let start = pair.end();
+            let end = start + escaped_value_len(&text[start..], 0);
+            if text.as_bytes().get(end) == Some(&b'"') && text[start..end].contains(MARKER) {
+                ranges.push((start..end, json_pair));
+            }
+        }
+    }
+    ranges.sort_unstable_by_key(|(range, _)| range.start);
+    ranges
+}
+
+/// True when everything left is redacted query parameters and punctuation.
+fn is_all_query_secrets(mut rest: &str) -> bool {
+    if !rest.starts_with('&') {
+        return false;
+    }
+    while let Some(found) = query_secret_regex().find(rest) {
+        if found.start() != 0 {
+            break;
+        }
+        rest = &rest[found.end()..];
+    }
+    rest.is_empty() || !rest.chars().any(char::is_alphanumeric)
+}
+
+/// Whether the text after a marked quoted value's closing quote is only
+/// punctuation, redacted query pairs, or the next field, up to a boundary
+/// that holds no unmasked secret.
+fn is_safe_tail_after_quote(rest: &str, match_len: usize, json_pair: bool) -> bool {
+    let tail_end = |len| {
+        if json_pair {
+            json_tail_end(rest, len)
+        } else {
+            plain_field_tail_end(rest, len)
+        }
+    };
+    let after_quote = &rest[..match_len];
+    if !after_quote.chars().any(char::is_alphanumeric) || is_all_query_secrets(after_quote) {
+        // The bearer rule stops at a comma, so the next field is not in its match.
+        if !rest[match_len..].starts_with([',', ';']) {
+            return true;
+        }
+        let len = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '&' | '#'))
+            .unwrap_or(rest.len());
+        return !has_unmasked_secret(&rest[..tail_end(len).unwrap_or(len)]);
+    }
+    tail_end(match_len).is_some_and(|end| !has_unmasked_secret(&rest[..end]))
+}
+
+/// Whether `name` is one of the keys matched by `query_secret_regex`.
+fn is_query_secret_key(name: &str) -> bool {
+    [
+        "token",
+        "code",
+        "device_code",
+        "verification_code",
+        "authorization_code",
+        "client_secret",
+        "api_key",
+        "access_token",
+        "refresh_token",
+    ]
+    .iter()
+    .any(|key| name.eq_ignore_ascii_case(key))
+}
+
+/// Whether `tail` holds a secret key whose value no rule masks completely. Such
+/// a tail is hidden whole. Callers already verified the full suffix has no
+/// Unicode-escaped sensitive key.
+fn has_unmasked_secret(tail: &str) -> bool {
+    let mut from = 0;
+    let mut query_end = 0usize;
+    for key in any_secret_key_regex().captures_iter(tail) {
+        let (Some(pair), Some(name)) = (key.get(0), key.get(2)) else {
+            continue;
+        };
+        if pair.start() < from {
+            continue;
+        }
+        // The query rule masks this value and checks its own tail.
+        if tail[..name.start()].ends_with(['?', '&'])
+            && is_query_secret_key(name.as_str())
+            && &tail[name.end()..pair.end()] == "="
+        {
+            let q_start = name.start() - 1;
+            let matched_end = if q_start < query_end {
+                (pair.end() < query_end).then_some(query_end)
+            } else {
+                query_secret_regex()
+                    .find(&tail[q_start..])
+                    .filter(|found| found.start() == 0)
+                    .map(|found| {
+                        let end = q_start + found.end();
+                        query_end = end;
+                        end
+                    })
+            };
+            if let Some(end) = matched_end {
+                let value = &tail[pair.end()..end];
+                if is_auth_scheme(value)
+                    || (value.starts_with(['\'', '"', '\\', '[', '{'])
+                        && !value.starts_with(MARKER))
+                {
+                    return true;
+                }
+                continue;
+            }
+        }
+        match masked_value_end(tail, &key) {
+            Some(end) if ends_cleanly(&tail[end..]) && !is_auth_scheme(&tail[pair.end()..end]) => {
+                from = end;
+            }
+            _ => return true,
+        }
+    }
+    false
+}
+
+/// Whether a masked value is only the scheme word of an auth header, so the
+/// secret is the next word, which no rule masks.
+fn is_auth_scheme(value: &str) -> bool {
+    value.eq_ignore_ascii_case("basic") || value.eq_ignore_ascii_case("bearer")
+}
+
+/// Whether only closing quotes and brackets stand between a masked value and
+/// the next separator, so that no part of the secret is glued to it.
+fn ends_cleanly(rest: &str) -> bool {
+    rest.trim_start_matches(['"', '\'', '\\', '}', ']', ')'])
+        .chars()
+        .next()
+        .is_none_or(|c| c.is_whitespace() || matches!(c, ',' | ';' | '&' | '#'))
+}
+
+/// Where the part of a secret value that the rules mask ends, or `None` when no
+/// rule masks it. `key` is a match of `any_secret_key_regex` in `tail`.
+fn masked_value_end(tail: &str, key: &regex_lite::Captures<'_>) -> Option<usize> {
+    let start = key.get(0)?.end();
+    let name = key.get(2)?;
+    let value = &tail[start..];
+    let key_depth = key.get(3).map_or(0, |slashes| slashes.as_str().len());
+    let bare_key = match key.get(4).map(|quote| quote.as_str()) {
+        Some("'") => return None,
+        quote => quote.is_none(),
+    };
+    // `accessToken` or `my_password`: only a closed quoted value is masked.
+    let whole_name = if bare_key {
+        !tail[..name.start()].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+    } else {
+        key.get(1).is_some_and(|open| {
+            open.as_str().len() == key_depth + 1 && open.as_str().ends_with('"')
+        })
+    };
+    let lower = name.as_str().to_ascii_lowercase();
+    let field_rule =
+        whole_name && !matches!(lower.as_str(), "token" | "apikey") && !lower.starts_with("x-");
+    let colon = tail[key.get(4).map_or(name.end(), |quote| quote.end())..start].contains(':');
+    if value.starts_with(MARKER) {
+        return Some(start + MARKER.len());
+    }
+
+    let unescaped = value.trim_start_matches('\\');
+    let depth = value.len() - unescaped.len();
+    if let Some(inner) = unescaped.strip_prefix('"') {
+        let value_len = escaped_value_len(inner, depth);
+        let after = inner[value_len..].trim_start_matches('\\');
+        if let Some(rest) = after.strip_prefix('"') {
+            let inner_value = &inner[..value_len];
+            let covered_by_primary_rule = (key_depth == 0 && depth == 0)
+                || (!bare_key && whole_name && colon && key_depth > 0 && depth > 0);
+            let covered_by_leftovers = whole_name
+                && (bare_key || colon)
+                && (inner_value.is_empty()
+                    || inner_value == MARKER
+                    || inner_value
+                        .split(MARKER)
+                        .any(|part| part.chars().any(char::is_alphanumeric)));
+            if covered_by_primary_rule || covered_by_leftovers {
+                return Some(tail.len() - rest.len());
+            }
+            return None;
+        }
+        let masked_to_line_end = !bare_key && whole_name && colon && (depth > 0) == (key_depth > 0);
+        return masked_to_line_end.then_some(tail.len());
+    }
+    if !whole_name {
+        return None;
+    }
+
+    if bare_key {
+        let header = lower.starts_with("x-");
+        if (!header && !field_rule) || value.starts_with(['[', '{', '\'']) {
+            return None;
+        }
+        let len = value
+            .find(|c: char| {
+                c.is_ascii_whitespace()
+                    || matches!(c, ',' | ';')
+                    || if header {
+                        c == '"'
+                    } else {
+                        matches!(c, '}' | ']')
+                    }
+            })
+            .unwrap_or(value.len());
+        return Some(start + len);
+    }
+    if !colon {
+        return None;
+    }
+    let len = if key_depth > 0 {
+        escaped_non_string_len(value, key_depth)
+    } else if value.starts_with(['[', '{']) {
+        json_container_end(value)
+    } else {
+        plain_json_secret_value_range(tail, start).map_or(0, |range| range.end - start)
+    };
+    Some(start + len)
+}
+
+/// Length of a value in JSON escaped with `depth` backslashes that is not a
+/// string. A container or single-quoted value runs to the end of the string
+/// around the JSON, or of its line.
+fn escaped_non_string_len(value: &str, depth: usize) -> usize {
+    let marker_len = if value.starts_with(MARKER) {
+        MARKER.len()
+    } else {
+        0
+    };
+    if marker_len == 0 && value.starts_with(['[', '{', '\'']) {
+        return outer_string_len(value, depth);
+    }
+    marker_len
+        + value[marker_len..]
+            .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '}' | ']' | '"' | '\\'))
+            .unwrap_or(value.len() - marker_len)
+}
+
+/// Value ranges of sensitive keys in escaped JSON whose value is not a string.
+/// A bare value ends at its delimiter. A container or single-quoted value is
+/// hidden up to the end of the string around the JSON, or of its line.
+fn escaped_non_string_secret_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    for captures in escaped_json_secret_key_regex().captures_iter(text) {
+        let (Some(key), Some(quote)) = (captures.get(0), captures.get(1)) else {
+            continue;
+        };
+        let start = key.end();
+        if ranges.last().is_some_and(|last| start < last.end) {
+            continue;
+        }
+        let value = &text[start..];
+        let len = escaped_non_string_len(value, quote.as_str().len());
+        if len > 0 && &value[..len] != MARKER {
+            ranges.push(start..start + len);
+        }
+    }
+    ranges
+}
+
+/// Length of `text` up to the quote that closes the string around JSON escaped
+/// with `depth` backslashes, or up to the end of the line.
+fn outer_string_len(text: &str, depth: usize) -> usize {
+    let mut backslashes = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b'\\' => backslashes += 1,
+            b'\r' | b'\n' => return index,
+            b'"' if backslashes < depth => return index - backslashes,
+            _ => backslashes = 0,
+        }
+    }
+    text.len()
+}
+
+/// The marked range around `start`. Ranges are sorted and disjoint and callers
+/// ask in text order, so `next` only moves forward.
+fn enclosing_range<'a>(
+    quoted: &'a [(Range<usize>, bool)],
+    next: &mut usize,
+    start: usize,
+) -> Option<&'a (Range<usize>, bool)> {
+    while quoted
+        .get(*next)
+        .is_some_and(|(range, _)| range.end < start)
+    {
+        *next += 1;
+    }
+    quoted.get(*next).filter(|(range, _)| range.start <= start)
+}
+
+fn is_field_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The next JSON field: a comma, a quoted name and a colon, also after closing
+/// brackets and before opening ones.
+fn starts_with_next_json_field(after_quote: &str) -> bool {
+    after_quote
+        .trim_start_matches(['}', ']'])
+        .strip_prefix(',')
+        .and_then(|rest| rest.trim_start_matches(['{', '[']).strip_prefix('"'))
+        .and_then(|rest| rest.split_once('"'))
+        .is_some_and(|(name, tail)| is_field_name(name) && tail.starts_with(':'))
+}
+
+fn skip_json_string(bytes: &[u8], i: &mut usize) -> bool {
+    let mut escaped = false;
+    while *i < bytes.len() {
+        let byte = bytes[*i];
+        if byte == b'\r' || byte == b'\n' {
+            return false;
+        }
+        *i += 1;
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            return true;
+        }
+    }
+    false
+}
+
+/// How far past its first bytes a kept tail may run inside an open container.
+/// A longer one is hidden, so that nested marked pairs take linear time.
+const MAX_OPEN_TAIL: usize = 1024;
+
+/// The end of a valid JSON continuation after a field, stopping at the first
+/// comma at or past `min_len` outside every container the tail opens.
+/// Truncated strings at EOF are valid;
+/// raw newlines inside strings, glued text and bare non-key tokens after a
+/// comma outside an array are rejected.
+fn json_tail_end(rest: &str, min_len: usize) -> Option<usize> {
+    if !starts_with_next_json_field(&rest[..min_len]) {
+        return None;
+    }
+    let bytes = rest.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && matches!(bytes[i], b'}' | b']') {
+        i += 1;
+    }
+    if i >= bytes.len() || bytes[i] != b',' {
+        return None;
+    }
+    i += 1;
+    let mut stack: Vec<u8> = Vec::new();
+    let mut expect_value = false;
+    loop {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return Some(i);
+        }
+        if expect_value {
+            match bytes[i] {
+                b'"' => {
+                    i += 1;
+                    if !skip_json_string(bytes, &mut i) {
+                        return (i >= bytes.len() && i >= min_len).then_some(i);
+                    }
+                    expect_value = false;
+                }
+                b'{' => {
+                    stack.push(b'{');
+                    i += 1;
+                    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    if i >= bytes.len() {
+                        return Some(i);
+                    }
+                    if bytes[i] == b'}' {
+                        stack.pop();
+                        i += 1;
+                        expect_value = false;
+                    } else {
+                        expect_value = false;
+                        continue;
+                    }
+                }
+                b'[' => {
+                    stack.push(b'[');
+                    i += 1;
+                    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    if i >= bytes.len() {
+                        return Some(i);
+                    }
+                    if bytes[i] == b']' {
+                        stack.pop();
+                        i += 1;
+                        expect_value = false;
+                    } else {
+                        expect_value = true;
+                        continue;
+                    }
+                }
+                _ => {
+                    let start = i;
+                    while i < bytes.len()
+                        && !matches!(bytes[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n')
+                    {
+                        if matches!(bytes[i], b'"' | b'{' | b'[') {
+                            return None;
+                        }
+                        i += 1;
+                    }
+                    if i == start {
+                        return None;
+                    }
+                    expect_value = false;
+                }
+            }
+        } else {
+            let top = stack.last().copied();
+            let key_or_value = match top {
+                Some(b'{') => bytes[i] == b'"',
+                Some(b'[') => false,
+                None => bytes[i] == b'"' || matches!(bytes[i], b'{' | b'['),
+                Some(_) => return None,
+            };
+            if !key_or_value {
+                if top == Some(b'[') || (top.is_none() && matches!(bytes[i], b'{' | b'[')) {
+                    expect_value = true;
+                    continue;
+                }
+                return None;
+            }
+            if bytes[i] != b'"' {
+                expect_value = true;
+                continue;
+            }
+            i += 1;
+            if !skip_json_string(bytes, &mut i) {
+                return (i >= bytes.len() && i >= min_len).then_some(i);
+            }
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                return Some(i);
+            }
+            if bytes[i] != b':' {
+                return None;
+            }
+            i += 1;
+            expect_value = true;
+            continue;
+        }
+        loop {
+            let before_ws = i;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                return Some(i);
+            }
+            match bytes[i] {
+                b',' => {
+                    if before_ws >= min_len && stack.is_empty() {
+                        return Some(before_ws);
+                    }
+                    if before_ws >= min_len + MAX_OPEN_TAIL {
+                        return None;
+                    }
+                    i += 1;
+                    if stack.last() == Some(&b'[') {
+                        expect_value = true;
+                    }
+                    break;
+                }
+                b'}' | b']' => {
+                    let expected = if bytes[i] == b'}' { b'{' } else { b'[' };
+                    if let Some(open) = stack.pop()
+                        && open != expected
+                    {
+                        return None;
+                    }
+                    i += 1;
+                }
+                _ => {
+                    return (stack.is_empty() && before_ws >= min_len && i > before_ws)
+                        .then_some(before_ws);
+                }
+            }
+        }
+    }
+}
+
+/// The end of a valid plain `,`/`;`-separated field continuation after a
+/// marked value, covering at least `min_len` bytes. Each field is a
+/// `name=value` pair with nothing glued to its value.
+fn plain_field_tail_end(rest: &str, min_len: usize) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    if !matches!(bytes.first(), Some(b',' | b';')) {
+        return None;
+    }
+    let mut i = 0usize;
+    let mut count = 0usize;
+    while i < min_len {
+        while i < min_len && matches!(bytes.get(i), Some(b',' | b';')) {
+            i += 1;
+        }
+        if i >= min_len {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-')
+        {
+            i += 1;
+        }
+        if i == name_start || bytes.get(i) != Some(&b'=') {
+            return None;
+        }
+        i += 1;
+        if i >= bytes.len() {
+            return None;
+        }
+        let value_start = i;
+        match bytes[i] {
+            quote @ (b'"' | b'\'') => {
+                i += 1;
+                i += quoted_value_end(&rest[i..], quote);
+                if bytes.get(i) == Some(&quote) {
+                    i += 1;
+                    while matches!(bytes.get(i), Some(b'}' | b']' | b')')) {
+                        i += 1;
+                    }
+                } else if i < bytes.len() {
+                    return None;
+                }
+            }
+            _ if rest[i..].starts_with(MARKER) => {
+                i += MARKER.len();
+                while matches!(bytes.get(i), Some(b'}' | b']' | b')')) {
+                    i += 1;
+                }
+            }
+            _ => {
+                while i < bytes.len()
+                    && !matches!(bytes[i], b',' | b';')
+                    && !bytes[i].is_ascii_whitespace()
+                {
+                    i += 1;
+                }
+                let trimmed = rest[value_start..i].trim_end_matches(['}', ']', ')']);
+                if trimmed != MARKER.trim_end_matches(']')
+                    && trimmed.contains(['"', '\'', '{', '}', '[', ']'])
+                {
+                    return None;
+                }
+            }
+        }
+        if !matches!(bytes.get(i), None | Some(b',' | b';'))
+            && !bytes.get(i).is_some_and(u8::is_ascii_whitespace)
+        {
+            return None;
+        }
+        count += 1;
+        if i >= min_len {
+            break;
+        }
+        if matches!(bytes.get(i), Some(b',' | b';')) {
+            i += 1;
+        }
+    }
+    (count > 0 && i >= min_len).then_some(i)
+}
+
+/// Whether the rest of a value after a closing quote is only `&name=marker`
+/// pairs and punctuation.
+fn is_redacted_query_tail(mut rest: &str) -> bool {
+    if !rest.starts_with('&') {
+        return false;
+    }
+    while let Some(after_amp) = rest.strip_prefix('&') {
+        let Some((name, value)) = after_amp.split_once('=') else {
+            return false;
+        };
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return false;
+        }
+        // `secret_field_regex` stops before a marker's closing `]`.
+        let Some(tail) = value
+            .strip_prefix(MARKER)
+            .or_else(|| value.strip_prefix("[REDACTED"))
+        else {
+            return false;
+        };
+        rest = tail;
+    }
+    !rest.chars().any(char::is_alphanumeric)
+}
+
+/// How much of a `secret_field_regex` value to mask. A marked quoted value
+/// followed only by safe text keeps its closing quote and the fields after it.
+fn secret_field_value_end(value: &str) -> usize {
+    if let Some(rest) = value.strip_prefix("\"[REDACTED]\"")
+        && (is_redacted_query_tail(rest)
+            || (!rest.chars().any(char::is_alphanumeric) && !rest.contains('"')))
+    {
+        return MARKER.len() + 2;
+    }
+    value.len()
 }
 
 impl Masked {
@@ -260,12 +1194,104 @@ impl Masked {
     /// Masks every match of a rule, except its group 1 and its last
     /// `keep_end` bytes.
     fn mask_matches(&mut self, regex: &Regex, keep_end: usize) {
+        self.mask_values(regex, |value| value.len() - keep_end);
+    }
+
+    /// Like `mask_matches` for a rule whose match can take a closing quote,
+    /// but stops before a plain quoted value's closing quote when the value
+    /// already holds a marker and the rest of the match is safe to keep.
+    fn mask_matches_preserving_marked_quotes(&mut self, regex: &Regex) {
+        let quoted = marked_plain_quoted_ranges(&self.text);
+        let mut quoted_idx = 0usize;
+        let mut unicode_key_start: Option<Option<usize>> = None;
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        for captures in regex.captures_iter(&self.text) {
+            let Some(whole) = captures.get(0) else {
+                continue;
+            };
+            let start = captures.get(1).map_or(whole.start(), |key| key.end());
+            let mut end = whole.end();
+            if let Some((range, json_pair)) = enclosing_range(&quoted, &mut quoted_idx, start)
+                && end > range.end
+            {
+                let rest = &self.text[range.end + 1..];
+                let last_unicode_key = *unicode_key_start
+                    .get_or_insert_with(|| last_unicode_escaped_key_start(&self.text));
+                if last_unicode_key.is_some_and(|open| open > range.end) {
+                    end = self.text.len();
+                } else if is_safe_tail_after_quote(rest, end - (range.end + 1), *json_pair) {
+                    end = range.end;
+                }
+            }
+            if start < end {
+                if let Some(last) = ranges.last_mut()
+                    && start < last.end
+                {
+                    last.end = last.end.max(end);
+                } else {
+                    ranges.push(start..end);
+                }
+                if end == self.text.len() {
+                    break;
+                }
+            }
+        }
+        self.mask(&ranges);
+    }
+
+    /// Masks sensitive JSON values that `json_secret_regex` cannot match:
+    /// numeric, bare, container, single-quoted, unterminated quoted values and
+    /// markers with a glued suffix.
+    fn mask_non_closed_json_secrets(&mut self) {
+        let mut ranges = Vec::new();
+        let mut last_end = 0usize;
+        for captures in plain_json_secret_key_regex().captures_iter(&self.text) {
+            let (Some(pair), Some(leading_bs)) = (captures.get(0), captures.get(1)) else {
+                continue;
+            };
+            if pair.start() < last_end || leading_bs.as_str().len() % 2 == 1 {
+                continue;
+            }
+            let val_start = pair.end();
+            if self.text.as_bytes().get(val_start) == Some(&b'"') {
+                let start = val_start + 1;
+                let end = start + escaped_value_len(&self.text[start..], 0);
+                if self.text.as_bytes().get(end) == Some(&b'"') {
+                    let after = end + 1;
+                    if &self.text[start..end] == MARKER {
+                        let tail_len = self.text[after..]
+                            .char_indices()
+                            .find(|(_, c)| {
+                                c.is_whitespace() || matches!(c, ',' | ';' | '}' | ']' | '&')
+                            })
+                            .map_or(self.text.len() - after, |(index, _)| index);
+                        if tail_len > 0 {
+                            let range = start..after + tail_len;
+                            ranges.push(range.clone());
+                            last_end = range.end;
+                            continue;
+                        }
+                    }
+                    last_end = after;
+                    continue;
+                }
+            }
+            if let Some(range) = plain_json_secret_value_range(&self.text, val_start) {
+                ranges.push(range.clone());
+                last_end = range.end;
+            }
+        }
+        self.mask(&ranges);
+    }
+
+    /// Masks the first `len(value)` bytes of every match after its group 1.
+    fn mask_values(&mut self, regex: &Regex, len: impl Fn(&str) -> usize) {
         let ranges: Vec<_> = regex
             .captures_iter(&self.text)
             .filter_map(|captures| {
                 let whole = captures.get(0)?;
                 let start = captures.get(1).map_or(whole.start(), |key| key.end());
-                Some(start..whole.end() - keep_end)
+                Some(start..start + len(&self.text[start..whole.end()]))
             })
             .collect();
         self.mask(&ranges);
@@ -415,14 +1441,13 @@ fn hide_missed_secrets(original: &str, masked: &mut Masked) {
         let closed = original[range.end..]
             .trim_start_matches('\\')
             .starts_with('"');
-        // In an escaped value, a marker does not mean the rest is hidden. A
-        // plain one is left to the rules: when a marker ends it, this range
-        // runs on into the next fields.
-        let escaped = original[..range.start].ends_with("\\\"");
+        // Both escaped and plain quoted values containing a marker plus
+        // alphanumeric text are covered. The range stops at the closing quote,
+        // so it does not run past it into following fields.
         let has_text = value
             .split(MARKER)
             .any(|part| part.chars().any(char::is_alphanumeric));
-        if closed && has_text && (escaped || !value.contains(MARKER)) {
+        if closed && has_text {
             secret[range.clone()].fill(true);
             quoted[range].fill(true);
         }
@@ -522,18 +1547,23 @@ impl SecretRedactor {
         }
         let ranges = quoted_value_ranges(escaped_json_secret_regex(), &masked.text);
         masked.mask(&ranges);
+        let ranges = escaped_non_string_secret_ranges(&masked.text);
+        masked.mask(&ranges);
     }
 
     fn redact_once(masked: &mut Masked) {
-        masked.mask_matches(bearer_regex(), 0);
+        masked.mask_matches_preserving_marked_quotes(bearer_regex());
         masked.mask_matches(cookie_header_regex(), 0);
-        masked.mask_matches(query_secret_regex(), 0);
+        masked.mask_matches_preserving_marked_quotes(query_secret_regex());
         // The JSON rule's match ends with the closing quote.
         masked.mask_matches(json_secret_regex(), 1);
-        masked.mask_matches(secret_field_regex(), 0);
+        masked.mask_values(secret_field_regex(), secret_field_value_end);
         masked.mask_matches(basic_auth_regex(), 0);
         masked.mask_matches(api_key_header_regex(), 0);
         masked.mask_matches(api_key_regex(), 0);
+        // Runs last so a key inside an unclosed quoted value cannot stop an
+        // earlier rule from hiding the value it would have consumed.
+        masked.mask_non_closed_json_secrets();
     }
 }
 
@@ -1373,6 +2403,967 @@ mod tests {
                 "not idempotent case {idx}"
             );
         }
+    }
+
+    #[test]
+    fn redacts_text_before_marker_in_plain_quoted_value_and_keeps_following_fields() {
+        let input = r#"token="example-value [REDACTED]"&code=1234"#;
+        let output = SecretRedactor::redact(input);
+        assert!(!output.contains("example-value"), "{output}");
+        assert!(!output.contains("1234"), "{output}");
+        assert!(output.contains("&code="), "{output}");
+        assert_eq!(SecretRedactor::redact(&output), output);
+
+        for input in [
+            r#"token="example-value?token=[REDACTED]"&code=1234"#,
+            r#"token="example-value ?code=[REDACTED]"&code=1234"#,
+            r#"token="example-value&token=[REDACTED]"&code=1234"#,
+            r#"password="one two ?token=[REDACTED]"&code=1234"#,
+            r#"token="example-value Bearer [REDACTED]" status=ok"#,
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("example-value"), "{input} -> {output}");
+            assert!(!output.contains("one"), "{input} -> {output}");
+            assert!(!output.contains("two"), "{input} -> {output}");
+            assert!(!output.contains("1234"), "{input} -> {output}");
+            assert!(
+                output.contains("&code=[REDACTED]") || output.contains("status=ok"),
+                "{input} -> {output}"
+            );
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+
+        for (input, kept) in [
+            (
+                r#"token="example-value [REDACTED]" status=timeout detail="retry later""#,
+                r#"status=timeout detail="retry later""#,
+            ),
+            (
+                r#"token="example-value [REDACTED]"&status=ok"#,
+                r#"&status=ok"#,
+            ),
+            (
+                r#"password="abc [REDACTED]" status=timeout detail="retry later""#,
+                r#"status=timeout detail="retry later""#,
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("example-value"), "{input} -> {output}");
+            assert!(!output.contains("abc"), "{input} -> {output}");
+            assert!(output.contains(kept), "{input} -> {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    /// Bug #1468: a rule that stops at an existing marker must not take the
+    /// closing quote after it, or the next pass hides the fields that follow.
+    #[test]
+    fn keeps_the_closing_quote_and_fields_after_an_existing_marker() {
+        for value in [
+            "example-value [REDACTED]",
+            "example-value Bearer [REDACTED]",
+            "example-value?token=[REDACTED]",
+            "example-value&code=[REDACTED]",
+        ] {
+            for fields in [
+                "&code=1234",
+                "&status=ok",
+                ", status=ok",
+                r#" status=timeout detail="retry later""#,
+            ] {
+                for (open, redacted) in [
+                    ("token=", r#"token="[REDACTED]""#),
+                    ("password=", "password=[REDACTED]"),
+                    (r#"{"token":"#, r#"{"token":"[REDACTED]""#),
+                ] {
+                    let input = format!(r#"{open}"{value}"{fields}"#);
+                    let output = SecretRedactor::redact(&input);
+                    assert!(!output.contains("example-value"), "{input} -> {output}");
+                    assert!(!output.contains("1234"), "{input} -> {output}");
+                    assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+                    match fields {
+                        "&code=1234" => {
+                            assert!(output.contains("&code=[REDACTED]"), "{input} -> {output}");
+                        }
+                        ", status=ok" | r#" status=timeout detail="retry later""# => {
+                            assert!(output.contains(fields), "{input} -> {output}");
+                        }
+                        // An unspaced non-secret query field is kept after a
+                        // token= or JSON token value, but not after a password
+                        // or a Bearer value, where the marker itself was the end
+                        // of the secret.
+                        "&status=ok"
+                            if (open == "token=" || open == r#"{"token":"#)
+                                && !value.contains("Bearer") =>
+                        {
+                            assert_eq!(output, format!("{redacted}{fields}"), "{input}");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        // Text glued to the closing quote can still be part of the secret, and
+        // a cookie header still hides the rest of its line.
+        for input in [
+            r#"password="example-value [REDACTED]"SECRET"#,
+            r#"Bearer [REDACTED]"SECRET"#,
+            r#"Cookie: [REDACTED]"; session=SECRET"#,
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("SECRET"), "{input} -> {output}");
+        }
+    }
+
+    /// Round-3 finding 1: standalone markers followed by quotes must keep
+    /// hiding trailing secrets, as the baseline rules did.
+    #[test]
+    fn standalone_marker_followed_by_quotes_still_hides_trailing_secrets() {
+        for (input, expected) in [
+            (r#"Bearer [REDACTED]"}ZQSECRET99"#, "Bearer [REDACTED]"),
+            (r#"?token=[REDACTED]",SECRET"#, "?token=[REDACTED]"),
+            (r#"Bearer [REDACTED]"&next=SECRET"#, "Bearer [REDACTED]"),
+            (
+                r#"password="[REDACTED]"&abc=ZQSECRET99"#,
+                "password=[REDACTED]",
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert_eq!(output, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    /// Round-3 finding 2: marked plain quoted values hide the text before the
+    /// marker and keep the fields that follow, including later quoted fields.
+    #[test]
+    fn marked_plain_quoted_values_preserve_following_fields() {
+        for (input, expected) in [
+            (
+                r#"token="example-value [REDACTED] Bearer abc" status=timeout detail="retry later""#,
+                r#"token="[REDACTED]" status=timeout detail="retry later""#,
+            ),
+            (
+                r#"token="[REDACTED] example-value?token=abc" status=timeout detail="retry later""#,
+                r#"token="[REDACTED]" status=timeout detail="retry later""#,
+            ),
+            (
+                r#"{"token":"example-value [REDACTED] Bearer abc","status":"timeout","detail":"retry later"}"#,
+                r#"{"token":"[REDACTED]","status":"timeout","detail":"retry later"}"#,
+            ),
+            (
+                r#"{"token":"example-value?token=[REDACTED]","status":"timeout","detail":"retry later"}"#,
+                r#"{"token":"[REDACTED]","status":"timeout","detail":"retry later"}"#,
+            ),
+            (
+                r#"token="example-value?token=[REDACTED]") status=ok detail="x""#,
+                r#"token="[REDACTED]") status=ok detail="x""#,
+            ),
+            (
+                r#"token="example-value?token=[REDACTED]". Retry status=ok detail="x""#,
+                r#"token="[REDACTED]". Retry status=ok detail="x""#,
+            ),
+            (
+                r#"password="example-value?token=[REDACTED]") status=ok detail="x""#,
+                r#"password=[REDACTED]) status=ok detail="x""#,
+            ),
+            (
+                r#"password="example-value?token=[REDACTED]". Retry status=ok detail="x""#,
+                r#"password=[REDACTED]. Retry status=ok detail="x""#,
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert_eq!(output, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn marked_plain_quoted_values_preserve_compact_following_fields() {
+        for (input, expected) in [
+            (
+                r#"{"error":{"token":"example-value?token=[REDACTED]"},"status":"timeout","detail":"retry later"}"#,
+                r#"{"error":{"token":"[REDACTED]"},"status":"timeout","detail":"retry later"}"#,
+            ),
+            (
+                r#"[{"token":"example-value&code=[REDACTED]"},{"status":"timeout","detail":"retry later"}]"#,
+                r#"[{"token":"[REDACTED]"},{"status":"timeout","detail":"retry later"}]"#,
+            ),
+            (
+                r#"token="example-value?token=[REDACTED]",status=timeout detail="retry later""#,
+                r#"token="[REDACTED]",status=timeout detail="retry later""#,
+            ),
+            (
+                r#"password="example-value?token=[REDACTED]";status=timeout detail="retry later""#,
+                r#"password=[REDACTED];status=timeout detail="retry later""#,
+            ),
+            (
+                r#"{"error":{"token":"example-value?token=[REDACTED]"},"password":"ZQSECRET99 x"}"#,
+                r#"{"error":{"token":"[REDACTED]"},"password":"[REDACTED]"}"#,
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert_eq!(output, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+
+        for input in [
+            r#"token="example-value?token=[REDACTED]",ZQSECRET99"#,
+            r#"{"token":"example-value?token=[REDACTED]"},ZQSECRET99"#,
+            r#"?token=[REDACTED]",abc=ZQSECRET99"#,
+            r#"?token=[REDACTED]"},{"abc":"ZQSECRET99"}"#,
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("ZQSECRET99"), "{input} -> {output}");
+        }
+    }
+
+    #[test]
+    fn numeric_sensitive_json_fields_in_preserved_tails_are_masked() {
+        let cases: [(&str, &[&str], &[&str]); 5] = [
+            (
+                r#"{"token":"example-value?token=[REDACTED]","verification_code":987654321}"#,
+                &["987654321", "example-value"],
+                &[],
+            ),
+            (
+                r#"{"token":"example-value?token=[REDACTED]","verification_code":987654321,"status":"timeout","detail":"retry later"}"#,
+                &["987654321", "example-value"],
+                &[r#""status":"timeout""#, r#""detail":"retry later""#],
+            ),
+            (
+                r#"{"token":"example-value?token=[REDACTED]","status":"timeout","verification_code":987654321}"#,
+                &["987654321", "example-value"],
+                &[r#""status":"timeout""#],
+            ),
+            (
+                r#"{"token":"example-value?token=[REDACTED]","error":{"verification_code":987654321},"status":"timeout"}"#,
+                &["987654321", "example-value"],
+                &[r#""status":"timeout""#],
+            ),
+            (
+                r#"{"token":"example-value [REDACTED] Bearer abc","verification_code":987654321,"status":"timeout"}"#,
+                &["987654321", "example-value", "abc"],
+                &[r#""status":"timeout""#],
+            ),
+        ];
+        for (input, hidden, kept) in cases {
+            let output = SecretRedactor::redact(input);
+            for text in hidden {
+                assert!(!output.contains(text), "{input} leaked {text} in {output}");
+            }
+            for text in kept {
+                assert!(output.contains(text), "{input} lost {text} in {output}");
+            }
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn unterminated_quoted_sensitive_json_fields_in_preserved_tails_are_masked() {
+        let cases: [(&str, &[&str], &[&str]); 5] = [
+            (
+                r#"{"token":"example-value?token=[REDACTED]","password":"ZQSECRET99"#,
+                &["ZQSECRET99", "example-value"],
+                &[],
+            ),
+            (
+                r#"{"token":"example-value?token=[REDACTED]","status":"timeout","password":"ZQSECRET99"#,
+                &["ZQSECRET99", "example-value"],
+                &[r#""status":"timeout""#],
+            ),
+            (
+                r#"{"token":"example-value?token=[REDACTED]","password":"abc\"ZQSECRET99"#,
+                &["ZQSECRET99", "example-value"],
+                &[],
+            ),
+            (
+                "{\"token\":\"example-value?token=[REDACTED]\",\"password\":\"ZQSECRET99\nstatus=ok",
+                &["ZQSECRET99", "example-value"],
+                &["\nstatus=ok"],
+            ),
+            (
+                r#"{"token":"example-value?token=[REDACTED]","api_key":"ZQSECRET99"#,
+                &["ZQSECRET99", "example-value"],
+                &[],
+            ),
+        ];
+        for (input, hidden, kept) in cases {
+            let output = SecretRedactor::redact(input);
+            for text in hidden {
+                assert!(!output.contains(text), "{input} leaked {text} in {output}");
+            }
+            for text in kept {
+                assert!(output.contains(text), "{input} lost {text} in {output}");
+            }
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn container_glued_and_plain_sensitive_tail_values_are_masked() {
+        let cases: [(&str, &[&str]); 7] = [
+            (
+                r#"{"token":"example-value?token=[REDACTED]","verification_code":[987654321],"status":"timeout"}"#,
+                &["987654321", "example-value"],
+            ),
+            (
+                r#"{"token":"example-value?token=[REDACTED]","password":{"nested":"ZQSECRET99"},"status":"timeout"}"#,
+                &["ZQSECRET99", "example-value"],
+            ),
+            (
+                r#"{"token":"example-value?token=[REDACTED]","password":"[REDACTED]"ZQSECRET99"#,
+                &["ZQSECRET99"],
+            ),
+            (
+                r#"{"token":"example-value?token=[REDACTED]","status":"ok"}ZQSECRET99"#,
+                &["ZQSECRET99"],
+            ),
+            (
+                r#"token="example-value?token=[REDACTED]",token=ZQSECRET99"#,
+                &["ZQSECRET99", "example-value"],
+            ),
+            (
+                r#"token="example-value?token=[REDACTED]",apiKey=ZQSECRET99"#,
+                &["ZQSECRET99", "example-value"],
+            ),
+            (
+                r#"token="example-value?token=[REDACTED]",token="ZQSECRET99"#,
+                &["ZQSECRET99", "example-value"],
+            ),
+        ];
+        for (input, hidden) in cases {
+            let output = SecretRedactor::redact(input);
+            for text in hidden {
+                assert!(!output.contains(text), "{input} leaked {text} in {output}");
+            }
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn non_sensitive_diagnostic_fields_in_preserved_tails_stay_intact() {
+        let cases: [(&str, &[&str]); 4] = [
+            (
+                r#"{"token":"example-value?token=[REDACTED]","status":"timeout","detail":"retry later"}"#,
+                &[r#""status":"timeout""#, r#""detail":"retry later""#],
+            ),
+            (
+                r#"{"error":{"token":"example-value?token=[REDACTED]"},"code":429,"status":"rate_limited"}"#,
+                &[r#""code":429"#, r#""status":"rate_limited""#],
+            ),
+            (
+                r#"token="example-value?token=[REDACTED]",status=timeout"#,
+                &["status=timeout"],
+            ),
+            (
+                r#"token="example-value?token=[REDACTED]",code=429,detail=retry"#,
+                &["code=429", "detail=retry"],
+            ),
+        ];
+        for (input, kept) in cases {
+            let output = SecretRedactor::redact(input);
+            assert!(
+                !output.contains("example-value"),
+                "{input} leaked in {output}"
+            );
+            for text in kept {
+                assert!(output.contains(text), "{input} lost {text} in {output}");
+            }
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn interleaved_marked_plain_and_json_ranges_stay_linear_and_preserve_diagnostics() {
+        const PAIRS: usize = 3_000;
+        let mut input = String::new();
+        for _ in 0..PAIRS / 2 {
+            input.push_str(r#"token="a?token=[REDACTED]",status=ok "#);
+            input.push_str(r#"{"token":"b?token=[REDACTED]","detail":"retry"} "#);
+        }
+        let output = SecretRedactor::redact(&input);
+        assert!(!output.contains("a?token="), "plain secret prefix leaked");
+        assert!(!output.contains("b?token="), "JSON secret prefix leaked");
+        assert_eq!(output.matches("status=ok").count(), PAIRS / 2);
+        assert_eq!(output.matches(r#""detail":"retry""#).count(), PAIRS / 2);
+        assert_eq!(SecretRedactor::redact(&output), output);
+    }
+
+    #[test]
+    fn secrets_nested_in_preserved_tail_values_are_masked() {
+        for (input, kept) in [
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"verification_code\":987654321,\"status\":\"timeout\"}","detail":"retry"}"#,
+                &[r#"\"status\":\"timeout\""#, r#""detail":"retry""#][..],
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"password\":[\"987654321\"]}","detail":"retry"}"#,
+                &[r#""detail":"retry""#][..],
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"password\":{\"pin\":987654321}}","detail":"retry"}"#,
+                &[r#""detail":"retry""#][..],
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","message":"token=987654321"}"#,
+                &[][..],
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","message":"apiKey:987654321"}"#,
+                &[][..],
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","data":["token=987654321"]}"#,
+                &[][..],
+            ),
+            (
+                r#"token="x?token=[REDACTED]",detail="token=987654321""#,
+                &[][..],
+            ),
+            (
+                r#"token="x?token=[REDACTED]",status=token=987654321"#,
+                &[][..],
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("987654321"), "{input} leaked in {output}");
+            for text in kept {
+                assert!(output.contains(text), "{input} lost {text} in {output}");
+            }
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn preserved_tail_keeps_diagnostics_that_only_mention_a_token() {
+        for tail in [
+            r#""message":"token expired","status":"ok"}"#,
+            r#""message":"token=[REDACTED]","status":"ok"}"#,
+            r#""body":"{\"verification_code\":[REDACTED],\"status\":\"timeout\"}"}"#,
+        ] {
+            let input = format!(r#"{{"token":"x?token=[REDACTED]",{tail}"#);
+            assert_eq!(
+                SecretRedactor::redact(&input),
+                format!(r#"{{"token":"[REDACTED]",{tail}"#)
+            );
+        }
+    }
+
+    /// A value that a rule masks only in part, or not at all, must hide the
+    /// tail. Each tail leaked before the guard checked where the value ends.
+    #[test]
+    fn preserved_tails_with_a_partly_masked_secret_are_hidden() {
+        for tail in [
+            r#"status="ok"987654321"#,
+            r#"status=ok}987654321"#,
+            r#"password=[REDACTED]987654321"#,
+            r#"password=a}987654321"#,
+            r#"password=a]987654321,status=ok"#,
+            r#"token="a""987654321""#,
+            r#"x-api-key="987654321"#,
+            r#"detail="token=\"a\"987654321""#,
+            r#"detail="password=[REDACTED]987654321""#,
+            r#"detail="{\"password\":\"a\"987654321}""#,
+            r#"detail={"password":a}987654321}"#,
+            r#"detail={'password':987654321}"#,
+        ] {
+            let input = format!(r#"token="x?token=[REDACTED]",{tail}"#);
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("987654321"), "{input} leaked in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+        for tail in [
+            r#""accessToken":987654321}"#,
+            r#""message":"password=[REDACTED]987654321"}"#,
+            r#""message":"password:a}987654321"}"#,
+            r#""url":"u?apiKey=987654321"}"#,
+            r#""body":"{'password':'987654321'}"}"#,
+            r#""body":"{'verification_code':987654321}"}"#,
+            r#""body":"{\"password\":\"[REDACTED]\"987654321}"}"#,
+            r#""body":"{\"password\":\"a\":987654321,\"status\":1}"}"#,
+            r#""body":"{\"password\":a]987654321}"}"#,
+        ] {
+            let input = format!(r#"{{"token":"x?token=[REDACTED]",{tail}"#);
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("987654321"), "{input} leaked in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    /// Round-4 finding 0 and 1: secret values after a space, and sensitive
+    /// values no rule masks completely, must be hidden in kept tails.
+    #[test]
+    fn finding_0_and_1_tails_hide_secrets_after_spaces_and_unmasked_values() {
+        for input in [
+            r#"{"token":"x?token=[REDACTED]","message":"invalid token=987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"bad apiKey: 987654321","code":4}"#,
+            r#"{"token":"x?token=[REDACTED]","error":"failed password=[REDACTED]987654321"}"#,
+            r#"token="x?token=[REDACTED]",detail="bad token=987654321""#,
+            r#"token="x?token=[REDACTED]",detail="x-api-key: 'a,987654321'""#,
+            r#"{"token":"x?token=[REDACTED]","body":"{\"accessToken\":\"987654321\"}"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"password=[1,987654321]"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"\"password\"=987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"a&apiKey=987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"a#token=987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"\"password\"=\"987654321\""}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"password={a:987654321}"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"password=\"a 987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","status":"ok", "accessToken":987654321}"#,
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("987654321"), "{input} leaked in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    /// The masked word is not the whole secret: an auth scheme word, or a
+    /// quoted query value that has a space.
+    #[test]
+    fn preserved_tails_with_a_secret_after_a_masked_word_are_hidden() {
+        for tail in [
+            r#""message":"password: Basic 987654321"}"#,
+            r#""message":"x-api-key=Basic 987654321","code":4}"#,
+            r#""body":"{\"apiKey\":Basic 987654321}"}"#,
+            r#""url":"u?access_token=Basic 987654321"}"#,
+            r#""url":"u?access_token='a 987654321'"}"#,
+            r#""url":"u?a=1&token=\"a 987654321\""}"#,
+        ] {
+            let input = format!(r#"{{"token":"x?token=[REDACTED]",{tail}"#);
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("987654321"), "{input} leaked in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+        for tail in [
+            r#"detail="secret=Basic 987654321""#,
+            r#"detail="u?token='a 987654321'""#,
+        ] {
+            let input = format!(r#"token="x?token=[REDACTED]",{tail}"#);
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("987654321"), "{input} leaked in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    /// A long open container is not scanned to its end for every marked pair
+    /// in it, which took quadratic time. Its tail is hidden instead.
+    #[test]
+    fn json_tail_end_gives_up_in_a_long_open_container() {
+        let pair = r#"{"token":"x?token=[REDACTED]","a":[ "#;
+        let rest = format!(r#","a":[ {}"#, pair.repeat(50));
+        assert_eq!(json_tail_end(&rest, r#","a":["#.len()), None);
+        assert_eq!(
+            json_tail_end(r#","a":[1, 2],"b":3}"#, r#","a":[1,"#.len()),
+            Some(r#","a":[1, 2]"#.len())
+        );
+        let output = SecretRedactor::redact(&pair.repeat(1_000));
+        assert!(!output.contains("x?token="));
+        assert_eq!(SecretRedactor::redact(&output), output);
+    }
+
+    /// Repeated overlapping query values reuse the scanned extent instead of
+    /// rescanning every suffix, so they redact in linear time.
+    #[test]
+    fn repeated_overlapping_query_tokens_scale_linearly() {
+        use std::time::{Duration, Instant};
+
+        let _ = SecretRedactor::redact(r#"{"token":"x?token=[REDACTED]","message":"?token=a"}"#);
+        for pattern in ["?token=a", "?token=[REDACTED]"] {
+            let small = format!(
+                r#"{{"token":"x?token=[REDACTED]","message":"{}"}}"#,
+                pattern.repeat(250)
+            );
+            let large = format!(
+                r#"{{"token":"x?token=[REDACTED]","message":"{}"}}"#,
+                pattern.repeat(4_000)
+            );
+
+            let output = SecretRedactor::redact(&large);
+            assert!(
+                !output.contains("x?token="),
+                "{pattern:?} leaked in {output:?}"
+            );
+            if pattern == "?token=a" {
+                assert!(
+                    !output.contains("?token=a"),
+                    "{pattern:?} leaked in {output:?}"
+                );
+            }
+            assert!(output.contains("[REDACTED]"), "{pattern:?} lost the marker");
+            assert_eq!(SecretRedactor::redact(&output), output, "{pattern:?}");
+
+            let start = Instant::now();
+            for _ in 0..16 {
+                let _ = SecretRedactor::redact(&small);
+            }
+            let small_16x = start.elapsed();
+            let start = Instant::now();
+            let _ = SecretRedactor::redact(&large);
+            let large_time = start.elapsed();
+            assert!(
+                large_time <= small_16x.saturating_mul(4) + Duration::from_millis(25),
+                "{pattern:?}: large run took {large_time:?}, 16 small runs took {small_16x:?}"
+            );
+        }
+    }
+
+    /// Overlapping query extents still check inner query values and later
+    /// sensitive fields inside the same extent.
+    #[test]
+    fn overlapping_query_extents_still_hide_other_sensitive_fields() {
+        for input in [
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a?token=Basic 987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a?token='b 987654321'"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a?token= 987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a?apiKey=987654321"}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a","accessToken": 987654321}"#,
+            r#"{"token":"x?token=[REDACTED]","message":"?token=a","detail":"bad token=987654321"}"#,
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("987654321"), "{input} leaked in {output}");
+            assert!(output.contains("[REDACTED]"), "{input} lost the marker");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    /// The secret is past the end of the rule's match: behind a later comma in
+    /// an open container, or in the field after the comma that ends a bearer
+    /// match.
+    #[test]
+    fn preserved_tails_with_a_secret_past_the_match_are_hidden() {
+        for input in [
+            r#"{"token":"x?token=[REDACTED]","a":[1, {"x":1,"message":"token=987654321"}]}"#,
+            r#"{"token":"x?token=[REDACTED]","a":[1, {"x":1,"accessToken":987654321}]}"#,
+            r#"{"token":"x?token=[REDACTED]","a":{"b":1, "c":2,"message":"bad token=987654321"}}"#,
+            r#"password="a Bearer [REDACTED]",detail="token=987654321""#,
+            r#"password="a Bearer [REDACTED]";detail="apiKey=987654321",code=1"#,
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert!(!output.contains("987654321"), "{input} leaked in {output}");
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+    }
+
+    #[test]
+    fn preserved_tails_with_spaces_in_containers_keep_their_diagnostics() {
+        for (head, kept_head) in [
+            (
+                r#"{"token":"x?token=[REDACTED]""#,
+                r#"{"token":"[REDACTED]""#,
+            ),
+            (
+                r#"{"token":"a Bearer [REDACTED]""#,
+                r#"{"token":"[REDACTED]""#,
+            ),
+        ] {
+            for tail in [
+                r#","a":[1, 2, 3],"status":"timeout","detail":"retry later"}"#,
+                r#","a":{"b":1, "c":2},"status":"timeout"}"#,
+                r#","a":[1, {"x":1,"message":"token expired"}],"status":"timeout"}"#,
+            ] {
+                let output = SecretRedactor::redact(&format!("{head}{tail}"));
+                assert_eq!(output, format!("{kept_head}{tail}"));
+                assert_eq!(SecretRedactor::redact(&output), output);
+            }
+        }
+        let tail = r#",status="timeout",detail="retry later""#;
+        assert_eq!(
+            SecretRedactor::redact(&format!(r#"password="a Bearer [REDACTED]"{tail}"#)),
+            format!("password=[REDACTED]{tail}")
+        );
+    }
+
+    #[test]
+    fn preserved_tails_with_fully_masked_secrets_keep_their_diagnostics() {
+        for (input, expected) in [
+            (
+                r#"token="x?token=[REDACTED]",password=abc,status="timeout",code=429"#,
+                r#"token="[REDACTED]",password=[REDACTED],status="timeout",code=429"#,
+            ),
+            (
+                r#"(token="x?token=[REDACTED]",status=timeout) retry"#,
+                r#"(token="[REDACTED]",status=timeout) retry"#,
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","accessToken":"abc","status":"timeout"}"#,
+                r#"{"token":"[REDACTED]","accessToken":"[REDACTED]","status":"timeout"}"#,
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","data":{"password":[1,2],"secret":{"a":3}},"code":429}"#,
+                r#"{"token":"[REDACTED]","data":{"password":[REDACTED],"secret":[REDACTED]},"code":429}"#,
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"password\":\"abc\",\"status\":\"timeout\"}","code":429}"#,
+                r#"{"token":"[REDACTED]","body":"{\"password\":\"[REDACTED]\",\"status\":\"timeout\"}","code":429}"#,
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert_eq!(output, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn punctuation_only_secret_containers_are_masked_in_plain_and_escaped_json() {
+        for (input, expected, kept) in [
+            (
+                r#"{"token":"x?token=[REDACTED]","data":{"password":["!!!"],"secret":{"!":"?"}},"code":429}"#,
+                r#"{"token":"[REDACTED]","data":{"password":[REDACTED],"secret":[REDACTED]},"code":429}"#,
+                &["\"code\":429"][..],
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"password\":[\"!!!\"]}","detail":"retry"}"#,
+                r#"{"token":"[REDACTED]","body":"{\"password\":[REDACTED]","detail":"retry"}"#,
+                &[r#""detail":"retry""#][..],
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"secret\":{\"!\":\"?\"}}","detail":"retry"}"#,
+                r#"{"token":"[REDACTED]","body":"{\"secret\":[REDACTED]","detail":"retry"}"#,
+                &[r#""detail":"retry""#][..],
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"verification_code\":!!!,\"status\":\"timeout\"}","detail":"retry"}"#,
+                r#"{"token":"[REDACTED]","body":"{\"verification_code\":[REDACTED],\"status\":\"timeout\"}","detail":"retry"}"#,
+                &[r#"\"status\":\"timeout\""#, r#""detail":"retry""#][..],
+            ),
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert_eq!(output, expected, "{input}");
+                assert!(!output.contains("\"!!!\""), "{input} leaked in {output}");
+                assert!(
+                    !output.contains(r#"\"!\":\"?\""#),
+                    "{input} leaked in {output}"
+                );
+                for text in kept {
+                    assert!(output.contains(text), "{input} lost {text} in {output}");
+                }
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+        let non_sensitive =
+            r#"{"token":"x?token=[REDACTED]","data":{"note":["!!!"],"meta":{"!":"?"}},"code":429}"#;
+        let output = SecretRedactor::redact(non_sensitive);
+        assert_eq!(
+            output,
+            r#"{"token":"[REDACTED]","data":{"note":["!!!"],"meta":{"!":"?"}},"code":429}"#
+        );
+        assert_eq!(SecretRedactor::redact(&output), output);
+    }
+
+    #[test]
+    fn unicode_escaped_json_keys_in_preserved_tails_are_hidden() {
+        for input in [
+            r#"{"token":"x?token=[REDACTED]","data":{"\u0070assword":"ZQSECRET99"}}"#,
+            r#"{"token":"x Bearer [REDACTED]","data":{"\u0070assword":"ZQSECRET99"}}"#,
+            r#"{"token":"x?token=[REDACTED]","body":"{\\"\\\\u0070assword\\":\\"ZQSECRET99\\"}"}"#,
+            r#"{"token":"x?token=[REDACTED]","data":{"\u0070assword\\":"ZQSECRET99"}}"#,
+            r#"{"token":"x?token=[REDACTED]","status":"timeout","detail":"retry \u2014 \": later","data":{"\u0070assword":"ZQSECRET99"}}"#,
+            r#"{"token":"x?token=[REDACTED]","data":{"\u0061pi_key":"ZQSECRET99"}}"#,
+            r#"{"token":"x?token=[REDACTED]","data":{"\u0041uthorization":"ZQSECRET99"}}"#,
+            r#"token="x?token=[REDACTED]",detail='{"\u0070assword":"ZQSECRET99"}'"#,
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert!(!output.contains("ZQSECRET99"), "{input} leaked in {output}");
+                assert!(
+                    output.contains("[REDACTED]"),
+                    "{input} lost marker in {output}"
+                );
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+        for (input, kept) in [
+            (
+                r#"{"token":"x?token=[REDACTED]","status":"timeout","detail":"retry \u2014 \": later"}"#,
+                r#""status":"timeout","detail":"retry \u2014 \": later""#,
+            ),
+            (
+                r#"{"token":"x Bearer [REDACTED]","status":"timeout","detail":"retry \u2014 \": later"}"#,
+                r#""status":"timeout","detail":"retry \u2014 \": later""#,
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","status":"timeout","detail":"retry \u2014 \\\": later"}"#,
+                r#""status":"timeout","detail":"retry \u2014 \\\": later""#,
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","status":"timeout","detail":"say \"hi\" \u2014 \": later"}"#,
+                r#""status":"timeout","detail":"say \"hi\" \u2014 \": later""#,
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"detail\":\"retry \\u2014 \\\": later\"}"}"#,
+                r#""body":"{\"detail\":\"retry \\u2014 \\\": later\"}"#,
+            ),
+            (
+                r#"token="x?token=[REDACTED]",status=timeout,detail='retry \u2014 \': later'"#,
+                r#"status=timeout,detail='retry \u2014 \': later'"#,
+            ),
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert!(output.contains(kept), "{input} lost {kept} in {output}");
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+        let kept =
+            r#"{"token":"x?token=[REDACTED]","status":"timeout","detail":"retry \u2014 later"}"#;
+        let output = SecretRedactor::redact(kept);
+        assert!(output.contains(r#""status":"timeout""#), "{output}");
+        assert!(
+            output.contains(r#""detail":"retry \u2014 later""#),
+            "{output}"
+        );
+        assert_eq!(SecretRedactor::redact(&output), output);
+    }
+
+    #[test]
+    fn extended_unicode_tail_mask_merges_covered_matches() {
+        for input in [
+            r#"token="x?token=[REDACTED]"&code=1 detail='{"\u0070assword":"sample"}'"#,
+            r#"token="x?token=[REDACTED]"&code=1&code=2 token="x?token=[REDACTED]"&code=3 detail='{"\u0070assword":"sample"}'"#,
+            r#"password="a Bearer [REDACTED]",detail="a Bearer [REDACTED]" token='{"\u0070assword":"sample"}'"#,
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert!(!output.contains("sample"), "{input} leaked in {output}");
+                assert!(!output.contains("x?token="), "{input} leaked in {output}");
+                assert!(
+                    output.contains("[REDACTED]"),
+                    "{input} lost marker in {output}"
+                );
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+        let before = r#"{"\u0070assword":"first"} token="x?token=[REDACTED]",status=ok"#;
+        for output in [
+            SecretRedactor::redact(before),
+            crate::logging::safe_error_message(before),
+        ] {
+            assert!(!output.contains("x?token="), "{before} leaked in {output}");
+            assert!(
+                output.contains(",status=ok"),
+                "{before} lost trailing diagnostic in {output}"
+            );
+            assert!(
+                output.contains("[REDACTED]"),
+                "{before} lost marker in {output}"
+            );
+            assert_eq!(SecretRedactor::redact(&output), output, "{before}");
+        }
+    }
+
+    #[test]
+    fn repeated_marked_value_diagnostics_scale_linearly() {
+        use std::time::{Duration, Instant};
+
+        let fragment = r#"token="x?token=[REDACTED]",status=ok"#;
+        let _ = SecretRedactor::redact(fragment);
+        for suffix in ["", " retry \\u2014 later"] {
+            let small = format!("{}{}", vec![fragment; 250].join(" "), suffix.repeat(250));
+            let large = format!(
+                "{}{}",
+                vec![fragment; 4_000].join(" "),
+                suffix.repeat(4_000)
+            );
+            let output = SecretRedactor::redact(&large);
+            assert!(!output.contains("x?token="), "leaked in {output:?}");
+            assert_eq!(output.matches("status=ok").count(), 4_000);
+            if !suffix.is_empty() {
+                assert!(output.contains(suffix), "lost suffix in {output:?}");
+            }
+            assert!(output.contains("[REDACTED]"));
+            assert_eq!(SecretRedactor::redact(&output), output);
+
+            let start = Instant::now();
+            for _ in 0..16 {
+                let _ = SecretRedactor::redact(&small);
+            }
+            let small_16x = start.elapsed();
+            let start = Instant::now();
+            let _ = SecretRedactor::redact(&large);
+            let large_time = start.elapsed();
+            assert!(
+                large_time <= small_16x.saturating_mul(4) + Duration::from_millis(25),
+                "{suffix:?}: large run took {large_time:?}, 16 small runs took {small_16x:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn punctuation_only_quoted_values_after_escaped_keys_are_hidden() {
+        for input in [
+            r#"token="x?token=[REDACTED]",detail='{\"password\":"!!!"}'"#,
+            r#"token="x?token=[REDACTED]",detail='{"password":\"!!!\"}'"#,
+            r#"token="x?token=[REDACTED]",detail='token=\"!!!\"'"#,
+            r#"token="x?token=[REDACTED]",detail='{\"password\":"[REDACTED]!!!"}'"#,
+        ] {
+            for output in [
+                SecretRedactor::redact(input),
+                crate::logging::safe_error_message(input),
+            ] {
+                assert!(!output.contains("!!!"), "{input} leaked in {output}");
+                assert!(
+                    output.contains("[REDACTED]"),
+                    "{input} lost marker in {output}"
+                );
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+        let alphanumeric = r#"token="x?token=[REDACTED]",detail='{\"password\":"abc"}'"#;
+        assert_eq!(
+            SecretRedactor::redact(alphanumeric),
+            r#"token="[REDACTED]",detail='{\"password\":"[REDACTED]"}'"#
+        );
+        for (input, kept) in [
+            (
+                r#"{"token":"x?token=[REDACTED]","data":{"password":"!!!"},"status":"timeout"}"#,
+                r#""status":"timeout""#,
+            ),
+            (
+                r#"{"token":"x?token=[REDACTED]","body":"{\"password\":\"!!!\"}","status":"timeout"}"#,
+                r#""status":"timeout""#,
+            ),
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("!!!"), "{input} leaked in {output}");
+            assert!(
+                output.contains("[REDACTED]"),
+                "{input} lost marker in {output}"
+            );
+            assert!(output.contains(kept), "{input} lost {kept} in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn enclosing_range_only_moves_forward() {
+        let quoted: Vec<_> = (0..5).map(|i| (i * 10..i * 10 + 5, i % 2 == 0)).collect();
+        let mut next = 0;
+        for (index, range) in quoted.iter().enumerate() {
+            assert_eq!(
+                enclosing_range(&quoted, &mut next, range.0.start + 2),
+                Some(range)
+            );
+            assert_eq!(next, index);
+            // The gap after a range belongs to no range.
+            assert_eq!(enclosing_range(&quoted, &mut next, range.0.end + 2), None);
+            assert_eq!(next, index + 1);
+        }
+        // A search that restarted at the first range would find this one.
+        assert_eq!(enclosing_range(&quoted, &mut next, 12), None);
     }
 }
 

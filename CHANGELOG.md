@@ -9,6 +9,7 @@
 - Claude: the CLI is found in the native installer folder (`%USERPROFILE%\.local\bin`) when that folder is not on `PATH`. (#1450)
 - Codex cost: widening the lookback by one day includes that day's usage. (#1456)
 - Settings: a saved language that this version doesn't know loads as English, and all other settings are kept. (#1464)
+- Log redaction: plain quoted secret values that already contain a redacted marker no longer leave text before the marker visible, while keeping following fields intact. (#1468)
 
 ### Changed
 
