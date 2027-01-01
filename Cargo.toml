@@ -84,3 +84,6 @@ cast_possible_wrap = "deny"
 # GPUI's Windows backend with demand-driven frames (no redraw at every vblank
 # while idle). See apps/desktop-gpui/vendor/gpui_platform_windows/PATCHED.md.
 gpui_platform_windows = { path = "apps/desktop-gpui/vendor/gpui_platform_windows" }
+
+# Velopack 1.2.161 with zip upgraded to >= 9.0.5. See apps/desktop-gpui/vendor/velopack/PATCHED.md.
+velopack = { path = "apps/desktop-gpui/vendor/velopack" }
