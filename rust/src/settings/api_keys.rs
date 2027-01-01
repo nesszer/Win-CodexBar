@@ -878,6 +878,15 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             dashboard_url: Some("https://www.meshy.ai/developers/keys"),
         },
         ProviderConfigInfo {
+            id: ProviderId::Refuseless,
+            name: "Refuseless",
+            api_key_env_var: Some("REFUSELESS_API_KEY"),
+            api_key_help: Some(
+                "API key from your Refuseless account. Or set REFUSELESS_API_KEY. Refresh only reads your balance, which is free.",
+            ),
+            dashboard_url: Some("https://refuseless.com"),
+        },
+        ProviderConfigInfo {
             id: ProviderId::Cosmic,
             name: "Cosmic AI",
             api_key_env_var: Some("COSMIC_TOKEN"),

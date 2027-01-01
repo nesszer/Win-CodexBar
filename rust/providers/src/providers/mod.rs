@@ -75,8 +75,8 @@ pub use codexbar_providers_g06::providers::{
 pub use codexbar_providers_g07::providers::{
     abliteration, aerostack, aiand, atlascloud, azureopenai, codebuff, crossmodel, deepgram, fal,
     fireworks, higgsfield, infini, linkup, longcat, lumo, meshy, meta, nanogpt, pi, poe,
-    sailresearch, t3chat, tripo, trustedrouter, typesafe, v0, warp, wayfinder, windsurf, xkiro,
-    zenmux,
+    refuseless, sailresearch, t3chat, tripo, trustedrouter, typesafe, v0, warp, wayfinder,
+    windsurf, xkiro, zenmux,
 };
 pub use commandcode::CommandCodeProvider;
 pub use copilot::CopilotProvider;
@@ -146,6 +146,7 @@ pub use poe::PoeProvider;
 pub use qoder::QoderProvider;
 pub use qwencloud::QwenCloudProvider;
 pub use raycast::RaycastProvider;
+pub use refuseless::RefuselessProvider;
 pub use replicate::ReplicateProvider;
 pub use sailresearch::SailResearchProvider;
 pub use sakana::SakanaProvider;
