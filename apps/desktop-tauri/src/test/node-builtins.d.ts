@@ -10,6 +10,31 @@ declare module "node:fs" {
     isDirectory(): boolean;
   }
   export function readdirSync(path: string, options: { withFileTypes: true }): Dirent[];
+  export function mkdirSync(path: string, options?: { recursive?: boolean }): string | undefined;
+  export function mkdtempSync(prefix: string): string;
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
+  export function writeFileSync(path: string, data: string): void;
+}
+
+declare module "node:module" {
+  export interface NodeRequire {
+    resolve(request: string): string;
+  }
+  export function createRequire(filename: string): NodeRequire;
+}
+
+declare module "node:os" {
+  export function tmpdir(): string;
+}
+
+declare module "node:path" {
+  export function dirname(path: string): string;
+  export function join(...parts: string[]): string;
+  export function resolve(...parts: string[]): string;
+}
+
+declare module "node:url" {
+  export function pathToFileURL(path: string): { href: string };
 }
 
 // Node 20.11+ / vite-node inject import.meta.dirname|filename; those types

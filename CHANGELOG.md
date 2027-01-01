@@ -9,6 +9,10 @@
 - Claude: the CLI is found in the native installer folder (`%USERPROFILE%\.local\bin`) when that folder is not on `PATH`. (#1450)
 - Codex cost: widening the lookback by one day includes that day's usage. (#1456)
 - Settings: a saved language that this version doesn't know loads as English, and all other settings are kept. (#1464)
+
+### Changed
+
+- Rust and frontend packages with open security alerts are updated.
 - CLI: `codexbar serve` now uses saved cookies, like `codexbar usage` does, for every cookie provider, and a malformed saved cookie fails the same way instead of using another login. (#1460)
 - CLI: `codexbar serve` starts a fresh poll after the cookie source or usage source changes, and `allAccounts` reads the account store once per request. (#1471)
 - OpenCode Go: a browser account without a Go subscription now moves on to the next browser when local history is unavailable, and cookies Off stops browser reads for every provider in the CLI. (#1453)
