@@ -2042,10 +2042,11 @@ fn mistral_commands_follow_the_saved_usage_source() {
             source_mode: asked,
             ..FetchContext::default()
         };
-        super::scope_key_lane(
+        super::scope_key_lane_to(
             ProviderId::Mistral,
             &settings,
-            crate::settings::ManualCookies::load,
+            &Ok(None),
+            crate::settings::ManualCookies::default,
             &mut poll,
         );
         assert_eq!(usage.source_mode, expected, "usage {saved}");

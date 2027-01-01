@@ -146,8 +146,9 @@ pub(super) async fn usage_response(
         ..FetchContext::default()
     };
 
-    // Each provider's token accounts are read off the request task, once per
-    // request: the operation key and the fetch use the same active account.
+    // Each provider's token accounts are read off the request task, once for
+    // the operation key and a plain request's fetch, so both use the same active
+    // account. An account section reads them again when it runs.
     let providers = selection.as_list();
     let accounts: HashMap<ProviderId, LoadedAccounts> = tokio::task::spawn_blocking({
         let providers = providers.clone();
@@ -162,39 +163,20 @@ pub(super) async fn usage_response(
     .await
     .unwrap_or_default();
     let not_loaded: LoadedAccounts = Err(anyhow::anyhow!("token accounts were not read"));
-    let active_accounts: HashMap<ProviderId, Option<String>> = providers
-        .iter()
-        .map(|id| {
-            let loaded = accounts.get(id).unwrap_or(&not_loaded);
-            (*id, account_key_part(*id, &settings, loaded))
-        })
-        .collect();
-    let redact_accounts = settings.hide_personal_info;
     let rows = collect_usage_rows(
         providers,
         budget.usage_provider_deadline(),
         force,
-        move |provider_id| {
-            usage_operation_key(
-                provider_id,
-                all_accounts,
-                active_accounts
-                    .get(&provider_id)
-                    .and_then(|active| active.as_deref()),
-                redact_accounts,
-            )
+        |provider_id| {
+            let loaded = accounts.get(&provider_id).unwrap_or(&not_loaded);
+            request_operation_key(provider_id, &settings, all_accounts, loaded)
         },
         operations,
         spacing,
         |provider_id| {
-            let mut provider_ctx = ctx.clone();
             let loaded = accounts.get(&provider_id).unwrap_or(&not_loaded);
-            if let Err(error) =
-                apply_stored_credentials(provider_id, &settings, loaded, &mut provider_ctx)
-            {
-                tracing::warn!(provider = provider_id.cli_name(), %error, "stored credentials unavailable");
-            }
-            scope_key_lane_to(provider_id, &settings, loaded, ManualCookies::load, &mut provider_ctx);
+            let provider_ctx =
+                provider_row_context(provider_id, &settings, all_accounts, loaded, ctx.clone());
             let pace_work_days = settings.weekly_progress_work_days;
             // An expanded provider's account section builds each account's own
             // context (the stored key is only its fallback there). The provider
@@ -220,6 +202,25 @@ pub(super) async fn usage_response(
     )
     .await;
     json_response(200, Value::Array(rows))
+}
+
+/// The context of a provider's own `/usage` row. An `allAccounts` request
+/// fetches that row only when there is no account section. The section reads
+/// the accounts again, so the row runs without an account: the one in `loaded`
+/// may be gone by then.
+fn provider_row_context(
+    provider_id: ProviderId,
+    settings: &Settings,
+    all_accounts: bool,
+    loaded: &LoadedAccounts,
+    mut ctx: FetchContext,
+) -> FetchContext {
+    let loaded = if all_accounts { &Ok(None) } else { loaded };
+    if let Err(error) = apply_stored_credentials(provider_id, settings, loaded, &mut ctx) {
+        tracing::warn!(provider = provider_id.cli_name(), %error, "stored credentials unavailable");
+    }
+    scope_key_lane_to(provider_id, settings, loaded, ManualCookies::load, &mut ctx);
+    ctx
 }
 
 /// Rows for an expanded provider's account section: one row per account,
@@ -336,7 +337,36 @@ fn usage_row(
     row
 }
 
-/// The single-flight key of one provider's `/usage` measurement. An
+/// The single-flight key of the fetch a request starts: [`usage_operation_key`]
+/// for its account, plus the saved usage source and cookie choice, and with
+/// `all_accounts` the accounts in `loaded`. A poll therefore never joins a fetch
+/// that was started with other ones.
+fn request_operation_key(
+    provider_id: ProviderId,
+    settings: &Settings,
+    all_accounts: bool,
+    loaded: &LoadedAccounts,
+) -> String {
+    let active = account_key_part(provider_id, settings, loaded);
+    let mut key = usage_operation_key(
+        provider_id,
+        all_accounts,
+        active.as_deref(),
+        settings.hide_personal_info,
+    );
+    if all_accounts && let Ok(Some(data)) = loaded {
+        let mut hasher = DefaultHasher::new();
+        for account in &data.accounts {
+            (account.id, &account.label, &account.token).hash(&mut hasher);
+        }
+        key.push_str(&format!(":accounts={:x}", hasher.finish()));
+    }
+    let source = settings.usage_source(provider_id);
+    let cookies = settings.cookie_source(provider_id);
+    format!("{key}:source={source}:cookies={cookies}")
+}
+
+/// The account and shape part of a `/usage` measurement's key. An
 /// `allAccounts` request has its own key, so its account rows never join a
 /// plain fetch of the same provider, and a plain request never joins theirs.
 /// Expanded rows are rendered with the privacy setting of the request that
@@ -1199,6 +1229,75 @@ mod tests {
             usage_operation_key(codex, false, Some("account-a"), false),
             usage_operation_key(codex, true, Some("account-a"), false),
         );
+    }
+
+    #[test]
+    fn a_changed_source_or_cookie_choice_gets_its_own_usage_operation() {
+        let id = ProviderId::Mistral;
+        for all_accounts in [false, true] {
+            let key = |source: &str, cookies: &str| {
+                let mut settings = Settings::default();
+                settings.set_usage_source(id, source);
+                settings.set_cookie_source(id, cookies);
+                request_operation_key(id, &settings, all_accounts, &Ok(None))
+            };
+            let running = key("auto", "auto");
+            assert_eq!(key("auto", "auto"), running);
+            assert_ne!(key("auto", "off"), running);
+            assert_ne!(key("oauth", "auto"), running);
+        }
+    }
+
+    #[test]
+    fn an_expanded_usage_operation_names_every_account() {
+        let mut data = crate::core::ProviderAccountData::new();
+        data.add_account(crate::core::TokenAccount::new("A", "session=fixture-a"));
+        data.add_account(crate::core::TokenAccount::new("B", "session=fixture-b"));
+        let mut removed = data.clone();
+        removed.accounts.pop();
+        let mut replaced = data.clone();
+        replaced.accounts[1].token = "session=fixture-c".to_string();
+        let key = |data: &crate::core::ProviderAccountData, all_accounts| {
+            let loaded = Ok(Some(data.clone()));
+            request_operation_key(
+                ProviderId::Mistral,
+                &Settings::default(),
+                all_accounts,
+                &loaded,
+            )
+        };
+        assert_eq!(key(&data, true), key(&data, true));
+        for changed in [removed, replaced] {
+            assert_ne!(key(&changed, true), key(&data, true));
+            // A plain fetch runs with the active account alone.
+            assert_eq!(key(&changed, false), key(&data, false));
+        }
+    }
+
+    /// The account a request read may be gone once its account section, which
+    /// reads them again, comes back empty.
+    #[test]
+    fn the_provider_row_of_an_all_accounts_request_uses_no_account() {
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(ProviderId::Mistral, "manual");
+            let mut data = crate::core::ProviderAccountData::new();
+            data.add_account(crate::core::TokenAccount::new(
+                "Removed",
+                "ory_session_synthetic=abc",
+            ));
+            let loaded = Ok(Some(data));
+            let context = |all_accounts| {
+                let ctx = FetchContext::default();
+                provider_row_context(ProviderId::Mistral, &settings, all_accounts, &loaded, ctx)
+            };
+            let plain = context(false);
+            assert!(plain.token_account_isolated);
+            assert!(plain.manual_cookie_header.is_some());
+            let expanded = context(true);
+            assert!(!expanded.token_account_isolated);
+            assert_eq!(expanded.manual_cookie_header, None);
+        });
     }
 
     #[test]

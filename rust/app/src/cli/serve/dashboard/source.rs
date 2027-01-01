@@ -119,7 +119,9 @@ impl SnapshotProducer {
         let deadline = self.fetch_timeout.map(BuildDeadline::starting_now);
 
         let mut account_plans = if self.all_accounts {
-            plan_token_accounts_off_runtime(&provider_ids, &settings).await
+            plan_token_accounts_off_runtime(&provider_ids, &settings)
+                .await
+                .unwrap_or_default()
         } else {
             HashMap::new()
         };
@@ -625,10 +627,11 @@ pub(in crate::cli::serve) async fn usage_account_section(
     if provider_id == ProviderId::Claude {
         return collect_claude_accounts(true, settings, Some(web_timeout)).await;
     }
-    let plan = match plan_token_accounts_off_runtime(&[provider_id], settings)
-        .await
-        .remove(&provider_id)?
-    {
+    let planned = match plan_token_accounts_off_runtime(&[provider_id], settings).await {
+        Ok(mut plans) => plans.remove(&provider_id)?,
+        Err(error) => Err(error),
+    };
+    let plan = match planned {
         Ok(plan) => plan,
         Err(error) => {
             return Some(ClaudeAccountsInput {
@@ -725,19 +728,19 @@ fn token_account_providers(provider_ids: &[ProviderId]) -> Vec<ProviderId> {
 }
 
 /// Runs [plan_token_accounts] on a blocking thread, since it reads the account
-/// store and the stored cookies and keys from disk. A panicked blocking task
-/// logs a warning and yields no account sections.
+/// store and the stored cookies and keys from disk. A panicked or cancelled
+/// blocking task logs a warning and yields an error.
 async fn plan_token_accounts_off_runtime(
     provider_ids: &[ProviderId],
     settings: &Settings,
-) -> HashMap<ProviderId, Result<AccountPlan, String>> {
+) -> Result<HashMap<ProviderId, Result<AccountPlan, String>>, String> {
     let provider_ids = provider_ids.to_vec();
     let settings = settings.clone();
     tokio::task::spawn_blocking(move || plan_token_accounts(&provider_ids, &settings))
         .await
-        .unwrap_or_else(|error| {
+        .map_err(|error| {
             tracing::warn!(error = %error, "token account planning task failed");
-            HashMap::new()
+            "token accounts unavailable".to_string()
         })
 }
 
@@ -1609,23 +1612,47 @@ mod usage_account_tests {
         (dir, store)
     }
 
+    /// Without a plan nothing says whether accounts exist, so the provider row
+    /// must not answer in their place.
+    #[test]
+    fn a_failed_account_plan_gives_an_error_section() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let handle = runtime.handle().clone();
+        // The planning task is cancelled once its runtime has shut down.
+        runtime.shutdown_background();
+        let section = handle
+            .block_on(usage_account_section(
+                ProviderId::Mistral,
+                &Settings::default(),
+                1,
+            ))
+            .expect("an error section");
+        assert_eq!(
+            section.accounts.err().as_deref(),
+            Some("token accounts unavailable")
+        );
+        assert!(!section.incomplete);
+    }
+
     #[test]
     fn an_ordinary_mistral_row_follows_the_saved_source_and_cookies_off() {
         use crate::core::SourceMode;
-        let id = ProviderId::Mistral;
-        for (source, cookies, mode, missing) in [
-            ("auto", "off", SourceMode::Auto, true),
-            ("oauth", "auto", SourceMode::OAuth, false),
-            ("web", "auto", SourceMode::Web, false),
-        ] {
-            let mut settings = Settings::default();
-            settings.set_usage_source(id, source);
-            settings.set_cookie_source(id, cookies);
-            let ctx = ordinary_context(id, &settings);
-            assert_eq!(ctx.source_mode, mode, "{source}");
-            assert_eq!(ctx.manual_cookie_missing, missing, "{source}");
-            assert!(ctx.key_lane_allowed, "{source}");
-        }
+        crate::cli::fetch_context::test_support::with_empty_config(|| {
+            let id = ProviderId::Mistral;
+            for (source, cookies, mode, missing) in [
+                ("auto", "off", SourceMode::Auto, true),
+                ("oauth", "auto", SourceMode::OAuth, false),
+                ("web", "auto", SourceMode::Web, false),
+            ] {
+                let mut settings = Settings::default();
+                settings.set_usage_source(id, source);
+                settings.set_cookie_source(id, cookies);
+                let ctx = ordinary_context(id, &settings);
+                assert_eq!(ctx.source_mode, mode, "{source}");
+                assert_eq!(ctx.manual_cookie_missing, missing, "{source}");
+                assert!(ctx.key_lane_allowed, "{source}");
+            }
+        });
     }
 
     #[test]

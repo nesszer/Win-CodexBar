@@ -7,8 +7,9 @@
 //! of stacking a second fetch. Finished values are not cached; the first
 //! request after an operation completes starts a fresh one. Upstream also
 //! queues a successor whose config fingerprint changed behind the running
-//! operation; here every successor joins it, and the next operation reads the
-//! new settings.
+//! operation; here every successor with the same key joins it, and the next
+//! operation reads the new settings. The `/usage` key names the accounts, usage
+//! source and cookie choice, so a change to one of them starts its own fetch.
 
 use std::collections::HashMap;
 use std::fmt;
