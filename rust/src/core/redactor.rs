@@ -1523,9 +1523,9 @@ impl SecretRedactor {
         let mut redacted = Masked::new(text);
         for _ in 0..MAX_REDACT_PASSES {
             let mut masked = Masked::new(&redacted.text);
-            Self::redact_rules(&mut masked);
+            Self::redact_rules(&redacted.text, &mut masked);
             if hide_leftovers(&redacted.text, &mut masked) {
-                Self::redact_rules(&mut masked);
+                Self::redact_rules(&redacted.text, &mut masked);
             }
             if masked.text == redacted.text {
                 break;
@@ -1540,7 +1540,9 @@ impl SecretRedactor {
 
     /// Escaped JSON goes last and only replaces text the other rules have
     /// finished with, so it can't hide a key they need to find a secret.
-    fn redact_rules(masked: &mut Masked) {
+    fn redact_rules(original: &str, masked: &mut Masked) {
+        let original_escaped_quoted = quoted_value_ranges(escaped_json_secret_regex(), original);
+        let original_escaped_non_string = escaped_non_string_secret_ranges(original);
         for _ in 0..MAX_REDACT_PASSES {
             let before = masked.text.clone();
             Self::redact_once(masked);
@@ -1552,6 +1554,18 @@ impl SecretRedactor {
         masked.mask(&ranges);
         let ranges = escaped_non_string_secret_ranges(&masked.text);
         masked.mask(&ranges);
+        if !original_escaped_quoted.is_empty() || !original_escaped_non_string.is_empty() {
+            let mut secret = vec![false; original.len()];
+            let mut quoted = vec![false; original.len()];
+            for range in original_escaped_quoted {
+                secret[range.clone()].fill(true);
+                quoted[range].fill(true);
+            }
+            for range in original_escaped_non_string {
+                secret[range].fill(true);
+            }
+            hide_positions(masked, &secret, &quoted);
+        }
     }
 
     fn redact_once(masked: &mut Masked) {
@@ -3492,6 +3506,97 @@ mod tests {
         ] {
             assert_eq!(SecretRedactor::redact(input), input);
         }
+    }
+
+    #[test]
+    fn escaped_secret_ranges_survive_widened_bare_value() {
+        for space in ["\u{00a0}", "\u{2003}", "\u{3000}"] {
+            // Unclosed escaped token values whose key is swallowed by a bare
+            // value across non-ASCII whitespace.
+            for input in [
+                format!(
+                    "{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":\\\"[REDACTED],[REDACTED]"
+                ),
+                format!("{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":\\\"SECRET2,SECRET3"),
+                format!("{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":\\\"[REDACTED],SECRET3"),
+                format!("{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":\\\"SECRET2 SECRET3"),
+                format!("{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":[REDACTED]SECRET2"),
+                format!("{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":\\\"[REDACTED]SECRET2"),
+                format!("{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":'SECRET2'"),
+            ] {
+                let output = SecretRedactor::redact(&input);
+                assert!(!output.contains("SECRET"), "{input} leaked in {output}");
+                assert!(
+                    output.contains("[REDACTED]"),
+                    "{input} lost marker in {output}"
+                );
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+
+            // Unclosed escaped value ended by a newline keeps the next line.
+            let input = format!(
+                "{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":\\\"SECRET2\n\\\"status\\\":\\\"ok\\\""
+            );
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("SECRET2"), "{input} leaked in {output}");
+            assert!(output.contains("ok"), "{input} lost next line in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+
+            // Closed escaped value control, with and without a benign field.
+            for (input, keeps_status) in [
+                (
+                    format!("{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":\\\"SECRET2\\\"}}"),
+                    false,
+                ),
+                (
+                    format!(
+                        "{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":\\\"SECRET2\\\",\\\"status\\\":\\\"ok\\\"}}"
+                    ),
+                    true,
+                ),
+            ] {
+                let output = SecretRedactor::redact(&input);
+                assert!(!output.contains("SECRET"), "{input} leaked in {output}");
+                if keeps_status {
+                    assert!(output.contains("ok"), "{input} lost status in {output}");
+                }
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+
+            // Escaped non-string container and single-quoted values swallowed
+            // across non-ASCII whitespace.
+            for input in [
+                format!(
+                    "{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":{{\\\"a\\\":\\\"SECRET2\\\"}}"
+                ),
+                format!("{{\"[REDACTED]\":[REDACTED]{space}\\\"token\\\":'SECRET2'"),
+            ] {
+                let output = SecretRedactor::redact(&input);
+                assert!(!output.contains("SECRET"), "{input} leaked in {output}");
+                assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+            }
+        }
+    }
+
+    #[test]
+    fn ascii_whitespace_still_ends_bare_values() {
+        let ascii = "{\"password\":SECRET2 \"status\":\"ok\"}";
+        let output = SecretRedactor::redact(ascii);
+        assert!(!output.contains("SECRET2"), "{ascii} leaked in {output}");
+        assert!(
+            output.contains("\"status\":\"ok\""),
+            "{ascii} lost status in {output}"
+        );
+        assert_eq!(SecretRedactor::redact(&output), output, "{ascii}");
+
+        let nbsp = "{\"password\":SECRET2\u{00a0}\"status\":\"ok\"}";
+        let output = SecretRedactor::redact(nbsp);
+        assert!(!output.contains("SECRET2"), "{nbsp} leaked in {output}");
+        assert!(
+            !output.contains("\"status\":\"ok\""),
+            "{nbsp} kept status across non-ASCII whitespace in {output}"
+        );
+        assert_eq!(SecretRedactor::redact(&output), output, "{nbsp}");
     }
 
     #[test]
