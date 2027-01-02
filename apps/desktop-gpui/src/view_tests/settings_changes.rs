@@ -791,6 +791,8 @@ fn set_active_follows_what_the_cli_saved_while_the_window_was_open() {
             Settings::update(|s| s.set_cookie_source(id, "auto")).expect("settings save");
             view.tok_activate(id, accounts[0], cx);
             assert_eq!(Settings::load().cookie_source(id), "auto");
+            let told = crate::settings_window::SettingsView::tok_error();
+            assert!(told.is_some_and(|error| !error.is_empty()));
 
             // A removed account is reported and nothing else is selected.
             data.set_active_by_id(accounts[1]);

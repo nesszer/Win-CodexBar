@@ -67,6 +67,7 @@ pub use provider_workspace::*;
 use raw::RawSettings;
 pub use serve_args::*;
 pub use spend_dashboard::*;
+pub use token_account_selection::TokenAccountActivation;
 pub use types::*;
 
 #[cfg(test)]

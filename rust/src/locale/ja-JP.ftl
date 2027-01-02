@@ -997,6 +997,7 @@ TokenAccountEditCancel = キャンセル
 TokenAccountEditKeepCredentialHint = 空欄のままにすると保存済みの認証情報を維持します。
 TokenAccountMoveUp = 上に移動
 TokenAccountMoveDown = 下に移動
+TokenAccountSelectionChanged = 別のプログラムが同時に選択中のアカウントを変更しました。もう一度このアカウントを有効にしてください。
 TrayPaceBadgeSlow = 低速
 TrayPaceBadgeSteady = 安定
 TrayPaceBadgeRacing = 加速

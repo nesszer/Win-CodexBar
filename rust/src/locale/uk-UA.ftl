@@ -1043,6 +1043,7 @@ TokenAccountEditCancel = Скасувати
 TokenAccountEditKeepCredentialHint = Залиште порожнім, щоб зберегти збережені облікові дані.
 TokenAccountMoveUp = Перемістити вгору
 TokenAccountMoveDown = Перемістити вниз
+TokenAccountSelectionChanged = Інша програма одночасно змінила вибраний обліковий запис. Зробіть цей обліковий запис активним ще раз.
 TrayPaceBadgeSlow = Повільно
 TrayPaceBadgeSteady = Рівно
 TrayPaceBadgeRacing = Швидко

@@ -5,9 +5,10 @@
 use clap::{Parser, Subcommand};
 
 use crate::core::{
-    ProviderAccountData, ProviderId, TokenAccount, TokenAccountStore, TokenAccountSupport,
+    LockedTokenAccounts, ProviderAccountData, ProviderId, TokenAccount, TokenAccountStore,
+    TokenAccountSupport,
 };
-use crate::settings::Settings;
+use crate::settings::{Settings, TokenAccountActivation};
 
 /// Arguments for the account command
 #[derive(Parser, Debug)]
@@ -140,7 +141,7 @@ fn active_marker(
 
 /// Add a new account
 async fn add_account(provider_name: &str, label: &str, token: &str) -> anyhow::Result<()> {
-    let (provider, store, mut data) = load_supported_accounts(provider_name)?;
+    let (provider, accounts, mut data) = lock_supported_accounts(provider_name)?;
 
     // Check for duplicate label
     if data
@@ -153,11 +154,11 @@ async fn add_account(provider_name: &str, label: &str, token: &str) -> anyhow::R
 
     let account = TokenAccount::new(label, token);
     data.add_account(account);
-    store.save_provider(provider, &data)?;
+    accounts.save_provider(provider, &data)?;
     if data.accounts.len() == 1
         && let Some(active) = data.active_account()
     {
-        activate_saved_token_account(&store, provider, active)?;
+        activate_saved_token_account(provider, active)?;
     }
 
     println!("Added account '{}' for {}.", label, provider.display_name());
@@ -166,9 +167,9 @@ async fn add_account(provider_name: &str, label: &str, token: &str) -> anyhow::R
 
 /// Replace the token of an existing account in place
 async fn update_account(provider_name: &str, account_ref: &str, token: &str) -> anyhow::Result<()> {
-    let (provider, store, mut data) = load_supported_accounts(provider_name)?;
+    let (provider, accounts, mut data) = lock_supported_accounts(provider_name)?;
     let label = replace_token(&mut data, account_ref, token)?;
-    store.save_provider(provider, &data)?;
+    accounts.save_provider(provider, &data)?;
 
     println!(
         "Updated account '{}' for {}.",
@@ -195,14 +196,14 @@ fn replace_token(
 
 /// Remove an account
 async fn remove_account(provider_name: &str, account_ref: &str) -> anyhow::Result<()> {
-    let (provider, store, mut data) = load_supported_accounts(provider_name)?;
+    let (provider, accounts, mut data) = lock_supported_accounts(provider_name)?;
 
     let account = find_account(&data, account_ref)?;
     let label = account.label.clone();
     let id = account.id;
 
     data.remove_account(id);
-    store.save_provider(provider, &data)?;
+    accounts.save_provider(provider, &data)?;
 
     println!(
         "Removed account '{}' from {}.",
@@ -214,16 +215,16 @@ async fn remove_account(provider_name: &str, account_ref: &str) -> anyhow::Resul
 
 /// Switch active account
 async fn switch_account(provider_name: &str, account_ref: &str) -> anyhow::Result<()> {
-    let (provider, store, mut data) = load_supported_accounts(provider_name)?;
+    let (provider, accounts, mut data) = lock_supported_accounts(provider_name)?;
 
     let account = find_account(&data, account_ref)?;
     let label = account.label.clone();
     let id = account.id;
 
     data.set_active_by_id(id);
-    store.save_provider(provider, &data)?;
+    accounts.save_provider(provider, &data)?;
     if let Some(active) = data.active_account() {
-        activate_saved_token_account(&store, provider, active)?;
+        activate_saved_token_account(provider, active)?;
     }
 
     println!(
@@ -237,13 +238,27 @@ async fn switch_account(provider_name: &str, account_ref: &str) -> anyhow::Resul
 /// Selecting an inactive cookie account switches its cookie source back to
 /// Manual. The account is already saved, so an error says how to finish.
 fn activate_saved_token_account(
-    store: &TokenAccountStore,
     provider: ProviderId,
     account: &TokenAccount,
 ) -> anyhow::Result<()> {
-    Settings::activate_saved_token_account(store, provider, account.id)
-        .map(|_| ())
-        .map_err(|error| activation_error(provider, account, &error))
+    let store = TokenAccountStore::new();
+    match Settings::activate_saved_token_account(&store, provider, account.id) {
+        Ok(TokenAccountActivation::SelectionChanged) => {
+            Err(selection_changed_error(provider, account))
+        }
+        Ok(TokenAccountActivation::Unchanged | TokenAccountActivation::SwitchedToManual) => Ok(()),
+        Err(error) => Err(activation_error(provider, account, &error)),
+    }
+}
+
+fn selection_changed_error(provider: ProviderId, account: &TokenAccount) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Account '{}' is not in use: another program changed the selected account at the same \
+         time. To use it, run: codexbar account switch {} {}",
+        account.label,
+        provider.cli_name(),
+        account.id
+    )
 }
 
 fn activation_error(
@@ -260,10 +275,11 @@ fn activation_error(
     )
 }
 
-/// Resolve a provider that supports token accounts and load its stored accounts.
-fn load_supported_accounts(
+/// Resolve a provider that supports token accounts, then lock and load its
+/// stored accounts for a change.
+fn lock_supported_accounts(
     provider_name: &str,
-) -> anyhow::Result<(ProviderId, TokenAccountStore, ProviderAccountData)> {
+) -> anyhow::Result<(ProviderId, LockedTokenAccounts, ProviderAccountData)> {
     let provider = parse_provider(provider_name)?;
     if !TokenAccountSupport::is_supported(provider) {
         anyhow::bail!(
@@ -271,9 +287,9 @@ fn load_supported_accounts(
             provider.display_name()
         );
     }
-    let store = TokenAccountStore::new();
-    let data = store.load_provider(provider)?;
-    Ok((provider, store, data))
+    let accounts = TokenAccountStore::new().lock()?;
+    let data = accounts.load_provider(provider)?;
+    Ok((provider, accounts, data))
 }
 
 /// Parse provider name to ProviderId
@@ -359,6 +375,16 @@ mod tests {
             activation_error(ProviderId::Kimi, account, &anyhow::anyhow!("disk full")).to_string();
         assert!(message.contains("'Work' is saved"), "{message}");
         assert!(message.contains("disk full"), "{message}");
+        let finish = format!("codexbar account switch kimi {}", account.id);
+        assert!(message.ends_with(&finish), "{message}");
+    }
+
+    #[test]
+    fn a_selection_changed_meanwhile_is_an_error_that_says_how_to_switch() {
+        let data = two_accounts();
+        let account = &data.accounts[0];
+        let message = selection_changed_error(ProviderId::Kimi, account).to_string();
+        assert!(message.contains("'Work' is not in use"), "{message}");
         let finish = format!("codexbar account switch kimi {}", account.id);
         assert!(message.ends_with(&finish), "{message}");
     }

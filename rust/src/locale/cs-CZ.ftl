@@ -1043,6 +1043,7 @@ TokenAccountEditCancel = Zrušit
 TokenAccountEditKeepCredentialHint = Ponechte prázdné, chcete-li zachovat uložený údaj.
 TokenAccountMoveUp = Posunout nahoru
 TokenAccountMoveDown = Posunout dolů
+TokenAccountSelectionChanged = Jiný program současně změnil vybraný účet. Nastavte tento účet znovu jako aktivní.
 TrayPaceBadgeSlow = Pomalé
 TrayPaceBadgeSteady = Vyrovnané
 TrayPaceBadgeRacing = Rychlé

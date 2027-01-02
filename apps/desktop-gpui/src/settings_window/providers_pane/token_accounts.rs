@@ -21,6 +21,7 @@ use codexbar::providers::claude::cost_account::is_config_directory_available;
 use codexbar::providers::copilot::CopilotApi;
 use codexbar::providers::copilot::device_flow::CopilotDeviceFlow;
 use codexbar::providers::copilot::login::{finish_device_login, start_device_login};
+use codexbar::settings::TokenAccountActivation;
 
 /// Row actions name the account by id: the CLI or another window can reorder or
 /// remove accounts while the list is on screen.
@@ -88,13 +89,14 @@ fn tok_persist(
     let store = TokenAccountStore::new();
     let mut credentials_changed = false;
     let result = store
-        .load_provider(id)
+        .lock()
+        .and_then(|accounts| Ok((accounts.load_provider(id)?, accounts)))
         .map_err(|e| e.to_string())
-        .and_then(|mut data| {
+        .and_then(|(mut data, accounts)| {
             let active_before = active_credentials(&data);
             change(&mut data)?;
             credentials_changed = active_before != active_credentials(&data);
-            store.save_provider(id, &data).map_err(|e| e.to_string())
+            accounts.save_provider(id, &data).map_err(|e| e.to_string())
         });
     let ok = result.is_ok();
     let error = result.err();
@@ -389,21 +391,40 @@ impl SettingsView {
         account_id: TokenAccountId,
         cx: &mut Context<Self>,
     ) {
-        let store = TokenAccountStore::new();
+        // Held until the settings are saved, so the selection can't change first.
+        let accounts = match TokenAccountStore::new().lock() {
+            Ok(accounts) => accounts,
+            Err(e) => {
+                DRAFTS.with(|d| d.borrow_mut().error = Some(e.to_string()));
+                return;
+            }
+        };
         let saved = Settings::load();
         let mut activated = saved.clone();
         let mut error = None;
-        match activated.activate_if_selected(&store, id, account_id) {
-            Ok(true) => self.update(cx, |s| {
-                error = s.activate_if_selected(&store, id, account_id).err();
+        match activated.activate_if_selected(&accounts, id, account_id) {
+            Ok(TokenAccountActivation::SwitchedToManual) => self.update(cx, |s| {
+                error = s
+                    .activate_if_selected(&accounts, id, account_id)
+                    .err()
+                    .map(|e| e.to_string());
             }),
             // Nothing to save, so only show what the file says.
-            Ok(false) => self.settings = saved,
-            Err(e) => error = Some(e),
+            Ok(TokenAccountActivation::Unchanged) => self.settings = saved,
+            Ok(TokenAccountActivation::SelectionChanged) => {
+                self.settings = saved;
+                error = Some(self.t(K::TokenAccountSelectionChanged).to_string());
+            }
+            Err(e) => error = Some(e.to_string()),
         }
-        if let Some(error) = error {
-            DRAFTS.with(|d| d.borrow_mut().error = Some(error.to_string()));
+        if error.is_some() {
+            DRAFTS.with(|d| d.borrow_mut().error = error);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tok_error() -> Option<String> {
+        DRAFTS.with(|d| d.borrow().error.clone())
     }
 
     #[cfg(test)]

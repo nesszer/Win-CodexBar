@@ -8,9 +8,21 @@
 
 use super::*;
 use crate::core::{
-    ProviderAccountData, TokenAccount, TokenAccountError, TokenAccountId, TokenAccountKind,
-    TokenAccountStore, TokenAccountSupport, TokenInjection,
+    LockedTokenAccounts, ProviderAccountData, TokenAccount, TokenAccountError, TokenAccountId,
+    TokenAccountKind, TokenAccountStore, TokenAccountSupport, TokenInjection,
 };
+
+/// What activating a saved token account did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenAccountActivation {
+    /// The account was already in use.
+    Unchanged,
+    /// The cookie source went from Automatic back to Manual.
+    SwitchedToManual,
+    /// Another window or process selected or removed accounts meanwhile, so the
+    /// account is not in use and the cookie source was left alone.
+    SelectionChanged,
+}
 
 impl Settings {
     /// True when `account` is a saved cookie account that an explicitly
@@ -68,37 +80,45 @@ impl Settings {
         }
     }
 
-    /// [`Self::activate_token_account`] for `account_id`, but only while `store`
-    /// still has it as the provider's active account: another window or the CLI
-    /// may have selected or removed accounts since. Call it with settings loaded
-    /// under [`Self::lock_writes`].
+    /// [`Self::activate_token_account`] for `account_id`, but only while it is
+    /// still the provider's active account: another window or the CLI may have
+    /// selected or removed accounts since. Hold `accounts` until the settings
+    /// are saved, so the selection can't change in between, and call it with
+    /// settings loaded under [`Self::lock_writes`].
     pub fn activate_if_selected(
         &mut self,
-        store: &TokenAccountStore,
+        accounts: &LockedTokenAccounts,
         id: ProviderId,
         account_id: TokenAccountId,
-    ) -> Result<bool, TokenAccountError> {
-        let data = store.load_provider(id)?;
-        Ok(data
-            .active_account()
-            .filter(|account| account.id == account_id)
-            .is_some_and(|account| self.activate_token_account(id, account)))
+    ) -> Result<TokenAccountActivation, TokenAccountError> {
+        let data = accounts.load_provider(id)?;
+        Ok(match data.active_account() {
+            Some(account) if account.id == account_id => {
+                if self.activate_token_account(id, account) {
+                    TokenAccountActivation::SwitchedToManual
+                } else {
+                    TokenAccountActivation::Unchanged
+                }
+            }
+            _ => TokenAccountActivation::SelectionChanged,
+        })
     }
 
     /// Loads the settings, runs [`Self::activate_if_selected`] and saves a
-    /// change. Returns whether the saved settings changed.
+    /// change.
     pub fn activate_saved_token_account(
         store: &TokenAccountStore,
         id: ProviderId,
         account_id: TokenAccountId,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<TokenAccountActivation> {
+        let accounts = store.lock()?;
         let _write_guard = Self::lock_writes();
         let mut settings = Self::load();
-        let changed = settings.activate_if_selected(store, id, account_id)?;
-        if changed {
+        let activation = settings.activate_if_selected(&accounts, id, account_id)?;
+        if activation == TokenAccountActivation::SwitchedToManual {
             settings.save()?;
         }
-        Ok(changed)
+        Ok(activation)
     }
 }
 
@@ -160,10 +180,15 @@ mod tests {
         let mut settings = Settings::default();
         settings.set_cookie_source(id, "auto");
         // Something else selected the second account after the first was asked for.
-        assert!(!settings.activate_if_selected(&store, id, first).unwrap());
-        assert_eq!(settings.cookie_source(id), "auto");
-        assert!(settings.activate_if_selected(&store, id, second).unwrap());
-        assert_eq!(settings.cookie_source(id), "manual");
+        let accounts = store.lock().expect("accounts lock");
+        let mut activate = |account| {
+            let activation = settings.activate_if_selected(&accounts, id, account);
+            (activation.unwrap(), settings.cookie_source(id).to_string())
+        };
+        use TokenAccountActivation::{SelectionChanged, SwitchedToManual, Unchanged};
+        assert_eq!(activate(first), (SelectionChanged, "auto".to_string()));
+        assert_eq!(activate(second), (SwitchedToManual, "manual".to_string()));
+        assert_eq!(activate(second), (Unchanged, "manual".to_string()));
     }
 
     #[test]

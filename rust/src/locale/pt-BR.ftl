@@ -1004,6 +1004,7 @@ TokenAccountEditCancel = Cancelar
 TokenAccountEditKeepCredentialHint = Deixe em branco para manter a credencial salva.
 TokenAccountMoveUp = Mover para cima
 TokenAccountMoveDown = Mover para baixo
+TokenAccountSelectionChanged = Outro programa alterou a conta selecionada ao mesmo tempo. Ative esta conta novamente.
 TrayPaceBadgeSlow = Lento
 TrayPaceBadgeSteady = Estável
 TrayPaceBadgeRacing = Acelerado

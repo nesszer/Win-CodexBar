@@ -1043,6 +1043,7 @@ TokenAccountEditCancel = Cancel
 TokenAccountEditKeepCredentialHint = Leave blank to keep the saved credential.
 TokenAccountMoveUp = Move up
 TokenAccountMoveDown = Move down
+TokenAccountSelectionChanged = Another program changed the selected account at the same time. Set this account active to try again.
 TrayPaceBadgeSlow = Slow
 TrayPaceBadgeSteady = Steady
 TrayPaceBadgeRacing = Racing

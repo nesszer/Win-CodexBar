@@ -57,12 +57,15 @@ fn revoke_stored_credentials(id: ProviderId) -> (bool, Result<(), String>) {
     }
 
     let token_store = TokenAccountStore::new();
-    match token_store.load() {
-        Ok(mut token_accounts) => {
+    let locked = token_store
+        .lock()
+        .and_then(|accounts| Ok((accounts.load()?, accounts)));
+    match locked {
+        Ok((mut token_accounts, accounts)) => {
             let removed_accounts = token_accounts.remove(&id);
             if removed_accounts.is_some() {
                 store_held_credentials = true;
-                if let Err(error) = token_store.save(&token_accounts) {
+                if let Err(error) = accounts.save(&token_accounts) {
                     failures.push(format!("Token accounts: {error}"));
                     store_held_credentials = true;
                 }

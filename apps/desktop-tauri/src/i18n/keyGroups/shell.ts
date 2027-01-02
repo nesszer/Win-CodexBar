@@ -80,6 +80,7 @@ export const SHELL_LOCALE_KEYS = [
   "TokenAccountEditKeepCredentialHint",
   "TokenAccountMoveUp",
   "TokenAccountMoveDown",
+  "TokenAccountSelectionChanged",
 
   // Phase 9 — Tray / pop-out pace badges + countdowns
   "TrayPaceBadgeSlow",

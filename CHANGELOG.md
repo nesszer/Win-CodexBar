@@ -19,6 +19,7 @@
 - OpenCode Go: a browser account without a Go subscription now moves on to the next browser when local history is unavailable, and cookies Off stops browser reads for every provider in the CLI. (#1453)
 - CLI: `codexbar hooks watch` uses the selected saved account. (#1464)
 - Claude: an Admin API key is sent only to the Admin API and no longer sent to the OAuth endpoint.
+- Accounts: the desktop app and the CLI no longer overwrite each other's token account changes when both save at the same time, and both say so when another program changed the selected account meanwhile. (#1461)
 
 ---
 

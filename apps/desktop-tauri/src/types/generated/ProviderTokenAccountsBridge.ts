@@ -7,7 +7,7 @@ import type { TokenAccountSupportBridge } from "./TokenAccountSupportBridge";
  */
 export type ProviderTokenAccountsBridge = { providerId: string, support: TokenAccountSupportBridge, accounts: Array<TokenAccountBridge>, activeIndex: number, 
 /**
- * Set when the account was saved but its cookie source stayed Automatic,
- * so the account is not in use yet.
+ * Set when the account was saved but is not in use: its cookie source
+ * stayed Automatic, or another program changed the selected account.
  */
 activationError?: string, };
