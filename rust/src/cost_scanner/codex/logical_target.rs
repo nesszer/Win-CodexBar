@@ -129,6 +129,15 @@ impl CodexLineageGraph {
                                 .flatten()
                         })
                 };
+                let parent_id = uses_parent.then_some(parent_id).flatten();
+                let archived_cached_fork_validated = cached.is_some_and(|usage| {
+                    !usage.codex_unresolved_fork_parent
+                        && codex_fork_cached_state_validated(usage)
+                        && usage.codex_session_id == session_id
+                        && usage.codex_forked_from_id == parent_id
+                        && usage.codex_fork_timestamp == candidate.session_metadata.fork_timestamp
+                        && codex_archive_state(&candidate.path) == CodexArchiveState::Archived
+                });
                 // Freshly read identity-bearing metadata owns this candidate's
                 // current lineage state. Retain cached lineage flags only when
                 // the bounded metadata read could not establish an identity.
@@ -140,7 +149,7 @@ impl CodexLineageGraph {
                 nodes.push(CodexLineageNode {
                     path: candidate.path.to_string_lossy().to_string(),
                     session_id,
-                    parent_id: uses_parent.then_some(parent_id).flatten(),
+                    parent_id,
                     candidate_index: Some(candidate_index),
                     may_infer_missing_parent: candidate.session_metadata.is_subagent
                         || cached_fallback.is_some_and(super::codex_fork_uses_local_inference),
@@ -150,7 +159,7 @@ impl CodexLineageGraph {
                     }),
                     initially_unsafe: cached_fallback
                         .is_some_and(|usage| usage.codex_unresolved_fork_parent),
-                    cached_fork_state_validated: false,
+                    cached_fork_state_validated: archived_cached_fork_validated,
                 });
                 candidate_node_indices.push(nodes.len() - 1);
             }
@@ -192,7 +201,9 @@ impl CodexLineageGraph {
                 Some(_) => {
                     gates[index] = CodexLineageGate::Unsafe;
                 }
-                None if !node.may_infer_missing_parent => {
+                None if !node.may_infer_missing_parent
+                    && !(node.candidate_index.is_some() && node.cached_fork_state_validated) =>
+                {
                     gates[index] = CodexLineageGate::Unsafe;
                 }
                 None => {}
@@ -703,8 +714,9 @@ pub(super) fn codex_entry_covers_range(
 /// cache-wide range. Archived entries outside a pass's candidates are not checked
 /// against its lineage plan, so a fork kept by its own range could stay billed
 /// after its parent became ambiguous. Until a first full scan has finished there
-/// is no cache-wide range, so the entry's own stamps decide; otherwise every pass
-/// would queue the same forks again. The end is compared with the unpadded last day: a cache saved yesterday still covers its archived forks today. Their files no longer change, and decoding one again after its parent was archived would lose its usage.
+/// is no cache-wide range, and an incomplete multi-pass scan must judge an
+/// already-decoded archived fork by its own stamps, so the entry's own stamps
+/// decide; otherwise every pass would queue the same forks again. The end is compared with the unpadded last day: a cache saved yesterday still covers its archived forks today. Their files no longer change, and decoding one again after its parent was archived would lose its usage.
 pub(super) fn codex_source_entry_covers_range(
     cache: &CostUsageCache,
     entry: &CostUsageFileUsage,
@@ -712,7 +724,11 @@ pub(super) fn codex_source_entry_covers_range(
     range: &CostUsageDayRange,
 ) -> bool {
     match (&cache.scan_since_key, &cache.scan_until_key) {
-        (Some(since), Some(until)) if archived && super::codex_usage_uses_parent(entry) => {
+        (Some(since), Some(until))
+            if archived
+                && super::codex_usage_uses_parent(entry)
+                && !cache.codex_scan_incomplete =>
+        {
             since.as_str() <= range.scan_since_key.as_str()
                 && until.as_str() >= range.until_key.as_str()
         }
@@ -1345,6 +1361,32 @@ mod tests {
         (cache.scan_since_key, cache.scan_until_key) = (None, None);
         entry.codex_parsed_since_key = None;
         entry.codex_parsed_until_key = None;
+        assert!(!codex_source_entry_covers_range(
+            &cache, &entry, true, &range
+        ));
+    }
+
+    #[test]
+    fn an_incomplete_scan_judges_an_archived_fork_by_its_own_stamps() {
+        let range = december_range();
+        let mut entry = test_file_usage(10, HashMap::new());
+        entry.codex_forked_from_id = Some("parent".to_string());
+        entry.codex_parsed_since_key = Some("2026-12-01".to_string());
+        entry.codex_parsed_until_key = Some("2026-12-20".to_string());
+        let mut cache = CostUsageCache {
+            scan_since_key: Some("2026-12-05".to_string()),
+            scan_until_key: Some("2026-12-21".to_string()),
+            ..Default::default()
+        };
+        assert!(!codex_source_entry_covers_range(
+            &cache, &entry, true, &range
+        ));
+
+        cache.codex_scan_incomplete = true;
+        assert!(codex_source_entry_covers_range(
+            &cache, &entry, true, &range
+        ));
+        entry.codex_parsed_until_key = Some("2026-12-18".to_string());
         assert!(!codex_source_entry_covers_range(
             &cache, &entry, true, &range
         ));
