@@ -56,6 +56,23 @@ pub fn default_surface_position(app: &AppHandle, mode: SurfaceMode) -> Option<(i
     }
 }
 
+/// Centers a window of `size` logical pixels on the monitor that shows
+/// Settings, or on the primary monitor.
+#[cfg(windows)]
+pub(crate) fn centered_over_settings(
+    app: &AppHandle,
+    size: &window_positioner::PanelSize,
+) -> Option<(i32, i32)> {
+    let monitor = app
+        .get_webview_window("settings")
+        .and_then(|window| window.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())?;
+    Some(super::geometry::centered_position(
+        &monitor_placement(&monitor),
+        size,
+    ))
+}
+
 /// Center the Settings window on the current/primary monitor.
 fn centered_settings_position(app: &AppHandle) -> Option<(i32, i32)> {
     let window = app.get_webview_window("main")?;

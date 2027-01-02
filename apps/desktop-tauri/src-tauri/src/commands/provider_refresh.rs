@@ -802,7 +802,12 @@ mod tests {
 
     #[test]
     fn fetch_changing_commands_invalidate() {
-        let rows: [(&str, &str, &str); 21] = [
+        let rows: [(&str, &str, &str); 22] = [
+            (
+                include_str!("cookie_signin.rs"),
+                "save_signed_in_cookie",
+                "credentials_changed(",
+            ),
             (
                 include_str!("provider_refresh.rs"),
                 "start_provider_refresh",

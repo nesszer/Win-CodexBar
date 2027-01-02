@@ -169,6 +169,8 @@ export function providerDetail(
     region: null,
     manualCookieMissing: false,
     acceptsManualUserAgent: entry?.acceptsManualUserAgent ?? false,
+    // Mirrors the specs in `rust/src/provider_config/cookie_sign_in.rs`.
+    cookieSignInSupported: ["ollama", "perplexity"].includes(providerId),
     windowPaces: proofWindowPaces(snapshot),
   };
 }

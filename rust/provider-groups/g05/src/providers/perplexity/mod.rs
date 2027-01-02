@@ -26,6 +26,9 @@ use cookies::request_cookies;
 
 const CREDITS_URL: &str =
     "https://www.perplexity.ai/rest/billing/credits?version=2.18&source=default";
+/// NextAuth/Auth.js session. Signed out this is `{}`. A signed-in body has
+/// `user.email`. That email is the independent proof for a credits 404.
+const SESSION_URL: &str = "https://www.perplexity.ai/api/auth/session";
 const ORIGIN: &str = "https://www.perplexity.ai";
 const REFERER: &str = "https://www.perplexity.ai/account/usage";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -37,6 +40,8 @@ const MAX_PLAN_MIN_RECURRING_CENTS: f64 = 5000.0;
 /// exist. `UsageSnapshot` always carries a primary window, so this stands in
 /// for upstream's absent lane and is skipped by Automatic metric selection.
 const NO_RECURRING_CREDITS: &str = "No recurring credits";
+/// Shown when the account is signed in but Perplexity has no credits payload.
+const NO_QUOTA_REPORTED: &str = "No quota reported";
 /// Extra lane for the organization credit pool an org member draws on after
 /// their own credits (upstream 0.83.0, upstream #4828).
 const ORG_CREDITS_WINDOW_ID: &str =
@@ -83,6 +88,7 @@ struct CreditGrant {
 pub struct PerplexityProvider {
     client: Client,
     credits_url: String,
+    session_url: String,
 }
 
 impl PerplexityProvider {
@@ -93,6 +99,7 @@ impl PerplexityProvider {
                 .build()
                 .unwrap_or_else(|_| Client::new()),
             credits_url: CREDITS_URL.to_string(),
+            session_url: SESSION_URL.to_string(),
         }
     }
 
@@ -268,28 +275,21 @@ impl PerplexityProvider {
 
     /// Request the credits payload with one session cookie. `Ok(None)` means
     /// Perplexity rejected this cookie (401/403), so the next candidate may
-    /// still work.
+    /// still work. A 404 is not that rejection and is not success on its own.
     async fn fetch_credits(&self, cookie: &str) -> Result<Option<UsageSnapshot>, ProviderError> {
-        let response = self
-            .client
-            .get(&self.credits_url)
-            .header("Cookie", cookie)
-            .header("Origin", ORIGIN)
-            .header("Referer", REFERER)
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "application/json, text/plain, */*")
-            .send()
-            .await?;
+        let response = self.authorized_get(&self.credits_url, cookie).await?;
 
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
             return Ok(None);
         }
+        // A missing cookie and a fake session cookie both return 401 here.
+        // A 404 still needs a separate signed-in email before it can be saved.
+        if status == StatusCode::NOT_FOUND {
+            return self.usage_when_credits_missing(cookie).await;
+        }
         if status != StatusCode::OK {
-            return Err(ProviderError::Other(format!(
-                "Perplexity API error: HTTP {}",
-                status.as_u16()
-            )));
+            return Err(credits_http_error(status));
         }
 
         let body = response.text().await?;
@@ -303,6 +303,40 @@ impl PerplexityProvider {
         })?;
 
         Ok(Some(Self::parse_response(&parsed, Utc::now(), &Local)))
+    }
+
+    async fn authorized_get(
+        &self,
+        url: &str,
+        cookie: &str,
+    ) -> Result<reqwest::Response, ProviderError> {
+        Ok(self
+            .client
+            .get(url)
+            .header("Cookie", cookie)
+            .header("Origin", ORIGIN)
+            .header("Referer", REFERER)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json, text/plain, */*")
+            .send()
+            .await?)
+    }
+
+    /// Credits 404 plus a session email is a signed-in account with no usage
+    /// payload. Anything else stays the original 404 so nothing is saved.
+    async fn usage_when_credits_missing(
+        &self,
+        cookie: &str,
+    ) -> Result<Option<UsageSnapshot>, ProviderError> {
+        let response = self.authorized_get(&self.session_url, cookie).await?;
+        if response.status() != StatusCode::OK {
+            return Err(credits_http_error(StatusCode::NOT_FOUND));
+        }
+        let body = response.text().await?;
+        match signed_in_session(&body) {
+            Some(session) => Ok(Some(no_quota_snapshot(session))),
+            None => Err(credits_http_error(StatusCode::NOT_FOUND)),
+        }
     }
 
     /// Try each header's session cookies in order and return the first
@@ -357,6 +391,76 @@ impl PerplexityProvider {
             (result, _) => result,
         }
     }
+}
+
+fn credits_http_error(status: StatusCode) -> ProviderError {
+    ProviderError::Other(format!("Perplexity API error: HTTP {}", status.as_u16()))
+}
+
+#[derive(Deserialize)]
+struct AuthSessionBody {
+    user: Option<AuthSessionUser>,
+}
+
+#[derive(Deserialize)]
+struct AuthSessionUser {
+    email: Option<String>,
+    #[serde(default, alias = "subscriptionTier")]
+    subscription_tier: Option<String>,
+}
+
+struct SignedInSession {
+    email: String,
+    plan: Option<&'static str>,
+}
+
+/// `user.email` from a session JSON object. A bare 404 body is ignored.
+/// Signed out is `{}` or a user with no email, and that stays unsigned.
+fn signed_in_session(body: &str) -> Option<SignedInSession> {
+    let parsed: AuthSessionBody = serde_json::from_str(body).ok()?;
+    let user = parsed.user?;
+    let email = account_email(user.email.as_deref()?)?.to_string();
+    Some(SignedInSession {
+        email,
+        plan: plan_label(user.subscription_tier.as_deref()),
+    })
+}
+
+/// An account email is one `@`, a dotted domain, and no whitespace.
+fn account_email(value: &str) -> Option<&str> {
+    let email = value.trim();
+    let (local, domain) = email.split_once('@')?;
+    if local.is_empty()
+        || domain.len() < 3
+        || !domain.contains('.')
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || domain.contains('@')
+        || email.len() > 254
+        || email.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    Some(email)
+}
+
+fn plan_label(tier: Option<&str>) -> Option<&'static str> {
+    match tier?.trim().to_ascii_lowercase().as_str() {
+        "free" => Some("Free"),
+        "pro" => Some("Pro"),
+        "max" => Some("Max"),
+        _ => None,
+    }
+}
+
+fn no_quota_snapshot(session: SignedInSession) -> UsageSnapshot {
+    let mut snapshot =
+        UsageSnapshot::new(RateWindow::informational(NO_QUOTA_REPORTED).hidden_on_card())
+            .with_email(session.email);
+    if let Some(plan) = session.plan {
+        snapshot = snapshot.with_login_method(plan);
+    }
+    snapshot
 }
 
 /// Environment session, `PERPLEXITY_SESSION_TOKEN` before `PERPLEXITY_COOKIE`.

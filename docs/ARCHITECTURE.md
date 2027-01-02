@@ -18,7 +18,7 @@ The root `Cargo.toml` is a workspace with the members `rust`, `rust/provider-kit
 
 ## Entry points
 
-- **Desktop app:** `apps/desktop-tauri/src-tauri/src/main.rs`. It loads settings, reads the proof harness variables, sets up the tray and float bar, starts auto refresh and registers the commands. Cargo builds it as `codexbar-desktop-tauri.exe`.
+- **Desktop app:** `apps/desktop-tauri/src-tauri/src/main.rs`. It loads settings, reads the proof harness variables, sets up the tray and float bar, starts auto refresh and registers the commands. `shell/ipc_gate.rs` rejects a command unless it comes from the app's own page in one of the four app windows. Cargo builds it as `codexbar-desktop-tauri.exe`.
 - **CLI:** `rust/app/src/main.rs`. It has no GUI. Run with no subcommand, it prints a hint and exits with code 64. Cargo builds it as `codexbar.exe`.
 - **Frontend:** `apps/desktop-tauri/src/App.tsx` picks the surface from the window label.
 
@@ -55,6 +55,10 @@ Settings is a separate window with a sidebar. `shell/settings_window.rs` owns it
 ### Float bar
 
 The float bar is an optional always-on-top strip. `floatbar/` owns it. Its window builder must pin `.theme(Some(tauri::Theme::Dark))`. WebView2 resolves `prefers-color-scheme` on a process profile that all windows share, so an unpinned float bar flips the other windows when the theme is `auto`.
+
+### Sign-in window
+
+`cookie_signin/` in the shell owns the window behind **Sign in...** (Ollama and Perplexity). It is not a Tauri window: it is a tao window with a raw `wry` webview, because every Tauri webview gets the IPC scripts and the invoke key. It uses InPrivate, a throwaway data folder of its own (so its theme can't flip the other windows) and the app proxy. `host/windows.rs` owns the window, `watch.rs` decides when the user is signed in, and `commands/cookie_signin.rs` saves the cookie. Cookies are read from a task on the main thread, never inside a WebView2 callback, which would deadlock.
 
 ## Data flow
 

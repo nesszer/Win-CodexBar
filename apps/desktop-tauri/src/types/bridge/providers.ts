@@ -11,6 +11,8 @@ export type { ApiKeyProviderInfoBridge } from "../generated/ApiKeyProviderInfoBr
 export type { AppInfoBridge } from "../generated/AppInfoBridge";
 export type { ClaudeSwapOverviewAccountsBridge } from "../generated/ClaudeSwapOverviewAccountsBridge";
 export type { CookieInfoBridge } from "../generated/CookieInfoBridge";
+export type { CookieSignInOutcome } from "../generated/CookieSignInOutcome";
+export type { CookieSignInStatePayload } from "../generated/CookieSignInStatePayload";
 export type { CookieSourceOption } from "../generated/CookieSourceOption";
 export type { DailyCostPoint } from "../generated/DailyCostPoint";
 export type { DailyTokenPoint } from "../generated/DailyTokenPoint";

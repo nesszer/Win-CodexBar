@@ -208,6 +208,12 @@ impl ProviderId {
         self.spec().cookie_domain
     }
 
+    /// How the desktop sign-in window signs in to this provider, or `None` when
+    /// the provider has not opted in.
+    pub fn cookie_sign_in(&self) -> Option<&'static super::CookieSignInSpec> {
+        self.spec().cookie_sign_in
+    }
+
     /// Whether automatic cookie imports read browser cookies for this provider.
     pub fn imports_browser_cookies(self) -> bool {
         self.spec().imports_browser_cookies

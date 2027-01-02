@@ -1556,6 +1556,13 @@ locale_keys! {
     BrowserCookiePlaceholderOllama,
     BrowserCookiePlaceholderCurl,
     BrowserCookieSave,
+    CookieSignInButton,
+    CookieSignInHelper,
+    CookieSignInWaiting,
+    CookieSignInCancel,
+    CookieSignInSaved,
+    CookieSignInTimedOut,
+    CookieSignInWindowTitle,
 
     // Tauri desktop shell — Phase 6d credential detection UIs
     CredentialsSectionTitle,

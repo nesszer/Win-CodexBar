@@ -609,6 +609,7 @@ export function ProviderDetailPane({
           key={`cookie-${credKey}`}
           providerId={detail.id}
           cookieDomain={cookieDomain}
+          signInSupported={detail.cookieSignInSupported}
           onChanged={reload}
         />
         {detail.acceptsManualUserAgent && (

@@ -9,12 +9,8 @@ use std::collections::BTreeMap;
 use crate::providers::normalize_cookie_header;
 
 /// Session cookie names Perplexity uses, in upstream's preference order.
-pub(super) const SESSION_COOKIE_NAMES: [&str; 4] = [
-    "__Secure-authjs.session-token",
-    "authjs.session-token",
-    "__Secure-next-auth.session-token",
-    "next-auth.session-token",
-];
+pub(super) const SESSION_COOKIE_NAMES: &[&str] =
+    crate::provider_config::cookie_sign_in::PERPLEXITY_SESSION_COOKIE_NAMES;
 
 /// Largest integer JavaScript represents exactly (`Number.isSafeInteger`).
 const MAX_SAFE_INDEX: u64 = (1 << 53) - 1;

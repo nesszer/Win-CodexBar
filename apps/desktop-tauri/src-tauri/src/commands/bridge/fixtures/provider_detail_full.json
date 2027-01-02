@@ -189,6 +189,7 @@
   "region": "global",
   "manualCookieMissing": true,
   "acceptsManualUserAgent": true,
+  "cookieSignInSupported": true,
   "windowPaces": [
     {
       "windowId": "primary",

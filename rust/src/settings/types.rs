@@ -657,6 +657,11 @@ impl CostSummaryDisplayStyle {
 pub struct ProviderConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cookie_source: Option<String>,
+    /// Whether the saved manual cookie takes precedence over saved cookie
+    /// token accounts (for example after signing in through the cookie
+    /// sign-in window). Cleared when a token account is activated.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prefer_manual_cookie: bool,
     /// Browser for automatic cookie import; `None` means Automatic.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub browser_id: Option<String>,

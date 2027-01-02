@@ -383,6 +383,7 @@ pub fn build_fetch_context(
 pub fn unreadable_accounts_fail_closed(id: ProviderId, settings: &Settings) -> bool {
     instantiate_provider(id).cookies_off_keeps_key_lane()
         && !settings.cookie_source_is_explicitly_automatic(id)
+        && !settings.prefer_manual_cookie(id)
 }
 
 /// Close every lane of a fetch whose selected account is unknown: neither a

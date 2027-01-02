@@ -98,6 +98,7 @@ fn empty_provider_detail() -> ProviderDetail {
         region: None,
         manual_cookie_missing: false,
         accepts_manual_user_agent: false,
+        cookie_sign_in_supported: false,
         window_paces: None,
         opens_cli_login: false,
         region_heading_key: None,
@@ -216,6 +217,7 @@ fn full_provider_detail() -> ProviderDetail {
         region: Some("global".to_string()),
         manual_cookie_missing: true,
         accepts_manual_user_agent: true,
+        cookie_sign_in_supported: true,
         opens_cli_login: false,
         region_heading_key: None,
         window_paces: Some(vec![WindowPaceDetail {
