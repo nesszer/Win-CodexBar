@@ -167,6 +167,25 @@ fn cached_archive_is_reusable(
     })
 }
 
+/// A validated baseline of an archived fork that is being decoded again only
+/// because the requested window widened. Its parent may be gone, so the baseline
+/// must survive the re-decode.
+fn preserved_archived_fork_state(
+    cache: &CostUsageCache,
+    path_key: &str,
+    range: &CostUsageDayRange,
+) -> Option<CodexForkAccountingState> {
+    let entry = cache.files.get(path_key)?;
+    if entry.codex_unresolved_fork_parent
+        || !codex_usage_uses_parent(entry)
+        || !codex_fork_cached_state_validated(entry)
+        || codex_source_entry_covers_range(cache, entry, true, range)
+    {
+        return None;
+    }
+    entry.codex_fork_accounting_state.clone()
+}
+
 /// Collection-time reuse of an archived rollout's cached entry. Like the
 /// plain path's `cached_codex_file_is_complete_for_range`, a locally inferred
 /// baseline always becomes a candidate again so the full lineage planner can
@@ -736,6 +755,11 @@ impl CostScanner {
                 ..CodexFileScanOutcome::default()
             };
         }
+        let archived_fork_cached_state = archived_source
+            .is_some()
+            .then(|| preserved_archived_fork_state(cache, &path_key, range))
+            .flatten();
+        let has_preserved_archived_fork_state = archived_fork_cached_state.is_some();
         let trace_was_pruned = cached.as_ref().is_some_and(|entry| {
             entry.size > size
                 && (entry.parsed_bytes.unwrap_or(0) > size || codex_scan_target_size(entry) > size)
@@ -814,7 +838,8 @@ impl CostScanner {
         });
         let cached_fork_accounting_state = cached
             .as_ref()
-            .and_then(|entry| entry.codex_fork_accounting_state.clone());
+            .and_then(|entry| entry.codex_fork_accounting_state.clone())
+            .or(archived_fork_cached_state);
         let codex_fork_timestamp = session_metadata.fork_timestamp.clone().or_else(|| {
             cached_identity_matches
                 .then(|| cached.as_ref()?.codex_fork_timestamp.clone())
@@ -958,7 +983,11 @@ impl CostScanner {
         let same_counters = |left: &crate::core::CodexTotals, right: &crate::core::CodexTotals| {
             (left.input, left.cached, left.output) == (right.input, right.cached, right.output)
         };
-        let identity_check_needed = !cached_identity_matches
+        // An archived fork re-decoded only because the window widened keeps its
+        // validated baseline even when the cached identity came from the
+        // pre-archive plain file and the fork has no pre-fork token row.
+        let identity_check_needed = !has_preserved_archived_fork_state
+            && !cached_identity_matches
             && lineage_decision == CodexLineageDecision::ParentAbsent
             && matching_cached_fork_state.is_some_and(|state| {
                 state.archived_replay

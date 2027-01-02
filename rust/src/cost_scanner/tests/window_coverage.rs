@@ -1062,3 +1062,110 @@ fn archived_forks_are_kept_by_the_first_scan_of_the_next_day() {
         "archived forks were queued again"
     );
 }
+
+/// Archived forks keep their baseline when the lookback window widens past the
+/// range that cached them, and re-decoding them adds no work to a repeated scan.
+#[test]
+fn archived_forks_are_kept_when_the_lookback_window_widens() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let fork = recent_codex_fixture_time() - Duration::days(3);
+    let base = fork - Duration::minutes(5);
+    let mut logs = vec![write_codex_fork_session_fixture(
+        &sessions,
+        "rollout-parent.jsonl",
+        "parent-id",
+        None,
+        fork,
+        base,
+        &[100, 150],
+    )];
+    for n in 0..6 {
+        logs.push(write_codex_fork_session_fixture(
+            &sessions,
+            &format!("rollout-child-{n}.jsonl"),
+            &format!("child-{n}"),
+            Some("parent-id"),
+            fork,
+            fork + Duration::seconds(1),
+            &[150, 180],
+        ));
+    }
+    write_offset_file(
+        &sessions,
+        "rollout-standalone.jsonl",
+        recent_codex_fixture_time() - Duration::days(7),
+        200,
+    );
+    let (seven, _) = scan_saved(7, &sessions, &cache_root, None);
+    assert_eq!(seven.input, 150 + 6 * 30);
+    for log in &logs {
+        let body = fs::read_to_string(log).unwrap();
+        archive_with_body(log, &body, fork);
+    }
+    assert_eq!(scan_saved(7, &sessions, &cache_root, None).0.input, 330);
+
+    let (eight, _) = scan_saved(8, &sessions, &cache_root, None);
+    assert_eq!(eight.input, 530);
+    let cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    assert!(!cache.codex_scan_incomplete);
+    assert_eq!(scan_saved(9, &sessions, &cache_root, None).0.input, 530);
+    assert_eq!(scan_saved(30, &sessions, &cache_root, None).0.input, 530);
+
+    let decodes = || crate::cost_scanner::codex::ARCHIVE_DECODES.with(std::cell::Cell::get);
+    let before = decodes();
+    assert_eq!(scan_saved(8, &sessions, &cache_root, None).0.input, 530);
+    assert_eq!(decodes(), before);
+}
+
+/// Widening with a candidate limit must converge across bounded passes without
+/// re-queuing forks that were already decoded for the wider window.
+#[test]
+fn archived_forks_converge_when_widening_with_a_small_candidate_limit() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let fork = recent_codex_fixture_time() - Duration::days(3);
+    let base = fork - Duration::minutes(5);
+    let mut logs = vec![write_codex_fork_session_fixture(
+        &sessions,
+        "rollout-parent.jsonl",
+        "parent-id",
+        None,
+        fork,
+        base,
+        &[100, 150],
+    )];
+    for n in 0..6 {
+        logs.push(write_codex_fork_session_fixture(
+            &sessions,
+            &format!("rollout-child-{n}.jsonl"),
+            &format!("child-{n}"),
+            Some("parent-id"),
+            fork,
+            fork + Duration::seconds(1),
+            &[150, 180],
+        ));
+    }
+    let (expected, _) = scan_saved(7, &sessions, &cache_root, None);
+    assert_eq!(expected.input, 330);
+    for log in &logs {
+        let body = fs::read_to_string(log).unwrap();
+        archive_with_body(log, &body, fork);
+    }
+
+    let mut passes = 0;
+    let totals = loop {
+        passes += 1;
+        let (totals, _) = scan_saved(8, &sessions, &cache_root, Some(4));
+        let cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+        if !cache.codex_scan_incomplete {
+            break totals;
+        }
+        assert!(passes < 5, "widening did not converge within 5 passes");
+    };
+    assert_eq!(totals, expected);
+    assert!(passes <= 5);
+
+    let decodes = || crate::cost_scanner::codex::ARCHIVE_DECODES.with(std::cell::Cell::get);
+    let before = decodes();
+    assert_eq!(scan_saved(8, &sessions, &cache_root, None).0.input, 330);
+    assert_eq!(decodes(), before);
+}
