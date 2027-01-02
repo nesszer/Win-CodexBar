@@ -169,7 +169,8 @@ fn cached_archive_is_reusable(
 
 /// A validated baseline of an archived fork that is being decoded again only
 /// because the requested window widened. Its parent may be gone, so the baseline
-/// must survive the re-decode.
+/// must survive the re-decode; the preserved baseline is still checked against
+/// the current archive's fork-point replay before use.
 fn preserved_archived_fork_state(
     cache: &CostUsageCache,
     path_key: &str,
@@ -993,6 +994,10 @@ impl CostScanner {
                 state.archived_replay
                     || planner.parent_may_be_archived(codex_forked_from_id.as_deref())
             });
+        let preserved_archived_fork_check_needed = has_preserved_archived_fork_state
+            && lineage_decision == CodexLineageDecision::ParentAbsent
+            && matching_cached_fork_state.is_some();
+        let replay_check_needed = identity_check_needed || preserved_archived_fork_check_needed;
         let deferred = |bytes: i64| CodexFileScanOutcome {
             bytes_read: bytes,
             is_complete: false,
@@ -1006,18 +1011,29 @@ impl CostScanner {
         let mut fork_replay = None;
         let mut implied_paginated_baseline = None;
         let mut reusable_cached_fork_state = matching_cached_fork_state;
-        if identity_check_needed {
-            if file_identity.is_none() {
+        if replay_check_needed {
+            if identity_check_needed && file_identity.is_none() {
                 return deferred(0);
             }
+            let replay_limit = if archived_source.is_some() {
+                i64::try_from(JsonlScanner::codex_zst_decompressed_limit(
+                    self.options.codex_zst_max_decompressed_bytes,
+                ))
+                .ok()
+            } else {
+                max_bytes_to_read
+            };
             if paginated_continuation {
                 let (implied, bytes) =
-                    crate::core::codex_paginated_implied_baseline(path, max_bytes_to_read, cancel);
-                if implied.is_none() && max_bytes_to_read.is_some_and(|limit| bytes >= limit) {
+                    crate::core::codex_paginated_implied_baseline(path, replay_limit, cancel);
+                if implied.is_none()
+                    && replay_limit.is_some_and(|limit| bytes >= limit)
+                    && !has_preserved_archived_fork_state
+                {
                     return deferred(bytes);
                 }
                 replay_bytes = bytes;
-                if implied.is_none() {
+                if implied.is_none() && !has_preserved_archived_fork_state {
                     reusable_cached_fork_state = None;
                 }
                 implied_paginated_baseline =
@@ -1029,17 +1045,26 @@ impl CostScanner {
                     });
             } else {
                 let (replayed, bytes) = codex_fork_timestamp.as_deref().map_or((None, 0), |fork| {
-                    crate::core::codex_fork_inherited_totals(path, fork, max_bytes_to_read, cancel)
+                    crate::core::codex_fork_inherited_totals(path, fork, replay_limit, cancel)
                 });
-                if replayed.is_none() && max_bytes_to_read.is_some_and(|limit| bytes >= limit) {
+                if replayed.is_none()
+                    && replay_limit.is_some_and(|limit| bytes >= limit)
+                    && !has_preserved_archived_fork_state
+                {
                     return deferred(bytes);
                 }
                 replay_bytes = bytes;
-                if !replayed
-                    .as_ref()
-                    .zip(cached_inherited)
-                    .is_some_and(|(replayed, inherited)| same_counters(replayed, inherited))
-                {
+                let keep_cached = if has_preserved_archived_fork_state {
+                    replayed.as_ref().is_none_or(|replayed| {
+                        cached_inherited.is_some_and(|inherited| same_counters(replayed, inherited))
+                    })
+                } else {
+                    replayed
+                        .as_ref()
+                        .zip(cached_inherited)
+                        .is_some_and(|(replayed, inherited)| same_counters(replayed, inherited))
+                };
+                if !keep_cached {
                     reusable_cached_fork_state = None;
                 }
                 fork_replay = Some(replayed);
@@ -1050,6 +1075,8 @@ impl CostScanner {
         }
         // A cached baseline kept only through the current file's own evidence.
         let kept_by_current_file = identity_check_needed && reusable_cached_fork_state.is_some();
+        let preserved_fork_replay_checked =
+            preserved_archived_fork_check_needed && reusable_cached_fork_state.is_some();
         let mut accounting_mode = lineage_decision.accounting_mode(
             reusable_cached_fork_state,
             &session_metadata,
@@ -1433,7 +1460,9 @@ impl CostScanner {
         if parse_result.fork_baseline_ambiguous
             || (accounting_mode.infers_subagent_baseline()
                 && !parse_result.fork_baseline_locally_resolved)
-            || (archived_replay_baseline && parse_result.token_timestamps_monotonic == Some(false))
+            || ((archived_replay_baseline
+                || (preserved_fork_replay_checked && !paginated_continuation))
+                && parse_result.token_timestamps_monotonic == Some(false))
         {
             let rejected_baseline = match lineage_decision {
                 CodexLineageDecision::ParentReady(baseline) => Some(baseline),

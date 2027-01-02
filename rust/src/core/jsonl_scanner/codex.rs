@@ -1041,25 +1041,28 @@ fn scan_codex_token_rows(
     cancel: Option<&AtomicBool>,
     visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
 ) -> (Option<CodexTotals>, i64) {
-    match File::open(path) {
-        Ok(file) => {
-            scan_codex_token_rows_with(&mut BufReader::new(file), max_bytes, true, cancel, visit)
-        }
-        Err(error)
-            if error.kind() == std::io::ErrorKind::NotFound
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl")) =>
-        {
-            match CodexZstReader::open(&codex_zst_twin_path(path)) {
-                // A capped archive reports EOF at its cap, so its EOF is not final.
-                Ok(mut reader) => {
-                    scan_codex_token_rows_with(&mut reader, max_bytes, false, cancel, visit)
-                }
-                Err(_) => (None, 0),
+    let Some((source, _)) = codex_rollout_source(path) else {
+        return (None, 0);
+    };
+    if source != path {
+        match CodexZstReader::open(&source) {
+            // A capped archive reports EOF at its cap, so its EOF is not final.
+            Ok(mut reader) => {
+                scan_codex_token_rows_with(&mut reader, max_bytes, false, cancel, visit)
             }
+            Err(_) => (None, 0),
         }
-        Err(_) => (None, 0),
+    } else {
+        match File::open(path) {
+            Ok(file) => scan_codex_token_rows_with(
+                &mut BufReader::new(file),
+                max_bytes,
+                true,
+                cancel,
+                visit,
+            ),
+            Err(_) => (None, 0),
+        }
     }
 }
 
