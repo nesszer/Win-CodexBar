@@ -341,6 +341,7 @@ pub(super) fn build_usage_spend_summary(
                 _ => cached_spend(cached_snapshot, period, now),
             },
         };
+        period_cost_is_partial |= has_unpriced_usage(&spend);
         if let Some(model_source) = spend.model_source.take() {
             period_model_sources.insert(provider_id.clone(), model_source);
         }
@@ -760,6 +761,15 @@ fn native_cost_scanned(provider_id: &str) -> bool {
         .is_some_and(|id| id.has_native_cost_history())
 }
 
+/// Whether the selected period holds usage without a price, so that its cost is
+/// only the priced part.
+fn has_unpriced_usage(spend: &SpendValues) -> bool {
+    spend
+        .model_source
+        .as_ref()
+        .is_some_and(|source| source.unpriced_requests)
+}
+
 /// Spend values for a provider whose 7-day, 30-day and selected-period figures
 /// all come from spend contracts. The period contract's model rows ride along
 /// as the row's `model_source`.
@@ -1051,6 +1061,28 @@ mod model_source_tests {
             custom_pricing: true,
             ..model(name, cost, Some(1))
         }
+    }
+
+    #[test]
+    fn a_contract_with_unpriced_usage_has_a_partial_period_cost() {
+        let spend = |unpriced: u32| {
+            let mut contract = SpendContract::empty("codex", CostReportingPeriod::Rolling(30));
+            contract.known_cost_usd = Some(4.5);
+            contract.price_coverage.estimated = 2;
+            contract.price_coverage.unpriced = unpriced;
+            contract_spend_values(
+                &contract,
+                &contract,
+                &contract,
+                "codex",
+                "local logs".to_string(),
+                false,
+                None,
+            )
+        };
+
+        assert!(has_unpriced_usage(&spend(1)));
+        assert!(!has_unpriced_usage(&spend(0)));
     }
 
     #[test]
