@@ -1077,6 +1077,9 @@ impl CostScanner {
         let kept_by_current_file = identity_check_needed && reusable_cached_fork_state.is_some();
         let preserved_fork_replay_checked =
             preserved_archived_fork_check_needed && reusable_cached_fork_state.is_some();
+        let preserved_fork_replay_matched = preserved_fork_replay_checked
+            && !paginated_continuation
+            && matches!(fork_replay, Some(Some(_)));
         let mut accounting_mode = lineage_decision.accounting_mode(
             reusable_cached_fork_state,
             &session_metadata,
@@ -1131,7 +1134,9 @@ impl CostScanner {
         }
         // A baseline accepted from an archived replay, or kept through this file's
         // own evidence, now or on an earlier pass, holds only while the fork's
-        // token timestamps stay in order.
+        // token timestamps stay in order. A preserved fork baseline matched by a
+        // non-paginated replay also carries this provenance so a later restore
+        // keeps the check.
         let archived_replay_baseline = accepted_archived_replay
             || (matches!(
                 accounting_mode,
@@ -1140,6 +1145,7 @@ impl CostScanner {
                     ..
                 }
             ) && (kept_by_current_file
+                || preserved_fork_replay_matched
                 || matching_cached_fork_state.is_some_and(|state| state.archived_replay)));
         let max_bytes_to_read =
             max_bytes_to_read.map(|limit| limit.saturating_sub(replay_bytes).max(0));
