@@ -105,6 +105,17 @@ struct DeepSeekCostData {
     currency: Option<String>,
 }
 
+impl DeepSeekCostData {
+    fn currency_code(&self) -> String {
+        self.currency
+            .as_deref()
+            .map(str::trim)
+            .filter(|currency| !currency.is_empty())
+            .unwrap_or("USD")
+            .to_string()
+    }
+}
+
 #[derive(Debug, Deserialize, Default)]
 struct DeepSeekCostDay {
     #[serde(default)]
@@ -161,6 +172,9 @@ struct DeepSeekUsageSummary {
     category_tokens: Vec<(String, f64)>,
     model_costs: Vec<DeepSeekModelCost>,
     currency: String,
+    /// Month spend in currencies other than `currency`. Amounts in different
+    /// currencies can't be added up, so each gets its own row.
+    other_costs: Vec<(String, f64)>,
     period: DeepSeekUsagePeriod,
 }
 
@@ -500,6 +514,17 @@ impl DeepSeekProvider {
                 )),
             );
         }
+        for (idx, (currency, cost)) in summary.other_costs.iter().enumerate() {
+            usage = usage.with_extra_rate_window(
+                format!("deepseek-other-spend-{idx}"),
+                format!("Other spend ({currency})"),
+                RateWindow::informational(format!(
+                    "{} · {}",
+                    format_currency_amount(*cost, currency),
+                    summary.period.label()
+                )),
+            );
+        }
         usage
     }
 }
@@ -512,7 +537,7 @@ impl DeepSeekUsageSummary {
         mut cost: serde_json::Value,
     ) -> Result<Self, ProviderError> {
         usage_wire::rewrite_amount_envelope(&mut amount);
-        usage_wire::rewrite_cost_envelope(&mut cost);
+        let other_blocks = usage_wire::rewrite_cost_envelope(&mut cost);
         let amount: UsageEnvelope<DeepSeekAmountData> =
             serde_json::from_value(amount).map_err(|e| {
                 ProviderError::Parse(format!("Failed to parse DeepSeek usage amount: {e}"))
@@ -520,7 +545,18 @@ impl DeepSeekUsageSummary {
         let cost: UsageEnvelope<DeepSeekCostData> = serde_json::from_value(cost).map_err(|e| {
             ProviderError::Parse(format!("Failed to parse DeepSeek usage cost: {e}"))
         })?;
-        Self::from_payloads(amount, cost)
+        let mut summary = Self::from_payloads(amount, cost)?;
+        for block in other_blocks {
+            // An unreadable extra block must not hide the main currency.
+            let Ok(block) = serde_json::from_value::<DeepSeekCostData>(block) else {
+                continue;
+            };
+            let cost = sum_cost(&block.total);
+            if cost != 0.0 {
+                summary.other_costs.push((block.currency_code(), cost));
+            }
+        }
+        Ok(summary)
     }
 
     fn from_payloads(
@@ -592,13 +628,8 @@ impl DeepSeekUsageSummary {
             top_model,
             category_tokens,
             model_costs: model_cost_totals.values(),
-            currency: cost
-                .currency
-                .as_deref()
-                .map(str::trim)
-                .filter(|currency| !currency.is_empty())
-                .unwrap_or("USD")
-                .to_string(),
+            currency: cost.currency_code(),
+            other_costs: Vec::new(),
             period: DeepSeekUsagePeriod::CurrentMonth,
         })
     }

@@ -245,6 +245,7 @@ fn applies_deepseek_summary_as_extra_windows() {
                 cost: 0.0,
             }],
             currency: "CNY".to_string(),
+            other_costs: Vec::new(),
             period: DeepSeekUsagePeriod::CurrentMonth,
         },
     );
@@ -330,6 +331,44 @@ fn monthly_fallback_selects_funded_cny_cost_block_over_empty_usd_block() {
         summary.model_costs.first().map(|model| model.cost),
         Some(12.5)
     );
+}
+
+#[test]
+fn spend_in_a_second_currency_gets_its_own_row() {
+    let block = |currency: &str, amount: &str| {
+        serde_json::json!({"currency": currency, "days": [], "total": [
+            {"model": "deepseek-chat", "usage": [{"type": "RESPONSE_TOKEN", "amount": amount}]}
+        ]})
+    };
+    let rows = |blocks: Vec<serde_json::Value>| {
+        let summary = DeepSeekUsageSummary::from_wire(
+            serde_json::json!({"code": 0, "data": {"biz_code": 0, "biz_data": {}}}),
+            serde_json::json!({"code": 0, "data": {"biz_code": 0, "biz_data": blocks}}),
+        )
+        .unwrap();
+        assert_eq!(summary.currency, "USD");
+        assert_eq!(summary.month_cost, 3.0);
+        let usage = UsageSnapshot::new(RateWindow::new(0.0));
+        DeepSeekProvider::apply_usage_summary(usage, &summary)
+            .extra_rate_windows
+            .into_iter()
+            .filter(|row| row.title.contains("spend"))
+            .map(|row| (row.title, row.window.reset_description.unwrap_or_default()))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        rows(vec![block("CNY", "12.50"), block("USD", "3")]),
+        [(
+            "Other spend (CNY)".to_string(),
+            "¥12.5000 · Current month".to_string()
+        )]
+    );
+    assert!(rows(vec![block("CNY", "0"), block("USD", "3")]).is_empty());
+    assert!(rows(vec![block("USD", "3")]).is_empty());
+    let mut unreadable = block("CNY", "12.50");
+    unreadable["currency"] = serde_json::json!(7);
+    assert!(rows(vec![unreadable, block("USD", "3")]).is_empty());
 }
 
 #[test]

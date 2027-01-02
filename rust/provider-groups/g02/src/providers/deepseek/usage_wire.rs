@@ -30,18 +30,29 @@ pub(super) fn rewrite_amount_envelope(envelope: &mut Value) {
 /// Rewrites `data.biz_data` of a cost envelope in place. The wire sends an
 /// array of currency blocks; one block is chosen and becomes the object the
 /// typed struct reads. An empty array becomes an empty object. A non-array
-/// value passes through unchanged.
-pub(super) fn rewrite_cost_envelope(envelope: &mut Value) {
+/// value passes through unchanged. Returns the other blocks that have spend,
+/// rewritten the same way.
+pub(super) fn rewrite_cost_envelope(envelope: &mut Value) -> Vec<Value> {
     let Some(biz) = biz_data_mut(envelope) else {
-        return;
+        return Vec::new();
     };
-    let chosen = match biz.as_array() {
-        None => return,
-        Some(blocks) => select_cost_block(blocks).cloned(),
+    let Some(blocks) = biz.as_array() else {
+        return Vec::new();
     };
-    let mut block = chosen.unwrap_or_else(|| Value::Object(Map::new()));
+    let chosen = select_cost_block(blocks);
+    let mut others: Vec<Value> = blocks
+        .iter()
+        .filter(|block| chosen.is_some_and(|chosen| !std::ptr::eq(*block, chosen)))
+        .filter(|block| block_has_spend(block))
+        .cloned()
+        .collect();
+    for block in &mut others {
+        rewrite_totals_and_days(block, "cost");
+    }
+    let mut block = chosen.cloned().unwrap_or_else(|| Value::Object(Map::new()));
     rewrite_totals_and_days(&mut block, "cost");
     *biz = block;
+    others
 }
 
 fn biz_data_mut(envelope: &mut Value) -> Option<&mut Value> {
