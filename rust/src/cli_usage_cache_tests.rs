@@ -220,6 +220,9 @@ fn only_credential_access_failures_qualify() {
     assert!(is_credential_access_failure(&ProviderError::AuthRequired));
     assert!(is_credential_access_failure(&ProviderError::NoCookies));
     assert!(is_credential_access_failure(
+        &ProviderError::SignInRequired("signed out".to_string())
+    ));
+    assert!(is_credential_access_failure(
         &ProviderError::OwnedTransport {
             owner: None,
             source: Box::new(ProviderError::NoCookies),

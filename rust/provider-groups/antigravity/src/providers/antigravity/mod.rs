@@ -1544,8 +1544,9 @@ mod native_process_tests {
 #[path = "tests.rs"]
 mod tests;
 
-/// Sign-in message for a signed-out agy CLI. It rides on `ProviderError::OAuth`
-/// so the sign-in state shows instead of a generic auth failure.
+/// Sign-in message for a signed-out agy CLI. It rides on
+/// `ProviderError::SignInRequired`, so it is shown as is and `codexbar usage`
+/// can still answer from the app's usage cache.
 const CLI_SIGNED_OUT_MESSAGE: &str =
     "Antigravity CLI is signed out. Run agy login in a terminal, then refresh.";
 const AGY_LOGIN_INSTALL_MESSAGE: &str =
@@ -1559,9 +1560,9 @@ fn map_cli_signed_out<T>(
     result: Result<T, ProviderError>,
 ) -> Result<T, ProviderError> {
     match result {
-        Err(ProviderError::AuthRequired) if source_mode != SourceMode::OAuth => {
-            Err(ProviderError::OAuth(CLI_SIGNED_OUT_MESSAGE.to_string()))
-        }
+        Err(ProviderError::AuthRequired) if source_mode != SourceMode::OAuth => Err(
+            ProviderError::SignInRequired(CLI_SIGNED_OUT_MESSAGE.to_string()),
+        ),
         other => other,
     }
 }
@@ -1599,8 +1600,14 @@ mod login_launch_tests {
     fn auth_required_maps_to_the_cli_sign_in_message_outside_oauth() {
         for source in [SourceMode::Auto, SourceMode::Cli] {
             match map_cli_signed_out::<()>(source, Err(ProviderError::AuthRequired)) {
-                Err(ProviderError::OAuth(message)) => assert_eq!(message, CLI_SIGNED_OUT_MESSAGE),
-                _ => panic!("AuthRequired should map to the CLI sign-in message"),
+                Err(error) => {
+                    assert_eq!(error.to_string(), CLI_SIGNED_OUT_MESSAGE);
+                    assert!(
+                        crate::cli_usage_cache::is_credential_access_failure(&error),
+                        "`codexbar usage` must still fall back to the app's cached usage"
+                    );
+                }
+                Ok(()) => panic!("AuthRequired should map to the CLI sign-in message"),
             }
         }
     }
