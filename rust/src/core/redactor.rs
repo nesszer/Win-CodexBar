@@ -495,7 +495,7 @@ fn plain_json_secret_value_range(text: &str, val_start: usize) -> Option<Range<u
             let after = val_start + MARKER.len();
             let tail_len = text[after..]
                 .char_indices()
-                .find(|(_, c)| c.is_whitespace() || matches!(c, ',' | ';' | '}' | ']'))
+                .find(|(_, c)| c.is_ascii_whitespace() || matches!(c, ',' | ';' | '}' | ']'))
                 .map_or(text.len() - after, |(index, _)| index);
             (tail_len > 0).then_some(val_start..after + tail_len)
         }
@@ -510,7 +510,7 @@ fn plain_json_secret_value_range(text: &str, val_start: usize) -> Option<Range<u
                 end += 1;
             }
             while let Some(c) = text[end..].chars().next() {
-                if c.is_whitespace() || matches!(c, ',' | ';' | '}' | ']') {
+                if c.is_ascii_whitespace() || matches!(c, ',' | ';' | '}' | ']') {
                     break;
                 }
                 end += c.len_utf8();
@@ -520,7 +520,7 @@ fn plain_json_secret_value_range(text: &str, val_start: usize) -> Option<Range<u
         _ => {
             let end = text[val_start..]
                 .char_indices()
-                .find(|(_, c)| c.is_whitespace() || matches!(c, ',' | ';' | '}' | ']'))
+                .find(|(_, c)| c.is_ascii_whitespace() || matches!(c, ',' | ';' | '}' | ']'))
                 .map_or(text.len(), |(index, _)| val_start + index);
             (end > val_start).then_some(val_start..end)
         }
@@ -592,7 +592,7 @@ fn is_safe_tail_after_quote(rest: &str, match_len: usize, json_pair: bool) -> bo
             return true;
         }
         let len = rest
-            .find(|c: char| c.is_whitespace() || matches!(c, '&' | '#'))
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '&' | '#'))
             .unwrap_or(rest.len());
         return !has_unmasked_secret(&rest[..tail_end(len).unwrap_or(len)]);
     }
@@ -680,7 +680,7 @@ fn ends_cleanly(rest: &str) -> bool {
     rest.trim_start_matches(['"', '\'', '\\', '}', ']', ')'])
         .chars()
         .next()
-        .is_none_or(|c| c.is_whitespace() || matches!(c, ',' | ';' | '&' | '#'))
+        .is_none_or(|c| c.is_ascii_whitespace() || matches!(c, ',' | ';' | '&' | '#'))
 }
 
 /// Where the part of a secret value that the rules mask ends, or `None` when no
@@ -783,7 +783,9 @@ fn escaped_non_string_len(value: &str, depth: usize) -> usize {
     }
     marker_len
         + value[marker_len..]
-            .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '}' | ']' | '"' | '\\'))
+            .find(|c: char| {
+                c.is_ascii_whitespace() || matches!(c, ',' | ';' | '}' | ']' | '"' | '\\')
+            })
             .unwrap_or(value.len() - marker_len)
 }
 
@@ -956,7 +958,8 @@ fn json_tail_end(rest: &str, min_len: usize) -> Option<usize> {
                 _ => {
                     let start = i;
                     while i < bytes.len()
-                        && !matches!(bytes[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n')
+                        && !bytes[i].is_ascii_whitespace()
+                        && !matches!(bytes[i], b',' | b'}' | b']')
                     {
                         if matches!(bytes[i], b'"' | b'{' | b'[') {
                             return None;
@@ -1262,7 +1265,7 @@ impl Masked {
                         let tail_len = self.text[after..]
                             .char_indices()
                             .find(|(_, c)| {
-                                c.is_whitespace() || matches!(c, ',' | ';' | '}' | ']' | '&')
+                                c.is_ascii_whitespace() || matches!(c, ',' | ';' | '}' | ']' | '&')
                             })
                             .map_or(self.text.len() - after, |(index, _)| index);
                         if tail_len > 0 {
@@ -1479,7 +1482,7 @@ fn hide_positions(masked: &mut Masked, secret: &[bool], quoted: &[bool]) -> bool
         if !text.ends_with(MARKER) {
             text.push_str(MARKER);
             origin.extend([None; MARKER.len()]);
-        } else if quoted[place] && (c.is_whitespace() || c == '&' || c == '#') {
+        } else if quoted[place] && (c.is_ascii_whitespace() || c == '&' || c == '#') {
             // Keeps the query rule from taking the closing quote next time.
             text.push(c);
             origin.extend_from_slice(kept);
@@ -3345,6 +3348,149 @@ mod tests {
             );
             assert!(output.contains(kept), "{input} lost {kept} in {output}");
             assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn ends_cleanly_rejects_non_ascii_whitespace() {
+        assert!(!ends_cleanly("\u{00a0}MORE"));
+        assert!(!ends_cleanly("\u{3000}MORE"));
+        assert!(ends_cleanly(" MORE"));
+        assert!(ends_cleanly(",\"status\":\"ok\"}"));
+    }
+
+    #[test]
+    fn non_ascii_whitespace_does_not_truncate_bare_json_secrets() {
+        let ws = [
+            "\u{00a0}", "\u{1680}", "\u{2003}", "\u{202f}", "\u{2028}", "\u{3000}",
+        ];
+        for space in ws {
+            // Marked quoted value followed by a bare JSON secret with non-ASCII whitespace.
+            let input = format!(
+                "{{\"token\":\"[REDACTED]\",\"password\":SECRET{space}MORE,\"status\":\"ok\"}}"
+            );
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("SECRET"), "{input} leaked in {output}");
+            assert!(!output.contains("MORE"), "{input} leaked in {output}");
+            assert!(
+                output.contains("\"status\":\"ok\""),
+                "{input} lost status in {output}"
+            );
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+
+            // Query-marked value followed by a bare JSON secret.
+            let input = format!(
+                "{{\"token\":\"x?token=[REDACTED]\",\"password\":SECRET{space}MORE,\"status\":\"ok\"}}"
+            );
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("SECRET"), "{input} leaked in {output}");
+            assert!(!output.contains("MORE"), "{input} leaked in {output}");
+            assert!(
+                output.contains("\"status\":\"ok\""),
+                "{input} lost status in {output}"
+            );
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+
+            // Bearer-marked value followed by a bare JSON secret.
+            let input = format!(
+                "{{\"token\":\"x Bearer [REDACTED]\",\"password\":SECRET{space}MORE,\"status\":\"ok\"}}"
+            );
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("SECRET"), "{input} leaked in {output}");
+            assert!(!output.contains("MORE"), "{input} leaked in {output}");
+            assert!(
+                output.contains("\"status\":\"ok\""),
+                "{input} lost status in {output}"
+            );
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+
+            // Standalone bare JSON secret.
+            let input = format!("{{\"verification_code\":SECRET{space}MORE,\"status\":\"ok\"}}");
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("SECRET"), "{input} leaked in {output}");
+            assert!(!output.contains("MORE"), "{input} leaked in {output}");
+            assert!(
+                output.contains("\"status\":\"ok\""),
+                "{input} lost status in {output}"
+            );
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+
+            // Leading non-ASCII whitespace right after the colon.
+            let input = format!("{{\"verification_code\":{space}SECRET,\"status\":\"ok\"}}");
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("SECRET"), "{input} leaked in {output}");
+            assert!(
+                output.contains("\"status\":\"ok\""),
+                "{input} lost status in {output}"
+            );
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+
+            // Escaped JSON bare secret after a marked quoted value.
+            let input = format!(
+                "{{\"token\":\"x?token=[REDACTED]\",\"body\":\"{{\\\"password\\\":SECRET{space}MORE,\\\"status\\\":\\\"timeout\\\"}}\",\"detail\":\"retry\"}}"
+            );
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("SECRET"), "{input} leaked in {output}");
+            assert!(!output.contains("MORE"), "{input} leaked in {output}");
+            assert!(
+                output.contains("\\\"status\\\":\\\"timeout\\\""),
+                "{input} lost status in {output}"
+            );
+            assert!(
+                output.contains("\"detail\":\"retry\""),
+                "{input} lost detail in {output}"
+            );
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+
+            // Escaped JSON bare secret standalone.
+            let input = format!(
+                "body: \"{{\\\"verification_code\\\":SECRET{space}MORE,\\\"status\\\":\\\"timeout\\\"}}\""
+            );
+            let output = SecretRedactor::redact(&input);
+            assert!(!output.contains("SECRET"), "{input} leaked in {output}");
+            assert!(!output.contains("MORE"), "{input} leaked in {output}");
+            assert!(
+                output.contains("\\\"status\\\":\\\"timeout\\\""),
+                "{input} lost status in {output}"
+            );
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+    }
+
+    #[test]
+    fn glued_markers_and_non_ascii_whitespace_are_masked() {
+        for input in [
+            "{\"password\":[REDACTED]\u{00a0}MORE,\"status\":\"ok\"}",
+            "{\"password\":\"[REDACTED]\"\u{00a0}MORE,\"status\":\"ok\"}",
+            "{\"token\":\"x?token=[REDACTED]\",\"password\":'abc'\u{00a0}MORE,\"status\":\"ok\"}",
+            "{\"token\":\"x Bearer [REDACTED]\",\"verification_code\":SECRET\u{00a0}MORE}TAILSECRET",
+        ] {
+            let output = SecretRedactor::redact(input);
+            assert!(!output.contains("MORE"), "{input} leaked in {output}");
+            assert!(!output.contains("abc"), "{input} leaked in {output}");
+            assert!(!output.contains("TAILSECRET"), "{input} leaked in {output}");
+            assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+        }
+        let input = "{\"token\":\"x?token=[REDACTED]\",\"data\":{\"n\":123\x0c},\"status\":\"ok\"}";
+        let output = SecretRedactor::redact(input);
+        assert!(
+            output.contains("\"data\":{\"n\":123\x0c}"),
+            "{input} lost data in {output}"
+        );
+        assert!(
+            output.contains("\"status\":\"ok\""),
+            "{input} lost status in {output}"
+        );
+        assert_eq!(SecretRedactor::redact(&output), output, "{input}");
+    }
+
+    #[test]
+    fn non_sensitive_json_fields_stay_intact() {
+        for input in [
+            "{\"code\":\"rate_limited\",\"detail\":\"retry\u{00a0}later\"}",
+            "{\"detail\":\"retry\u{00a0}later\",\"code\":\"rate_limited\"}",
+        ] {
+            assert_eq!(SecretRedactor::redact(input), input);
         }
     }
 
